@@ -380,6 +380,22 @@ func TestARenamedFileReadsOnTheTitleTimeline(t *testing.T) {
 	}
 }
 
+func TestADiscardedTranscodeShowsWhyLibraryRefusedIt(t *testing.T) {
+	file := domain.NewID[domain.MediaFileID]()
+	why := "the transcode doesn't have the streams the job kept"
+	for _, tc := range []struct {
+		event libraryapi.TranscodeSwapRejected
+		want  string
+	}{
+		{libraryapi.TranscodeSwapRejected{MediaFile: file, Reason: libraryapi.SwapProbeFailed, Detail: why}, why},
+		{libraryapi.TranscodeSwapRejected{MediaFile: file, Reason: libraryapi.SwapProbeFailed}, "probe failed"},
+	} {
+		if got := describe(bus.EventOf(tc.event)).Detail; got != tc.want {
+			t.Errorf("detail = %q, want %q", got, tc.want)
+		}
+	}
+}
+
 func TestSeverity(t *testing.T) {
 	file := domain.NewID[domain.MediaFileID]()
 	title := domain.NewID[domain.TitleID]()

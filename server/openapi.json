@@ -7064,6 +7064,9 @@
 			"TranscodeSwapRejected": {
 				"description": "TranscodeSwapRejected schema",
 				"properties": {
+					"detail": {
+						"type": "string"
+					},
 					"job": {
 						"type": "string"
 					},
@@ -7075,6 +7078,7 @@
 					}
 				},
 				"required": [
+					"detail",
 					"job",
 					"mediaFile",
 					"reason"

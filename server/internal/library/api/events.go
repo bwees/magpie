@@ -155,6 +155,7 @@ type TranscodeSwapRejected struct {
 	Job       domain.JobID       `json:"job"`
 	MediaFile domain.MediaFileID `json:"mediaFile"`
 	Reason    SwapRejectReason   `json:"reason"`
+	Detail    string             `json:"detail"`
 }
 
 func (TranscodeSwapRejected) Type() string          { return TypeTranscodeSwapRejected }

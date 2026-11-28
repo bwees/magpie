@@ -147,7 +147,7 @@ type FileRenamed struct {
 }
 type ItemAvailable struct { Title domain.TitleID; Episodes []domain.EpisodeID }
 type FolderFound struct { Path string; Kind domain.MediaKind; ParsedTitle string; Year *int; TmdbHint *domain.TmdbID }
-type TranscodeSwapRejected struct { Job domain.JobID; MediaFile domain.MediaFileID; Reason SwapRejectReason } // SOURCE_CHANGED | HASH_MISMATCH | PROBE_FAILED | FILE_GONE
+type TranscodeSwapRejected struct { Job domain.JobID; MediaFile domain.MediaFileID; Reason SwapRejectReason; Detail string } // SOURCE_CHANGED | HASH_MISMATCH | PROBE_FAILED | FILE_GONE
 ```
 
 - All of these are durable. `FileImported` is published in the same transaction that inserts the `media_files` row. Aggregate key: title ID; events without a title use their own subject (`ImportFailed` and `ImportRemoved` → download ID, `FileTranscoded` and `TranscodeSwapRejected` → media file ID, `FolderFound` → folder path).
@@ -262,7 +262,7 @@ var ErrCrossDevice, ErrProbeFailed, ErrJellyfinUnavailable error
 1. Load the file. If it's gone (record or disk), reject (`FILE_GONE`).
 2. Current ETag must equal `sourceETag`, both the stored one and one computed from the file on disk now, else reject (`SOURCE_CHANGED`, e.g. an upgrade landed meanwhile). Mounting the library again, even on another node, doesn't change it.
 3. The staged file must sit in that file's `StagingDir`, and its SHA-256 must equal the payload's, else reject (`HASH_MISMATCH`).
-4. Probe the staged file. The duration must be within 1 s of the original and the stream count must match `stats`, else reject (`PROBE_FAILED`).
+4. Probe the staged file. The duration must be within 1 s of the original and the audio and subtitle counts must match the original's less what `stats` dropped, with at least one video stream, else reject (`PROBE_FAILED`). Extra video streams such as cover art are not carried over.
 5. Atomic rename staged → final path (always `.mkv`). If the extension changed, remove the old file after the rename. Sidecars keep their basename, so they stay valid.
 6. Update path, size, media info (the staged file's probe), ETag, `transcoded=true`, `transcoded_at`, `original_size` (the first original's size is kept across transcodes). Keep `os_hash` and `release_name`. Publish `FileTranscoded`, then refresh Jellyfin for the file's folder; the new Jellyfin item publishes `ItemAvailable` again.
 7. A rejection deletes the staged file and publishes `TranscodeSwapRejected`.

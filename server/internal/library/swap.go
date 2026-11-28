@@ -150,10 +150,26 @@ func (s *Service) checkSwap(ctx context.Context, file storedFile, v transcodeapi
 	if drift := staged.Duration - file.MediaInfo.Duration; drift.Abs() > maxDurationDrift {
 		return fail(reject(api.SwapProbeFailed, "the transcode runs "+drift.String()+" off the original"))
 	}
-	if want := len(file.MediaInfo.Streams) - len(v.Stats.DroppedAudio) - len(v.Stats.DroppedSubs); len(staged.Streams) != want {
+	if !keptStreams(file.MediaInfo, staged, v.Stats) {
 		return fail(reject(api.SwapProbeFailed, "the transcode doesn't have the streams the job kept"))
 	}
 	return strings.TrimSuffix(file.Path, filepath.Ext(file.Path)) + transcodedExtension, staged, nil
+}
+
+// keptStreams leaves extra video streams out: the encode keeps one, and drops cover art.
+func keptStreams(source, staged api.MediaInfo, stats transcodeapi.TranscodeStats) bool {
+	have, had := streamCounts(staged), streamCounts(source)
+	return have[api.StreamVideo] > 0 &&
+		have[api.StreamAudio] == had[api.StreamAudio]-len(stats.DroppedAudio) &&
+		have[api.StreamSubtitle] == had[api.StreamSubtitle]-len(stats.DroppedSubs)
+}
+
+func streamCounts(info api.MediaInfo) map[api.StreamKind]int {
+	counts := map[api.StreamKind]int{}
+	for _, s := range info.Streams {
+		counts[s.Kind]++
+	}
+	return counts
 }
 
 func (s *Service) rejectSwap(ctx context.Context, v transcodeapi.TranscodeVerified, rejection *swapRejection) error {
@@ -162,7 +178,7 @@ func (s *Service) rejectSwap(ctx context.Context, v transcodeapi.TranscodeVerifi
 		return err
 	}
 	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		rejected := api.TranscodeSwapRejected{Job: v.Job, MediaFile: v.MediaFile, Reason: rejection.reason}
+		rejected := api.TranscodeSwapRejected{Job: v.Job, MediaFile: v.MediaFile, Reason: rejection.reason, Detail: rejection.detail}
 		return s.deps.Bus.Publish(tx, bus.EventOf(rejected))
 	})
 }
