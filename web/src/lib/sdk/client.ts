@@ -1784,6 +1784,7 @@ export type TranscodeStats = {
     vmafMean: number | null;
 };
 export type TranscodeSwapRejected = {
+    detail: string;
     job: string;
     mediaFile: string;
     reason: string;

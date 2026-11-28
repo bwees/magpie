@@ -28,12 +28,17 @@ func movieStreams() []api.Stream {
 // importMP4 imports Dune as an .mp4 and returns its record.
 func (f *importFixture) importMP4(t *testing.T, content string) api.MediaFile {
 	t.Helper()
+	return f.importMP4With(t, content, movieStreams())
+}
+
+func (f *importFixture) importMP4With(t *testing.T, content string, streams []api.Stream) api.MediaFile {
+	t.Helper()
 	rel := "Dune.2021.1080p.mp4"
 	source := f.download(t, rel, movieRuntime)
 	if err := f.files.WriteFile(source, []byte(content)); err != nil {
 		t.Fatal(err)
 	}
-	f.prober.Set(source, api.MediaInfo{Container: "mov,mp4", Duration: movieRuntime, Streams: movieStreams()})
+	f.prober.Set(source, api.MediaInfo{Container: "mov,mp4", Duration: movieRuntime, Streams: streams})
 	f.deliver(t, f.movieDownload(acquisitionapi.DontSeed, rel))
 	events := f.imported(t)
 	file, err := f.repo.File(context.Background(), events[len(events)-1].MediaFile)
@@ -206,8 +211,24 @@ func TestATranscodeMissingAStreamIsRejected(t *testing.T) {
 
 	f.verify(t, v)
 
-	if got := f.rejections(t); len(got) != 1 || got[0].Reason != api.SwapProbeFailed {
-		t.Fatalf("rejections = %+v, want PROBE_FAILED", got)
+	if got := f.rejections(t); len(got) != 1 || got[0].Reason != api.SwapProbeFailed || got[0].Detail == "" {
+		t.Fatalf("rejections = %+v, want PROBE_FAILED with a detail", got)
+	}
+}
+
+func TestATranscodeThatDropsTheCoverArtIsSwappedIn(t *testing.T) {
+	f := newImportFixture(t, oneDevice)
+	cover := api.Stream{Index: 3, Kind: api.StreamVideo, Codec: "mjpeg"}
+	file := f.importMP4With(t, "h264 original", append(movieStreams(), cover))
+	v := f.stage(t, file)
+
+	f.verify(t, v)
+
+	if got := f.rejections(t); len(got) != 0 {
+		t.Fatalf("rejections = %+v, want none", got)
+	}
+	if got, _ := f.repo.File(context.Background(), file.ID); !got.Transcoded {
+		t.Fatalf("file = %+v, want it transcoded", got)
 	}
 }
 

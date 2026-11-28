@@ -1,6 +1,7 @@
 package activity
 
 import (
+	"cmp"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -348,7 +349,7 @@ func init() {
 		return d
 	})
 	on(func(e libraryapi.TranscodeSwapRejected) description {
-		return description{subject: ofFile(e.MediaFile), Severity: api.SeverityWarn, Text: "Transcode discarded", Detail: humanize(e.Reason)}
+		return description{subject: ofFile(e.MediaFile), Severity: api.SeverityWarn, Text: "Transcode discarded", Detail: cmp.Or(e.Detail, humanize(e.Reason))}
 	})
 	on(func(e libraryapi.FileDeleted) description {
 		d := description{subject: titled(e.Title, episodeIDs(e.Episodes)...), Text: "File deleted", Detail: e.Path}
