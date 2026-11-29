@@ -64,6 +64,7 @@ type importFixture struct {
 	prober    *fakes.MediaProber
 	hasher    *fakes.Hasher
 	jellyfin  *fakes.JellyfinLibrary
+	disks     *fakes.DiskSpace
 	downloads *fakes.DownloadLocation
 	catalog   *catalogtest.Fake
 	service   *library.Service
@@ -113,15 +114,15 @@ func newImportFixture(t *testing.T, l layout) *importFixture {
 	b := bus.New()
 	f := &importFixture{
 		db: d, files: files, prober: fakes.NewMediaProber(), hasher: fakes.NewHasher(files), jellyfin: fakes.NewJellyfinLibrary(),
-		downloads: fakes.NewDownloadLocation(),
-		catalog:   catalogtest.NewFake(catalogtest.Fixture{Titles: []catalogapi.Title{movie, show}, Episodes: episodes}),
-		repo:      library.NewRepository(d), queue: &queue{}, events: newRecorder(b), layout: l,
+		downloads: fakes.NewDownloadLocation(), disks: fakes.NewDiskSpace(),
+		catalog: catalogtest.NewFake(catalogtest.Fixture{Titles: []catalogapi.Title{movie, show}, Episodes: episodes}),
+		repo:    library.NewRepository(d), queue: &queue{}, events: newRecorder(b), layout: l,
 		movie: movie, show: show, episodes: episodes,
 	}
 	f.service = library.NewService(library.Deps{
 		DB: d, Repo: f.repo, Catalog: f.catalog, Files: files, Prober: f.prober, Hasher: f.hasher,
 		Downloads: f.downloads, Bus: b, Jobs: f.queue,
-		Jellyfin: f.jellyfin, Store: settings.NewStore(d),
+		Jellyfin: f.jellyfin, Disks: f.disks, Store: settings.NewStore(d),
 	})
 	for kind, path := range map[domain.MediaKind]string{domain.MediaKindMovie: l.movies, domain.MediaKindSeries: l.tv} {
 		if _, err := f.service.AddRootFolder(ctx, kind, path); err != nil {

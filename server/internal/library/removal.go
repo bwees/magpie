@@ -24,19 +24,7 @@ const (
 // DeleteFile removes a file from disk, then its record, and publishes FileDeleted{REMOVED}. A file
 // already gone from disk counts as deleted.
 func (s *Service) DeleteFile(ctx context.Context, id domain.MediaFileID) error {
-	f, err := s.deps.Repo.File(ctx, id)
-	if err != nil {
-		return err
-	}
-	if err := s.removeFiles([]string{f.Path}); err != nil {
-		return err
-	}
-	err = s.deps.DB.Write(ctx, func(tx *gorm.DB) error { return s.forgetFile(tx, f, api.DeleteRemoved) })
-	if err != nil {
-		return err
-	}
-	s.refreshFolders(ctx, []string{f.Path})
-	return nil
+	return s.DeleteFiles(ctx, []domain.MediaFileID{id})
 }
 
 // removeTitleTask drops a removed title's files, deleting them from disk when DeleteFiles is set.

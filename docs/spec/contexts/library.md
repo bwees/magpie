@@ -29,6 +29,12 @@ Decisions: [04](../../../.scratch/v1-spec/issues/04-qbittorrent-and-import.md), 
 | `media_file_episodes` | media_file_id, episode_id, season, number (many-to-many: multi-episode files; the numbers as imported) |
 | `imports` | download_id, title_id, release_name, status (PENDING/IMPORTED/FAILED/MANUAL/REMOVED), attempts, last_error, payload (the `DownloadCompleted`), files (json: the last attempt's videos and subtitles with their sample flag and matched episodes), mapping? (json: the user's file → episodes choice), created_at, updated_at |
 | `scan_folders` | path, root_folder_id, kind, status (FOUND/LINKED/IGNORED), title_id? (set on `ScanFolderMatched`), found_at, updated_at |
+| `watch_history` | media_file_id, user_id (Jellyfin), played, play_count, last_played_at? (a copy of Jellyfin's play state, replaced on each sync) |
+| `storage_keeps` | title_id, season (-1 = the movie or the whole series), kept_at (hidden from storage suggestions) |
+
+- Storage page: `library.watch-sync` copies every Jellyfin user's played and started videos every 6 hours or on demand, matched to files by path. Until a sync succeeds, or while no played video matches a file, the play-based suggestions are off.
+- Suggestions per movie or season: never started and imported N days ago; last played N days ago; every episode finished and idle N days. Thresholds live in the `library.storage.thresholds` setting; a zero turns a rule off. Large (GB per runtime hour) only ranks.
+- Deleting from the storage page: the page unmonitors in Catalog first, then calls `POST /library/storage/delete`, or removes whole titles through Catalog.
 
 - `etag` = hash of (inode, size, mtime). It changes whenever the file is replaced or modified. It leaves out the device: an NFS share gets a new device number on each node that mounts it, so a server moved to another node would see every file as changed.
 - An empty `etag` means the file still needs one (migration 00005 cleared the ones that hashed the device). On start, the backlite job `library.restamp-etags` stamps each from the file on disk; a file gone from disk keeps none.
@@ -202,6 +208,13 @@ type Hasher interface {
 type JellyfinLibrary interface {
 	// RefreshPath calls POST /Library/Media/Updated for one path.
 	RefreshPath(ctx context.Context, path string) error
+	// PlayHistory lists every user's finished and started movies and episodes (GET /Users, GET /Items).
+	PlayHistory(ctx context.Context) ([]PlayRecord, error)
+}
+
+// DiskSpace reports a filesystem's size and free space (statfs).
+type DiskSpace interface {
+	Usage(path string) (DiskUsage, error)
 }
 
 var ErrCrossDevice, ErrProbeFailed, ErrJellyfinUnavailable error

@@ -15,7 +15,14 @@ import {
 
 describe('isAdminOnly', () => {
 	it('keeps the library, activity and settings for admins', () => {
-		for (const path of ['/movies', '/tv/12', '/activity', '/settings', '/settings/users']) {
+		for (const path of [
+			'/movies',
+			'/tv/12',
+			'/storage',
+			'/activity',
+			'/settings',
+			'/settings/users'
+		]) {
 			expect(isAdminOnly(path)).toBe(true);
 		}
 	});
@@ -51,7 +58,7 @@ describe('navigation layout', () => {
 	it('groups the sidebar as Browse, Library, System', () => {
 		expect(SIDEBAR_GROUPS.map((group) => [group.label, group.items.map((i) => i.label)])).toEqual([
 			['Browse', ['Home', 'Requests']],
-			['Library', ['Movies', 'TV']],
+			['Library', ['Movies', 'TV', 'Storage']],
 			['System', ['Activity', 'Settings']]
 		]);
 	});

@@ -26,6 +26,7 @@ type ports struct {
 	MediaProber        library.MediaProber
 	Hasher             library.Hasher
 	JellyfinLibrary    library.JellyfinLibrary
+	DiskSpace          library.DiskSpace
 	DownloadLocation   library.DownloadLocation
 	OpenSubtitles      subtitles.OpenSubtitles
 	Syncer             subtitles.Syncer
@@ -41,7 +42,7 @@ func TestBootProvidesEveryPort(t *testing.T) {
 	for name, port := range map[string]any{
 		"JellyfinAuth": got.JellyfinAuth, "TMDB": got.TMDB, "Prowlarr": got.Prowlarr,
 		"QBittorrent": got.QBittorrent, "TrashGuides": got.TrashGuides, "FileSystem": got.FileSystem,
-		"MediaProber": got.MediaProber, "Hasher": got.Hasher, "JellyfinLibrary": got.JellyfinLibrary,
+		"MediaProber": got.MediaProber, "Hasher": got.Hasher, "JellyfinLibrary": got.JellyfinLibrary, "DiskSpace": got.DiskSpace,
 		"DownloadLocation": got.DownloadLocation,
 		"OpenSubtitles":    got.OpenSubtitles, "Syncer": got.Syncer, "SidecarFiles": got.SidecarFiles,
 		"FileStat":           got.FileStat,

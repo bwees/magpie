@@ -25,6 +25,7 @@
 	import { RootFoldersManager } from './root-folders-manager.svelte';
 	import ScanReviewCard from './ScanReviewCard.svelte';
 	import { ScanReviewManager } from './scan-review.svelte';
+	import StorageThresholdsCard from './StorageThresholdsCard.svelte';
 
 	const folders = new RootFoldersManager();
 	const seeding = new DownloadOptionsManager();
@@ -171,6 +172,8 @@
 	<LibraryScanCard {scan} inReview={review.count} />
 
 	<ScanReviewCard {review} />
+
+	<StorageThresholdsCard />
 
 	<Card.Root>
 		<Card.Header>

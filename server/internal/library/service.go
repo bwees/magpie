@@ -26,6 +26,7 @@ type Deps struct {
 	Hasher    Hasher
 	Downloads DownloadLocation
 	Jellyfin  JellyfinLibrary
+	Disks     DiskSpace
 	Bus       *bus.Bus
 	Jobs      jobs.Enqueuer
 	Store     *settings.Store
