@@ -204,6 +204,27 @@ func TestAMovieMarkedWatchedWithoutADateIsNotStale(t *testing.T) {
 	}
 }
 
+func TestOneUndatedViewerKeepsAMovieFromGoingStale(t *testing.T) {
+	f := newStorageFixture(t)
+	f.seedMovie(t, 4*gib, 2*time.Hour, 400*day)
+	f.syncPlays(t, played(moviePath, viewerA, 200*day), library.PlayRecord{Path: moviePath, User: viewerB, Played: true})
+
+	if got := titleIn(t, f.storage(t), f.movie.ID); len(got.Reasons) != 0 {
+		t.Errorf("reasons = %v, want none while one viewer's play has no date", got.Reasons)
+	}
+}
+
+func TestAnUndatedEpisodeKeepsItsSeasonFromFinishing(t *testing.T) {
+	f := newStorageFixture(t)
+	first := f.seedEpisode(t, 1, 1, 300*day)
+	second := f.seedEpisode(t, 1, 2, 300*day)
+	f.syncPlays(t, played(first.Path, viewerA, 70*day), library.PlayRecord{Path: second.Path, User: viewerA, Played: true})
+
+	if got := titleIn(t, f.storage(t), f.show.ID).Seasons[0]; len(got.Reasons) != 0 {
+		t.Errorf("reasons = %v, want none while an episode's play has no date", got.Reasons)
+	}
+}
+
 func TestAnEmptyLibraryListsNoTitles(t *testing.T) {
 	f := newStorageFixture(t)
 	f.syncPlays(t)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -28,15 +29,30 @@ const (
 	paramLimit          = "Limit"
 	videoItemTypes      = "Movie,Episode"
 	fieldPath           = "Path"
+	paramSortBy         = "SortBy"
+	paramSortOrder      = "SortOrder"
 	filterPlayed        = "IsPlayed"
-	filterResumable     = "IsResumable"
+	sortDatePlayed      = "DatePlayed"
+	sortDescending      = "Descending"
 	queryTrue           = "true"
 	queryFalse          = "false"
 	playHistoryPageSize = 500
 )
 
-// playFilters are queried one at a time: Jellyfin ANDs the filters of one query.
-var playFilters = []string{filterPlayed, filterResumable}
+// playQuery is one listing of a user's videos.
+type playQuery struct {
+	params url.Values
+	// untilUndated stops at the first video without a play date; the ones after it have none either.
+	untilUndated bool
+}
+
+// playQueries together find every video a user finished or started. Jellyfin dates a play when it starts,
+// but one stopped early is neither played nor resumable, so the newest plays come from sorting by that
+// date. The played filter adds videos marked played without one.
+var playQueries = []playQuery{
+	{params: url.Values{paramFilters: {filterPlayed}}},
+	{params: url.Values{paramSortBy: {sortDatePlayed}, paramSortOrder: {sortDescending}}, untilUndated: true},
+}
 
 type jellyfinUser struct {
 	ID string `json:"Id"`
@@ -87,28 +103,38 @@ func (l *Library) PlayHistory(ctx context.Context) ([]library.PlayRecord, error)
 // playedItems are the user's finished and started videos, each once.
 func (l *Library) playedItems(ctx context.Context, conn settings.JellyfinConnection, user string) (map[string]videoItem, error) {
 	items := map[string]videoItem{}
-	for _, filter := range playFilters {
+	for _, q := range playQueries {
 		for start := 0; ; start += playHistoryPageSize {
 			query := url.Values{
 				paramUserID: {user}, paramRecursive: {queryTrue}, paramItemTypes: {videoItemTypes},
-				paramFields: {fieldPath}, paramFilters: {filter}, paramUserData: {queryTrue}, paramImages: {queryFalse},
+				paramFields: {fieldPath}, paramUserData: {queryTrue}, paramImages: {queryFalse},
 				paramStartIndex: {strconv.Itoa(start)}, paramLimit: {strconv.Itoa(playHistoryPageSize)},
 			}
+			maps.Copy(query, q.params)
 			var page itemsPage
 			if err := l.get(ctx, conn, pathItems, query, &page); err != nil {
 				return nil, err
 			}
-			for _, item := range page.Items {
-				if item.Path != "" {
-					items[item.ID] = item
-				}
-			}
-			if len(page.Items) < playHistoryPageSize || start+len(page.Items) >= page.TotalRecordCount {
+			more := q.collect(page.Items, items)
+			if !more || len(page.Items) < playHistoryPageSize || start+len(page.Items) >= page.TotalRecordCount {
 				break
 			}
 		}
 	}
 	return items, nil
+}
+
+// collect adds a page's videos to items, reporting false once the listing has nothing more to give.
+func (q playQuery) collect(page []videoItem, items map[string]videoItem) bool {
+	for _, item := range page {
+		if q.untilUndated && item.UserData.LastPlayedDate == nil {
+			return false
+		}
+		if item.Path != "" {
+			items[item.ID] = item
+		}
+	}
+	return true
 }
 
 func (l *Library) get(ctx context.Context, conn settings.JellyfinConnection, path string, query url.Values, into any) error {

@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,10 +28,23 @@ const (
 
 var lastPlayed = time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 
-// playbackServer answers /Users and /Items as Jellyfin 12 does, for the items each user and filter hold.
+// byDatePlayed keys a user's videos sorted by play date, newest first and undated last, as Jellyfin sorts.
+const byDatePlayed = "byDatePlayed"
+
+// playbackServer answers /Users and /Items as Jellyfin 12 does, for the items each user and listing hold.
 type playbackServer struct {
 	t     *testing.T
-	items map[string]map[string][]videoItem // user → filter → items
+	items map[string]map[string][]videoItem // user → filter or byDatePlayed → items
+
+	mu       sync.Mutex
+	requests map[string]int // listing → pages asked for
+}
+
+func listingOf(q url.Values) string {
+	if q.Get(paramSortBy) == sortDatePlayed && q.Get(paramSortOrder) == sortDescending && q.Get(paramFilters) == "" {
+		return byDatePlayed
+	}
+	return q.Get(paramFilters)
 }
 
 func (p *playbackServer) serve(w http.ResponseWriter, req *http.Request) {
@@ -45,7 +60,11 @@ func (p *playbackServer) serve(w http.ResponseWriter, req *http.Request) {
 		if q.Get(paramItemTypes) != videoItemTypes || q.Get(paramFields) != fieldPath || q.Get(paramRecursive) != queryTrue {
 			p.t.Errorf("GET %s, want recursive movies and episodes with their path", req.URL)
 		}
-		all := p.items[q.Get(paramUserID)][q.Get(paramFilters)]
+		listing := listingOf(q)
+		p.mu.Lock()
+		p.requests[listing]++
+		p.mu.Unlock()
+		all := p.items[q.Get(paramUserID)][listing]
 		start, _ := strconv.Atoi(q.Get(paramStartIndex))
 		limit, _ := strconv.Atoi(q.Get(paramLimit))
 		end := min(start+limit, len(all))
@@ -62,20 +81,23 @@ func writeJSON(t *testing.T, w http.ResponseWriter, v any) {
 	}
 }
 
-func startPlayback(t *testing.T, items map[string]map[string][]videoItem) *Library {
+func startPlayback(t *testing.T, items map[string]map[string][]videoItem) (*Library, *playbackServer) {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc((&playbackServer{t: t, items: items}).serve))
+	p := &playbackServer{t: t, items: items, requests: map[string]int{}}
+	server := httptest.NewServer(http.HandlerFunc(p.serve))
 	t.Cleanup(server.Close)
-	return newLibrary(t, server.URL)
+	return newLibrary(t, server.URL), p
 }
 
 func TestPlayHistoryListsEachUsersFinishedAndStartedVideosOnce(t *testing.T) {
 	finished := videoItem{ID: "movie", Path: recordedMoviePath, UserData: userData{Played: true, PlayCount: 2, LastPlayedDate: &lastPlayed}}
-	resuming := videoItem{ID: "episode", Path: resumingPath, UserData: userData{LastPlayedDate: &lastPlayed}}
+	// startedEarly stopped before the resume threshold: dated, but neither played nor resumable.
+	startedEarly := videoItem{ID: "episode", Path: resumingPath, UserData: userData{PlayCount: 1, LastPlayedDate: &lastPlayed}}
+	unplayed := videoItem{ID: "unplayed", Path: "/movies/unplayed.mkv"}
 	folder := videoItem{ID: "no-path", UserData: userData{Played: true}}
-	l := startPlayback(t, map[string]map[string][]videoItem{
-		userA: {filterPlayed: {finished, folder}, filterResumable: {resuming}},
-		userB: {filterPlayed: {finished}, filterResumable: {finished}},
+	l, _ := startPlayback(t, map[string]map[string][]videoItem{
+		userA: {filterPlayed: {finished, folder}, byDatePlayed: {startedEarly, finished, unplayed}},
+		userB: {filterPlayed: {finished}, byDatePlayed: {finished, unplayed}},
 	})
 
 	got, err := l.PlayHistory(context.Background())
@@ -87,7 +109,7 @@ func TestPlayHistoryListsEachUsersFinishedAndStartedVideosOnce(t *testing.T) {
 	})
 	want := []library.PlayRecord{
 		{Path: recordedMoviePath, User: userA, Played: true, PlayCount: 2, LastPlayedAt: &lastPlayed},
-		{Path: resumingPath, User: userA, LastPlayedAt: &lastPlayed},
+		{Path: resumingPath, User: userA, PlayCount: 1, LastPlayedAt: &lastPlayed},
 		{Path: recordedMoviePath, User: userB, Played: true, PlayCount: 2, LastPlayedAt: &lastPlayed},
 	}
 	if len(got) != len(want) {
@@ -106,7 +128,7 @@ func TestPlayHistoryReadsEveryPage(t *testing.T) {
 	for i := range manyItems {
 		items = append(items, videoItem{ID: strconv.Itoa(i), Path: fmt.Sprintf("/movies/%d.mkv", i), UserData: userData{Played: true}})
 	}
-	l := startPlayback(t, map[string]map[string][]videoItem{userA: {filterPlayed: items}})
+	l, _ := startPlayback(t, map[string]map[string][]videoItem{userA: {filterPlayed: items}})
 
 	got, err := l.PlayHistory(context.Background())
 	if err != nil {
@@ -114,6 +136,25 @@ func TestPlayHistoryReadsEveryPage(t *testing.T) {
 	}
 	if len(got) != manyItems {
 		t.Errorf("PlayHistory has %d records, want %d", len(got), manyItems)
+	}
+}
+
+func TestPlayHistoryStopsListingAtTheFirstUndatedVideo(t *testing.T) {
+	items := []videoItem{{ID: "recent", Path: "/movies/recent.mkv", UserData: userData{LastPlayedDate: &lastPlayed}}}
+	for i := range manyItems {
+		items = append(items, videoItem{ID: strconv.Itoa(i), Path: fmt.Sprintf("/movies/%d.mkv", i)})
+	}
+	l, server := startPlayback(t, map[string]map[string][]videoItem{userA: {byDatePlayed: items}})
+
+	got, err := l.PlayHistory(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Path != "/movies/recent.mkv" {
+		t.Errorf("PlayHistory = %+v, want only the dated video", got)
+	}
+	if pages := server.requests[byDatePlayed]; pages != len([]string{userA, userB}) {
+		t.Errorf("asked for %d pages by play date, want one per user", pages)
 	}
 }
 

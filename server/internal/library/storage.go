@@ -90,8 +90,10 @@ type Watch struct {
 	// Started: a user finished or started one of the files.
 	Started      bool
 	LastPlayedAt *time.Time
-	Plays        int
-	Viewers      int
+	// Undated: a play has no date, so LastPlayedAt may not be the latest play.
+	Undated bool
+	Plays   int
+	Viewers int
 }
 
 // StorageGroup is a movie, a season, or a whole series' totals.
@@ -247,6 +249,7 @@ func groupOf(files []storedFile, watch map[domain.MediaFileID][]watchRow) Storag
 			g.Watch.Plays += row.PlayCount
 			viewers[row.UserID] = true
 			played = played || row.Played
+			g.Watch.Undated = g.Watch.Undated || row.LastPlayedAt == nil
 			if row.LastPlayedAt != nil && (g.Watch.LastPlayedAt == nil || row.LastPlayedAt.After(*g.Watch.LastPlayedAt)) {
 				g.Watch.LastPlayedAt = row.LastPlayedAt
 			}
@@ -274,17 +277,21 @@ func (r suggestionRules) olderThan(t *time.Time, days int) bool {
 	return t != nil && r.now.Sub(*t) >= time.Duration(days)*day
 }
 
+func (r suggestionRules) idleFor(w Watch, days int) bool {
+	return !w.Undated && r.olderThan(w.LastPlayedAt, days)
+}
+
 func (r suggestionRules) reasons(g StorageGroup, season bool) []SuggestionReason {
 	reasons := []SuggestionReason{}
 	if r.trusted {
 		if r.NeverWatchedDays > 0 && !g.Watch.Started && r.olderThan(&g.ImportedAt, r.NeverWatchedDays) {
 			reasons = append(reasons, ReasonNeverWatched)
 		}
-		if r.StaleDays > 0 && g.Watch.Started && r.olderThan(g.Watch.LastPlayedAt, r.StaleDays) {
+		if r.StaleDays > 0 && g.Watch.Started && r.idleFor(g.Watch, r.StaleDays) {
 			reasons = append(reasons, ReasonStale)
 		}
 		finished := g.Episodes > 0 && g.EpisodesWatched == g.Episodes
-		if season && r.FinishedSeasonDays > 0 && finished && r.olderThan(g.Watch.LastPlayedAt, r.FinishedSeasonDays) {
+		if season && r.FinishedSeasonDays > 0 && finished && r.idleFor(g.Watch, r.FinishedSeasonDays) {
 			reasons = append(reasons, ReasonFinishedSeason)
 		}
 	}
