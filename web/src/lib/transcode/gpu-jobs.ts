@@ -60,12 +60,6 @@ export const LISTED_STATES: string[] = [JobState.QUEUED, ...RUNNING_STATES, JobS
 
 export const QUEUED_PAGE_SIZE = 10;
 
-/** The tabs that split waiting jobs from failed ones. */
-export enum JobListTab {
-	QUEUED = 'queued',
-	FAILED = 'failed'
-}
-
 export const STATE_LABELS: Record<string, string> = {
 	[JobState.QUEUED]: 'Queued',
 	[JobState.OFFERED]: 'Offered',

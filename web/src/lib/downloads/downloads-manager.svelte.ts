@@ -46,6 +46,16 @@ export class DownloadsManager {
 		this.#notify = notify;
 	}
 
+	/** Download bytes per second across every torrent. */
+	get totalSpeed(): number {
+		return this.downloads.reduce((total, d) => total + d.speedBps, 0);
+	}
+
+	/** Upload bytes per second across every torrent. */
+	get totalUpload(): number {
+		return this.downloads.reduce((total, d) => total + d.uploadBps, 0);
+	}
+
 	async load(): Promise<void> {
 		try {
 			this.downloads = await this.#api.list();
@@ -105,6 +115,7 @@ export class DownloadsManager {
 		row.state = event.state;
 		row.progress = event.progress;
 		row.speedBps = event.speedBps;
+		row.uploadBps = event.uploadBps;
 		row.etaSeconds = nanosecondsToSeconds(event.eta);
 		row.ratio = event.ratio;
 	}

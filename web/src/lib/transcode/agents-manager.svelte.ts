@@ -65,7 +65,7 @@ export class AgentsManager {
 	}
 
 	/** Reloads on agent events, after a missed replay and on the refresh beat. Returns a cleanup. */
-	watch(live: LiveConnection): () => void {
+	watch(live: Pick<LiveConnection, 'on' | 'onReset'>): () => void {
 		const reload = () => void this.load();
 		const stops = [
 			live.on(AgentEvent.ONLINE, reload),

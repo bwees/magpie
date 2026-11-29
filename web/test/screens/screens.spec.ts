@@ -49,6 +49,19 @@ async function openTitleSearch(page: Page, phone: boolean): Promise<void> {
 	await expect(page.getByText('Trending this week')).toBeVisible();
 }
 
+/** The speed graphs draw from their second sample on; the fake speeds are steady, so later samples look the same. */
+async function waitForSpeedGraphs(page: Page): Promise<void> {
+	await expect(page.locator('[data-slot=sparkline] polyline')).toHaveCount(2, { timeout: 5_000 });
+}
+
+async function openActivityHistory(page: Page): Promise<void> {
+	await waitForSpeedGraphs(page);
+	await page.getByRole('button', { name: 'Full history' }).click();
+	const sheet = page.getByRole('dialog');
+	await expect(sheet).toBeVisible();
+	await settleAnimations(sheet);
+}
+
 const SCREENS: Screen[] = [
 	{ name: 'home', path: '/' },
 	{ name: 'movie-title', path: `/titles/${MOVIE_ID}` },
@@ -58,16 +71,12 @@ const SCREENS: Screen[] = [
 	{ name: 'requests', path: '/requests' },
 	{ name: 'requests-issues', path: '/requests?tab=issues' },
 	{ name: 'issue-thread', path: '/requests?issue=I1', viewportOnly: true },
-	{ name: 'activity-downloads', path: '/activity' },
+	{ name: 'activity', path: '/activity', open: waitForSpeedGraphs },
 	{
-		name: 'activity-agents',
+		name: 'activity-history',
 		path: '/activity',
-		open: (page) => page.getByRole('tab', { name: 'Agents' }).click()
-	},
-	{
-		name: 'activity-gpu-jobs',
-		path: '/activity',
-		open: (page) => page.getByRole('tab', { name: 'GPU jobs' }).click()
+		open: openActivityHistory,
+		viewportOnly: true
 	},
 	{ name: 'settings', path: '/settings/indexers' },
 	{ name: 'settings-transcode', path: '/settings/transcode' },

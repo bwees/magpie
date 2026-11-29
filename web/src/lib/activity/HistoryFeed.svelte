@@ -61,24 +61,21 @@
 				{@const alert = isAlert(entry.severity)}
 				<li
 					class={cn(
-						'grid grid-cols-[1fr_auto] gap-x-4 gap-y-0.5 px-3 py-2 text-sm md:grid-cols-[9rem_14rem_1fr]',
+						'grid grid-cols-[1fr_auto] gap-x-4 gap-y-0.5 px-3 py-2 text-sm',
 						alert && 'bg-destructive/10'
 					)}
 				>
-					<time
-						class="order-2 text-xs text-muted-foreground md:order-none md:text-sm"
-						datetime={entry.at}
-					>
+					<time class="order-2 text-xs text-muted-foreground" datetime={entry.at}>
 						{formatWhen(entry.at)}
 					</time>
-					<span class="order-1 truncate font-medium md:order-none">
+					<span class="order-1 truncate font-medium">
 						{#if entry.titleId && entry.titleName}
 							<a class="hover:underline" href={TITLE_PATH + entry.titleId}>{entry.titleName}</a>
 						{:else}
 							{entry.titleName}
 						{/if}
 					</span>
-					<div class="order-3 col-span-2 min-w-0 md:order-none md:col-span-1">
+					<div class="order-3 col-span-2 min-w-0">
 						<span class={cn(alert && 'text-destructive')}>{entry.text}</span>
 						{#if entry.detail}
 							<span class="block truncate font-mono text-xs text-muted-foreground"

@@ -16,7 +16,6 @@ import { nanosecondsToSeconds } from '$lib/downloads/downloads';
 import {
 	JobEvent,
 	JobState,
-	JobListTab,
 	LISTED_STATES,
 	QUEUED_PAGE_SIZE,
 	RUNNING_STATES,
@@ -66,7 +65,6 @@ export class GpuJobsManager {
 	skipped = $state<Record<string, number>>({});
 	status = $state(LoadStatus.LOADING);
 	error = $state('');
-	tab = $state(JobListTab.QUEUED);
 	#queuedPage = $state(0);
 	/** Speed and ETA of running jobs, from their last progress event. */
 	readonly details = new SvelteMap<string, JobDetail>();

@@ -586,6 +586,7 @@ function download(overrides: Partial<DownloadResponse>): DownloadResponse {
 		state: DownloadState.DOWNLOADING,
 		progress: 0.42,
 		speedBps: 18.2 * MIB,
+		uploadBps: 1.6 * MIB,
 		etaSeconds: 240,
 		ratio: 0.1,
 		sizeBytes: 64 * GIB,
@@ -625,6 +626,7 @@ export const DOWNLOADS: DownloadResponse[] = [
 		speedBps: 0,
 		etaSeconds: 0,
 		ratio: 0.8,
+		uploadBps: 2.4 * MIB,
 		sizeBytes: 11 * GIB,
 		quality: BLURAY_1080,
 		completedAt: ago(DAY_MS)
