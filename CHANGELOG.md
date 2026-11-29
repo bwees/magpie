@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.10.0](https://github.com/bwees/magpie/compare/v0.9.1...v0.10.0) (2026-11-29)
+
+
+### Features
+
+* **library:** add storage page with deletion suggestions ([#21](https://github.com/bwees/magpie/issues/21)) ([39f26fb](https://github.com/bwees/magpie/commit/39f26fb7b4053096e5dd1bf76691fdbe7b758ae6))
+* **web:** show Activity on one page without tabs ([#20](https://github.com/bwees/magpie/issues/20)) ([feb2c90](https://github.com/bwees/magpie/commit/feb2c90aec1d1c23518883490c7fb704b9917b4a))
+
+
+### Bug Fixes
+
+* **library:** stop rejecting transcodes of files with cover art ([#18](https://github.com/bwees/magpie/issues/18)) ([d68f2ec](https://github.com/bwees/magpie/commit/d68f2ec2098345cb55b01c8e8ef09c18c0942ac8))
+
 ## [0.9.1](https://github.com/bwees/magpie/compare/v0.9.0...v0.9.1) (2026-11-15)
 
 
