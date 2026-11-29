@@ -236,6 +236,7 @@ func (s *JobService) Heartbeat(ctx context.Context, agent domain.AgentID, heartb
 			}
 			progressed = append(progressed, api.JobProgressed{
 				Job: row.ID, MediaFile: row.MediaFileID, Stage: state, Progress: held.Progress, Speed: held.Speed, ETA: held.ETA,
+				Prefetched: row.Prefetch,
 			})
 		}
 		return nil

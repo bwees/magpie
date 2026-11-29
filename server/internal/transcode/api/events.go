@@ -131,6 +131,8 @@ type JobProgressed struct {
 	Progress  float64            `json:"progress"` // 0..1
 	Speed     float64            `json:"speed"`    // encode speed × realtime, or bytes/s while transferring
 	ETA       time.Duration      `json:"eta"`
+	// Prefetched clears once the scheduler starts the job; until then it takes no device slot.
+	Prefetched bool `json:"prefetched"`
 }
 
 func (JobQueued) Type() string          { return TypeJobQueued }

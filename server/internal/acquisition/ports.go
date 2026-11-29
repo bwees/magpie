@@ -208,6 +208,7 @@ type Torrent struct {
 	Progress     float64 // 0..1
 	SizeBytes    int64
 	DownloadBps  int64
+	UploadBps    int64
 	ETA          time.Duration
 	Ratio        float64
 	SeedingTime  time.Duration

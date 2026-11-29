@@ -1,5 +1,5 @@
 import { apiErrorMessage, apiProblemInstance, apiProblemType, type IssueResponse } from '$lib/sdk';
-import { ACTIVITY_TAB_QUERY, ActivityTab } from '$lib/activity/activity-tabs';
+import { NEEDS_YOU_ANCHOR } from '$lib/activity/activity-links';
 import { Route } from '$lib/navigation/nav';
 
 // Mirrors server/internal/requests/api: issue kinds, statuses, actions and events.
@@ -81,8 +81,8 @@ export const ISSUE_FILTER_STATUSES: Record<IssueFilter, IssueStatus[]> = {
 /** The query parameter that opens an issue's thread on the Requests page; notifications link with it. */
 export const ISSUE_QUERY = 'issue';
 
-/** Activity → Imports, where a waiting download is mapped. */
-export const IMPORTS_PATH = `${Route.ACTIVITY}?${ACTIVITY_TAB_QUERY}=${ActivityTab.IMPORTS}`;
+/** Activity → Needs you, where a waiting download is mapped. */
+export const IMPORTS_PATH = `${Route.ACTIVITY}#${NEEDS_YOU_ANCHOR}`;
 
 export function issuePath(id: string): string {
 	return `${Route.REQUESTS}?${ISSUE_QUERY}=${id}`;

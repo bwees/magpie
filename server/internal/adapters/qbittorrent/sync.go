@@ -58,6 +58,7 @@ type torrentFields struct {
 	Progress     float64 `json:"progress"`
 	Size         int64   `json:"size"`
 	DLSpeed      int64   `json:"dlspeed"`
+	UPSpeed      int64   `json:"upspeed"`
 	ETA          int64   `json:"eta"`
 	Ratio        float64 `json:"ratio"`
 	SeedingTime  int64   `json:"seeding_time"`
@@ -138,6 +139,7 @@ func torrentOf(hash string, raw map[string]json.RawMessage) (acquisition.Torrent
 		Progress:     f.Progress,
 		SizeBytes:    f.Size,
 		DownloadBps:  f.DLSpeed,
+		UploadBps:    f.UPSpeed,
 		Ratio:        f.Ratio,
 		SeedingTime:  time.Duration(f.SeedingTime) * time.Second,
 		ContentPath:  f.ContentPath,

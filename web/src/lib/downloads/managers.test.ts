@@ -38,6 +38,7 @@ function download(id: string, change: Partial<DownloadResponse> = {}): DownloadR
 		state: DownloadState.DOWNLOADING,
 		progress: 0.1,
 		speedBps: 0,
+		uploadBps: 0,
 		etaSeconds: 0,
 		ratio: 0,
 		sizeBytes: 1024 ** 3,
@@ -100,6 +101,7 @@ describe('DownloadsManager', () => {
 			state: DownloadState.STALLED,
 			progress: 0.5,
 			speedBps: 2048,
+			uploadBps: 512,
 			eta: 90 * NANOS_PER_SECOND,
 			ratio: 0.2
 		};
@@ -109,6 +111,7 @@ describe('DownloadsManager', () => {
 			state: DownloadState.STALLED,
 			progress: 0.5,
 			speedBps: 2048,
+			uploadBps: 512,
 			etaSeconds: 90,
 			ratio: 0.2
 		});

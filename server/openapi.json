@@ -1169,6 +1169,10 @@
 					},
 					"state": {
 						"type": "string"
+					},
+					"uploadBps": {
+						"format": "int64",
+						"type": "integer"
 					}
 				},
 				"required": [
@@ -1177,7 +1181,8 @@
 					"progress",
 					"ratio",
 					"speedBps",
-					"state"
+					"state",
+					"uploadBps"
 				],
 				"type": "object"
 			},
@@ -1272,6 +1277,10 @@
 					},
 					"trigger": {
 						"type": "string"
+					},
+					"uploadBps": {
+						"format": "int64",
+						"type": "integer"
 					}
 				},
 				"required": [
@@ -1293,7 +1302,8 @@
 					"state",
 					"title",
 					"titleName",
-					"trigger"
+					"trigger",
+					"uploadBps"
 				],
 				"type": "object"
 			},
@@ -2848,6 +2858,9 @@
 					"mediaFile": {
 						"type": "string"
 					},
+					"prefetched": {
+						"type": "boolean"
+					},
 					"progress": {
 						"format": "double",
 						"type": "number"
@@ -2864,6 +2877,7 @@
 					"eta",
 					"job",
 					"mediaFile",
+					"prefetched",
 					"progress",
 					"speed",
 					"stage"

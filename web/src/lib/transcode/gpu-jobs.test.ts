@@ -158,7 +158,7 @@ describe('GpuJobsManager', () => {
 	});
 
 	it('patches progress in place and reloads on lifecycle events', async () => {
-		const api = fakeApi([job('a', { state: JobState.LEASED })]);
+		const api = fakeApi([job('a', { state: JobState.FETCHING, prefetched: true })]);
 		const manager = new GpuJobsManager(api, notify());
 		await manager.load();
 		const live = new FakeLive();
@@ -170,11 +170,13 @@ describe('GpuJobsManager', () => {
 			stage: JobState.ENCODING,
 			progress: 0.4,
 			speed: 2.5,
-			eta: 90 * NANOS_PER_SECOND
+			eta: 90 * NANOS_PER_SECOND,
+			prefetched: false
 		};
 		live.emit(JobEvent.PROGRESSED, progressed);
 		expect(manager.jobs[0].state).toBe(JobState.ENCODING);
 		expect(manager.jobs[0].progress).toBe(0.4);
+		expect(manager.jobs[0].prefetched).toBe(false);
 		expect(manager.details.get('a')).toEqual({ speed: 2.5, etaSeconds: 90 });
 		expect(api.list).toHaveBeenCalledTimes(1);
 

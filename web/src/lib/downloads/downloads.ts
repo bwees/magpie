@@ -34,7 +34,8 @@ export enum DownloadEvent {
 	GRABBED = 'acquisition.ReleaseGrabbed',
 	REJECTED = 'acquisition.ReleaseRejected',
 	COMPLETED = 'acquisition.DownloadCompleted',
-	FAILED = 'acquisition.DownloadFailed'
+	FAILED = 'acquisition.DownloadFailed',
+	REMOVED = 'acquisition.DownloadRemoved'
 }
 
 export const STATE_LABELS: Record<string, string> = {
