@@ -217,12 +217,13 @@ func (ReleaseRejected) Durable() bool         { return true }
 
 // DownloadProgressed is ephemeral: emitted on each qBittorrent poll that changes progress or state.
 type DownloadProgressed struct {
-	Download domain.DownloadID `json:"download"`
-	State    DownloadState     `json:"state"` // AWAITING_METADATA, DOWNLOADING, STALLED, COMPLETED, SEEDING
-	Progress float64           `json:"progress"`
-	SpeedBps int64             `json:"speedBps"`
-	ETA      time.Duration     `json:"eta"`
-	Ratio    float64           `json:"ratio"`
+	Download  domain.DownloadID `json:"download"`
+	State     DownloadState     `json:"state"` // AWAITING_METADATA, DOWNLOADING, STALLED, COMPLETED, SEEDING
+	Progress  float64           `json:"progress"`
+	SpeedBps  int64             `json:"speedBps"`
+	UploadBps int64             `json:"uploadBps"`
+	ETA       time.Duration     `json:"eta"`
+	Ratio     float64           `json:"ratio"`
 }
 
 func (DownloadProgressed) Type() string          { return TypeDownloadProgressed }

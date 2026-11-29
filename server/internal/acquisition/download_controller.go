@@ -39,6 +39,7 @@ type DownloadResponse struct {
 	State       api.DownloadState  `json:"state"`
 	Progress    float64            `json:"progress"`
 	SpeedBps    int64              `json:"speedBps"`
+	UploadBps   int64              `json:"uploadBps"`
 	ETASeconds  int64              `json:"etaSeconds"`
 	Ratio       float64            `json:"ratio"`
 	SizeBytes   int64              `json:"sizeBytes"`
@@ -239,7 +240,7 @@ func downloadResponse(v DownloadView) DownloadResponse {
 		Override: v.Override, GrabbedAt: v.GrabbedAt, CompletedAt: v.CompletedAt, Search: v.Search,
 	}
 	if v.Live != nil {
-		r.State, r.Progress, r.SpeedBps, r.Ratio = v.Live.State, v.Live.Progress, v.Live.SpeedBps, v.Live.Ratio
+		r.State, r.Progress, r.SpeedBps, r.UploadBps, r.Ratio = v.Live.State, v.Live.Progress, v.Live.SpeedBps, v.Live.UploadBps, v.Live.Ratio
 		r.ETASeconds = int64(v.Live.ETA / time.Second)
 	}
 	return r

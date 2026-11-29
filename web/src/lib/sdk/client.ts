@@ -129,6 +129,7 @@ export type DownloadResponse = {
     title: string;
     titleName: string;
     trigger: string;
+    uploadBps: number;
 };
 export type IndexerOptionsResponse = {
     resultCacheMinutes: number;
@@ -1405,6 +1406,7 @@ export type DownloadProgressed = {
     ratio: number;
     speedBps: number;
     state: string;
+    uploadBps: number;
 };
 export type DownloadRemoved = {
     download: string;

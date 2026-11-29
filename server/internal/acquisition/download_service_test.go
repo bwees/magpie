@@ -562,7 +562,7 @@ func TestProgressIsEmittedOnlyWhenItChanges(t *testing.T) {
 	result := f.grab(t, s, acceptedName)
 	hash := torrentHash(acceptedName, "Movie.mkv")
 	f.qbit.Update(hash, func(tr *acquisition.Torrent) {
-		tr.Progress, tr.DownloadBps, tr.Status = 0.25, 1<<20, acquisition.TorrentDownloading
+		tr.Progress, tr.DownloadBps, tr.UploadBps, tr.Status = 0.25, 1<<20, 1<<18, acquisition.TorrentDownloading
 	})
 
 	f.poll(t)
@@ -576,7 +576,7 @@ func TestProgressIsEmittedOnlyWhenItChanges(t *testing.T) {
 		t.Errorf("%d DownloadProgressed, want 2", n)
 	}
 	last := payload[api.DownloadProgressed](t, progress[1])
-	if last.Download != *result.Download || last.Progress != 0.5 || last.State != api.StateDownloading {
+	if last.Download != *result.Download || last.Progress != 0.5 || last.UploadBps != 1<<18 || last.State != api.StateDownloading {
 		t.Errorf("DownloadProgressed = %+v", last)
 	}
 	views, err := f.downloads.Downloads(context.Background())
