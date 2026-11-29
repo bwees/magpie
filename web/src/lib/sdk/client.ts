@@ -806,6 +806,75 @@ export type LibraryScanResponse = {
 export type ScanOptionsRequest = {
     renameMatched: boolean;
 };
+export type StorageDiskResponse = {
+    error: string;
+    freeBytes: number;
+    magpieBytes: number;
+    paths: string[];
+    totalBytes: number;
+};
+export type WatchSyncResponse = {
+    error: string;
+    matchedPaths: number;
+    playedPaths: number;
+    running: boolean;
+    startedAt: string | null;
+    syncedAt: string | null;
+    trusted: boolean;
+};
+export type StorageThresholdsResponse = {
+    finishedSeasonDays: number;
+    largeGbPerHour: number;
+    neverWatchedDays: number;
+    staleDays: number;
+};
+export type WatchResponse = {
+    lastPlayedAt: string | null;
+    plays: number;
+    started: boolean;
+    viewers: number;
+};
+export type StorageGroupResponse = {
+    durationSeconds: number;
+    episodes: number;
+    episodesWatched: number;
+    files: string[];
+    importedAt: string;
+    kept: boolean;
+    monitored: boolean;
+    reasons: string[];
+    season: number | null;
+    sizeBytes: number;
+    watch: WatchResponse;
+};
+export type StorageTitleResponse = {
+    kind: string;
+    name: string;
+    seasons: StorageGroupResponse[];
+    title: string;
+    totals: StorageGroupResponse;
+    year: number;
+};
+export type StorageResponse = {
+    disks: StorageDiskResponse[];
+    sync: WatchSyncResponse;
+    thresholds: StorageThresholdsResponse;
+    titles: StorageTitleResponse[];
+};
+export type DeleteFilesRequest = {
+    files: string[];
+};
+export type StorageKeepRequest = {
+    kept: boolean;
+    season: number | null;
+    title: string;
+};
+export type StorageThresholdsRequest = {
+    finishedSeasonDays: number;
+    largeGbPerHour: number;
+    neverWatchedDays: number;
+    staleDays: number;
+};
 export type BackupResponse = {
     createdAt: string;
     kind: string;
@@ -4255,6 +4324,145 @@ export function setLibraryScanOptions(scanOptionsRequest: ScanOptionsRequest, { 
         ...opts,
         method: "PUT",
         body: scanOptionsRequest,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    })));
+}
+/**
+ * Disk usage, every title's size and plays, and what to delete (admin)
+ */
+export function getStorage({ accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: StorageResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>("/api/library/storage", {
+        ...opts,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
+ * Delete media files from disk; stops at the first that fails (admin)
+ */
+export function deleteMediaFiles(deleteFilesRequest: DeleteFilesRequest, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 204;
+        data: UnknownInterface;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>("/api/library/storage/delete", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: deleteFilesRequest,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    })));
+}
+/**
+ * Hide a movie, season or series from the suggestions, or show it again (admin)
+ */
+export function setStorageKeep(storageKeepRequest: StorageKeepRequest, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 204;
+        data: UnknownInterface;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>("/api/library/storage/keep", oazapfts.json({
+        ...opts,
+        method: "PUT",
+        body: storageKeepRequest,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    })));
+}
+/**
+ * Copy Jellyfin's play history now; nothing happens while a sync runs (admin)
+ */
+export function syncWatchHistory({ accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 202;
+        data: WatchSyncResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>("/api/library/storage/sync", {
+        ...opts,
+        method: "POST",
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
+ * The thresholds the storage suggestions use (admin)
+ */
+export function getStorageThresholds({ accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: StorageThresholdsResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>("/api/library/storage/thresholds", {
+        ...opts,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
+ * Change the thresholds the storage suggestions use; a zero turns a rule off (admin)
+ */
+export function setStorageThresholds(storageThresholdsRequest: StorageThresholdsRequest, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: StorageThresholdsResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>("/api/library/storage/thresholds", oazapfts.json({
+        ...opts,
+        method: "PUT",
+        body: storageThresholdsRequest,
         headers: oazapfts.mergeHeaders(opts?.headers, {
             Accept: accept
         })

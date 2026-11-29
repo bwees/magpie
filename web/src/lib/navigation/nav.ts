@@ -3,6 +3,7 @@ import House from '@lucide/svelte/icons/house';
 import Inbox from '@lucide/svelte/icons/inbox';
 import Film from '@lucide/svelte/icons/film';
 import Tv from '@lucide/svelte/icons/tv';
+import HardDrive from '@lucide/svelte/icons/hard-drive';
 import Activity from '@lucide/svelte/icons/activity';
 import Settings from '@lucide/svelte/icons/settings';
 import Search from '@lucide/svelte/icons/search';
@@ -13,6 +14,7 @@ export enum Route {
 	REQUESTS = '/requests',
 	MOVIES = '/movies',
 	TV = '/tv',
+	STORAGE = '/storage',
 	ACTIVITY = '/activity',
 	SETTINGS = '/settings',
 	ABOUT = '/about'
@@ -46,6 +48,7 @@ export const NAV_ITEMS = {
 	},
 	MOVIES: { label: 'Movies', route: Route.MOVIES, icon: Film },
 	TV: { label: 'TV', route: Route.TV, icon: Tv },
+	STORAGE: { label: 'Storage', route: Route.STORAGE, icon: HardDrive },
 	ACTIVITY: {
 		label: 'Activity',
 		route: Route.ACTIVITY,
@@ -58,7 +61,7 @@ export const NAV_ITEMS = {
 export const SIDEBAR_GROUPS: NavGroup[] = [
 	{ label: 'Browse', items: [NAV_ITEMS.HOME, NAV_ITEMS.REQUESTS] },
 	{ label: 'Library', items: [NAV_ITEMS.MOVIES, NAV_ITEMS.TV] },
-	{ label: 'System', items: [NAV_ITEMS.ACTIVITY, NAV_ITEMS.SETTINGS] }
+	{ label: 'System', items: [NAV_ITEMS.ACTIVITY, NAV_ITEMS.STORAGE, NAV_ITEMS.SETTINGS] }
 ];
 
 export const BOTTOM_TABS: NavItem[] = [
@@ -128,6 +131,7 @@ export const NOTIFICATION_SETTINGS_PATH = settingsPath(SettingsSection.NOTIFICAT
 const ADMIN_ONLY_ITEMS: NavItem[] = [
 	NAV_ITEMS.MOVIES,
 	NAV_ITEMS.TV,
+	NAV_ITEMS.STORAGE,
 	NAV_ITEMS.ACTIVITY,
 	NAV_ITEMS.SETTINGS
 ];

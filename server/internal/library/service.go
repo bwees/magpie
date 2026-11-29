@@ -2,6 +2,7 @@ package library
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	catalogapi "magpie/internal/catalog/api"
@@ -26,6 +27,7 @@ type Deps struct {
 	Hasher    Hasher
 	Downloads DownloadLocation
 	Jellyfin  JellyfinLibrary
+	Disks     DiskSpace
 	Bus       *bus.Bus
 	Jobs      jobs.Enqueuer
 	Store     *settings.Store
@@ -33,8 +35,9 @@ type Deps struct {
 
 // Service imports downloads into the library, keeps the root folders and serves the files of a title.
 type Service struct {
-	deps Deps
-	now  func() time.Time
+	deps      Deps
+	now       func() time.Time
+	watchSync sync.Mutex
 }
 
 func NewService(deps Deps) *Service {

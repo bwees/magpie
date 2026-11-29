@@ -839,6 +839,22 @@
 				},
 				"type": "object"
 			},
+			"DeleteFilesRequest": {
+				"description": "DeleteFilesRequest schema",
+				"properties": {
+					"files": {
+						"items": {
+							"minLength": 1,
+							"type": "string"
+						},
+						"type": "array"
+					}
+				},
+				"required": [
+					"files"
+				],
+				"type": "object"
+			},
 			"DiscoverDetailResponse": {
 				"description": "DiscoverDetailResponse schema",
 				"properties": {
@@ -6265,6 +6281,234 @@
 				],
 				"type": "object"
 			},
+			"StorageDiskResponse": {
+				"properties": {
+					"error": {
+						"type": "string"
+					},
+					"freeBytes": {
+						"format": "int64",
+						"type": "integer"
+					},
+					"magpieBytes": {
+						"format": "int64",
+						"type": "integer"
+					},
+					"paths": {
+						"items": {
+							"type": "string"
+						},
+						"type": "array"
+					},
+					"totalBytes": {
+						"format": "int64",
+						"type": "integer"
+					}
+				},
+				"required": [
+					"error",
+					"freeBytes",
+					"magpieBytes",
+					"paths",
+					"totalBytes"
+				],
+				"type": "object"
+			},
+			"StorageGroupResponse": {
+				"properties": {
+					"durationSeconds": {
+						"format": "int64",
+						"type": "integer"
+					},
+					"episodes": {
+						"type": "integer"
+					},
+					"episodesWatched": {
+						"type": "integer"
+					},
+					"files": {
+						"items": {
+							"type": "string"
+						},
+						"type": "array"
+					},
+					"importedAt": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"kept": {
+						"type": "boolean"
+					},
+					"monitored": {
+						"type": "boolean"
+					},
+					"reasons": {
+						"items": {
+							"type": "string"
+						},
+						"type": "array"
+					},
+					"season": {
+						"nullable": true,
+						"type": "integer"
+					},
+					"sizeBytes": {
+						"format": "int64",
+						"type": "integer"
+					},
+					"watch": {
+						"$ref": "#/components/schemas/WatchResponse"
+					}
+				},
+				"required": [
+					"durationSeconds",
+					"episodes",
+					"episodesWatched",
+					"files",
+					"importedAt",
+					"kept",
+					"monitored",
+					"reasons",
+					"season",
+					"sizeBytes",
+					"watch"
+				],
+				"type": "object"
+			},
+			"StorageKeepRequest": {
+				"description": "StorageKeepRequest schema",
+				"properties": {
+					"kept": {
+						"type": "boolean"
+					},
+					"season": {
+						"nullable": true,
+						"type": "integer"
+					},
+					"title": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"kept",
+					"season",
+					"title"
+				],
+				"type": "object"
+			},
+			"StorageResponse": {
+				"description": "StorageResponse schema",
+				"properties": {
+					"disks": {
+						"items": {
+							"$ref": "#/components/schemas/StorageDiskResponse"
+						},
+						"type": "array"
+					},
+					"sync": {
+						"$ref": "#/components/schemas/WatchSyncResponse"
+					},
+					"thresholds": {
+						"$ref": "#/components/schemas/StorageThresholdsResponse"
+					},
+					"titles": {
+						"items": {
+							"$ref": "#/components/schemas/StorageTitleResponse"
+						},
+						"type": "array"
+					}
+				},
+				"required": [
+					"disks",
+					"sync",
+					"thresholds",
+					"titles"
+				],
+				"type": "object"
+			},
+			"StorageThresholdsRequest": {
+				"description": "StorageThresholdsRequest schema",
+				"properties": {
+					"finishedSeasonDays": {
+						"type": "integer"
+					},
+					"largeGbPerHour": {
+						"format": "double",
+						"type": "number"
+					},
+					"neverWatchedDays": {
+						"type": "integer"
+					},
+					"staleDays": {
+						"type": "integer"
+					}
+				},
+				"required": [
+					"finishedSeasonDays",
+					"largeGbPerHour",
+					"neverWatchedDays",
+					"staleDays"
+				],
+				"type": "object"
+			},
+			"StorageThresholdsResponse": {
+				"properties": {
+					"finishedSeasonDays": {
+						"type": "integer"
+					},
+					"largeGbPerHour": {
+						"format": "double",
+						"type": "number"
+					},
+					"neverWatchedDays": {
+						"type": "integer"
+					},
+					"staleDays": {
+						"type": "integer"
+					}
+				},
+				"required": [
+					"finishedSeasonDays",
+					"largeGbPerHour",
+					"neverWatchedDays",
+					"staleDays"
+				],
+				"type": "object"
+			},
+			"StorageTitleResponse": {
+				"properties": {
+					"kind": {
+						"type": "string"
+					},
+					"name": {
+						"type": "string"
+					},
+					"seasons": {
+						"items": {
+							"$ref": "#/components/schemas/StorageGroupResponse"
+						},
+						"type": "array"
+					},
+					"title": {
+						"type": "string"
+					},
+					"totals": {
+						"$ref": "#/components/schemas/StorageGroupResponse"
+					},
+					"year": {
+						"type": "integer"
+					}
+				},
+				"required": [
+					"kind",
+					"name",
+					"seasons",
+					"title",
+					"totals",
+					"year"
+				],
+				"type": "object"
+			},
 			"Stream": {
 				"properties": {
 					"bitDepth": {
@@ -7586,6 +7830,70 @@
 				"required": [
 					"episodes",
 					"title"
+				],
+				"type": "object"
+			},
+			"WatchResponse": {
+				"properties": {
+					"lastPlayedAt": {
+						"format": "date-time",
+						"nullable": true,
+						"type": "string"
+					},
+					"plays": {
+						"type": "integer"
+					},
+					"started": {
+						"type": "boolean"
+					},
+					"viewers": {
+						"type": "integer"
+					}
+				},
+				"required": [
+					"lastPlayedAt",
+					"plays",
+					"started",
+					"viewers"
+				],
+				"type": "object"
+			},
+			"WatchSyncResponse": {
+				"properties": {
+					"error": {
+						"type": "string"
+					},
+					"matchedPaths": {
+						"type": "integer"
+					},
+					"playedPaths": {
+						"type": "integer"
+					},
+					"running": {
+						"type": "boolean"
+					},
+					"startedAt": {
+						"format": "date-time",
+						"nullable": true,
+						"type": "string"
+					},
+					"syncedAt": {
+						"format": "date-time",
+						"nullable": true,
+						"type": "string"
+					},
+					"trusted": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"error",
+					"matchedPaths",
+					"playedPaths",
+					"running",
+					"startedAt",
+					"syncedAt",
+					"trusted"
 				],
 				"type": "object"
 			},
@@ -15093,6 +15401,409 @@
 					}
 				},
 				"summary": "Choose whether matched folders are renamed to the fixed naming (admin)",
+				"tags": [
+					"api",
+					"library"
+				]
+			}
+		},
+		"/api/library/storage": {
+			"get": {
+				"description": "#### Controller: \n\n`magpie/internal/library.(*StorageController).overview`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "getStorage",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/StorageResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Disk usage, every title's size and plays, and what to delete (admin)",
+				"tags": [
+					"api",
+					"library"
+				]
+			}
+		},
+		"/api/library/storage/delete": {
+			"post": {
+				"description": "#### Controller: \n\n`magpie/internal/library.(*StorageController).deleteFiles`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "deleteMediaFiles",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/DeleteFilesRequest"
+							}
+						}
+					},
+					"description": "Request body for library.DeleteFilesRequest",
+					"required": true
+				},
+				"responses": {
+					"204": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/unknown-interface"
+								}
+							}
+						},
+						"description": "No Content"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Delete media files from disk; stops at the first that fails (admin)",
+				"tags": [
+					"api",
+					"library"
+				]
+			}
+		},
+		"/api/library/storage/keep": {
+			"put": {
+				"description": "#### Controller: \n\n`magpie/internal/library.(*StorageController).keep`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "setStorageKeep",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/StorageKeepRequest"
+							}
+						}
+					},
+					"description": "Request body for library.StorageKeepRequest",
+					"required": true
+				},
+				"responses": {
+					"204": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/unknown-interface"
+								}
+							}
+						},
+						"description": "No Content"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Hide a movie, season or series from the suggestions, or show it again (admin)",
+				"tags": [
+					"api",
+					"library"
+				]
+			}
+		},
+		"/api/library/storage/sync": {
+			"post": {
+				"description": "#### Controller: \n\n`magpie/internal/library.(*StorageController).sync`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "syncWatchHistory",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"202": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/WatchSyncResponse"
+								}
+							}
+						},
+						"description": "Accepted"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Copy Jellyfin's play history now; nothing happens while a sync runs (admin)",
+				"tags": [
+					"api",
+					"library"
+				]
+			}
+		},
+		"/api/library/storage/thresholds": {
+			"get": {
+				"description": "#### Controller: \n\n`magpie/internal/library.(*StorageController).thresholds`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "getStorageThresholds",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/StorageThresholdsResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "The thresholds the storage suggestions use (admin)",
+				"tags": [
+					"api",
+					"library"
+				]
+			},
+			"put": {
+				"description": "#### Controller: \n\n`magpie/internal/library.(*StorageController).setThresholds`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "setStorageThresholds",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/StorageThresholdsRequest"
+							}
+						}
+					},
+					"description": "Request body for library.StorageThresholdsRequest",
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/StorageThresholdsResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Change the thresholds the storage suggestions use; a zero turns a rule off (admin)",
 				"tags": [
 					"api",
 					"library"

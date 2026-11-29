@@ -64,6 +64,30 @@ type Hasher interface {
 type JellyfinLibrary interface {
 	// RefreshPath calls POST /Library/Media/Updated for one path.
 	RefreshPath(ctx context.Context, path string) error
+	// PlayHistory lists every movie and episode a Jellyfin user has finished or started, one record per
+	// user and item.
+	PlayHistory(ctx context.Context) ([]PlayRecord, error)
+}
+
+// PlayRecord is one Jellyfin user's play state of one video, with the path as Jellyfin sees it.
+type PlayRecord struct {
+	Path      string
+	User      string
+	Played    bool
+	PlayCount int
+	// LastPlayedAt is nil when the item was marked played without a play.
+	LastPlayedAt *time.Time
+}
+
+// DiskSpace is implemented by internal/adapters/disk.
+type DiskSpace interface {
+	// Usage reports the size and free space of the filesystem holding path.
+	Usage(path string) (DiskUsage, error)
+}
+
+type DiskUsage struct {
+	Total int64
+	Free  int64
 }
 
 var (
