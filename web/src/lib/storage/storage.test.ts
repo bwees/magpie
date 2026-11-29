@@ -2,7 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import type { StorageGroupResponse, StorageResponse, StorageTitleResponse } from '$lib/sdk';
 import { MediaKind } from '$lib/library/library';
 import { LoadStatus } from '$lib/load-status';
-import { Selection, StorageManager, type StorageApi } from './storage-manager.svelte';
+import {
+	Selection,
+	StorageManager,
+	deletedMessage,
+	type StorageApi
+} from './storage-manager.svelte';
 import {
 	DeleteMode,
 	StorageSection,
@@ -228,6 +233,13 @@ describe('StorageManager', () => {
 
 		expect(api.removeTitle).toHaveBeenCalledWith('m');
 		expect(api.deleteFiles).not.toHaveBeenCalled();
+	});
+
+	it('only claims space is freed once the files are gone', () => {
+		expect(deletedMessage(DeleteMode.STOP_MONITORING, GIB, 1)).toBe('Freed 1.0 GB');
+		expect(deletedMessage(DeleteMode.REMOVE_TITLES, GIB, 2)).toBe(
+			'Removing 2 titles; 1.0 GB of files are deleted in the background'
+		);
 	});
 
 	it('falls back to unmonitoring when part of a title is selected', async () => {

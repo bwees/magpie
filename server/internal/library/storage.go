@@ -167,6 +167,10 @@ func (s *Service) Storage(ctx context.Context) (StorageOverview, error) {
 	for _, f := range files {
 		byTitle[f.Title] = append(byTitle[f.Title], f)
 	}
+	overview := StorageOverview{Disks: disks, Titles: []StorageTitle{}, Sync: sync, Thresholds: thresholds}
+	if len(byTitle) == 0 {
+		return overview, nil
+	}
 	titles, err := s.deps.Catalog.Titles(ctx, catalogapi.TitleFilter{IDs: slices.Collect(maps.Keys(byTitle))})
 	if err != nil {
 		return StorageOverview{}, err
@@ -180,7 +184,8 @@ func (s *Service) Storage(ctx context.Context) (StorageOverview, error) {
 		out = append(out, t)
 	}
 	slices.SortStableFunc(out, func(a, b StorageTitle) int { return cmp.Compare(b.Size, a.Size) })
-	return StorageOverview{Disks: disks, Titles: out, Sync: sync, Thresholds: thresholds}, nil
+	overview.Titles = out
+	return overview, nil
 }
 
 func (s *Service) storageTitle(ctx context.Context, title catalogapi.Title, files []storedFile,
@@ -264,8 +269,9 @@ type suggestionRules struct {
 	now     time.Time
 }
 
+// olderThan is false for an unknown time: a video marked played without a date may have been played today.
 func (r suggestionRules) olderThan(t *time.Time, days int) bool {
-	return t == nil || r.now.Sub(*t) >= time.Duration(days)*day
+	return t != nil && r.now.Sub(*t) >= time.Duration(days)*day
 }
 
 func (r suggestionRules) reasons(g StorageGroup, season bool) []SuggestionReason {
@@ -408,12 +414,42 @@ func (s *Service) StartWatchSync(ctx context.Context) (WatchSync, error) {
 
 // SyncWatchHistory replaces the stored play history with Jellyfin's, matching videos to files by path.
 // A Jellyfin failure is kept on the sync state for the storage page rather than retried.
+// One sync runs at a time: a scheduled and a manual sync that overlap run once.
 func (s *Service) SyncWatchHistory(ctx context.Context) error {
-	state, err := watchSyncKey.Get(ctx, s.deps.Store)
+	if !s.watchSync.TryLock() {
+		return nil
+	}
+	defer s.watchSync.Unlock()
+	state, err := s.claimWatchSync(ctx)
 	if err != nil {
 		return err
 	}
 	state.Running = false
+	if err := s.copyWatchHistory(ctx, state); err != nil {
+		if released := watchSyncKey.Set(context.WithoutCancel(ctx), s.deps.Store, state); released != nil {
+			slog.WarnContext(ctx, "library: couldn't mark the watch sync stopped", "error", released)
+		}
+		return err
+	}
+	return nil
+}
+
+// claimWatchSync shows the sync as running, whether a person or the schedule started it.
+func (s *Service) claimWatchSync(ctx context.Context) (WatchSync, error) {
+	now := s.now().UTC()
+	var state WatchSync
+	err := s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+		var err error
+		if state, err = watchSyncKey.GetTx(tx); err != nil {
+			return err
+		}
+		state.Running, state.StartedAt = true, &now
+		return watchSyncKey.SetTx(tx, state)
+	})
+	return state, err
+}
+
+func (s *Service) copyWatchHistory(ctx context.Context, state WatchSync) error {
 	plays, err := s.deps.Jellyfin.PlayHistory(ctx)
 	if err != nil {
 		if ctx.Err() != nil {

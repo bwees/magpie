@@ -194,6 +194,57 @@ func TestAMoviePlayedLatelyIsNotSuggested(t *testing.T) {
 	}
 }
 
+func TestAMovieMarkedWatchedWithoutADateIsNotStale(t *testing.T) {
+	f := newStorageFixture(t)
+	f.seedMovie(t, 4*gib, 2*time.Hour, 5*day)
+	f.syncPlays(t, library.PlayRecord{Path: moviePath, User: viewerA, Played: true})
+
+	if got := titleIn(t, f.storage(t), f.movie.ID); len(got.Reasons) != 0 {
+		t.Errorf("reasons = %v, want none without a play date", got.Reasons)
+	}
+}
+
+func TestAnEmptyLibraryListsNoTitles(t *testing.T) {
+	f := newStorageFixture(t)
+	f.syncPlays(t)
+
+	if got := f.storage(t).Titles; len(got) != 0 {
+		t.Errorf("titles = %+v, want none while no title has a file", got)
+	}
+}
+
+func TestASyncThatIsRunningShowsAndBlocksAnother(t *testing.T) {
+	f := newStorageFixture(t)
+	f.seedMovie(t, 4*gib, 2*time.Hour, day)
+	ctx := context.Background()
+	f.jellyfin.DelayMethod(fakes.JellyfinLibraryPlayHistory, 200*time.Millisecond)
+	done := make(chan error, 1)
+	go func() { done <- f.service.SyncWatchHistory(ctx) }()
+	<-f.jellyfin.Entered(fakes.JellyfinLibraryPlayHistory)
+
+	if !f.storage(t).Sync.Running {
+		t.Error("a scheduled sync in progress isn't shown as running")
+	}
+	if _, err := f.service.StartWatchSync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.queue.drain(); len(got) != 0 {
+		t.Errorf("queued %v while a sync runs, want nothing", got)
+	}
+	if err := f.service.SyncWatchHistory(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := f.jellyfin.Called(fakes.JellyfinLibraryPlayHistory); got != 1 {
+		t.Errorf("Jellyfin was read %d times, want once", got)
+	}
+	if f.storage(t).Sync.Running {
+		t.Error("the sync is still shown as running after it finished")
+	}
+}
+
 func TestAMovieOverTheSizePerHourIsLarge(t *testing.T) {
 	f := newStorageFixture(t)
 	f.seedMovie(t, 30*gib, time.Hour, 10*day)

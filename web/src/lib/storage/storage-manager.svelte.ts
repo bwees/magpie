@@ -237,7 +237,7 @@ export class StorageManager {
 		this.deleting = true;
 		try {
 			for (const selected of titles) await this.#delete(selected, mode);
-			this.#notify.success(`Freed ${formatSize(bytes)}`);
+			this.#notify.success(deletedMessage(mode, bytes, titles.length));
 			this.selected.clear();
 		} catch (error) {
 			this.#notify.error(apiErrorMessage(error, 'Could not delete everything selected.'));
@@ -270,6 +270,14 @@ export class StorageManager {
 			if (!(key in this.#units)) this.selected.delete(key);
 		}
 	}
+}
+
+/** Removing a title deletes its files in a background job, so that can't claim the space is free yet. */
+export function deletedMessage(mode: DeleteMode, bytes: number, titles: number): string {
+	if (mode === DeleteMode.REMOVE_TITLES) {
+		return `Removing ${titles} ${titles === 1 ? 'title' : 'titles'}; ${formatSize(bytes)} of files are deleted in the background`;
+	}
+	return `Freed ${formatSize(bytes)}`;
 }
 
 function toggle<T>(set: SvelteSet<T>, value: T): void {
