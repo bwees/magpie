@@ -5,6 +5,7 @@ import { Throughput } from '$lib/downloads/throughput.svelte';
 import { ImportsManager } from '$lib/library/imports-manager.svelte';
 import { AgentsManager } from '$lib/transcode/agents-manager.svelte';
 import { GpuJobsManager } from '$lib/transcode/gpu-jobs-manager.svelte';
+import { SLOT_STATES } from '$lib/transcode/gpu-jobs';
 import { SDK_SOURCE, type ActivitySource, type LiveEvents } from './activity-source';
 import { ActivityHistory } from './activity-history.svelte';
 
@@ -103,8 +104,11 @@ export class ActivityBoard {
 		return agent.devices.reduce((total, device) => total + device.slots, 0);
 	}
 
+	/** Prefetched jobs download ahead without a slot, as the scheduler counts them. */
 	busySlots(agent: AgentResponse): number {
-		return this.jobs.running.filter((job) => job.agent === agent.id).length;
+		return this.jobs.jobs.filter(
+			(job) => job.agent === agent.id && !job.prefetched && SLOT_STATES.includes(job.state)
+		).length;
 	}
 
 	open(sheet: ActivitySheet): void {

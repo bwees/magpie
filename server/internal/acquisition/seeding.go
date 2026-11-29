@@ -278,8 +278,11 @@ func (s *DownloadService) retire(ctx context.Context, id domain.DownloadID, stat
 		s.removeContent(ctx, d.ID, t.ContentPath)
 	}
 	err = s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		_, err := moveDownload(tx, id, []api.DownloadState{api.StateImported}, map[string]any{"removed_at": s.now().UTC()})
-		return err
+		moved, err := moveDownload(tx, id, []api.DownloadState{api.StateImported}, map[string]any{"removed_at": s.now().UTC()})
+		if err != nil || !moved {
+			return err
+		}
+		return s.deps.Bus.Publish(tx, bus.EventOf(api.DownloadRemoved{Download: d.ID, Title: d.Title}))
 	})
 	s.forget(id)
 	return err

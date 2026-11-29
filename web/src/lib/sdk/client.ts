@@ -1574,6 +1574,7 @@ export type JobProgressed = {
     eta: number;
     job: string;
     mediaFile: string;
+    prefetched: boolean;
     progress: number;
     speed: number;
     stage: string;

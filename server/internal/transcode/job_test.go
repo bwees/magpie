@@ -12,8 +12,11 @@ import (
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
+	"magpie/internal/platform/bus"
 	"magpie/internal/transcode/api"
 	"magpie/internal/transcode/api/agentproto"
+
+	"gorm.io/gorm"
 )
 
 func decodeEvents[T any](t *testing.T, payloads []string) []T {
@@ -138,6 +141,53 @@ func TestLeaseExpiryRequeuesAwayFromTheAgentForTwoMinutes(t *testing.T) {
 	f.clock.Advance(2 * time.Second)
 	if offer := f.offered(a); offer.Spec.Job != spec.Job {
 		t.Fatalf("offer = %s, want %s once the 2 minutes passed", offer.Spec.Job, spec.Job)
+	}
+}
+
+func (f *fixture) setPrefetch(id domain.JobID, prefetch bool) {
+	f.t.Helper()
+	err := f.db.Write(context.Background(), func(tx *gorm.DB) error {
+		return tx.Model(&jobRow{}).Where("id = ?", id).Update("prefetch", prefetch).Error
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func nextProgress(t *testing.T, progressed <-chan api.JobProgressed) api.JobProgressed {
+	t.Helper()
+	select {
+	case p := <-progressed:
+		return p
+	case <-time.After(5 * time.Second):
+		t.Fatal("no JobProgressed")
+		return api.JobProgressed{}
+	}
+}
+
+func TestProgressSaysWhetherTheJobStillWaitsAsAPrefetch(t *testing.T) {
+	f := newFixture(t)
+	file := f.addFile(h264Movie(0))
+	f.cutoff(file, domain.OriginDownload)
+	a, _ := f.connect(capableHello("gpu-a"))
+	spec := f.lease(a)
+	progressed := make(chan api.JobProgressed, 8)
+	t.Cleanup(f.bus.Subscribe(func(ev bus.Event) {
+		if p, ok := ev.Payload.(api.JobProgressed); ok {
+			progressed <- p
+		}
+	}))
+
+	f.setPrefetch(spec.Job, true)
+	f.beat(a, spec.Job, agentproto.StageFetching, 0.5)
+	if p := nextProgress(t, progressed); !p.Prefetched {
+		t.Errorf("progress = %+v, want prefetched while it waits for a slot", p)
+	}
+
+	f.setPrefetch(spec.Job, false)
+	f.beat(a, spec.Job, agentproto.StageEncoding, 0.1)
+	if p := nextProgress(t, progressed); p.Prefetched {
+		t.Errorf("progress = %+v, want not prefetched once started", p)
 	}
 }
 

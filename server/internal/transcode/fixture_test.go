@@ -53,6 +53,7 @@ type fixture struct {
 	t         *testing.T
 	db        *db.DB
 	clock     *testClock
+	bus       *bus.Bus
 	store     *settings.Store
 	service   *AgentService
 	jobs      *JobService
@@ -86,7 +87,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(lifetime.Stop)
 	wake := NewWake()
 	f := &fixture{
-		t: t, db: d, clock: clock, store: store, service: service, hub: hub, gate: gate, lifetime: lifetime,
+		t: t, db: d, clock: clock, bus: b, store: store, service: service, hub: hub, gate: gate, lifetime: lifetime,
 		library: librarytest.NewFake(librarytest.Fixture{}), catalog: catalogtest.NewFake(catalogtest.Fixture{}),
 		prober: &testProber{infos: map[string]libraryapi.MediaInfo{}}, queue: queue, root: t.TempDir(),
 	}

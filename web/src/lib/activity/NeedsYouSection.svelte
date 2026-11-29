@@ -24,6 +24,8 @@
 	const loading = $derived(
 		imports.status === LoadStatus.LOADING || jobs.status === LoadStatus.LOADING
 	);
+	const sources = $derived([imports, jobs]);
+	const failedSources = $derived(sources.filter((source) => source.status === LoadStatus.ERROR));
 </script>
 
 {#snippet marker(failed: boolean)}
@@ -48,21 +50,21 @@
 				<Skeleton class="h-12 w-full rounded-lg" />
 			{/each}
 		</div>
-	{:else if board.needsYouCount === 0 && imports.status !== LoadStatus.ERROR}
+	{:else if board.needsYouCount === 0 && failedSources.length === 0}
 		<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
 			All clear. Imports and GPU jobs that stop show up here.
 		</p>
 	{:else}
 		<ul class="divide-y rounded-xl border">
-			{#if imports.status === LoadStatus.ERROR}
+			{#each failedSources as source (source)}
 				<li
 					class="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5 text-sm"
 					role="alert"
 				>
-					<span class="text-destructive">{imports.error}</span>
-					<Button variant="outline" size="sm" onclick={() => imports.load()}>Retry</Button>
+					<span class="text-destructive">{source.error}</span>
+					<Button variant="outline" size="sm" onclick={() => source.load()}>Retry</Button>
 				</li>
-			{/if}
+			{/each}
 
 			{#each imports.imports as imp (imp.download)}
 				{@const busy = imports.busy.has(imp.download)}

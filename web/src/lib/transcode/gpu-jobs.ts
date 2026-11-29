@@ -55,6 +55,16 @@ export const RUNNING_STATES: string[] = [
 	JobState.VERIFIED
 ];
 
+/** Mirrors the server's slot states: offered or held by an agent. Verification runs on the server. */
+export const SLOT_STATES: string[] = [
+	JobState.OFFERED,
+	JobState.LEASED,
+	JobState.FETCHING,
+	JobState.ENCODING,
+	JobState.CHECKING,
+	JobState.UPLOADING
+];
+
 /** What the GPU jobs tab asks the server for. Not-worth-it files show among the skips. */
 export const LISTED_STATES: string[] = [JobState.QUEUED, ...RUNNING_STATES, JobState.FAILED];
 

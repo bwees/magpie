@@ -201,6 +201,7 @@ export class GpuJobsManager {
 		}
 		row.state = event.stage;
 		row.progress = event.progress;
+		row.prefetched = event.prefetched;
 		this.details.set(event.job, {
 			speed: event.speed,
 			etaSeconds: nanosecondsToSeconds(event.eta)

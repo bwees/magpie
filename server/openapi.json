@@ -2858,6 +2858,9 @@
 					"mediaFile": {
 						"type": "string"
 					},
+					"prefetched": {
+						"type": "boolean"
+					},
 					"progress": {
 						"format": "double",
 						"type": "number"
@@ -2874,6 +2877,7 @@
 					"eta",
 					"job",
 					"mediaFile",
+					"prefetched",
 					"progress",
 					"speed",
 					"stage"

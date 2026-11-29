@@ -76,6 +76,7 @@ export class DownloadsManager {
 			live.on(DownloadEvent.REJECTED, reload),
 			live.on(DownloadEvent.COMPLETED, reload),
 			live.on(DownloadEvent.FAILED, reload),
+			live.on(DownloadEvent.REMOVED, reload),
 			live.onReset(reload)
 		];
 		return () => stops.forEach((stop) => stop());

@@ -161,12 +161,14 @@ describe('ActivityBoard', () => {
 		expect(activity.needsYouCount).toBe(3);
 	});
 
-	it('counts an agent’s busy slots from the jobs running on it', async () => {
+	it('counts an agent’s busy slots the way the scheduler does', async () => {
 		const { board } = parts([], {
 			jobs: [
 				job('j1', { state: JobState.ENCODING, agent: AGENT }),
 				job('j2', { state: JobState.QUEUED, agent: AGENT }),
-				job('j3', { state: JobState.ENCODING, agent: OTHER_AGENT })
+				job('j3', { state: JobState.ENCODING, agent: OTHER_AGENT }),
+				job('j4', { state: JobState.FETCHING, agent: AGENT, prefetched: true }),
+				job('j5', { state: JobState.VERIFYING, agent: AGENT })
 			],
 			counts: {},
 			backlog: 0,

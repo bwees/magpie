@@ -120,6 +120,10 @@ func TestASeedingDownloadIsRemovedWithItsDataOnceTheRatioGoalIsMet(t *testing.T)
 	if d := f.download(t, id); d.State != api.StateImported || d.RemovedAt == nil {
 		t.Errorf("download = %+v, want IMPORTED and removed", d)
 	}
+	removed := payload[api.DownloadRemoved](t, f.events.waitFor(t, api.TypeDownloadRemoved, 1)[0])
+	if removed.Download != id {
+		t.Errorf("DownloadRemoved = %+v, want download %s", removed, id)
+	}
 }
 
 func TestTheSeedingTimeGoalAlsoRemovesTheDownload(t *testing.T) {

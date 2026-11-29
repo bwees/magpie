@@ -76,7 +76,7 @@
 		if (!open) board.close();
 	}}
 >
-	<Sheet.Content class="w-full gap-0 sm:max-w-lg">
+	<Sheet.Content class="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-lg">
 		{#if board.sheet}
 			<Sheet.Header class="border-b">
 				<Sheet.Title>{SHEET_TITLES[board.sheet]}</Sheet.Title>
