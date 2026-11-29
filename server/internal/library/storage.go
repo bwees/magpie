@@ -505,14 +505,18 @@ type watchKey struct {
 	user string
 }
 
-// merge combines two Jellyfin items with the same file, as when two libraries hold one folder.
+// merge combines two Jellyfin items with the same file, as when two libraries hold one folder. An undated
+// play stays undated: it may be newer than the dated one.
 func (w watchRow) merge(other watchRow) watchRow {
 	if w.MediaFileID == "" {
 		return other
 	}
 	w.Played = w.Played || other.Played
 	w.PlayCount = max(w.PlayCount, other.PlayCount)
-	if other.LastPlayedAt != nil && (w.LastPlayedAt == nil || other.LastPlayedAt.After(*w.LastPlayedAt)) {
+	switch {
+	case w.LastPlayedAt == nil || other.LastPlayedAt == nil:
+		w.LastPlayedAt = nil
+	case other.LastPlayedAt.After(*w.LastPlayedAt):
 		w.LastPlayedAt = other.LastPlayedAt
 	}
 	return w

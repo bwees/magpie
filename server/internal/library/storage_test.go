@@ -214,6 +214,25 @@ func TestOneUndatedViewerKeepsAMovieFromGoingStale(t *testing.T) {
 	}
 }
 
+func TestAnUndatedDuplicateItemKeepsAMovieFromGoingStale(t *testing.T) {
+	undated := library.PlayRecord{Path: moviePath, User: viewerA, Played: true}
+	dated := played(moviePath, viewerA, 200*day)
+	for name, plays := range map[string][]library.PlayRecord{
+		"dated first":   {dated, undated},
+		"undated first": {undated, dated},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newStorageFixture(t)
+			f.seedMovie(t, 4*gib, 2*time.Hour, 400*day)
+			f.syncPlays(t, plays...)
+
+			if got := titleIn(t, f.storage(t), f.movie.ID); len(got.Reasons) != 0 {
+				t.Errorf("reasons = %v, want none while one of the user's plays has no date", got.Reasons)
+			}
+		})
+	}
+}
+
 func TestAnUndatedEpisodeKeepsItsSeasonFromFinishing(t *testing.T) {
 	f := newStorageFixture(t)
 	first := f.seedEpisode(t, 1, 1, 300*day)
