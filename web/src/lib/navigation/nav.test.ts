@@ -58,8 +58,8 @@ describe('navigation layout', () => {
 	it('groups the sidebar as Browse, Library, System', () => {
 		expect(SIDEBAR_GROUPS.map((group) => [group.label, group.items.map((i) => i.label)])).toEqual([
 			['Browse', ['Home', 'Requests']],
-			['Library', ['Movies', 'TV', 'Storage']],
-			['System', ['Activity', 'Settings']]
+			['Library', ['Movies', 'TV']],
+			['System', ['Activity', 'Storage', 'Settings']]
 		]);
 	});
 

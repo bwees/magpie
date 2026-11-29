@@ -60,8 +60,8 @@ export const NAV_ITEMS = {
 
 export const SIDEBAR_GROUPS: NavGroup[] = [
 	{ label: 'Browse', items: [NAV_ITEMS.HOME, NAV_ITEMS.REQUESTS] },
-	{ label: 'Library', items: [NAV_ITEMS.MOVIES, NAV_ITEMS.TV, NAV_ITEMS.STORAGE] },
-	{ label: 'System', items: [NAV_ITEMS.ACTIVITY, NAV_ITEMS.SETTINGS] }
+	{ label: 'Library', items: [NAV_ITEMS.MOVIES, NAV_ITEMS.TV] },
+	{ label: 'System', items: [NAV_ITEMS.ACTIVITY, NAV_ITEMS.STORAGE, NAV_ITEMS.SETTINGS] }
 ];
 
 export const BOTTOM_TABS: NavItem[] = [
