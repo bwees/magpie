@@ -1,4 +1,4 @@
-import { createContext } from 'svelte';
+import { createContext, untrack } from 'svelte';
 
 /** A part of a settings page whose edits wait for the save bar. */
 export interface UnsavedSection {
@@ -87,5 +87,5 @@ export const [getSettingsForm, setSettingsForm] = createContext<SettingsFormMana
 /** Adds the section to the page's save bar while the calling component is on the page. */
 export function trackUnsaved(section: UnsavedSection): void {
 	const form = getSettingsForm();
-	$effect(() => form.register(section));
+	$effect(() => untrack(() => form.register(section)));
 }
