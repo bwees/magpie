@@ -117,7 +117,7 @@
 				<SettingRow
 					id="seed-ratio"
 					label="Ratio goal"
-					help="Stop seeding when the upload reaches this many times the download size."
+					help="Stop seeding when the upload reaches this many times the download size. 0 stops at once and removes the download data."
 				>
 					<NumberField
 						id="seed-ratio"
@@ -130,7 +130,8 @@
 				</SettingRow>
 				<SettingRow id="seed-days" label="Time goal">
 					{#snippet help()}
-						Stop seeding after this many days. Magpie stops at the first goal it meets. An indexer
+						Stop seeding after this many days. 0 stops at once. Magpie stops at the first goal it
+						meets. An indexer
 						can set its own goal in <a class="underline" href={INDEXERS_PATH}>Indexers</a>.
 					{/snippet}
 					<NumberField
