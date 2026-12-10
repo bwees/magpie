@@ -44,8 +44,9 @@ export function movieStatus(row: PipelineRowResponse | undefined, hasFile: boole
 	}
 	const label = STAGE_LABELS[stage] ?? row.stage;
 	const status = STATUS_STAGES[stage] ?? StatusStage.REQUESTED;
-	if (stage === Stage.DOWNLOADING && row.percent !== null) {
-		return { stage: status, label: `${label} ${row.percent}%`, percent: row.percent };
+	const percent = row.steps.download.percent;
+	if (stage === Stage.DOWNLOADING && percent !== null) {
+		return { stage: status, label: `${label} ${percent}%`, percent };
 	}
 	return { stage: status, label };
 }

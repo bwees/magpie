@@ -2,8 +2,13 @@ import { SvelteMap } from 'svelte/reactivity';
 import type { DownloadProgressed, JobProgressed, PipelineRowResponse } from '$lib/sdk';
 import { nanosecondsToSeconds } from '$lib/downloads/downloads';
 import { LiveEventType, type LiveEvents } from './activity-source';
-import { percentOf } from './live-progress.svelte';
 import { downloadPhaseLabel, jobPhaseLabel, StepState } from './steps';
+
+const PERCENT = 100;
+
+function percentOf(progress: number): number {
+	return Math.round(progress * PERCENT);
+}
 
 /** How often the store samples the total download speed. */
 export const LIVE_SAMPLE_INTERVAL_MS = 2_000;
@@ -144,6 +149,40 @@ export class LiveProgressStore {
 
 	get(kind: WorkKind, id: string): LiveWork | undefined {
 		return this.#works.get(workKey(kind, id));
+	}
+
+	/** Puts the newest live sample of the row's Download or Job into the step it runs in. */
+	withLive(row: PipelineRowResponse): PipelineRowResponse {
+		const sampled = (work: LiveWork | undefined) => (work?.sampledAt ? work : undefined);
+		const download = sampled(
+			row.downloadId ? this.get(WorkKind.DOWNLOAD, row.downloadId) : undefined
+		);
+		const jobId = row.steps.transcode.jobId;
+		const job = sampled(jobId ? this.get(WorkKind.JOB, jobId) : undefined);
+		if (!download && !job) return row;
+		return {
+			...row,
+			steps: {
+				...row.steps,
+				download: download
+					? {
+							...row.steps.download,
+							phase: download.phase,
+							percent: download.percent,
+							speedBps: download.speedBps,
+							secondsLeft: download.secondsLeft
+						}
+					: row.steps.download,
+				transcode: job
+					? {
+							...row.steps.transcode,
+							phase: job.phase,
+							percent: job.percent,
+							secondsLeft: job.secondsLeft
+						}
+					: row.steps.transcode
+			}
+		};
 	}
 
 	/** Applies the progress events until the returned function is called. */

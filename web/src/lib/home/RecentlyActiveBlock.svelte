@@ -1,14 +1,19 @@
 <script lang="ts">
 	import LoadState from '$lib/components/LoadState.svelte';
 	import { POSTER_GRID } from '$lib/catalog/layout';
-	import PosterCard from '$lib/catalog/PosterCard.svelte';
+	import LibraryPosterCard from '$lib/catalog/LibraryPosterCard.svelte';
 	import PosterGridSkeleton from '$lib/catalog/PosterGridSkeleton.svelte';
+	import { MediaKind } from '$lib/catalog/title-page.svelte';
 	import { Route } from '$lib/navigation/nav';
 	import type { RecentlyActive } from './recently-active.svelte';
 
 	let { recent }: { recent: RecentlyActive } = $props();
 
 	const UNKNOWN_TITLE = 'Unknown title';
+	const KIND_LABELS: Record<string, string> = {
+		[MediaKind.MOVIE]: 'Movie',
+		[MediaKind.SERIES]: 'Series'
+	};
 </script>
 
 <section aria-labelledby="recently-active">
@@ -28,15 +33,18 @@
 		<div class={POSTER_GRID}>
 			{#each recent.rows as row (row.titleId)}
 				{@const title = recent.directory.get(row.titleId)}
-				<PosterCard
+				<LibraryPosterCard
 					titleId={row.titleId}
 					name={title?.name ?? UNKNOWN_TITLE}
-					year={title?.year}
-					kind={title?.kind}
 					poster={title?.images.poster}
-					stage={row}
-					percent={recent.progress.of(row)}
-				/>
+					status={recent.status(row)}
+				>
+					{#snippet meta()}
+						{[title?.year || undefined, title ? KIND_LABELS[title.kind] : undefined]
+							.filter(Boolean)
+							.join(' · ')}
+					{/snippet}
+				</LibraryPosterCard>
 			{/each}
 		</div>
 	</LoadState>

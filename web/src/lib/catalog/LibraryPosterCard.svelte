@@ -8,8 +8,8 @@
 	import PosterImage from './PosterImage.svelte';
 
 	/**
-	 * A poster on the Movies and TV grids: one status icon at the right end of the title row, in the
-	 * same place on every card. Home keeps PosterCard.
+	 * A poster on the Movies, TV and Home grids: one status icon at the right end of the title row, in the
+	 * same place on every card.
 	 */
 	let {
 		titleId,

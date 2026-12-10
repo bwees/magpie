@@ -16,7 +16,9 @@ describe('movieStatus', () => {
 	});
 
 	it('adds the percent to a download', () => {
-		const row = pipelineRow({ stage: Stage.DOWNLOADING, percent: 42 });
+		const steps = stepsNotRun();
+		steps.download = { ...steps.download, state: StepState.RUNNING, percent: 42 };
+		const row = pipelineRow({ stage: Stage.DOWNLOADING, steps });
 		expect(movieStatus(row, false)).toEqual({
 			stage: StatusStage.DOWNLOADING,
 			label: 'Downloading 42%',

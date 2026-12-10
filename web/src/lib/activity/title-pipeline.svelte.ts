@@ -14,41 +14,7 @@ import {
 	type ActivitySource,
 	type LiveEvents
 } from './activity-source';
-import { LiveProgressStore, WorkKind, type LiveWork } from './live-progress-store.svelte';
-
-/** Puts the newest live sample of a Download or Job into the step it runs in. */
-function withLive(row: PipelineRowResponse, live: LiveProgressStore): PipelineRowResponse {
-	const download = row.downloadId ? live.get(WorkKind.DOWNLOAD, row.downloadId) : undefined;
-	const jobId = row.steps.transcode.jobId;
-	const job = jobId ? live.get(WorkKind.JOB, jobId) : undefined;
-	if (!download?.sampledAt && !job?.sampledAt) return row;
-	const sampled = (work: LiveWork | undefined) => (work?.sampledAt ? work : undefined);
-	const liveDownload = sampled(download);
-	const liveJob = sampled(job);
-	return {
-		...row,
-		steps: {
-			...row.steps,
-			download: liveDownload
-				? {
-						...row.steps.download,
-						phase: liveDownload.phase,
-						percent: liveDownload.percent,
-						speedBps: liveDownload.speedBps,
-						secondsLeft: liveDownload.secondsLeft
-					}
-				: row.steps.download,
-			transcode: liveJob
-				? {
-						...row.steps.transcode,
-						phase: liveJob.phase,
-						percent: liveJob.percent,
-						secondsLeft: liveJob.secondsLeft
-					}
-				: row.steps.transcode
-		}
-	};
-}
+import { LiveProgressStore } from './live-progress-store.svelte';
 
 /** One title's pipeline rows with their live progress: the fact strip and the episode status icons. */
 export class TitlePipeline {
@@ -62,7 +28,7 @@ export class TitlePipeline {
 	#latest: Promise<PipelineRowResponse[]> | undefined;
 
 	/** The rows with the newest live progress in their running steps. */
-	liveRows: PipelineRowResponse[] = $derived(this.rows.map((row) => withLive(row, this.#live)));
+	liveRows: PipelineRowResponse[] = $derived(this.rows.map((row) => this.#live.withLive(row)));
 	/** A series' rows by episode ID. */
 	readonly #byEpisode: Record<string, PipelineRowResponse> = $derived(
 		Object.fromEntries(
