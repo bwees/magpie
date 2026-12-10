@@ -38,6 +38,7 @@ export class TitleSearch {
 	tmdbItems = $state<DiscoverItemResponse[]>([]);
 	trending = $state(true);
 	tmdbState = $state(LoadState.IDLE);
+	allHits = $state(false);
 
 	readonly #source: SearchSource;
 	#inFlight: AbortController | undefined;
@@ -45,6 +46,20 @@ export class TitleSearch {
 
 	constructor(source: SearchSource = CATALOG_SOURCE) {
 		this.#source = source;
+	}
+
+	/** The library hits in the list: the first few, or all after "Show all". */
+	get shownHits(): TitleResponse[] {
+		return this.allHits ? this.libraryHits : this.libraryHits.slice(0, LIBRARY_HIT_LIMIT);
+	}
+
+	/** Library hits that the list does not show yet. */
+	get moreHits(): number {
+		return this.libraryHits.length - this.shownHits.length;
+	}
+
+	showAllHits(): void {
+		this.allHits = true;
 	}
 
 	get hasQuery(): boolean {
@@ -70,6 +85,7 @@ export class TitleSearch {
 
 	type(query: string): void {
 		this.query = query;
+		this.allHits = false;
 		this.open = true;
 		clearTimeout(this.#debounce);
 		this.#debounce = setTimeout(() => void this.load(), SEARCH_DEBOUNCE_MS);
@@ -99,7 +115,7 @@ export class TitleSearch {
 		try {
 			const hits = await this.#source.library(query, signal);
 			if (!signal.aborted) {
-				this.libraryHits = hits.slice(0, LIBRARY_HIT_LIMIT);
+				this.libraryHits = hits;
 			}
 		} catch {
 			if (!signal.aborted) {
