@@ -6265,6 +6265,22 @@
 				],
 				"type": "object"
 			},
+			"SetScopeMonitoredRequest": {
+				"description": "SetScopeMonitoredRequest schema",
+				"properties": {
+					"monitored": {
+						"type": "boolean"
+					},
+					"scope": {
+						"$ref": "#/components/schemas/StorageScope"
+					}
+				},
+				"required": [
+					"monitored",
+					"scope"
+				],
+				"type": "object"
+			},
 			"Sidecar": {
 				"properties": {
 					"forced": {
@@ -6487,18 +6503,13 @@
 					"kept": {
 						"type": "boolean"
 					},
-					"season": {
-						"nullable": true,
-						"type": "integer"
-					},
-					"title": {
-						"type": "string"
+					"scope": {
+						"$ref": "#/components/schemas/StorageScope"
 					}
 				},
 				"required": [
 					"kept",
-					"season",
-					"title"
+					"scope"
 				],
 				"type": "object"
 			},
@@ -6529,6 +6540,31 @@
 					"sync",
 					"thresholds",
 					"titles"
+				],
+				"type": "object"
+			},
+			"StorageScope": {
+				"properties": {
+					"seasons": {
+						"items": {
+							"type": "integer"
+						},
+						"type": [
+							"array",
+							"null"
+						]
+					},
+					"titleId": {
+						"type": "string"
+					},
+					"wholeSeries": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"seasons",
+					"titleId",
+					"wholeSeries"
 				],
 				"type": "object"
 			},
@@ -12571,7 +12607,7 @@
 						}
 					},
 					{
-						"description": "NAME (default), ADDED (newest first) or YEAR (newest first)",
+						"description": "NAME (default), ADDED (newest first), YEAR (newest first) or NEXT_AIRING (soonest next episode first)",
 						"in": "query",
 						"name": "sort",
 						"schema": {
@@ -12632,6 +12668,79 @@
 					}
 				},
 				"summary": "List Titles in the library",
+				"tags": [
+					"api",
+					"catalog"
+				]
+			}
+		},
+		"/api/catalog/titles/monitoring": {
+			"put": {
+				"description": "#### Controller: \n\n`magpie/internal/catalog.(*Controller).setScopeMonitored`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "setScopeMonitored",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/SetScopeMonitoredRequest"
+							}
+						}
+					},
+					"description": "Request body for catalog.SetScopeMonitoredRequest",
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/TitleResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Monitor or unmonitor a movie, some seasons, or a whole series; an empty series scope is rejected (admin)",
 				"tags": [
 					"api",
 					"catalog"
@@ -14475,6 +14584,14 @@
 						}
 					},
 					{
+						"description": "MISSING puts the most missing wanted episodes first; left out keeps the input order",
+						"in": "query",
+						"name": "sort",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
 						"in": "header",
 						"name": "Accept",
 						"schema": {
@@ -14527,7 +14644,7 @@
 						"description": "Internal Server Error _(panics)_"
 					}
 				},
-				"summary": "Episodes with a file, episodes available and size per title, in input order (admin)",
+				"summary": "Wanted episodes, those with a file and those available, and size per title, in input order or sorted (admin)",
 				"tags": [
 					"api",
 					"library"

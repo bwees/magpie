@@ -619,6 +619,15 @@ export type TitleResponse = {
     wantedEpisodeCount: number;
     year: number;
 };
+export type StorageScope = {
+    seasons: number[] | null;
+    titleId: string;
+    wholeSeries: boolean;
+};
+export type SetScopeMonitoredRequest = {
+    monitored: boolean;
+    scope: StorageScope;
+};
 export type RemoveTitleResponse = {
     deleteFiles: boolean;
     id: string;
@@ -890,8 +899,7 @@ export type DeleteFilesRequest = {
 };
 export type StorageKeepRequest = {
     kept: boolean;
-    season: number | null;
-    title: string;
+    scope: StorageScope;
 };
 export type StorageThresholdsRequest = {
     finishedSeasonDays: number;
@@ -3419,6 +3427,30 @@ export function listTitles({ q, kind, monitored, released, ids, sort, accept }: 
     }));
 }
 /**
+ * Monitor or unmonitor a movie, some seasons, or a whole series; an empty series scope is rejected (admin)
+ */
+export function setScopeMonitored(setScopeMonitoredRequest: SetScopeMonitoredRequest, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: TitleResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>("/api/catalog/titles/monitoring", oazapfts.json({
+        ...opts,
+        method: "PUT",
+        body: setScopeMonitoredRequest,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    })));
+}
+/**
  * Remove a Title from Magpie (admin)
  */
 export function removeTitle(id: string, { deleteFiles, accept }: {
@@ -4003,10 +4035,11 @@ export function updateUser(id: string, updateUserRequest: UpdateUserRequest, { a
     })));
 }
 /**
- * Episodes with a file, episodes available and size per title, in input order (admin)
+ * Wanted episodes, those with a file and those available, and size per title, in input order or sorted (admin)
  */
-export function getCoverage({ titles, accept }: {
+export function getCoverage({ titles, sort, accept }: {
     titles?: string[];
+    sort?: string;
     accept?: string;
 } = {}, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
@@ -4019,7 +4052,8 @@ export function getCoverage({ titles, accept }: {
         status: 500;
         data: HttpError;
     }>(`/api/library/coverage${QS.query(QS.explode({
-        titles
+        titles,
+        sort
     }))}`, {
         ...opts,
         headers: oazapfts.mergeHeaders(opts?.headers, {

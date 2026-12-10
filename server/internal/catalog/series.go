@@ -533,19 +533,41 @@ func (s *Service) seriesRow(conn *gorm.DB, id domain.TitleID) (titleRow, error) 
 
 // SetSeasonMonitored sets a season's flag and every episode in it, publishing the episodes that changed.
 func (s *Service) SetSeasonMonitored(ctx context.Context, id domain.TitleID, number int, monitored bool) (TitleView, error) {
+	return s.setSeasonsMonitored(ctx, id, []int{number}, monitored)
+}
+
+// SetScopeMonitored sets the monitoring of a storage scope: a movie, some seasons, or the whole series.
+// Only an explicit whole-series scope changes the series' own flag. ErrInvalidScope for an empty scope.
+func (s *Service) SetScopeMonitored(ctx context.Context, scope domain.StorageScope, monitored bool) (TitleView, error) {
+	title, err := s.repo.Title(ctx, scope.Title)
+	if err != nil {
+		return TitleView{}, err
+	}
+	if err := scope.Validate(title.Kind); err != nil {
+		return TitleView{}, err
+	}
+	if scope.Whole() {
+		return s.UpdateTitle(ctx, scope.Title, TitleUpdate{Monitored: &monitored})
+	}
+	return s.setSeasonsMonitored(ctx, scope.Title, scope.Seasons, monitored)
+}
+
+func (s *Service) setSeasonsMonitored(ctx context.Context, id domain.TitleID, numbers []int, monitored bool) (TitleView, error) {
 	return s.changeMonitoring(ctx, id, func(tx *gorm.DB) (func(episodeRow) bool, error) {
-		season, err := s.repo.season(tx, id, number)
-		if errors.Is(err, api.ErrNotFound) {
-			return nil, fmt.Errorf("%w: season %d of %s", ErrSeasonNotFound, number, id)
+		for _, number := range numbers {
+			season, err := s.repo.season(tx, id, number)
+			if errors.Is(err, api.ErrNotFound) {
+				return nil, fmt.Errorf("%w: season %d of %s", ErrSeasonNotFound, number, id)
+			}
+			if err != nil {
+				return nil, err
+			}
+			season.Monitored = monitored
+			if err := s.repo.saveSeason(tx, season); err != nil {
+				return nil, err
+			}
 		}
-		if err != nil {
-			return nil, err
-		}
-		season.Monitored = monitored
-		if err := s.repo.saveSeason(tx, season); err != nil {
-			return nil, err
-		}
-		return func(e episodeRow) bool { return e.SeasonNumber == number }, nil
+		return func(e episodeRow) bool { return slices.Contains(numbers, e.SeasonNumber) }, nil
 	}, monitored)
 }
 

@@ -1,7 +1,9 @@
 package library
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -63,9 +65,35 @@ type TitleCoverage struct {
 	SizeBytes         int64
 }
 
-// Coverage counts each title's wanted episodes, and those of them with a file and available, in input order.
-// Files of episodes Catalog does not want never count, so they cannot hide a missing wanted episode.
-func (s *Service) Coverage(ctx context.Context, titles []domain.TitleID) ([]TitleCoverage, error) {
+// Missing counts the wanted episodes without a file.
+func (c TitleCoverage) Missing() int {
+	return c.EpisodesWanted - c.EpisodesWithFile
+}
+
+// CoverageSort orders Coverage's rows.
+type CoverageSort string
+
+const (
+	// CoverageSortInput keeps the input order.
+	CoverageSortInput CoverageSort = ""
+	// CoverageSortMissing puts the most missing episodes first; ties keep the input order.
+	CoverageSortMissing CoverageSort = "MISSING"
+)
+
+// Coverage counts each title's wanted episodes, and those of them with a file and available, in the sort's
+// order. Files of episodes Catalog does not want never count, so they cannot hide a missing wanted episode.
+func (s *Service) Coverage(ctx context.Context, titles []domain.TitleID, order CoverageSort) ([]TitleCoverage, error) {
+	coverage, err := s.coverage(ctx, titles)
+	if err != nil {
+		return nil, err
+	}
+	if order == CoverageSortMissing {
+		slices.SortStableFunc(coverage, func(a, b TitleCoverage) int { return cmp.Compare(b.Missing(), a.Missing()) })
+	}
+	return coverage, nil
+}
+
+func (s *Service) coverage(ctx context.Context, titles []domain.TitleID) ([]TitleCoverage, error) {
 	scopes := make([]catalogapi.WantedScope, 0, len(titles))
 	for _, title := range titles {
 		scopes = append(scopes, catalogapi.WantedScope{Title: title})

@@ -41,6 +41,30 @@ func TestPatchSeasonSetsItsMonitoring(t *testing.T) {
 	}
 }
 
+func TestPutScopeMonitoring(t *testing.T) {
+	h := newHarness(t)
+	title := addSeries(t, h, seriesRequest(profileP, requestsapi.ScopeAllSeasons), airedSeasons()...)
+	path := titlesPath + "/monitoring"
+
+	empty := catalog.SetScopeMonitoredRequest{Scope: domain.StorageScope{Title: title.ID, Seasons: []int{}}}
+	if rec := h.request(http.MethodPut, path, empty, admin); rec.Code != http.StatusBadRequest {
+		t.Errorf("empty scope status %d, want 400", rec.Code)
+	}
+	seasonTwo := catalog.SetScopeMonitoredRequest{Scope: domain.StorageScope{Title: title.ID, Seasons: []int{2}}}
+	if rec := h.request(http.MethodPut, path, seasonTwo, requester); rec.Code != http.StatusForbidden {
+		t.Errorf("requester status %d, want 403", rec.Code)
+	}
+	got := decodeJSON[catalog.TitleResponse](t, h.request(http.MethodPut, path, seasonTwo, admin))
+	if !got.Monitored {
+		t.Error("the series stopped being monitored")
+	}
+	for _, season := range got.Seasons {
+		if season.Monitored != (season.Number == 1) && season.Number != specials {
+			t.Errorf("season %d monitored = %v", season.Number, season.Monitored)
+		}
+	}
+}
+
 func TestPatchEpisodeSetsItsMonitoring(t *testing.T) {
 	h := newHarness(t)
 	title := addSeries(t, h, seriesRequest(profileP, requestsapi.ScopeAllSeasons), airedSeasons()...)
@@ -169,6 +193,10 @@ func TestListedSeriesCarryTheirSeasonsWantedEpisodesAndNextAiring(t *testing.T) 
 	byYear := decodeJSON[[]catalog.TitleResponse](t, h.request(http.MethodGet, titlesPath+"?sort=YEAR", nil, requester))
 	if len(byYear) != 2 || byYear[0].Year < byYear[1].Year {
 		t.Errorf("by year = %+v, want newest first", byYear)
+	}
+	byNextAiring := decodeJSON[[]catalog.TitleResponse](t, h.request(http.MethodGet, titlesPath+"?sort=NEXT_AIRING", nil, requester))
+	if len(byNextAiring) != 2 || byNextAiring[0].ID != title.ID {
+		t.Errorf("by next airing = %+v, want the series with an upcoming episode before the movie", byNextAiring)
 	}
 }
 

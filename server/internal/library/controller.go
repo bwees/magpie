@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +19,8 @@ import (
 	"github.com/go-fuego/fuego"
 )
 
+var coverageSorts = []CoverageSort{CoverageSortInput, CoverageSortMissing}
+
 const (
 	tagLibrary = "library"
 
@@ -28,6 +31,7 @@ const (
 	queryTitles      = "titles"
 	queryTranscoded  = "transcoded"
 	queryStatus      = "status"
+	querySort        = "sort"
 	listSeparator    = ","
 
 	// maxBatchTitles bounds one library-table lookup.
@@ -190,8 +194,9 @@ func (c *Controller) Register(s *fuego.Server) {
 		fuego.OptionQueryBool(queryTranscoded, "With titles: only transcoded (true) or not transcoded (false) files"))
 	fuego.Get(s, "/library/coverage", c.coverage, tags,
 		fuego.OptionOperationID("getCoverage"),
-		fuego.OptionSummary("Episodes with a file, episodes available and size per title, in input order (admin)"),
-		fuego.OptionQueryArray(queryTitles, "Title IDs, at most 500", reflect.String))
+		fuego.OptionSummary("Wanted episodes, those with a file and those available, and size per title, in input order or sorted (admin)"),
+		fuego.OptionQueryArray(queryTitles, "Title IDs, at most 500", reflect.String),
+		fuego.OptionQuery(querySort, "MISSING puts the most missing wanted episodes first; left out keeps the input order"))
 	fuego.Get(s, "/library/files/{id}", c.file, tags,
 		fuego.OptionPath(pathFileID, "Media file ID"),
 		fuego.OptionOperationID("getMediaFile"),
@@ -289,7 +294,11 @@ func (c *Controller) coverage(ctx fuego.ContextNoBody) ([]TitleCoverageResponse,
 	if err != nil {
 		return nil, err
 	}
-	coverage, err := c.library.Coverage(ctx.Context(), titles)
+	order := CoverageSort(ctx.QueryParam(querySort))
+	if !slices.Contains(coverageSorts, order) {
+		return nil, problem.New(problem.TypeBadRequest, http.StatusBadRequest, "sort must be MISSING or left out")
+	}
+	coverage, err := c.library.Coverage(ctx.Context(), titles, order)
 	if err != nil {
 		return nil, err
 	}
