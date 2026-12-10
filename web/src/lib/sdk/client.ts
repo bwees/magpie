@@ -915,6 +915,10 @@ export type StorageThresholdsRequest = {
     neverWatchedDays: number;
     staleDays: number;
 };
+export type AboutResponse = {
+    buildDate?: string;
+    version: string;
+};
 export type BackupResponse = {
     createdAt: string;
     kind: string;
@@ -4578,6 +4582,28 @@ export function setStorageThresholds(storageThresholdsRequest: StorageThresholds
             Accept: accept
         })
     })));
+}
+/**
+ * The Magpie version and build date
+ */
+export function getAbout({ accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: AboutResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>("/api/platform/about", {
+        ...opts,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
 }
 /**
  * List database backups, newest first (admin)

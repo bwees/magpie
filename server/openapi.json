@@ -1,6 +1,22 @@
 {
 	"components": {
 		"schemas": {
+			"AboutResponse": {
+				"description": "AboutResponse schema",
+				"properties": {
+					"buildDate": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"version": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"version"
+				],
+				"type": "object"
+			},
 			"AcquisitionSettingsRequest": {
 				"description": "AcquisitionSettingsRequest schema",
 				"properties": {
@@ -16200,6 +16216,68 @@
 				"tags": [
 					"api",
 					"library"
+				]
+			}
+		},
+		"/api/platform/about": {
+			"get": {
+				"description": "#### Controller: \n\n`magpie/internal/platform/httpserver.(*AboutController).Register.func1`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "getAbout",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/AboutResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "The Magpie version and build date",
+				"tags": [
+					"api",
+					"platform"
 				]
 			}
 		},
