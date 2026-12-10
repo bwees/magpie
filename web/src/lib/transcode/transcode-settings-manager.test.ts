@@ -95,6 +95,22 @@ describe('TranscodeSettingsManager', () => {
 		expect(manager.calibrated(nvenc)).toBe(19);
 	});
 
+	it('counts each changed setting for the save bar and reports the save result', async () => {
+		const api = fakeApi();
+		const manager = await loaded(api);
+		manager.enabled = false;
+		manager.minSavingPct = 30;
+		expect(manager.dirtyCount).toBe(2);
+
+		expect(await manager.save()).toBe(true);
+		expect(manager.dirtyCount).toBe(0);
+
+		manager.minSavingPct = 31;
+		api.save.mockRejectedValueOnce(new Error('down'));
+		expect(await manager.save()).toBe(false);
+		expect(manager.dirtyCount).toBe(1);
+	});
+
 	it('discards edits', async () => {
 		const manager = await loaded();
 		manager.enabled = false;

@@ -1,7 +1,10 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+	import SaveBar from '$lib/settings/form/SaveBar.svelte';
+	import { SettingsFormManager, setSettingsForm } from '$lib/settings/form/settings-form.svelte';
 	import { Input } from '$lib/components/ui/input';
 	import * as Select from '$lib/components/ui/select';
 	import { Separator } from '$lib/components/ui/separator';
@@ -15,6 +18,18 @@
 	let query = $state('');
 	const sections = $derived(filterSections(query, sectionsFor(session.isAdmin)));
 	const current = $derived(sectionFor(page.url.pathname));
+
+	const form = setSettingsForm(new SettingsFormManager());
+	const unsavedCount = $derived(form.dirtyCount);
+
+	beforeNavigate((navigation) => {
+		if (form.intercept(navigation.to?.url, navigation.type === 'leave')) navigation.cancel();
+	});
+
+	function leave() {
+		const target = form.leave();
+		if (target) void goto(target);
+	}
 </script>
 
 <svelte:head>
@@ -75,5 +90,18 @@
 			<Separator class="my-4 hidden lg:block" />
 		{/if}
 		{@render children()}
+		<SaveBar {form} />
 	</div>
 </div>
+
+<ConfirmDialog
+	open={form.pendingLeave !== undefined}
+	title="Leave without saving?"
+	effect="{unsavedCount} unsaved {unsavedCount === 1
+		? 'setting is'
+		: 'settings are'} lost if you leave this page."
+	confirmLabel="Discard and leave"
+	cancelLabel="Stay on this page"
+	onConfirm={leave}
+	onCancel={() => form.stay()}
+/>

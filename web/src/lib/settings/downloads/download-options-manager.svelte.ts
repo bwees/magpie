@@ -18,9 +18,11 @@ import {
 	timeoutsChange,
 	timeoutsDraft,
 	timeoutsError,
+	zeroGoalWarning,
 	type SeedingGoalDraft,
 	type TimeoutsDraft
 } from './download-options';
+import { countChanges, type UnsavedSection } from '$lib/settings/form/settings-form.svelte';
 
 export interface DownloadOptionsApi {
 	get: () => Promise<DownloadOptionsResponse>;
@@ -37,8 +39,11 @@ const sdkApi: DownloadOptionsApi = {
 	set: (request) => setDownloadOptions(request)
 };
 
-/** State behind Settings → Downloads. Patterns and the switch save at once; timeouts save with Save. */
-export class DownloadOptionsManager {
+/**
+ * State behind Settings → Downloads. Patterns, the switch and the mode save at once; the goal and the
+ * timeouts wait for the save bar.
+ */
+export class DownloadOptionsManager implements UnsavedSection {
 	status = $state(LoadStatus.LOADING);
 	error = $state('');
 	saved = $state<DownloadOptionsResponse>();
@@ -91,35 +96,49 @@ export class DownloadOptionsManager {
 		await this.#save({ blockedPatterns: this.saved.blockedPatterns.filter((p) => p !== pattern) });
 	}
 
-	async saveTimeouts(): Promise<void> {
-		this.timeoutsError = timeoutsError(this.timeouts);
-		if (this.timeoutsError) {
-			return;
-		}
-		if (this.saved && (await this.#save(timeoutsChange(this.timeouts)))) {
-			this.#apply(this.saved);
-			this.#notify.success('Download timeouts saved');
-		}
-	}
-
 	async setSeedingMode(mode: SeedingMode): Promise<void> {
 		if (await this.#save({ seedingMode: mode })) {
 			this.#notify.success(`After download: ${SEEDING_MODE_LABELS[mode]}`);
 		}
 	}
 
-	async saveSeedingGoal(): Promise<void> {
+	/** The number of goal and timeout fields that differ from the stored options. */
+	get dirtyCount(): number {
+		if (!this.saved) return 0;
+		return (
+			countChanges(this.seedingGoal, seedingGoalDraft(this.saved)) +
+			countChanges(this.timeouts, timeoutsDraft(this.saved))
+		);
+	}
+
+	get zeroGoalWarning(): string | undefined {
+		return zeroGoalWarning(this.seedingGoal);
+	}
+
+	/** Saves the goal and timeout edits in one request, after it checks their ranges. */
+	async save(): Promise<boolean> {
 		this.seedingGoalError = seedingGoalError(this.seedingGoal);
-		if (this.seedingGoalError) {
-			return;
+		this.timeoutsError = timeoutsError(this.timeouts);
+		if (this.seedingGoalError || this.timeoutsError) {
+			return false;
 		}
 		const change = {
 			seedRatio: this.seedingGoal.seedRatio ?? LIMITS.SEED_RATIO.MIN,
-			seedDays: this.seedingGoal.seedDays ?? LIMITS.SEED_DAYS.MIN
+			seedDays: this.seedingGoal.seedDays ?? LIMITS.SEED_DAYS.MIN,
+			...timeoutsChange(this.timeouts)
 		};
-		if (await this.#save(change)) {
-			this.#notify.success('Seeding goal saved');
+		if (!(await this.#save(change)) || !this.saved) {
+			return false;
 		}
+		this.#apply(this.saved);
+		this.#notify.success('Download settings saved');
+		return true;
+	}
+
+	discard(): void {
+		if (this.saved) this.#apply(this.saved);
+		this.seedingGoalError = undefined;
+		this.timeoutsError = undefined;
 	}
 
 	/** Keeps unsaved timeout edits; only the stored options change. */
