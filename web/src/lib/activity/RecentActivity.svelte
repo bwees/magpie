@@ -1,8 +1,6 @@
 <script lang="ts">
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
-	import LoadError from '$lib/components/LoadError.svelte';
-	import { Skeleton } from '$lib/components/ui/skeleton';
-	import { LoadStatus } from './activity-source';
+	import LoadState from '$lib/components/LoadState.svelte';
 	import { RECENT_RUNS, type ActivityBoard } from './activity-board.svelte';
 	import { HISTORY_PATH } from './activity-links';
 	import RunRow from './RunRow.svelte';
@@ -22,17 +20,13 @@
 		</a>
 	</div>
 
-	{#if feed.status === LoadStatus.LOADING}
-		<div class="flex flex-col gap-2" aria-busy="true" aria-label="Loading recent activity">
-			{#each { length: RECENT_RUNS }, i (i)}
-				<Skeleton class="h-12 w-full" />
-			{/each}
-		</div>
-	{:else if feed.status === LoadStatus.ERROR}
-		<LoadError what="recent activity" detail={feed.error} onRetry={() => feed.retry()} />
-	{:else if feed.empty}
-		<p class="type-meta">Nothing has happened yet.</p>
-	{:else}
+	<LoadState
+		block={feed}
+		what="recent activity"
+		empty="Nothing has happened yet."
+		onRetry={() => feed.retry()}
+		rows={RECENT_RUNS}
+	>
 		<ul class="divide-y rounded-xl border">
 			{#each board.recent as run (run.key)}
 				<RunRow
@@ -42,5 +36,5 @@
 				/>
 			{/each}
 		</ul>
-	{/if}
+	</LoadState>
 </section>

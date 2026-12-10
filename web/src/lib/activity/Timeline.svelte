@@ -1,13 +1,12 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import LoadError from '$lib/components/LoadError.svelte';
+	import LoadState from '$lib/components/LoadState.svelte';
 	import { StatusTone, TONE_SOFT } from '$lib/components/status';
 	import { Button } from '$lib/components/ui/button';
-	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { formatClockTime, formatFullDate, formatRelative } from '$lib/format';
 	import { getLive } from '$lib/live/live-client.svelte';
 	import { cn } from '$lib/utils';
-	import { LoadStatus, SDK_SOURCE, type ActivitySource } from './activity-source';
+	import { SDK_SOURCE, type ActivitySource } from './activity-source';
 	import { CATEGORY_ICONS, categoryTone } from './event-icons';
 	import { Severity } from './pipeline';
 	import { episodeScope, type EpisodeCode } from './run-log';
@@ -68,17 +67,18 @@
 		</div>
 	{/if}
 
-	{#if timeline.status === LoadStatus.LOADING}
-		<div class="flex flex-col gap-2" aria-busy="true" aria-label="Loading the timeline">
-			{#each { length: SKELETON_ROWS }, index (index)}
-				<Skeleton class="h-10 w-full rounded-lg" />
-			{/each}
-		</div>
-	{:else if timeline.status === LoadStatus.ERROR}
-		<LoadError what="the timeline" detail={timeline.error} onRetry={() => timeline.retry()} />
-	{:else if timeline.runs.length === 0}
-		<p class="type-meta">Nothing has happened yet.</p>
-	{:else}
+	<LoadState
+		block={{
+			status: timeline.status,
+			error: timeline.error,
+			empty: timeline.runs.length === 0
+		}}
+		what="the timeline"
+		empty="Nothing has happened yet."
+		onRetry={() => timeline.retry()}
+		rows={SKELETON_ROWS}
+		rowClass="h-10"
+	>
 		<ol class="flex flex-col gap-4">
 			{#each timeline.shownRuns as run (run.key)}
 				{@const scope = episodeScope(run.episodes, codeOf)}
@@ -141,5 +141,5 @@
 				{timeline.loadingMore ? 'Loading…' : 'Show older'}
 			</Button>
 		{/if}
-	{/if}
+	</LoadState>
 </section>

@@ -12,15 +12,13 @@
 	import MessageSquareWarning from '@lucide/svelte/icons/message-square-warning';
 	import ServerOff from '@lucide/svelte/icons/server-off';
 	import { toast } from 'svelte-sonner';
-	import LoadError from '$lib/components/LoadError.svelte';
+	import LoadState from '$lib/components/LoadState.svelte';
 	import { StatusTone, TONE_SOFT, TONE_TEXT } from '$lib/components/status';
 	import { Button } from '$lib/components/ui/button';
 	import * as Popover from '$lib/components/ui/popover';
 	import { Separator } from '$lib/components/ui/separator';
-	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { formatClockTime, formatRelative } from '$lib/format';
 	import { getLive } from '$lib/live/live-client.svelte';
-	import { LoadStatus } from '$lib/load-status';
 	import { NOTIFICATION_SETTINGS_PATH } from '$lib/navigation/nav';
 	import type { NotificationResponse } from '$lib/sdk';
 	import { cn } from '$lib/utils';
@@ -28,7 +26,7 @@
 	import { NotificationInbox } from './notification-inbox.svelte';
 	import { SDK_NOTIFICATIONS } from './notification-source';
 
-	const SKELETON_ROWS = ['first', 'second', 'third'];
+	const SKELETON_ROWS = 3;
 	/** More than this many unread shows "9+" in the count. */
 	const MAX_COUNT = 9;
 
@@ -127,90 +125,87 @@
 		</div>
 		<Separator />
 		<div class="max-h-[min(28rem,60vh)] overflow-y-auto">
-			{#if inbox.status === LoadStatus.LOADING}
-				<div class="grid gap-3 p-4" role="status" aria-label="Loading notifications">
-					{#each SKELETON_ROWS as key (key)}
-						<Skeleton class="h-10 w-full" />
-					{/each}
-				</div>
-			{:else if inbox.status === LoadStatus.ERROR}
-				<LoadError
-					what="notifications"
-					detail={inbox.error}
-					onRetry={() => inbox.load()}
-					class="p-4"
-				/>
-			{:else if inbox.empty}
-				<div class="flex flex-col items-center gap-2 p-6 text-center">
-					<BellOff class="size-5 text-muted-foreground" />
-					<p class="type-meta">No notifications</p>
-				</div>
-			{:else}
-				<ul>
-					{#each inbox.items as item (item.id)}
-						{@const unread = inbox.isUnread(item)}
-						{@const Icon = KIND_ICONS[item.kind] ?? Bell}
-						{@const goes = linkLabel(item.link)}
-						<li>
-							<button
-								type="button"
-								class={cn(
-									'flex w-full gap-3 px-4 py-3 text-left hover:bg-muted focus-visible:bg-muted focus-visible:outline-none',
-									item.resolvedAt && 'opacity-60'
-								)}
-								onclick={() => follow(item)}
-							>
-								<span
+			<LoadState
+				block={{ status: inbox.status, error: inbox.error, empty: false }}
+				what="notifications"
+				empty=""
+				onRetry={() => inbox.load()}
+				rows={SKELETON_ROWS}
+				rowClass="h-10"
+				class="gap-3 p-4"
+			>
+				{#if inbox.empty}
+					<div class="flex flex-col items-center gap-2 p-6 text-center">
+						<BellOff class="size-5 text-muted-foreground" />
+						<p class="type-meta">No notifications</p>
+					</div>
+				{:else}
+					<ul>
+						{#each inbox.items as item (item.id)}
+							{@const unread = inbox.isUnread(item)}
+							{@const Icon = KIND_ICONS[item.kind] ?? Bell}
+							{@const goes = linkLabel(item.link)}
+							<li>
+								<button
+									type="button"
 									class={cn(
-										'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full',
-										TONE_SOFT[tone(item)]
+										'flex w-full gap-3 px-4 py-3 text-left hover:bg-muted focus-visible:bg-muted focus-visible:outline-none',
+										item.resolvedAt && 'opacity-60'
 									)}
-									aria-hidden="true"
+									onclick={() => follow(item)}
 								>
-									<Icon class="size-3.5" />
-								</span>
-								<span class="grid min-w-0 flex-1 gap-0.5">
-									<span class={cn('text-sm break-words', unread && 'font-medium')}>
-										{item.title}
-										{#if unread}<span class="sr-only">(unread)</span>{/if}
+									<span
+										class={cn(
+											'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full',
+											TONE_SOFT[tone(item)]
+										)}
+										aria-hidden="true"
+									>
+										<Icon class="size-3.5" />
 									</span>
-									{#if item.body}
-										<span class="type-meta line-clamp-2 break-words">{item.body}</span>
-									{/if}
-									<span class="type-meta flex flex-wrap items-center gap-x-2 gap-y-1">
-										<time datetime={item.createdAt}>{formatRelative(item.createdAt)}</time>
-										{#if item.resolvedAt}
-											<span
-												class={cn('rounded-full px-1.5 text-xs', TONE_SOFT[StatusTone.DONE])}
-												data-slot="resolved-chip"
-											>
-												Resolved {formatClockTime(item.resolvedAt)}
-											</span>
-										{:else if goes}
-											<span class={TONE_TEXT[StatusTone.PROCESSING]}>{goes}</span>
+									<span class="grid min-w-0 flex-1 gap-0.5">
+										<span class={cn('text-sm break-words', unread && 'font-medium')}>
+											{item.title}
+											{#if unread}<span class="sr-only">(unread)</span>{/if}
+										</span>
+										{#if item.body}
+											<span class="type-meta line-clamp-2 break-words">{item.body}</span>
 										{/if}
+										<span class="type-meta flex flex-wrap items-center gap-x-2 gap-y-1">
+											<time datetime={item.createdAt}>{formatRelative(item.createdAt)}</time>
+											{#if item.resolvedAt}
+												<span
+													class={cn('rounded-full px-1.5 text-xs', TONE_SOFT[StatusTone.DONE])}
+													data-slot="resolved-chip"
+												>
+													Resolved {formatClockTime(item.resolvedAt)}
+												</span>
+											{:else if goes}
+												<span class={TONE_TEXT[StatusTone.PROCESSING]}>{goes}</span>
+											{/if}
+										</span>
 									</span>
-								</span>
-								{#if unread}
-									<span class="mt-2 size-2 shrink-0 rounded-full bg-primary" aria-hidden="true"
-									></span>
-								{/if}
-							</button>
-						</li>
-					{/each}
-				</ul>
-				{#if inbox.hasMore}
-					<Button
-						variant="ghost"
-						size="sm"
-						class="w-full rounded-none"
-						disabled={inbox.loadingMore}
-						onclick={() => inbox.loadMore()}
-					>
-						{inbox.loadingMore ? 'Loading…' : 'Show older'}
-					</Button>
+									{#if unread}
+										<span class="mt-2 size-2 shrink-0 rounded-full bg-primary" aria-hidden="true"
+										></span>
+									{/if}
+								</button>
+							</li>
+						{/each}
+					</ul>
+					{#if inbox.hasMore}
+						<Button
+							variant="ghost"
+							size="sm"
+							class="w-full rounded-none"
+							disabled={inbox.loadingMore}
+							onclick={() => inbox.loadMore()}
+						>
+							{inbox.loadingMore ? 'Loading…' : 'Show older'}
+						</Button>
+					{/if}
 				{/if}
-			{/if}
+			</LoadState>
 		</div>
 		<Separator />
 		<a
