@@ -57,15 +57,8 @@ func setWanted(wanted bool) func(*facets) {
 	return func(f *facets) { f.Wanted = wanted }
 }
 
-// setTranscode sets the transcode chip and records the transcode step in the same state.
-func setTranscode(chip api.TranscodeChip, step api.StepState) func(*facets) {
-	return func(f *facets) {
-		f.Transcode = &chip
-		f.Steps.Transcode = reached(step, f.At, chip.Reason)
-		if chip.Job != nil {
-			f.Steps.Transcode.Job = chip.Job
-		}
-	}
+func setTranscode(state api.StepState, reason string) func(*facets) {
+	return func(f *facets) { f.Steps.Transcode = reached(state, f.At, reason) }
 }
 
 func init() {
@@ -163,7 +156,6 @@ func init() {
 			f.File, f.MediaFile, f.Jellyfin = filePresent, e.MediaFile, false
 			f.Download, f.Note = downloadIdle, ""
 			f.Subs = &api.SubsChip{State: api.SubsPending, Satisfied: []domain.Language{}, Missing: []domain.Language{}}
-			f.Transcode = nil
 			release := cmp.Or(e.ReleaseName, f.Steps.Download.Release)
 			if skipped, ok := skippedDownload(e.Origin); ok {
 				f.Steps.Download = skipped
@@ -185,9 +177,7 @@ func init() {
 		return change(rowTarget{Title: e.Title, Episodes: e.Episodes}, func(f *facets) { f.Jellyfin = true })
 	})
 	onPipeline(func(e libraryapi.FileTranscoded) []pipelineChange {
-		return change(rowTarget{File: e.MediaFile}, setTranscode(api.TranscodeChip{
-			State: api.TranscodeDone, Saved: savedPercentOf(e.OldSize, e.NewSize),
-		}, api.StepDone))
+		return change(rowTarget{File: e.MediaFile}, setTranscode(api.StepDone, ""))
 	})
 	onPipeline(func(e libraryapi.FileDeleted) []pipelineChange {
 		if e.Reason == libraryapi.DeleteUpgraded {
@@ -195,7 +185,7 @@ func init() {
 		}
 		return change(rowTarget{File: e.MediaFile}, func(f *facets) {
 			f.File, f.MediaFile, f.Jellyfin = fileNone, "", false
-			f.Subs, f.Transcode = nil, nil
+			f.Subs = nil
 			f.Steps = stepRecords{}
 		})
 	})
@@ -211,41 +201,31 @@ func init() {
 		if e.Kind != transcodeapi.JobKindTranscode {
 			return nil
 		}
-		return change(rowTarget{File: e.MediaFile}, setTranscode(api.TranscodeChip{State: api.TranscodeQueued}, api.StepQueued))
+		return change(rowTarget{File: e.MediaFile}, setTranscode(api.StepQueued, ""))
 	})
 	onPipeline(func(e transcodeapi.JobStarted) []pipelineChange {
 		if e.Kind != transcodeapi.JobKindTranscode {
 			return nil
 		}
-		started := setTranscode(api.TranscodeChip{State: api.TranscodeRunning, Job: &e.Job}, api.StepRunning)
 		return change(rowTarget{File: e.MediaFile}, func(f *facets) {
-			started(f)
-			f.Steps.Transcode.Agent = &e.Agent
+			f.Steps.Transcode = reached(api.StepRunning, f.At, "")
+			f.Steps.Transcode.Job, f.Steps.Transcode.Agent = &e.Job, &e.Agent
 		})
 	})
 	onPipeline(func(e transcodeapi.TranscodeSkipped) []pipelineChange {
-		skipped := api.TranscodeChip{State: api.TranscodeSkipped, Reason: skipDetail(e)}
-		return change(rowTarget{File: e.MediaFile}, setTranscode(skipped, api.StepSkipped))
+		return change(rowTarget{File: e.MediaFile}, setTranscode(api.StepSkipped, skipDetail(e)))
 	})
 	onPipeline(func(e transcodeapi.JobFailed) []pipelineChange {
 		switch {
 		case e.Kind != transcodeapi.JobKindTranscode:
 			return nil
 		case !e.Final:
-			queued := setTranscode(api.TranscodeChip{State: api.TranscodeQueued}, api.StepQueued)
-			return change(rowTarget{File: e.MediaFile}, func(f *facets) {
-				queued(f)
-				f.Steps.Transcode.Reason = e.Reason
-			})
+			return change(rowTarget{File: e.MediaFile}, setTranscode(api.StepQueued, e.Reason))
 		}
-		failed := api.TranscodeChip{State: api.TranscodeFailed, Reason: e.Reason}
-		return change(rowTarget{File: e.MediaFile}, setTranscode(failed, api.StepFailed))
+		return change(rowTarget{File: e.MediaFile}, setTranscode(api.StepFailed, e.Reason))
 	})
 	onPipeline(func(e transcodeapi.JobCancelled) []pipelineChange {
-		return change(rowTarget{File: e.MediaFile}, func(f *facets) {
-			f.Transcode = nil
-			f.Steps.Transcode = stepRecord{}
-		})
+		return change(rowTarget{File: e.MediaFile}, func(f *facets) { f.Steps.Transcode = stepRecord{} })
 	})
 }
 

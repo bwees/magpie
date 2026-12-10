@@ -65,13 +65,6 @@ type SubsChipResponse struct {
 	Missing   []string `json:"missing" validate:"required"`
 }
 
-type TranscodeChipResponse struct {
-	State        string  `json:"state" validate:"required"`
-	SavedPercent *int    `json:"savedPercent"`
-	Reason       string  `json:"reason" validate:"required"`
-	JobID        *string `json:"jobId"`
-}
-
 // PipelineStepResponse is one step of a movie or episode. State is NONE, QUEUED, RUNNING, DONE, FAILED or
 // SKIPPED. Phase, Percent, SpeedBps and SecondsLeft are live values of a running step.
 type PipelineStepResponse struct {
@@ -98,19 +91,18 @@ type PipelineRowResponse struct {
 	TitleID   string  `json:"titleId" validate:"required"`
 	EpisodeID *string `json:"episodeId"`
 	// RequestID is set on the rows of a requests query.
-	RequestID  *string                `json:"requestId"`
-	Season     int                    `json:"season" validate:"required"`
-	Number     int                    `json:"number" validate:"required"`
-	Wanted     bool                   `json:"wanted" validate:"required"`
-	Stage      string                 `json:"stage" validate:"required"`
-	Failed     bool                   `json:"failed" validate:"required"`
-	Detail     string                 `json:"detail" validate:"required"`
-	Percent    *int                   `json:"percent"`
-	Steps      PipelineStepsResponse  `json:"steps" validate:"required"`
-	DownloadID *string                `json:"downloadId"`
-	Subs       *SubsChipResponse      `json:"subs,omitempty"`
-	Transcode  *TranscodeChipResponse `json:"transcode,omitempty"`
-	UpdatedAt  time.Time              `json:"updatedAt" validate:"required"`
+	RequestID  *string               `json:"requestId"`
+	Season     int                   `json:"season" validate:"required"`
+	Number     int                   `json:"number" validate:"required"`
+	Wanted     bool                  `json:"wanted" validate:"required"`
+	Stage      string                `json:"stage" validate:"required"`
+	Failed     bool                  `json:"failed" validate:"required"`
+	Detail     string                `json:"detail" validate:"required"`
+	Percent    *int                  `json:"percent"`
+	Steps      PipelineStepsResponse `json:"steps" validate:"required"`
+	DownloadID *string               `json:"downloadId"`
+	Subs       *SubsChipResponse     `json:"subs,omitempty"`
+	UpdatedAt  time.Time             `json:"updatedAt" validate:"required"`
 }
 
 type Controller struct {
@@ -366,11 +358,6 @@ func pipelineRowResponse(r api.PipelineRow) PipelineRowResponse {
 			State:     r.Subs.State,
 			Satisfied: mapAll(r.Subs.Satisfied, stringOf[domain.Language]),
 			Missing:   mapAll(r.Subs.Missing, stringOf[domain.Language]),
-		}
-	}
-	if r.Transcode != nil {
-		response.Transcode = &TranscodeChipResponse{
-			State: r.Transcode.State, SavedPercent: r.Transcode.Saved, Reason: r.Transcode.Reason, JobID: optional(r.Transcode.Job),
 		}
 	}
 	return response

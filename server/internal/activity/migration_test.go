@@ -41,7 +41,7 @@ func TestStepsMigrationFillsStepsFromTheFacets(t *testing.T) {
 	transcode := `{"State":"RUNNING","Job":"J1"}`
 	rows := []pipelineRow{
 		{TitleID: "T1", EpisodeID: "E1", Stage: api.StageDownloading, Download: downloadActive, DownloadID: "D1", File: fileNone},
-		{TitleID: "T1", EpisodeID: "E2", Stage: api.StageAvailable, File: filePresent, SubsChip: &subs, TranscodeChip: &transcode},
+		{TitleID: "T1", EpisodeID: "E2", Stage: api.StageAvailable, File: filePresent, SubsChip: &subs},
 	}
 	err := d.Write(ctx, func(tx *gorm.DB) error {
 		for i := range rows {
@@ -49,6 +49,9 @@ func TestStepsMigrationFillsStepsFromTheFacets(t *testing.T) {
 			if err := tx.Create(&rows[i]).Error; err != nil {
 				return err
 			}
+		}
+		if err := tx.Exec("UPDATE activity_pipeline SET transcode_chip = ? WHERE episode_id = 'E2'", transcode).Error; err != nil {
+			return err
 		}
 		return tx.Exec(stepsBackfill(t)).Error
 	})

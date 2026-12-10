@@ -4652,9 +4652,6 @@
 					"titleId": {
 						"type": "string"
 					},
-					"transcode": {
-						"$ref": "#/components/schemas/TranscodeChipResponse"
-					},
 					"updatedAt": {
 						"format": "date-time",
 						"type": "string"
@@ -7485,31 +7482,6 @@
 				},
 				"required": [
 					"seasons"
-				],
-				"type": "object"
-			},
-			"TranscodeChipResponse": {
-				"properties": {
-					"jobId": {
-						"nullable": true,
-						"type": "string"
-					},
-					"reason": {
-						"type": "string"
-					},
-					"savedPercent": {
-						"nullable": true,
-						"type": "integer"
-					},
-					"state": {
-						"type": "string"
-					}
-				},
-				"required": [
-					"jobId",
-					"reason",
-					"savedPercent",
-					"state"
 				],
 				"type": "object"
 			},

@@ -10,7 +10,7 @@ import (
 	"magpie/internal/domain"
 )
 
-// Stage is a main pipeline stage. Subtitles and transcode are separate chips beside the bar.
+// Stage is a main pipeline stage. Subtitles and transcode are separate steps.
 type Stage string
 
 const (
@@ -37,15 +37,6 @@ const (
 const (
 	SubsPending = "PENDING"
 	SubsSettled = "SETTLED"
-)
-
-// TranscodeChip.State values.
-const (
-	TranscodeQueued  = "QUEUED"
-	TranscodeRunning = "RUNNING"
-	TranscodeDone    = "DONE"
-	TranscodeSkipped = "SKIPPED"
-	TranscodeFailed  = "FAILED"
 )
 
 // AttentionItem.Kind and AttentionChanged.Kind values.
@@ -152,23 +143,15 @@ type PipelineRow struct {
 	// unknown. Activity's service sets it from ephemeral progress events.
 	Percent *int
 	// Download is set while DOWNLOADING; the UI overlays live % from ephemeral acquisition.DownloadProgressed.
-	Download  *domain.DownloadID
-	Subs      *SubsChip      // nil until a file exists
-	Transcode *TranscodeChip // nil until the file is eligible (CutoffMet) or skipped
-	Updated   time.Time
+	Download *domain.DownloadID
+	Subs     *SubsChip // nil until a file exists
+	Updated  time.Time
 }
 
 type SubsChip struct {
 	State     string            // SubsPending | SubsSettled
 	Satisfied []domain.Language // e.g. [en] → "Subs ✓ en"
 	Missing   []domain.Language
-}
-
-type TranscodeChip struct {
-	State  string        // TranscodeQueued | TranscodeRunning | TranscodeDone | TranscodeSkipped | TranscodeFailed
-	Saved  *int          // percent saved, when DONE
-	Reason string        // skip/failure reason
-	Job    *domain.JobID // RUNNING: the UI overlays live % from ephemeral transcode.JobProgressed
 }
 
 type AttentionItem struct {

@@ -45,6 +45,9 @@ func TestRepairFreesRowsOfDownloadsThatLeftQBittorrent(t *testing.T) {
 	h.repair()
 
 	assertStage(t, h.row(dropped), api.StageRequested, false, "")
+	if state := h.row(dropped).Steps.Download.State; state != api.StepNone {
+		t.Errorf("dropped download step = %s, want NONE", state)
+	}
 	if row := h.row(live); row.Stage != api.StageDownloading || row.Download == nil {
 		t.Errorf("live download row = %+v, want still downloading", row)
 	}
@@ -74,16 +77,16 @@ func TestRepairQueuesTranscodesWhoseJobLostItsAgent(t *testing.T) {
 
 	h.repair()
 
-	if chip := h.row(requeued).Transcode; chip == nil || chip.State != api.TranscodeQueued {
-		t.Errorf("requeued job chip = %+v, want QUEUED", chip)
+	if state := h.row(requeued).Steps.Transcode.State; state != api.StepQueued {
+		t.Errorf("requeued job step = %s, want QUEUED", state)
 	}
 	for _, held := range []domain.TitleID{encoding, checking} {
-		if chip := h.row(held).Transcode; chip == nil || chip.State != api.TranscodeRunning {
-			t.Errorf("held job chip = %+v, want RUNNING", chip)
+		if state := h.row(held).Steps.Transcode.State; state != api.StepRunning {
+			t.Errorf("held job step = %s, want RUNNING", state)
 		}
 	}
-	if chip := h.row(cancelled).Transcode; chip != nil {
-		t.Errorf("cancelled job chip = %+v, want none", chip)
+	if state := h.row(cancelled).Steps.Transcode.State; state != api.StepNone {
+		t.Errorf("cancelled job step = %s, want NONE", state)
 	}
 	if rows := h.active(); len(rows) != 2 {
 		t.Errorf("active rows = %+v, want the encoding and checking movies", rows)

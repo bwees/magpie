@@ -76,7 +76,7 @@ func newPipelineRowFromAPI(r api.PipelineRow, season, number int) (pipelineRow, 
 	if r.Episode != nil {
 		row.EpisodeID = string(*r.Episode)
 	}
-	err := row.setFacets(facets{Wanted: true, File: fileNone, Subs: r.Subs, Transcode: r.Transcode})
+	err := row.setFacets(facets{Wanted: true, File: fileNone, Subs: r.Subs})
 	row.Stage, row.Failed, row.Detail = r.Stage, r.Failed, r.Detail
 	return row, err
 }
