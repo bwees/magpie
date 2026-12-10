@@ -103,7 +103,7 @@ const W5_ENDPOINTS: Endpoint[] = [
 		when: (params) => params.getAll('state').join(',').split(',').includes(W5_QUEUED),
 		respond: (url) => data.w5QueuePage(url.searchParams)
 	},
-	{ path: /^\/api\/transcode\/jobs$/, respond: () => data.W5_JOBS },
+	{ path: /^\/api\/transcode\/jobs$/, respond: () => data.JOBS },
 	{ path: /^\/api\/activity\/notification-kinds$/, respond: () => data.W5_NOTIFICATION_KINDS },
 	{ path: /^\/api\/activity\/notification-urls$/, respond: () => data.W5_NOTIFICATION_URLS }
 ];
@@ -125,11 +125,6 @@ const ENDPOINTS: Endpoint[] = [
 	{
 		path: /^\/api\/activity\/notifications$/,
 		respond: (url) => data.bellPage(url.searchParams)
-	},
-	{
-		path: /^\/api\/activity\/pipeline$/,
-		when: (params) => params.has('active'),
-		respond: () => data.ACTIVE_PIPELINE
 	},
 	{
 		path: /^\/api\/activity\/pipeline$/,
@@ -211,7 +206,6 @@ const ENDPOINTS: Endpoint[] = [
 		respond: (_url, match) => searchById(match[1])
 	},
 	{ path: /^\/api\/transcode\/agents$/, respond: () => data.AGENTS },
-	{ path: /^\/api\/transcode\/jobs$/, respond: () => data.JOBS },
 	{ path: /^\/api\/transcode\/settings$/, respond: () => data.TRANSCODE_SETTINGS },
 	{ path: /^\/api\/transcode\/backlog$/, respond: () => data.TRANSCODE_BACKLOG },
 	{ path: /^\/api\/transcode\/exclusions$/, respond: () => [] },

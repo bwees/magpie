@@ -660,7 +660,7 @@ export const PIPELINE: PipelineRowResponse[] = [
 ];
 
 /** Rows still moving through the pipeline: what "Live now" and the Activity badge show. */
-export const ACTIVE_PIPELINE = PIPELINE.filter(
+const ACTIVE_PIPELINE = PIPELINE.filter(
 	(entry) => entry.stage !== Stage.AVAILABLE && entry.stage !== Stage.REQUESTED && !entry.failed
 );
 
@@ -1053,26 +1053,6 @@ export const TRANSCODE_BACKLOG: BacklogResponse = {
 	backlog: 38,
 	eligible: 412,
 	skipped: { [SkipReason.ALREADY_TARGET]: 120, [SkipReason.NO_CAPABLE_AGENT]: 4 }
-};
-
-export const JOBS: JobListResponse = {
-	backlog: TRANSCODE_BACKLOG.backlog,
-	skipped: TRANSCODE_BACKLOG.skipped,
-	counts: {},
-	total: 2,
-	jobs: [
-		job({}),
-		job({
-			id: 'J2',
-			state: JobState.QUEUED,
-			title: 'M6',
-			titleName: 'The Holdovers',
-			fileName: 'The Holdovers (2023).mkv',
-			agent: null,
-			agentName: '',
-			progress: 0
-		})
-	]
 };
 
 const PROFILE_1080 = 'P1';
@@ -1642,8 +1622,9 @@ const W5_QUEUE: JobResponse[] = Array.from({ length: W5_QUEUED_JOBS }, (_, index
 );
 
 /** The board without the queue, as the server lists it. */
-export const W5_JOBS: JobListResponse = {
-	...JOBS,
+export const JOBS: JobListResponse = {
+	backlog: TRANSCODE_BACKLOG.backlog,
+	skipped: TRANSCODE_BACKLOG.skipped,
 	counts: {
 		[JobState.ENCODING]: 1,
 		[JobState.CHECKING]: 1,
@@ -1658,7 +1639,7 @@ export const W5_JOBS: JobListResponse = {
 export function w5QueuePage(params: URLSearchParams): JobListResponse {
 	const offset = Number(params.get('offset') ?? 0);
 	const limit = Number(params.get('limit') ?? W5_QUEUED_JOBS);
-	return { ...W5_JOBS, jobs: W5_QUEUE.slice(offset, offset + limit), total: W5_QUEUE.length };
+	return { ...JOBS, jobs: W5_QUEUE.slice(offset, offset + limit), total: W5_QUEUE.length };
 }
 
 // Live now: Severance's season 2 pack downloads two episodes under one Download, and Dune encodes.
