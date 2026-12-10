@@ -11,6 +11,7 @@ import {
 } from '$lib/sdk';
 import { LoadStatus } from '$lib/load-status';
 import { MediaKind } from '$lib/library/library';
+import { canRemove } from './root-folders';
 
 export interface RootFoldersApi {
 	check: () => Promise<HardlinkCheckResponse>;
@@ -39,6 +40,8 @@ export class RootFoldersManager {
 	addError = $state<string>();
 	adding = $state(false);
 	readonly removing = new SvelteSet<string>();
+	/** The folder in the remove dialog. */
+	pendingRemove = $state<RootFolderResponse>();
 
 	readonly #api: RootFoldersApi;
 	readonly #notify: Notifier;
@@ -83,7 +86,23 @@ export class RootFoldersManager {
 		}
 	}
 
-	async remove(folder: RootFolderResponse): Promise<void> {
+	/** Opens the remove dialog. A folder with tracked titles cannot be removed. */
+	askRemove(folder: RootFolderResponse): void {
+		if (canRemove(folder)) this.pendingRemove = folder;
+	}
+
+	cancelRemove(): void {
+		this.pendingRemove = undefined;
+	}
+
+	async confirmRemove(): Promise<void> {
+		const folder = this.pendingRemove;
+		if (!folder) return;
+		await this.#remove(folder);
+		this.pendingRemove = undefined;
+	}
+
+	async #remove(folder: RootFolderResponse): Promise<void> {
 		this.removing.add(folder.id);
 		try {
 			await this.#api.remove(folder.id);
