@@ -113,8 +113,8 @@ func (l *LiveProgress) forgetJob(id domain.JobID) {
 	delete(l.jobs, id)
 }
 
-// overlay adds the live values to a row's running download and transcode steps, and sets the row's
-// percent: the download's while it downloads, else the running transcode's. A nil LiveProgress adds nothing.
+// overlay adds the live values to a row's running download and transcode steps. A nil LiveProgress adds
+// nothing.
 func (l *LiveProgress) overlay(row *api.PipelineRow) {
 	if l == nil {
 		return
@@ -133,12 +133,6 @@ func (l *LiveProgress) overlay(row *api.PipelineRow) {
 			step := &row.Steps.Transcode
 			step.Phase, step.Percent, step.Remaining = string(s.phase), percentOf(s.progress), &s.eta
 		}
-	}
-	switch {
-	case row.Stage == api.StageDownloading && row.Steps.Download.Percent != nil:
-		row.Percent = row.Steps.Download.Percent
-	case row.Steps.Transcode.Percent != nil:
-		row.Percent = row.Steps.Transcode.Percent
 	}
 }
 

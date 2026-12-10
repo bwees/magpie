@@ -10,7 +10,7 @@ import (
 	"magpie/internal/domain"
 )
 
-// Stage is a main pipeline stage. Subtitles and transcode are separate chips beside the bar.
+// Stage is a main pipeline stage. Subtitles and transcode are separate steps.
 type Stage string
 
 const (
@@ -37,15 +37,6 @@ const (
 const (
 	SubsPending = "PENDING"
 	SubsSettled = "SETTLED"
-)
-
-// TranscodeChip.State values.
-const (
-	TranscodeQueued  = "QUEUED"
-	TranscodeRunning = "RUNNING"
-	TranscodeDone    = "DONE"
-	TranscodeSkipped = "SKIPPED"
-	TranscodeFailed  = "FAILED"
 )
 
 // AttentionItem.Kind and AttentionChanged.Kind values.
@@ -148,27 +139,16 @@ type PipelineRow struct {
 	Failed bool
 	Detail string // human text, e.g. "Waiting for Jellyfin", "No accepted release"
 	Steps  Steps
-	// Percent is the live 0–100 progress of the running download, else of the running transcode; nil when
-	// unknown. Activity's service sets it from ephemeral progress events.
-	Percent *int
 	// Download is set while DOWNLOADING; the UI overlays live % from ephemeral acquisition.DownloadProgressed.
-	Download  *domain.DownloadID
-	Subs      *SubsChip      // nil until a file exists
-	Transcode *TranscodeChip // nil until the file is eligible (CutoffMet) or skipped
-	Updated   time.Time
+	Download *domain.DownloadID
+	Subs     *SubsChip // nil until a file exists
+	Updated  time.Time
 }
 
 type SubsChip struct {
 	State     string            // SubsPending | SubsSettled
 	Satisfied []domain.Language // e.g. [en] → "Subs ✓ en"
 	Missing   []domain.Language
-}
-
-type TranscodeChip struct {
-	State  string        // TranscodeQueued | TranscodeRunning | TranscodeDone | TranscodeSkipped | TranscodeFailed
-	Saved  *int          // percent saved, when DONE
-	Reason string        // skip/failure reason
-	Job    *domain.JobID // RUNNING: the UI overlays live % from ephemeral transcode.JobProgressed
 }
 
 type AttentionItem struct {
@@ -253,15 +233,9 @@ func (p Page) EffectiveLimit() int {
 type Reader interface {
 	// Timeline returns a title's entries, newest first. Unknown title → empty slice, no error.
 	Timeline(ctx context.Context, title domain.TitleID, p Page) ([]TimelineEntry, error)
-	// History returns the global feed (90-day retention), newest first. minSeverity keeps entries at
-	// that severity or above (INFO < WARN < ERROR); "" keeps all.
-	History(ctx context.Context, minSeverity string, p Page) ([]TimelineEntry, error)
 	// Pipeline returns one row per movie or per episode of the title, episodes in season/number order.
 	// A title with no events yet returns rows at REQUESTED once catalog.TitleAdded is processed; unknown → empty.
 	Pipeline(ctx context.Context, title domain.TitleID) ([]PipelineRow, error)
-	// TitleStages returns the summary stage per title: the least-advanced row (first in season/number
-	// order on ties), for library grids. Unknown titles are absent from the map.
-	TitleStages(ctx context.Context, titles []domain.TitleID) (map[domain.TitleID]PipelineRow, error)
 	// Notifications returns a user's in-app notifications, newest first.
 	Notifications(ctx context.Context, user domain.UserID, unreadOnly bool, p Page) ([]Notification, error)
 	// UnreadCount returns how many of the user's in-app notifications are unread.

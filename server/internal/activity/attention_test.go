@@ -2,7 +2,6 @@ package activity
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -299,13 +298,4 @@ func TestDismissedItemOpensAgainOnItsNextEvent(t *testing.T) {
 	h.deliver(transcodeapi.AgentOffline{Agent: agent})
 
 	assertOpenKinds(t, h.visible(), api.AttentionAgentOffline)
-}
-
-func TestDismissErrorsForDecisions(t *testing.T) {
-	h := newHarness(t)
-	h.deliver(requestsapi.RequestCreated{Request: domain.NewID[domain.RequestID](), Kind: domain.MediaKindMovie})
-	err := h.service.DismissAttention(context.Background(), h.only(h.visible()).ID)
-	if !errors.Is(err, ErrNotDismissible) {
-		t.Errorf("err = %v, want ErrNotDismissible", err)
-	}
 }

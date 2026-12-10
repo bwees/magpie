@@ -33,8 +33,8 @@ func TestARetriedTranscodeGoesBackToQueuedUntilItsNextAttemptStarts(t *testing.T
 
 	h.deliver(transcodeapi.JobFailed{Job: job, Kind: transcodeapi.JobKindTranscode, MediaFile: file, Reason: leaseExpired})
 
-	if chip := h.row(title).Transcode; chip == nil || chip.State != api.TranscodeQueued || chip.Job != nil {
-		t.Errorf("transcode chip = %+v, want QUEUED", chip)
+	if step := h.row(title).Steps.Transcode; step.State != api.StepQueued || step.Job != nil {
+		t.Errorf("transcode step = %+v, want QUEUED", step)
 	}
 	if rows := h.active(); len(rows) != 0 {
 		t.Errorf("active rows = %+v, want none while the job waits", rows)
@@ -42,12 +42,12 @@ func TestARetriedTranscodeGoesBackToQueuedUntilItsNextAttemptStarts(t *testing.T
 
 	h.deliver(transcodeapi.JobStarted{Job: job, Kind: transcodeapi.JobKindTranscode, MediaFile: file, Attempt: 2})
 
-	if chip := h.row(title).Transcode; chip == nil || chip.State != api.TranscodeRunning || chip.Job == nil || *chip.Job != job {
-		t.Errorf("transcode chip = %+v, want RUNNING with job %s", chip, job)
+	if step := h.row(title).Steps.Transcode; step.State != api.StepRunning || step.Job == nil || *step.Job != job {
+		t.Errorf("transcode step = %+v, want RUNNING with job %s", step, job)
 	}
 }
 
-func TestACancelledTranscodeClearsItsChip(t *testing.T) {
+func TestACancelledTranscodeClearsItsStep(t *testing.T) {
 	h := newHarness(t)
 	title := h.movie()
 	file := availableMovie(h, title)
@@ -57,15 +57,15 @@ func TestACancelledTranscodeClearsItsChip(t *testing.T) {
 
 	h.deliver(transcodeapi.JobCancelled{Job: job, MediaFile: file, Reason: "cancelled"})
 
-	if chip := h.row(title).Transcode; chip != nil {
-		t.Errorf("transcode chip = %+v, want none", chip)
+	if step := h.row(title).Steps.Transcode; step.State != api.StepNone {
+		t.Errorf("transcode step = %+v, want NONE", step)
 	}
 	if rows := h.active(); len(rows) != 0 {
 		t.Errorf("active rows = %+v, want none", rows)
 	}
 }
 
-func TestWhisperFailuresLeaveTheTranscodeChipAlone(t *testing.T) {
+func TestWhisperFailuresLeaveTheTranscodeStepAlone(t *testing.T) {
 	h := newHarness(t)
 	title := h.movie()
 	file := availableMovie(h, title)
@@ -74,8 +74,8 @@ func TestWhisperFailuresLeaveTheTranscodeChipAlone(t *testing.T) {
 
 	h.deliver(transcodeapi.JobFailed{Job: job, Kind: transcodeapi.JobKindWhisper, MediaFile: file, Reason: leaseExpired})
 
-	if chip := h.row(title).Transcode; chip != nil {
-		t.Errorf("transcode chip = %+v, want none", chip)
+	if step := h.row(title).Steps.Transcode; step.State != api.StepNone {
+		t.Errorf("transcode step = %+v, want NONE", step)
 	}
 }
 

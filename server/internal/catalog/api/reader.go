@@ -95,6 +95,15 @@ type WantedScope struct {
 	Seasons []int
 }
 
+// WantedScopesOf selects every season of each title.
+func WantedScopesOf(titles []domain.TitleID) []WantedScope {
+	scopes := make([]WantedScope, 0, len(titles))
+	for _, title := range titles {
+		scopes = append(scopes, WantedScope{Title: title})
+	}
+	return scopes
+}
+
 // Reader is read-only and backed by Catalog's repository. It never calls TMDB; it returns what is stored.
 type Reader interface {
 	// Title returns one Title. ErrNotFound if the ID is unknown or removed.

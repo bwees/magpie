@@ -1,7 +1,7 @@
 import { RUN_GAP_MS } from './run-log';
 import { describe, expect, it, vi } from 'vitest';
 import { FakeLive } from '$lib/live/fake-live';
-import type { HistoryEntryResponse, PipelineRowResponse, TimelineEntryResponse } from '$lib/sdk';
+import type { PipelineRowResponse, TimelineEntryResponse } from '$lib/sdk';
 import {
 	LiveEventType,
 	LoadStatus,
@@ -9,7 +9,6 @@ import {
 	Projection,
 	type ActivitySource
 } from './activity-source';
-import { ActivityHistory, HistoryFilter } from './activity-history.svelte';
 import { StatusStage } from '$lib/components/status';
 import { Severity, Stage } from './pipeline';
 import { StepState, stepsNotRun } from './steps';
@@ -36,7 +35,6 @@ function row(overrides: Partial<PipelineRowResponse> = {}): PipelineRowResponse 
 		failed: false,
 		detail: '',
 		wanted: true,
-		percent: null,
 		requestId: null,
 		steps: stepsNotRun(),
 		updatedAt: AT,
@@ -100,7 +98,7 @@ describe('TitlePipeline', () => {
 		await settle();
 
 		expect(pipeline).toHaveBeenCalledTimes(2);
-		expect(manager.titleStatus.label).toBe('Waiting');
+		expect(manager.titleStatus.label).toBe('Requested');
 	});
 
 	it('puts live download and transcode progress into the steps', async () => {
@@ -145,11 +143,11 @@ describe('TitlePipeline', () => {
 		const manager = new TitlePipeline(TITLE, source({ pipeline }));
 		await manager.load();
 
-		await manager.refresh();
-		expect(manager.status).toBe(LoadStatus.READY);
+		await manager.block.refresh();
+		expect(manager.block.status).toBe(LoadStatus.READY);
 
 		await manager.load();
-		expect(manager.status).toBe(LoadStatus.ERROR);
+		expect(manager.block.status).toBe(LoadStatus.ERROR);
 	});
 
 	it('shows an error until a retry succeeds', async () => {
@@ -157,10 +155,10 @@ describe('TitlePipeline', () => {
 		const manager = new TitlePipeline(TITLE, source({ pipeline }));
 
 		await manager.load();
-		expect(manager.status).toBe(LoadStatus.ERROR);
+		expect(manager.block.status).toBe(LoadStatus.ERROR);
 
-		await manager.retry();
-		expect(manager.empty).toBe(true);
+		await manager.load();
+		expect(manager.block.empty).toBe(true);
 	});
 });
 
@@ -232,17 +230,5 @@ describe('TitleTimeline', () => {
 		expect(manager.shownRuns).toHaveLength(PAGE_SIZE);
 		expect(manager.canExpand).toBe(false);
 		expect(manager.canLoadMore).toBe(true);
-	});
-});
-
-describe('ActivityHistory', () => {
-	it('filters to warnings and errors', async () => {
-		const history = vi.fn(async (): Promise<HistoryEntryResponse[]> => []);
-		const manager = new ActivityHistory(source({ history }));
-
-		await manager.setFilter(HistoryFilter.PROBLEMS);
-
-		expect(history).toHaveBeenLastCalledWith(Severity.WARN, undefined);
-		expect(manager.feed.empty).toBe(true);
 	});
 });

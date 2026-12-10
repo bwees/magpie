@@ -48,7 +48,7 @@ func TestPipelineShowsTheLiveDownloadProgress(t *testing.T) {
 	if step.State != string(api.StepRunning) || step.Release != releaseName || step.Phase != string(acquisitionapi.StateDownloading) {
 		t.Errorf("download step = %+v, want RUNNING DOWNLOADING with the release", step)
 	}
-	if rows[0].Percent == nil || *rows[0].Percent != halfwayPercent || step.SpeedBps == nil || *step.SpeedBps != speedBps ||
+	if step.Percent == nil || *step.Percent != halfwayPercent || step.SpeedBps == nil || *step.SpeedBps != speedBps ||
 		step.SecondsLeft == nil || *step.SecondsLeft != int(timeLeft.Seconds()) {
 		t.Errorf("row = %+v, want 42%% at 12 MB/s with 4 min left", rows[0])
 	}
@@ -79,8 +79,8 @@ func TestPipelineNamesTheTranscodePhase(t *testing.T) {
 	if step.State != api.StepRunning || step.Phase != string(transcodeapi.StateUploading) || step.Agent == nil || *step.Agent != agent {
 		t.Errorf("transcode step = %+v, want RUNNING UPLOADING on the agent", step)
 	}
-	if rows[0].Percent == nil || *rows[0].Percent != encodedPercent {
-		t.Errorf("row percent = %v, want the transcode's 8", rows[0].Percent)
+	if step.Percent == nil || *step.Percent != encodedPercent {
+		t.Errorf("transcode percent = %v, want 8", step.Percent)
 	}
 
 	h.deliver(libraryapi.FileTranscoded{MediaFile: file, OldSize: oldSize, NewSize: newSize})

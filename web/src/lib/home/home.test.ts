@@ -8,7 +8,6 @@ import { LivePipeline } from '$lib/activity/live-pipeline.svelte';
 import { Stage } from '$lib/activity/pipeline';
 import { StatusTone } from '$lib/components/status';
 import { StepState, stepsNotRun } from '$lib/activity/steps';
-import { JobState } from '$lib/transcode/gpu-jobs';
 import { TitleDirectory } from '$lib/catalog/title-directory.svelte';
 import { LoadStatus } from '$lib/load-status';
 import { coalesce } from '$lib/live/coalesce';
@@ -130,17 +129,6 @@ describe('Live now', () => {
 		return pipelineRow({ stage: Stage.DOWNLOADING, downloadId: 'D1', steps, ...overrides });
 	}
 
-	function transcodingRow(): PipelineRowResponse {
-		const steps = stepsNotRun();
-		steps.transcode = {
-			...steps.transcode,
-			state: StepState.RUNNING,
-			jobId: 'J1',
-			phase: JobState.ENCODING
-		};
-		return pipelineRow({ titleId: 'T2', stage: Stage.AVAILABLE, steps });
-	}
-
 	const searching = pipelineRow({
 		titleId: 'T3',
 		stage: Stage.SEARCHING,
@@ -192,42 +180,6 @@ describe('Live now', () => {
 		expect(title.percent).toBe(HALF_PERCENT);
 		expect(title.detail).toBe('18.2 MB/s · 4m left');
 		expect(active).toHaveBeenCalledTimes(1);
-	});
-
-	it('names the transcode phase, so a new phase does not read as the old one (HA05)', async () => {
-		const { pipeline, live } = await livePipeline([transcodingRow()]);
-
-		live.emit(LiveEventType.JOB_PROGRESSED, { job: 'J1', stage: JobState.ENCODING, progress: 1 });
-		live.emit(LiveEventType.JOB_PROGRESSED, {
-			job: 'J1',
-			stage: JobState.CHECKING,
-			progress: HALF
-		});
-
-		const [title] = pipeline.titles;
-		expect(title.step).toBe('Checking output');
-		expect(title.percent).toBe(HALF_PERCENT);
-	});
-
-	it('keeps the last values and marks them paused while offline (HA07)', async () => {
-		let online = true;
-		const { pipeline, live } = await livePipeline([downloadingRow()]);
-		const stop = pipeline.followConnection(() => online);
-		live.emit(LiveEventType.DOWNLOAD_PROGRESSED, {
-			download: 'D1',
-			state: 'DOWNLOADING',
-			progress: HALF,
-			speedBps: SPEED_BPS,
-			eta: 0
-		});
-
-		online = false;
-		pipeline.store.sample();
-
-		expect(pipeline.titles[0].stale).toBe(true);
-		expect(pipeline.titles[0].percent).toBe(HALF_PERCENT);
-		expect(pipeline.store.samples.at(-1)?.downBps).toBeNull();
-		stop();
 	});
 
 	it('has no percent before the first sample, so the bar shows unknown progress (HV-07)', async () => {

@@ -1,14 +1,3 @@
-import type { Component } from 'svelte';
-import ArrowDownToLine from '@lucide/svelte/icons/arrow-down-to-line';
-import CircleAlert from '@lucide/svelte/icons/circle-alert';
-import CircleCheck from '@lucide/svelte/icons/circle-check';
-import CircleDashed from '@lucide/svelte/icons/circle-dashed';
-import Clock from '@lucide/svelte/icons/clock';
-import FolderInput from '@lucide/svelte/icons/folder-input';
-import LoaderCircle from '@lucide/svelte/icons/loader-circle';
-import Search from '@lucide/svelte/icons/search';
-import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
-
 /** One colour, one meaning, on every page. Each feature maps its own states to one tone. */
 export enum StatusTone {
 	/** Red: needs action now, or failed. */
@@ -70,7 +59,6 @@ export enum StatusStage {
 }
 
 export interface StageStyle {
-	icon: Component<{ class?: string }>;
 	tone: StatusTone;
 	label: string;
 	/** The icon turns while the stage runs, unless the user asks for reduced motion. */
@@ -79,55 +67,46 @@ export interface StageStyle {
 
 export const STAGE_STYLES: Record<StatusStage, StageStyle> = {
 	[StatusStage.REQUESTED]: {
-		icon: Clock,
 		tone: StatusTone.WAITING,
 		label: 'Requested',
 		running: false
 	},
 	[StatusStage.SEARCHING]: {
-		icon: Search,
 		tone: StatusTone.WAITING,
 		label: 'Searching',
 		running: false
 	},
 	[StatusStage.DOWNLOADING]: {
-		icon: ArrowDownToLine,
 		tone: StatusTone.ACQUIRING,
 		label: 'Downloading',
 		running: false
 	},
 	[StatusStage.IMPORTING]: {
-		icon: FolderInput,
 		tone: StatusTone.ACQUIRING,
 		label: 'Importing',
 		running: false
 	},
 	[StatusStage.PROCESSING]: {
-		icon: LoaderCircle,
 		tone: StatusTone.PROCESSING,
 		label: 'Processing',
 		running: true
 	},
 	[StatusStage.AVAILABLE]: {
-		icon: CircleCheck,
 		tone: StatusTone.DONE,
 		label: 'Available',
 		running: false
 	},
 	[StatusStage.FAILED]: {
-		icon: TriangleAlert,
 		tone: StatusTone.ACTION,
 		label: 'Failed',
 		running: false
 	},
 	[StatusStage.MISSING]: {
-		icon: CircleDashed,
 		tone: StatusTone.INFO,
 		label: 'Missing',
 		running: false
 	},
 	[StatusStage.INCOMPLETE]: {
-		icon: CircleAlert,
 		tone: StatusTone.WAITING,
 		label: 'Incomplete',
 		running: false

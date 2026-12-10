@@ -8,9 +8,9 @@ import type {
 import { DataBlock } from '$lib/data-block.svelte';
 import { LiveEventType, Projection, type LiveEvents } from '$lib/activity/activity-source';
 import { SDK_FEEDS, type ActivityFeeds } from '$lib/activity/feeds';
-import { STAGE_LABELS, Stage } from '$lib/activity/pipeline';
-import { STAGE_TONES } from '$lib/activity/live-now';
+import { stageLabel, stageTone } from '$lib/activity/pipeline';
 import { StatusTone } from '$lib/components/status';
+import { RequestMedia } from '$lib/requests/request-media.svelte';
 import { SDK_REQUESTS_API, type RequestsApi } from '$lib/requests/requests-api';
 import {
 	ITEM_AVAILABLE_EVENT,
@@ -18,7 +18,6 @@ import {
 	REQUEST_EVENTS,
 	REQUEST_STATUS_TONES,
 	RequestStatus,
-	mediaKey,
 	statusLabel
 } from '$lib/requests/requests';
 
@@ -44,8 +43,7 @@ export interface RequestBadge {
 /** A requester's Home: their own requests, each with its live pipeline stage. */
 export class MyRequests {
 	readonly block: DataBlock<RequestResponse[]>;
-	/** Name, year and poster per movie or series, keyed by mediaKey. */
-	readonly media = new SvelteMap<string, DiscoverDetailResponse>();
+	readonly media = new RequestMedia((kind, tmdbId) => this.#requests.media(kind, tmdbId));
 	/** Each request's summary row, from its own seasons, keyed by request ID. */
 	readonly stages = new SvelteMap<string, PipelineRowResponse>();
 
@@ -80,7 +78,7 @@ export class MyRequests {
 	async #fetch(): Promise<RequestResponse[]> {
 		const all = await this.#requests.list([]);
 		const mine = all.items.filter((request) => request.requester.id === this.#userId);
-		await Promise.all([this.#loadMedia(mine), this.#loadStages(this.#linked(mine))]);
+		await Promise.all([this.media.load(mine), this.#loadStages(this.#linked(mine))]);
 		return mine;
 	}
 
@@ -92,22 +90,6 @@ export class MyRequests {
 	/** The requests Catalog has linked to a title: only those have pipeline rows. */
 	#linked(requests: RequestResponse[]): string[] {
 		return requests.flatMap((request) => (request.titleId ? [request.id] : []));
-	}
-
-	async #loadMedia(requests: RequestResponse[]): Promise<void> {
-		const missing = requests.filter((r) => !this.media.has(mediaKey(r.kind, r.tmdbId)));
-		await Promise.all(
-			missing.map(async (request) => {
-				try {
-					this.media.set(
-						mediaKey(request.kind, request.tmdbId),
-						await this.#requests.media(request.kind, request.tmdbId)
-					);
-				} catch {
-					// The row falls back to the TMDB ID.
-				}
-			})
-		);
 	}
 
 	async #loadStages(requests: string[]): Promise<void> {
@@ -122,7 +104,7 @@ export class MyRequests {
 	}
 
 	mediaOf(request: RequestResponse): DiscoverDetailResponse | undefined {
-		return this.media.get(mediaKey(request.kind, request.tmdbId));
+		return this.media.get(request);
 	}
 
 	nameOf(request: RequestResponse): string {
@@ -134,7 +116,7 @@ export class MyRequests {
 		const row = this.stages.get(request.id);
 		if (row && IN_FLIGHT.includes(request.status)) {
 			return {
-				label: STAGE_LABELS[row.stage as Stage] ?? row.stage,
+				label: stageLabel(row.stage),
 				failed: row.failed,
 				detail: row.detail
 			};
@@ -152,7 +134,7 @@ export class MyRequests {
 		const row = this.stages.get(request.id);
 		if (row && IN_FLIGHT.includes(request.status)) {
 			if (row.failed) return StatusTone.ACTION;
-			return STAGE_TONES[row.stage as Stage] ?? StatusTone.INFO;
+			return stageTone(row.stage);
 		}
 		return REQUEST_STATUS_TONES[request.status as RequestStatus] ?? StatusTone.INFO;
 	}

@@ -9,6 +9,7 @@ import (
 	identityapi "magpie/internal/identity/api"
 	"magpie/internal/platform/connections"
 	"magpie/internal/platform/health"
+	"magpie/internal/platform/settings"
 
 	"go.uber.org/fx"
 )
@@ -36,13 +37,13 @@ func TestFirstRunGatesTheAPIUntilTheLocalAdminExists(t *testing.T) {
 		}
 	}
 
-	rec := h.do(http.MethodPost, connectionsPath+"/tmdb/test", nil)
+	rec := h.do(http.MethodPost, connectionsPath+"/tmdb/probe", connections.UpdateConnectionsRequest{TMDB: &settings.TMDBConnection{}})
 	var tested connections.ServiceHealthResponse
 	if err := json.NewDecoder(rec.Body).Decode(&tested); err != nil || rec.Code != http.StatusOK {
-		t.Fatalf("test TMDB = %d, %v", rec.Code, err)
+		t.Fatalf("probe TMDB = %d, %v", rec.Code, err)
 	}
 	if tested.Status != health.StatusNotConfigured {
-		t.Errorf("unconfigured TMDB tests as %s, want %s", tested.Status, health.StatusNotConfigured)
+		t.Errorf("unconfigured TMDB probes as %s, want %s", tested.Status, health.StatusNotConfigured)
 	}
 
 	admins, err := reader.Admins(context.Background())

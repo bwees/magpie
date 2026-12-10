@@ -231,7 +231,7 @@ func TestALostLeaseTakesTheTranscodeOffLiveNow(t *testing.T) {
 			problems = append(problems, fmt.Sprintf("job failures = %+v, want one to retry", failed))
 		}
 		rows := getJSON[[]activity.PipelineRowResponse](s.harness, pipelinePath+titleQuery+string(title))
-		if len(rows) != 1 || rows[0].Transcode == nil || rows[0].Transcode.State != activityapi.TranscodeQueued {
+		if len(rows) != 1 || rows[0].Steps.Transcode.State != string(activityapi.StepQueued) {
 			problems = append(problems, fmt.Sprintf("pipeline = %+v, want the transcode queued", rows))
 		}
 		active := getJSON[[]activity.PipelineRowResponse](s.harness, pipelinePath+activeQuery)

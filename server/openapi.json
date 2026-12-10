@@ -4629,10 +4629,6 @@
 					"number": {
 						"type": "integer"
 					},
-					"percent": {
-						"nullable": true,
-						"type": "integer"
-					},
 					"requestId": {
 						"nullable": true,
 						"type": "string"
@@ -4652,9 +4648,6 @@
 					"titleId": {
 						"type": "string"
 					},
-					"transcode": {
-						"$ref": "#/components/schemas/TranscodeChipResponse"
-					},
 					"updatedAt": {
 						"format": "date-time",
 						"type": "string"
@@ -4669,7 +4662,6 @@
 					"episodeId",
 					"failed",
 					"number",
-					"percent",
 					"requestId",
 					"season",
 					"stage",
@@ -7485,31 +7477,6 @@
 				},
 				"required": [
 					"seasons"
-				],
-				"type": "object"
-			},
-			"TranscodeChipResponse": {
-				"properties": {
-					"jobId": {
-						"nullable": true,
-						"type": "string"
-					},
-					"reason": {
-						"type": "string"
-					},
-					"savedPercent": {
-						"nullable": true,
-						"type": "integer"
-					},
-					"state": {
-						"type": "string"
-					}
-				},
-				"required": [
-					"jobId",
-					"reason",
-					"savedPercent",
-					"state"
 				],
 				"type": "object"
 			},
@@ -17241,77 +17208,6 @@
 					}
 				},
 				"summary": "Probe unsaved values for one connection without saving them (admin)",
-				"tags": [
-					"api",
-					"platform"
-				]
-			}
-		},
-		"/api/platform/connections/{service}/test": {
-			"post": {
-				"description": "#### Controller: \n\n`magpie/internal/platform/connections.(*Controller).test`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
-				"operationId": "testConnection",
-				"parameters": [
-					{
-						"description": "tmdb, qbittorrent, prowlarr, jellyfin or opensubtitles",
-						"in": "path",
-						"name": "service",
-						"required": true,
-						"schema": {
-							"type": "string"
-						}
-					},
-					{
-						"in": "header",
-						"name": "Accept",
-						"schema": {
-							"type": "string"
-						}
-					}
-				],
-				"responses": {
-					"200": {
-						"content": {
-							"application/json": {
-								"schema": {
-									"$ref": "#/components/schemas/ServiceHealthResponse"
-								}
-							}
-						},
-						"description": "OK"
-					},
-					"400": {
-						"content": {
-							"application/json": {
-								"schema": {
-									"$ref": "#/components/schemas/HTTPError"
-								}
-							},
-							"application/xml": {
-								"schema": {
-									"$ref": "#/components/schemas/HTTPError"
-								}
-							}
-						},
-						"description": "Bad Request _(validation or deserialization error)_"
-					},
-					"500": {
-						"content": {
-							"application/json": {
-								"schema": {
-									"$ref": "#/components/schemas/HTTPError"
-								}
-							},
-							"application/xml": {
-								"schema": {
-									"$ref": "#/components/schemas/HTTPError"
-								}
-							}
-						},
-						"description": "Internal Server Error _(panics)_"
-					}
-				},
-				"summary": "Probe one stored connection now (admin)",
 				"tags": [
 					"api",
 					"platform"

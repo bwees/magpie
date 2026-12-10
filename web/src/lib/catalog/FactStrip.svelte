@@ -8,6 +8,7 @@
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { Button } from '$lib/components/ui/button';
 	import { STAGE_STYLES, TONE_DOT, TONE_TEXT } from '$lib/components/status';
+	import { STAGE_ICONS } from '$lib/components/status-icons';
 	import type { MediaFileResponse } from '$lib/sdk';
 	import { cn } from '$lib/utils';
 	import { audioFact, qualityFact, sizeFact, subtitleFact } from './title-facts';
@@ -28,6 +29,7 @@
 	]);
 	const status = $derived(pipeline.titleStatus);
 	const style = $derived(STAGE_STYLES[status.stage]);
+	const StageIcon = $derived(STAGE_ICONS[status.stage]);
 	const PERCENT_MAX = 100;
 </script>
 
@@ -46,17 +48,17 @@
 	<div class="col-span-2 min-w-0 sm:col-span-1 lg:px-4" data-testid="title-status">
 		<dt class="sr-only">Status</dt>
 		<dd>
-			{#if pipeline.status === LoadStatus.LOADING}
+			{#if pipeline.block.status === LoadStatus.LOADING}
 				<Skeleton class="h-4 w-32 bg-white/20" />
-			{:else if pipeline.status === LoadStatus.ERROR}
+			{:else if pipeline.block.status === LoadStatus.ERROR}
 				<p class="type-row text-status-action">Status unavailable</p>
 				<p class="flex items-center gap-2 text-xs text-white/70">
-					{pipeline.error}
-					<Button size="xs" variant="outline" onclick={() => pipeline.retry()}>Retry</Button>
+					{pipeline.block.error}
+					<Button size="xs" variant="outline" onclick={() => pipeline.load()}>Retry</Button>
 				</p>
 			{:else}
 				<p class={cn('type-row flex items-center gap-1.5', TONE_TEXT[style.tone])}>
-					<style.icon class={cn('size-3.5', style.running && 'motion-safe:animate-spin')} />
+					<StageIcon class={cn('size-3.5', style.running && 'motion-safe:animate-spin')} />
 					{status.label}
 				</p>
 				{#if status.percent !== null}

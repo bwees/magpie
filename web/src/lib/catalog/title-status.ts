@@ -1,15 +1,15 @@
-import { Stage } from '$lib/activity/pipeline';
+import { STAGE_STATUS, Stage, stageLabel } from '$lib/activity/pipeline';
 import {
 	downloadPhaseLabel,
 	jobPhaseLabel,
+	PROCESSING_STEPS,
+	speedAndTimeLeft,
 	STEP_NAMES,
 	StepName,
 	StepState
 } from '$lib/activity/steps';
 import { StatusStage } from '$lib/components/status';
-import { formatEta } from '$lib/downloads/downloads';
-import { formatSpeed } from '$lib/format';
-import type { PipelineRowResponse, PipelineStepResponse } from '$lib/sdk';
+import type { PipelineRowResponse } from '$lib/sdk';
 
 /** The Title page's status model: one status per episode, season and Title, from the pipeline steps. */
 
@@ -39,23 +39,14 @@ export const STEP_STATE_STAGES: Record<StepState, StatusStage> = {
 	[StepState.SKIPPED]: StatusStage.MISSING
 };
 
-/** The steps after the import: the episode is watchable while they run. */
-const PROCESSING_STEPS = [StepName.SUBTITLES, StepName.TRANSCODE];
-
 const WAITING_LABELS: Record<string, string> = {
 	[StepName.SUBTITLES]: 'Waiting for subtitles',
 	[StepName.TRANSCODE]: 'Waiting for transcode'
 };
 
-const ROW_STAGE_LABELS: Record<string, string> = {
-	[Stage.REQUESTED]: 'Waiting',
-	[Stage.SEARCHING]: 'Searching',
-	[Stage.DOWNLOADING]: 'Downloading',
-	[Stage.IMPORTING]: 'Importing',
-	[Stage.AVAILABLE]: 'Available'
-};
-
 const LABEL_SEPARATOR = ' · ';
+
+const STAGES: string[] = Object.values(Stage);
 
 /** What Catalog says about an episode that has no pipeline row yet. */
 export interface EpisodeFacts {
@@ -133,10 +124,10 @@ export function episodeStatus(
 	}
 	if (!wanted) return status(StatusStage.MISSING, 'Not monitored');
 	if (row.stage === Stage.DOWNLOADING) {
-		return status(StatusStage.DOWNLOADING, withPercent('Downloading', row.percent));
+		return status(StatusStage.DOWNLOADING, withPercent('Downloading', row.steps.download.percent));
 	}
 	if (row.stage === Stage.IMPORTING) return status(StatusStage.IMPORTING, 'Importing');
-	return status(StatusStage.MISSING, ROW_STAGE_LABELS[row.stage] ?? row.stage);
+	return status(StatusStage.MISSING, stageLabel(row.stage));
 }
 
 /** The season icon takes the most pressing episode state: a failure, then acquisition, then processing. */
@@ -183,29 +174,6 @@ export interface TitleStatus {
 	detail: string;
 }
 
-/** The least advanced stage of a row, for a Title with no work and no file. */
-const STAGE_ORDER: string[] = [
-	Stage.REQUESTED,
-	Stage.SEARCHING,
-	Stage.DOWNLOADING,
-	Stage.IMPORTING,
-	Stage.AVAILABLE
-];
-
-const WAITING_STAGES: Record<string, StatusStage> = {
-	[Stage.REQUESTED]: StatusStage.REQUESTED,
-	[Stage.SEARCHING]: StatusStage.SEARCHING
-};
-
-function downloadDetail(step: PipelineStepResponse): string {
-	const parts: string[] = [];
-	if (step.speedBps !== null) parts.push(formatSpeed(step.speedBps));
-	if (step.secondsLeft !== null && step.secondsLeft > 0) {
-		parts.push(`${formatEta(step.secondsLeft)} left`);
-	}
-	return parts.join(LABEL_SEPARATOR);
-}
-
 /**
  * The status cell of the fact strip. Acquisition comes before subtitles and transcodes. Only wanted
  * rows count, so an unmonitored episode cannot lead the Title (HA12).
@@ -227,7 +195,7 @@ export function titleStatus(rows: PipelineRowResponse[]): TitleStatus {
 			StatusStage.DOWNLOADING,
 			withPercent(phase, step.percent, LABEL_SEPARATOR),
 			step.percent,
-			downloadDetail(step)
+			speedAndTimeLeft(step.speedBps, step.secondsLeft)
 		);
 	}
 	if (counted.some((row) => row.steps.import.state === StepState.RUNNING)) {
@@ -252,11 +220,11 @@ export function titleStatus(rows: PipelineRowResponse[]): TitleStatus {
 	if (counted.length === 0) return cell(StatusStage.MISSING, 'Nothing yet');
 	if (counted.every(isWatchable)) return cell(StatusStage.AVAILABLE, 'Available');
 	const least = counted.reduce((first, row) =>
-		STAGE_ORDER.indexOf(row.stage) < STAGE_ORDER.indexOf(first.stage) ? row : first
+		STAGES.indexOf(row.stage) < STAGES.indexOf(first.stage) ? row : first
 	);
 	return cell(
-		WAITING_STAGES[least.stage] ?? StatusStage.MISSING,
-		ROW_STAGE_LABELS[least.stage] ?? least.stage,
+		STAGE_STATUS[least.stage as Stage] ?? StatusStage.MISSING,
+		stageLabel(least.stage),
 		null,
 		least.detail
 	);

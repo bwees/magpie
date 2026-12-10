@@ -18,6 +18,7 @@ import {
 	TONE_TEXT,
 	ICON_SIZE_CLASSES
 } from './status';
+import { STAGE_ICONS } from './status-icons';
 
 describe('status stages', () => {
 	it.each([
@@ -31,7 +32,7 @@ describe('status stages', () => {
 		[StatusStage.MISSING, CircleDashed, StatusTone.INFO],
 		[StatusStage.INCOMPLETE, CircleAlert, StatusTone.WAITING]
 	])('%s uses its icon and tone', (stage, icon, tone) => {
-		expect(STAGE_STYLES[stage].icon).toBe(icon);
+		expect(STAGE_ICONS[stage]).toBe(icon);
 		expect(STAGE_STYLES[stage].tone).toBe(tone);
 	});
 

@@ -1,12 +1,10 @@
 package activity
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"magpie/internal/activity/api"
@@ -66,29 +64,30 @@ type historyRow struct {
 func (historyRow) TableName() string { return "activity_history" }
 
 type pipelineRow struct {
-	TitleID       string `gorm:"column:title_id;primaryKey"`
-	EpisodeID     string `gorm:"column:episode_id;primaryKey"`
-	Season        int
-	Number        int
-	Wanted        bool
-	Search        searchFacet
-	Download      downloadFacet
-	DownloadID    string `gorm:"column:download_id"`
-	File          fileFacet
-	MediaFileID   string `gorm:"column:media_file_id"`
-	Jellyfin      bool
-	Note          string
-	Stage         api.Stage
-	Failed        bool
-	Detail        string
-	SubsChip      *string `gorm:"column:subs_chip"`
-	TranscodeChip *string `gorm:"column:transcode_chip"`
-	Steps         string  `gorm:"column:steps"`
-	LastEventID   string  `gorm:"column:last_event_id"`
-	UpdatedAt     time.Time
+	TitleID     string `gorm:"column:title_id;primaryKey"`
+	EpisodeID   string `gorm:"column:episode_id;primaryKey"`
+	Season      int
+	Number      int
+	Wanted      bool
+	Search      searchFacet
+	Download    downloadFacet
+	DownloadID  string `gorm:"column:download_id"`
+	File        fileFacet
+	MediaFileID string `gorm:"column:media_file_id"`
+	Jellyfin    bool
+	Note        string
+	Stage       api.Stage
+	Failed      bool
+	Detail      string
+	SubsChip    *string `gorm:"column:subs_chip"`
+	Steps       string  `gorm:"column:steps"`
+	LastEventID string  `gorm:"column:last_event_id"`
+	UpdatedAt   time.Time
 }
 
 func (pipelineRow) TableName() string { return "activity_pipeline" }
+
+const transcodeStateSQL = "json_extract(steps, '$.transcode.state')"
 
 type notificationRow struct {
 	ID        string `gorm:"primaryKey"`
@@ -227,10 +226,6 @@ func (r pipelineRow) facets() (facets, error) {
 		f.Subs = &api.SubsChip{}
 		err = json.Unmarshal([]byte(*r.SubsChip), f.Subs)
 	}
-	if r.TranscodeChip != nil && err == nil {
-		f.Transcode = &api.TranscodeChip{}
-		err = json.Unmarshal([]byte(*r.TranscodeChip), f.Transcode)
-	}
 	if r.Steps != "" && err == nil {
 		err = json.Unmarshal([]byte(r.Steps), &f.Steps)
 	}
@@ -247,7 +242,7 @@ func (r *pipelineRow) setFacets(f facets) error {
 	r.MediaFileID, r.Jellyfin, r.Note = string(f.MediaFile), f.Jellyfin, f.Note
 	stage := derive(f)
 	r.Stage, r.Failed, r.Detail = stage.Stage, stage.Failed, stage.Detail
-	r.SubsChip, r.TranscodeChip = nil, nil
+	r.SubsChip = nil
 	steps, err := encodeJSON(f.Steps)
 	if err != nil {
 		return err
@@ -260,13 +255,6 @@ func (r *pipelineRow) setFacets(f facets) error {
 		}
 		r.SubsChip = &chip
 	}
-	if f.Transcode != nil {
-		chip, err := encodeJSON(f.Transcode)
-		if err != nil {
-			return err
-		}
-		r.TranscodeChip = &chip
-	}
 	return nil
 }
 
@@ -274,7 +262,7 @@ func (r pipelineRow) row() (api.PipelineRow, error) {
 	f, err := r.facets()
 	row := api.PipelineRow{
 		Title: domain.TitleID(r.TitleID), Season: r.Season, Number: r.Number, Wanted: r.Wanted, Stage: r.Stage, Failed: r.Failed,
-		Detail: r.Detail, Steps: f.Steps.steps(), Subs: f.Subs, Transcode: f.Transcode, Updated: r.UpdatedAt,
+		Detail: r.Detail, Steps: f.Steps.steps(), Subs: f.Subs, Updated: r.UpdatedAt,
 	}
 	if r.EpisodeID != movieEpisode {
 		episode := domain.EpisodeID(r.EpisodeID)
@@ -334,12 +322,8 @@ func (r *Repository) timeline(ctx context.Context, title domain.TitleID, milesto
 	return convert(rows, timelineRow.entry)
 }
 
-func (r *Repository) History(ctx context.Context, minSeverity string, p api.Page) ([]api.TimelineEntry, error) {
-	return r.filteredHistory(ctx, HistoryFilter{MinSeverity: minSeverity}, p)
-}
-
-// filteredHistory returns the history rows that match f, newest first, without hidden event types.
-func (r *Repository) filteredHistory(ctx context.Context, f HistoryFilter, p api.Page) ([]api.TimelineEntry, error) {
+// History returns the history rows that match f, newest first, without hidden event types.
+func (r *Repository) History(ctx context.Context, f HistoryFilter, p api.Page) ([]api.TimelineEntry, error) {
 	q := r.db.Read(ctx).Where("type NOT IN ?", hiddenHistoryTypes)
 	if least := severityAtLeast(f.MinSeverity); least != nil {
 		q = q.Where("severity IN ?", least)
@@ -370,37 +354,6 @@ func (r *Repository) Pipeline(ctx context.Context, title domain.TitleID) ([]api.
 	return convert(rows, pipelineRow.row)
 }
 
-// TitleStages picks each title's least-advanced row. Rows the user stopped monitoring count only when
-// no row of the title is monitored.
-func (r *Repository) TitleStages(ctx context.Context, titles []domain.TitleID) (map[domain.TitleID]api.PipelineRow, error) {
-	stages := map[domain.TitleID]api.PipelineRow{}
-	if len(titles) == 0 {
-		return stages, nil
-	}
-	var rows []pipelineRow
-	if err := r.db.Read(ctx).Where("title_id IN ?", titles).Order("title_id, season, number, episode_id").Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	byTitle := map[string][]pipelineRow{}
-	for _, row := range rows {
-		byTitle[row.TitleID] = append(byTitle[row.TitleID], row)
-	}
-	for title, rows := range byTitle {
-		if wanted := slices.DeleteFunc(slices.Clone(rows), func(r pipelineRow) bool { return !r.Wanted }); len(wanted) > 0 {
-			rows = wanted
-		}
-		least := slices.MinFunc(rows, func(a, b pipelineRow) int {
-			return cmp.Compare(slices.Index(api.Stages(), a.Stage), slices.Index(api.Stages(), b.Stage))
-		})
-		row, err := least.row()
-		if err != nil {
-			return nil, err
-		}
-		stages[domain.TitleID(title)] = row
-	}
-	return stages, nil
-}
-
 // PipelineOf returns the rows of each listed title in season/number order. Titles without rows are absent.
 func (r *Repository) PipelineOf(ctx context.Context, titles []domain.TitleID) (map[domain.TitleID][]api.PipelineRow, error) {
 	byTitle := map[domain.TitleID][]api.PipelineRow{}
@@ -425,8 +378,8 @@ func (r *Repository) PipelineOf(ctx context.Context, titles []domain.TitleID) (m
 func (r *Repository) ActivePipeline(ctx context.Context, limit int) ([]api.PipelineRow, error) {
 	var rows []pipelineRow
 	err := r.db.Read(ctx).
-		Where("(failed = ? AND stage IN ?) OR json_extract(transcode_chip, '$.State') = ?",
-			false, []api.Stage{api.StageSearching, api.StageDownloading, api.StageImporting}, api.TranscodeRunning).
+		Where("(failed = ? AND stage IN ?) OR "+transcodeStateSQL+" = ?",
+			false, []api.Stage{api.StageSearching, api.StageDownloading, api.StageImporting}, api.StepRunning).
 		Order("updated_at DESC").Limit(limit).Find(&rows).Error
 	if err != nil {
 		return nil, err
@@ -499,7 +452,7 @@ func (r *Repository) pipelineRowsDownloading(tx *gorm.DB, download domain.Downlo
 func (r *Repository) unsettledRows(ctx context.Context) ([]pipelineRow, error) {
 	var rows []pipelineRow
 	err := r.db.Read(ctx).
-		Where("download = ? OR json_extract(transcode_chip, '$.State') = ?", downloadActive, api.TranscodeRunning).
+		Where("download = ? OR "+transcodeStateSQL+" = ?", downloadActive, api.StepRunning).
 		Find(&rows).Error
 	return rows, err
 }

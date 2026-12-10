@@ -107,7 +107,7 @@ func (r *PipelineRepair) owners(ctx context.Context, rows []pipelineRow) (owners
 		if !running(f) {
 			continue
 		}
-		id := *f.Transcode.Job
+		id := *f.Steps.Transcode.Job
 		job, err := r.transcode.Job(ctx, id)
 		switch {
 		case errors.Is(err, transcodeapi.ErrNotFound):
@@ -146,29 +146,32 @@ func (o owners) settle(f facets) (facets, bool) {
 	settled := false
 	if f.Download == downloadActive && !slices.Contains(o.live, f.DownloadID) {
 		f.Download, settled = downloadIdle, true
+		if f.Steps.Download.State == api.StepRunning {
+			f.Steps.Download = stepRecord{}
+		}
 	}
 	if running(f) {
-		if chip, ended := chipAfter(o.jobs[*f.Transcode.Job]); ended {
-			f.Transcode, settled = chip, true
+		if step, ended := stepAfter(o.jobs[*f.Steps.Transcode.Job]); ended {
+			f.Steps.Transcode, settled = step, true
 		}
 	}
 	return f, settled
 }
 
 func running(f facets) bool {
-	return f.Transcode != nil && f.Transcode.State == api.TranscodeRunning && f.Transcode.Job != nil
+	return f.Steps.Transcode.State == api.StepRunning && f.Steps.Transcode.Job != nil
 }
 
-// chipAfter is the chip a RUNNING chip becomes once no agent holds its job. A job Transcode doesn't know or
-// cancelled leaves no chip. Any other job keeps the chip; its own events move it.
-func chipAfter(job *transcodeapi.Job) (*api.TranscodeChip, bool) {
+// stepAfter is the transcode step a RUNNING step becomes once no agent holds its job. A job Transcode
+// doesn't know or cancelled leaves no step. Any other job keeps the step; its own events move it.
+func stepAfter(job *transcodeapi.Job) (stepRecord, bool) {
 	switch {
 	case job == nil || job.State == transcodeapi.StateCancelled:
-		return nil, true
+		return stepRecord{}, true
 	case job.State == transcodeapi.StateQueued || job.State == transcodeapi.StateOffered:
-		return &api.TranscodeChip{State: api.TranscodeQueued}, true
+		return reached(api.StepQueued, time.Now().UTC(), ""), true
 	}
-	return nil, false
+	return stepRecord{}, false
 }
 
 type repairTask struct{}

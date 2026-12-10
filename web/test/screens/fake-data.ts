@@ -49,7 +49,7 @@ import {
 	AttentionKind,
 	AttentionTier
 } from '../../src/lib/activity/attention';
-import { Severity, Stage, SubsState, TranscodeState } from '../../src/lib/activity/pipeline';
+import { Severity, Stage, SubsState } from '../../src/lib/activity/pipeline';
 import { StepState, stepsNotRun } from '../../src/lib/activity/steps';
 import { DownloadState, SeedingMode } from '../../src/lib/downloads/downloads';
 import { MediaKind, StreamKind } from '../../src/lib/library/library';
@@ -445,6 +445,16 @@ function w1Steps(titleId: string | undefined, episodeId: string | null | undefin
 					secondsLeft: 540
 				})
 			};
+		case 'M2':
+			return {
+				...stepsNotRun(),
+				download: w1Step(StepState.RUNNING, {
+					at: ago(2 * MINUTE_MS),
+					percent: W3_DOWNLOAD_PERCENT,
+					speedBps: W1_OPPENHEIMER_SPEED_BPS,
+					secondsLeft: 240
+				})
+			};
 		case W1_OPPENHEIMER_ID:
 			return {
 				...stepsNotRun(),
@@ -571,7 +581,6 @@ function row(overrides: Partial<PipelineRowResponse>): PipelineRowResponse {
 		detail: '',
 		updatedAt: ago(HOUR_MS),
 		wanted: true,
-		percent: null,
 		requestId: null,
 		steps: w1Steps(overrides.titleId ?? MOVIE_ID, overrides.episodeId),
 		...overrides
@@ -600,15 +609,13 @@ export const PIPELINE: PipelineRowResponse[] = [
 		titleId: 'M1',
 		stage: Stage.AVAILABLE,
 		updatedAt: ago(20 * MINUTE_MS),
-		subs: { state: SubsState.SETTLED, satisfied: [ENGLISH], missing: ['es'] },
-		transcode: { state: TranscodeState.RUNNING, jobId: 'J1', reason: '', savedPercent: null }
+		subs: { state: SubsState.SETTLED, satisfied: [ENGLISH], missing: ['es'] }
 	}),
 	row({
 		titleId: 'M2',
 		stage: Stage.DOWNLOADING,
 		downloadId: 'D1',
 		detail: '18.2 MB/s · 4 min left',
-		percent: W3_DOWNLOAD_PERCENT,
 		updatedAt: ago(2 * MINUTE_MS)
 	}),
 	row({

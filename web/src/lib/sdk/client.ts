@@ -456,26 +456,18 @@ export type SubsChipResponse = {
     satisfied: string[];
     state: string;
 };
-export type TranscodeChipResponse = {
-    jobId: string | null;
-    reason: string;
-    savedPercent: number | null;
-    state: string;
-};
 export type PipelineRowResponse = {
     detail: string;
     downloadId: string | null;
     episodeId: string | null;
     failed: boolean;
     "number": number;
-    percent: number | null;
     requestId: string | null;
     season: number;
     stage: string;
     steps: PipelineStepsResponse;
     subs?: SubsChipResponse;
     titleId: string;
-    transcode?: TranscodeChipResponse;
     updatedAt: string;
     wanted: boolean;
 };
@@ -4900,29 +4892,6 @@ export function probeConnection(service: string, updateConnectionsRequest: Updat
             Accept: accept
         })
     })));
-}
-/**
- * Probe one stored connection now (admin)
- */
-export function testConnection(service: string, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchJson<{
-        status: 200;
-        data: ServiceHealthResponse;
-    } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
-    }>(`/api/platform/connections/${encodeURIComponent(service)}/test`, {
-        ...opts,
-        method: "POST",
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
-    }));
 }
 /**
  * Forget the import to start over; anything committed stays (admin)

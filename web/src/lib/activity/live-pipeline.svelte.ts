@@ -59,7 +59,7 @@ export class LivePipeline {
 		return () => stops.forEach((stop) => stop());
 	}
 
-	/** Samples the live values on the beat, and marks them stale while online returns false. */
+	/** Marks the live values stale while online returns false. */
 	followConnection(online: () => boolean): () => void {
 		this.#online = online;
 		const stop = this.store.start();

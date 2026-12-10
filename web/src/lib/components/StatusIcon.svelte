@@ -10,6 +10,7 @@
 		StatusStage,
 		TONE_SOFT
 	} from './status';
+	import { STAGE_ICONS } from './status-icons';
 
 	let {
 		stage,
@@ -28,6 +29,7 @@
 	} = $props();
 
 	const style = $derived(STAGE_STYLES[stage]);
+	const Icon = $derived(STAGE_ICONS[stage]);
 	const text = $derived(label ?? style.label);
 </script>
 
@@ -46,9 +48,7 @@
 				className
 			)}
 		>
-			<style.icon
-				class={cn(GLYPH_SIZE_CLASSES[size], style.running && 'motion-safe:animate-spin')}
-			/>
+			<Icon class={cn(GLYPH_SIZE_CLASSES[size], style.running && 'motion-safe:animate-spin')} />
 		</button>
 	{/snippet}
 	<p class="type-row">{text}</p>

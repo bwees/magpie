@@ -2,13 +2,15 @@ import { SvelteMap } from 'svelte/reactivity';
 import type { DownloadProgressed, JobProgressed, PipelineRowResponse } from '$lib/sdk';
 import { nanosecondsToSeconds } from '$lib/downloads/downloads';
 import { LiveEventType, type LiveEvents } from './activity-source';
-import { percentOf } from './live-progress.svelte';
 import { downloadPhaseLabel, jobPhaseLabel, StepState } from './steps';
 
-/** How often the store samples the total download speed. */
-export const LIVE_SAMPLE_INTERVAL_MS = 2_000;
-/** Two minutes of samples. */
-export const LIVE_SAMPLE_COUNT = 60;
+const PERCENT = 100;
+
+function percentOf(progress: number): number {
+	return Math.round(progress * PERCENT);
+}
+
+const CONNECTION_CHECK_INTERVAL_MS = 2_000;
 
 /** What one live work item is: a Download (one torrent, maybe many episodes) or a transcode Job. */
 export enum WorkKind {
@@ -36,12 +38,6 @@ export interface LiveWork {
 	sampledAt: number | null;
 	/** True while the live connection is down: the values are the last sample, not current ones. */
 	stale: boolean;
-}
-
-/** The total download speed at one time. A null speed marks a gap: the connection was down. */
-export interface SpeedSample {
-	at: number;
-	downBps: number | null;
 }
 
 export interface LiveProgressOptions {
@@ -95,11 +91,9 @@ function worksOf(row: PipelineRowResponse): LiveWork[] {
 /**
  * Live progress for every running Download and transcode Job, keyed by Title. Rows that share a
  * Download (a season pack) or a Job are one work item. While the live connection is down the store
- * takes no speed samples: it marks the items stale and records one gap in the speed history.
+ * marks the items stale.
  */
 export class LiveProgressStore {
-	samples = $state<SpeedSample[]>([]);
-
 	readonly #works = new SvelteMap<string, LiveWork>();
 	readonly #online: () => boolean;
 	readonly #now: () => number;
@@ -146,6 +140,40 @@ export class LiveProgressStore {
 		return this.#works.get(workKey(kind, id));
 	}
 
+	/** Puts the newest live sample of the row's Download or Job into the step it runs in. */
+	withLive(row: PipelineRowResponse): PipelineRowResponse {
+		const sampled = (work: LiveWork | undefined) => (work?.sampledAt ? work : undefined);
+		const download = sampled(
+			row.downloadId ? this.get(WorkKind.DOWNLOAD, row.downloadId) : undefined
+		);
+		const jobId = row.steps.transcode.jobId;
+		const job = sampled(jobId ? this.get(WorkKind.JOB, jobId) : undefined);
+		if (!download && !job) return row;
+		return {
+			...row,
+			steps: {
+				...row.steps,
+				download: download
+					? {
+							...row.steps.download,
+							phase: download.phase,
+							percent: download.percent,
+							speedBps: download.speedBps,
+							secondsLeft: download.secondsLeft
+						}
+					: row.steps.download,
+				transcode: job
+					? {
+							...row.steps.transcode,
+							phase: job.phase,
+							percent: job.percent,
+							secondsLeft: job.secondsLeft
+						}
+					: row.steps.transcode
+			}
+		};
+	}
+
 	/** Applies the progress events until the returned function is called. */
 	connect(live: LiveEvents): () => void {
 		const stops = [
@@ -159,42 +187,18 @@ export class LiveProgressStore {
 		return () => stops.forEach((stop) => stop());
 	}
 
-	/**
-	 * Takes one speed sample: the total of every fresh Download. While offline it takes none; it marks the
-	 * work stale and records a single gap instead.
-	 */
-	sample(): void {
-		const at = this.#now();
-		if (!this.#online()) {
-			for (const [key, work] of this.#works) {
-				if (!work.stale) this.#works.set(key, { ...work, stale: true });
-			}
-			this.#gap(at);
-			return;
+	/** Marks every work item stale while the live connection is down. */
+	checkConnection(): void {
+		if (this.#online()) return;
+		for (const [key, work] of this.#works) {
+			if (!work.stale) this.#works.set(key, { ...work, stale: true });
 		}
-		const downloads = [...this.#works.values()].filter((work) => work.kind === WorkKind.DOWNLOAD);
-		const fresh = downloads.filter((work) => !work.stale && work.speedBps !== null);
-		if (fresh.length === 0 && downloads.some((work) => work.stale)) {
-			// Back online, but no Download has reported since: the gap goes on.
-			this.#gap(at);
-			return;
-		}
-		const downBps = fresh.reduce((total, work) => total + (work.speedBps ?? 0), 0);
-		this.#push({ at, downBps });
 	}
 
-	#gap(at: number): void {
-		if (this.samples.at(-1)?.downBps !== null) this.#push({ at, downBps: null });
-	}
-
-	/** Samples on the beat until the returned function is called. */
+	/** Checks the connection on the beat until the returned function is called. */
 	start(): () => void {
-		const timer = setInterval(() => this.sample(), LIVE_SAMPLE_INTERVAL_MS);
+		const timer = setInterval(() => this.checkConnection(), CONNECTION_CHECK_INTERVAL_MS);
 		return () => clearInterval(timer);
-	}
-
-	#push(sample: SpeedSample): void {
-		this.samples = [...this.samples, sample].slice(-LIVE_SAMPLE_COUNT);
 	}
 
 	#downloadProgressed(progress: DownloadProgressed): void {

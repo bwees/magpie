@@ -3,13 +3,12 @@
 	import LoadState from '$lib/components/LoadState.svelte';
 	import FilterChips from '$lib/components/FilterChips.svelte';
 	import LoadError from '$lib/components/LoadError.svelte';
-	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { POSTER_GRID } from '$lib/catalog/layout';
 	import LibraryControls from '$lib/catalog/LibraryControls.svelte';
 	import LibraryPosterCard from '$lib/catalog/LibraryPosterCard.svelte';
 	import { seriesStatus } from '$lib/catalog/library-status';
 	import { LibraryLayout } from '$lib/catalog/library-titles';
-	import PosterGridSkeleton from '$lib/catalog/PosterGridSkeleton.svelte';
+	import LibrarySkeleton from '$lib/catalog/LibrarySkeleton.svelte';
 	import { formatSize } from '$lib/format';
 	import { getLive } from '$lib/live/live-client.svelte';
 	import { LoadStatus } from '$lib/load-status';
@@ -29,8 +28,6 @@
 	const page = new TvPage();
 	const profiles = new ProfileOptions();
 	const live = getLive();
-
-	const SKELETON_ROWS = 6;
 
 	onMount(() => {
 		void page.load();
@@ -83,16 +80,7 @@
 {/if}
 
 {#snippet skeleton()}
-	{#if page.layout === LibraryLayout.LIST}
-		<div class="hidden flex-col gap-2 md:flex">
-			{#each { length: SKELETON_ROWS }, i (i)}
-				<Skeleton class="h-16 w-full rounded-lg" />
-			{/each}
-		</div>
-		<div class="md:hidden"><PosterGridSkeleton /></div>
-	{:else}
-		<PosterGridSkeleton />
-	{/if}
+	<LibrarySkeleton layout={page.layout} rowClass="h-16" />
 {/snippet}
 
 {#snippet grid()}

@@ -9,6 +9,7 @@ import {
 import { LoadStatus } from '$lib/load-status';
 import { UNDO_TOAST_MS, showUndoToast, type UndoNotifier } from '$lib/components/undo-toast';
 import type { LiveEvents } from '$lib/activity/activity-source';
+import { RequestMedia } from './request-media.svelte';
 import { SDK_REQUESTS_API, type RequestsApi } from './requests-api';
 import {
 	FILTER_STATUSES,
@@ -17,8 +18,7 @@ import {
 	REQUEST_EVENTS,
 	RequestStatus,
 	StatusFilter,
-	filterCount,
-	mediaKey
+	filterCount
 } from './requests';
 
 export interface Viewer {
@@ -36,8 +36,7 @@ export class RequestsPage {
 	error = $state('');
 	items = $state<RequestResponse[]>([]);
 	counts = $state<StatusCountResponse[]>([]);
-	/** Name, year and poster per movie or series, keyed by mediaKey. */
-	readonly media = new SvelteMap<string, DiscoverDetailResponse>();
+	readonly media = new RequestMedia((kind, tmdbId) => this.#api.media(kind, tmdbId));
 	/** Requests with an action in flight. */
 	readonly busy = new SvelteSet<string>();
 
@@ -96,7 +95,7 @@ export class RequestsPage {
 			this.counts = result.counts;
 			this.error = '';
 			this.status = LoadStatus.READY;
-			void this.#loadMedia(result.items);
+			void this.media.load(result.items);
 		} catch (error) {
 			if (this.#latest !== request) return;
 			this.error = apiErrorMessage(error, 'Could not load requests.');
@@ -106,27 +105,8 @@ export class RequestsPage {
 		}
 	}
 
-	async #loadMedia(items: RequestResponse[]): Promise<void> {
-		const keys = items.map((item) => mediaKey(item.kind, item.tmdbId));
-		const missing = items.filter(
-			(_, index) => !this.media.has(keys[index]) && keys.indexOf(keys[index]) === index
-		);
-		await Promise.all(
-			missing.map(async (item) => {
-				try {
-					this.media.set(
-						mediaKey(item.kind, item.tmdbId),
-						await this.#api.media(item.kind, item.tmdbId)
-					);
-				} catch {
-					// The row falls back to the TMDB ID.
-				}
-			})
-		);
-	}
-
 	mediaOf(request: RequestResponse): DiscoverDetailResponse | undefined {
-		return this.media.get(mediaKey(request.kind, request.tmdbId));
+		return this.media.get(request);
 	}
 
 	canDecide(request: RequestResponse): boolean {

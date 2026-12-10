@@ -169,11 +169,6 @@ func merge(stored Connections, update Update) (Connections, []platformapi.Servic
 	return next, changed, nil
 }
 
-// Test probes one service now and records the result like a scheduled check.
-func (s *Service) Test(ctx context.Context, service platformapi.Service) (health.Check, error) {
-	return s.checker.Check(ctx, service)
-}
-
 func (s *Service) Health(ctx context.Context) ([]health.Check, error) {
 	return s.checker.Latest(ctx)
 }
