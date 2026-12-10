@@ -32,6 +32,7 @@ const USER: MeResponse = {
 	username: 'alice',
 	displayName: 'Alice',
 	role: 'REQUESTER',
+	setupInProgress: false,
 	localAdmin: false,
 	permissions: {
 		autoApproveMovies: false,
