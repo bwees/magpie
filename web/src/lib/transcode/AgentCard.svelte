@@ -5,6 +5,7 @@
 	import Minus from '@lucide/svelte/icons/minus';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import X from '@lucide/svelte/icons/x';
+	import DetailPopover from '$lib/components/DetailPopover.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
@@ -91,15 +92,33 @@
 		<ul class="flex flex-wrap gap-x-4 gap-y-1 text-sm" aria-label="Tested capabilities">
 			{#each CARD_CAPABILITIES as { capability, label } (capability)}
 				{@const summary = summarizeCapability(agent, capability)}
-				<li class="flex items-center gap-1" title={summary.errors.join('\n') || undefined}>
+				<li class="flex items-center gap-1">
 					{#if summary.status === CapabilityStatus.PASSED}
 						<Check class="size-4 text-emerald-500" aria-label="passed" />
+						{label}
 					{:else if summary.status === CapabilityStatus.FAILED}
-						<X class="size-4 text-destructive" aria-label="failed" />
+						<DetailPopover class="w-72" align="start">
+							{#snippet trigger(props)}
+								<button
+									{...props}
+									type="button"
+									class="flex items-center gap-1 underline decoration-dotted underline-offset-4"
+									aria-label="{label}: failed"
+								>
+									<X class="size-4 text-destructive" />
+									{label}
+								</button>
+							{/snippet}
+							<ul class="type-meta break-words">
+								{#each summary.errors as error, i (i)}
+									<li>{error}</li>
+								{/each}
+							</ul>
+						</DetailPopover>
 					{:else}
 						<Minus class="size-4 text-muted-foreground" aria-label="not tested" />
+						{label}
 					{/if}
-					{label}
 				</li>
 			{/each}
 		</ul>
