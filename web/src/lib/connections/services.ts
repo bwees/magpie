@@ -41,6 +41,10 @@ export interface FieldSpec {
 	label: string;
 	placeholder: string;
 	secret: boolean;
+	/** One line under the input: where to find the value. */
+	help?: string;
+	/** The field goes in the "Path mapping" block. */
+	pathMapping?: boolean;
 }
 
 type ConnectionKey = keyof UpdateConnectionsRequest & keyof ConnectionsResponse;
@@ -58,49 +62,65 @@ export interface ServiceSpec {
 
 export type FieldValues = Partial<Record<FieldKey, string>>;
 
-const URL_FIELD = (placeholder: string): FieldSpec => ({
+const DEFAULT_PORTS = {
+	QBITTORRENT: 8080,
+	PROWLARR: 9696,
+	JELLYFIN: 8096
+} as const;
+
+const URL_FIELD = (host: string, port: number): FieldSpec => ({
 	key: FieldKey.URL,
 	label: 'URL',
-	placeholder,
-	secret: false
+	placeholder: `http://${host}:${port}`,
+	secret: false,
+	help: `Start with http:// and add the port, usually ${port}.`
 });
-const API_KEY_FIELD: FieldSpec = {
+const API_KEY_FIELD = (help: string): FieldSpec => ({
 	key: FieldKey.API_KEY,
 	label: 'API key',
-	placeholder: 'API key',
-	secret: true
-};
+	placeholder: 'Paste the API key',
+	secret: true,
+	help
+});
 
 export const SERVICES: Record<Service, ServiceSpec> = {
 	[Service.TMDB]: {
 		service: Service.TMDB,
 		label: 'TMDB',
-		description: 'Titles, artwork and release dates. Get a free API key at themoviedb.org.',
+		description: 'Titles, artwork and release dates. The API key is free.',
 		key: 'tmdb',
 		path: 'tmdb',
-		fields: [API_KEY_FIELD]
+		fields: [API_KEY_FIELD('Find it on themoviedb.org → Settings → API → API Key.')]
 	},
 	[Service.QBITTORRENT]: {
 		service: Service.QBITTORRENT,
 		label: 'qBittorrent',
-		description: 'Downloads torrents. Needs qBittorrent 5.2 or newer with an API key.',
+		description: 'Downloads torrents. Needs qBittorrent 5.2 or newer.',
 		key: 'qbittorrent',
 		path: 'qbittorrent',
 		fields: [
-			URL_FIELD('http://qbittorrent:8080'),
-			API_KEY_FIELD,
-			{ key: FieldKey.CATEGORY, label: 'Category', placeholder: 'magpie', secret: false },
+			URL_FIELD('qbittorrent', DEFAULT_PORTS.QBITTORRENT),
+			API_KEY_FIELD('Find it in qBittorrent → Options → WebUI → API key.'),
+			{
+				key: FieldKey.CATEGORY,
+				label: 'Category',
+				placeholder: 'magpie',
+				secret: false,
+				help: 'Magpie touches only the torrents in this category.'
+			},
 			{
 				key: FieldKey.REMOTE_PATH,
-				label: 'Download path in qBittorrent (optional)',
+				label: 'qBittorrent sees',
 				placeholder: '/data/torrents',
-				secret: false
+				secret: false,
+				pathMapping: true
 			},
 			{
 				key: FieldKey.LOCAL_PATH,
-				label: 'Same path in Magpie (optional)',
+				label: 'Magpie sees',
 				placeholder: '/downloads',
-				secret: false
+				secret: false,
+				pathMapping: true
 			}
 		]
 	},
@@ -110,7 +130,10 @@ export const SERVICES: Record<Service, ServiceSpec> = {
 		description: 'Lists your indexers. Magpie searches each one through Prowlarr.',
 		key: 'prowlarr',
 		path: 'prowlarr',
-		fields: [URL_FIELD('http://prowlarr:9696'), API_KEY_FIELD]
+		fields: [
+			URL_FIELD('prowlarr', DEFAULT_PORTS.PROWLARR),
+			API_KEY_FIELD('Find it in Prowlarr → Settings → General → API Key.')
+		]
 	},
 	[Service.JELLYFIN]: {
 		service: Service.JELLYFIN,
@@ -118,16 +141,25 @@ export const SERVICES: Record<Service, ServiceSpec> = {
 		description: 'Sign-in for your users and library refreshes. Needs Jellyfin 12.',
 		key: 'jellyfin',
 		path: 'jellyfin',
-		fields: [URL_FIELD('http://jellyfin:8096'), API_KEY_FIELD]
+		fields: [
+			URL_FIELD('jellyfin', DEFAULT_PORTS.JELLYFIN),
+			API_KEY_FIELD('Make one in Jellyfin → Dashboard → API Keys → New.')
+		]
 	},
 	[Service.OPENSUBTITLES]: {
 		service: Service.OPENSUBTITLES,
 		label: 'OpenSubtitles',
-		description: 'Your OpenSubtitles.com login, for subtitle downloads.',
+		description: 'Your OpenSubtitles.com login, for subtitle downloads. Optional.',
 		key: 'openSubtitles',
 		path: 'opensubtitles',
 		fields: [
-			{ key: FieldKey.USERNAME, label: 'Username', placeholder: 'Username', secret: false },
+			{
+				key: FieldKey.USERNAME,
+				label: 'Username',
+				placeholder: 'Username',
+				secret: false,
+				help: 'Your username, not your email address.'
+			},
 			{ key: FieldKey.PASSWORD, label: 'Password', placeholder: 'Password', secret: true }
 		]
 	}
