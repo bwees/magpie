@@ -5,14 +5,13 @@
 	import LoadError from '$lib/components/LoadError.svelte';
 	import StatusIcon from '$lib/components/StatusIcon.svelte';
 	import { StatusSize } from '$lib/components/status';
-	import { Skeleton } from '$lib/components/ui/skeleton';
 	import * as Table from '$lib/components/ui/table';
 	import { ImageWidth, sizedImage, titlePath } from '$lib/catalog/images';
 	import { POSTER_GRID } from '$lib/catalog/layout';
 	import LibraryControls from '$lib/catalog/LibraryControls.svelte';
 	import LibraryPosterCard from '$lib/catalog/LibraryPosterCard.svelte';
 	import { LibraryLayout } from '$lib/catalog/library-titles';
-	import PosterGridSkeleton from '$lib/catalog/PosterGridSkeleton.svelte';
+	import LibrarySkeleton from '$lib/catalog/LibrarySkeleton.svelte';
 	import PosterImage from '$lib/catalog/PosterImage.svelte';
 	import { videoSummary } from '$lib/library/library';
 	import { getLive } from '$lib/live/live-client.svelte';
@@ -33,7 +32,6 @@
 	const live = getLive();
 
 	const TABLE_COLUMNS = ['', 'Title', 'Profile', 'Status', 'Video', 'Size'];
-	const SKELETON_ROWS = 6;
 	const NO_VALUE = '—';
 
 	onMount(() => {
@@ -104,16 +102,7 @@
 {/snippet}
 
 {#snippet skeleton()}
-	{#if page.layout === LibraryLayout.LIST}
-		<div class="hidden flex-col gap-2 md:flex">
-			{#each { length: SKELETON_ROWS }, i (i)}
-				<Skeleton class="h-12 w-full rounded-lg" />
-			{/each}
-		</div>
-		<div class="md:hidden"><PosterGridSkeleton /></div>
-	{:else}
-		<PosterGridSkeleton />
-	{/if}
+	<LibrarySkeleton layout={page.layout} rowClass="h-12" />
 {/snippet}
 
 <LoadState
