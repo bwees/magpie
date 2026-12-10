@@ -6202,6 +6202,25 @@
 				],
 				"type": "object"
 			},
+			"SeasonStateResponse": {
+				"properties": {
+					"monitored": {
+						"type": "boolean"
+					},
+					"number": {
+						"type": "integer"
+					},
+					"requested": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"monitored",
+					"number",
+					"requested"
+				],
+				"type": "object"
+			},
 			"SelectEpisodeGroupRequest": {
 				"description": "SelectEpisodeGroupRequest schema",
 				"properties": {
@@ -7252,6 +7271,21 @@
 					"tvdbId",
 					"wantedEpisodeCount",
 					"year"
+				],
+				"type": "object"
+			},
+			"TitleSeasonsResponse": {
+				"description": "TitleSeasonsResponse schema",
+				"properties": {
+					"seasons": {
+						"items": {
+							"$ref": "#/components/schemas/SeasonStateResponse"
+						},
+						"type": "array"
+					}
+				},
+				"required": [
+					"seasons"
 				],
 				"type": "object"
 			},
@@ -17954,6 +17988,77 @@
 				]
 			}
 		},
+		"/api/requests/titles/{titleId}/seasons": {
+			"get": {
+				"description": "#### Controller: \n\n`magpie/internal/requests.(*Controller).titleSeasons`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "getTitleRequestSeasons",
+				"parameters": [
+					{
+						"description": "Title ID",
+						"in": "path",
+						"name": "titleId",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/TitleSeasonsResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Each season of a tracked series: whether Magpie monitors it and whether an open request covers it",
+				"tags": [
+					"api",
+					"requests"
+				]
+			}
+		},
 		"/api/requests/{id}": {
 			"delete": {
 				"description": "#### Controller: \n\n`magpie/internal/requests.(*Controller).cancel`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
@@ -18851,6 +18956,14 @@
 						"required": true,
 						"schema": {
 							"type": "string"
+						}
+					},
+					{
+						"description": "Also stop searches from picking this OpenSubtitles file again for the media file",
+						"in": "query",
+						"name": "block",
+						"schema": {
+							"type": "boolean"
 						}
 					},
 					{

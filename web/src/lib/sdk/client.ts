@@ -1239,6 +1239,14 @@ export type IssueActionRequest = {
 export type CommentIssueRequest = {
     body: string;
 };
+export type SeasonStateResponse = {
+    monitored: boolean;
+    "number": number;
+    requested: boolean;
+};
+export type TitleSeasonsResponse = {
+    seasons: SeasonStateResponse[];
+};
 export type ApproveRequestRequest = {
     profileId?: string;
 };
@@ -5165,6 +5173,28 @@ export function resolveIssue(id: string, { accept }: {
     }));
 }
 /**
+ * Each season of a tracked series: whether Magpie monitors it and whether an open request covers it
+ */
+export function getTitleRequestSeasons(titleId: string, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: TitleSeasonsResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>(`/api/requests/titles/${encodeURIComponent(titleId)}/seasons`, {
+        ...opts,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
  * Cancel your own pending request
  */
 export function cancelRequest(id: string, { accept }: {
@@ -5446,7 +5476,8 @@ export function setSubtitleSettings(subtitleSettingsBody: SubtitleSettingsBody, 
 /**
  * Remove a sidecar subtitle (file managers)
  */
-export function deleteSubtitle(subtitleId: string, { accept }: {
+export function deleteSubtitle(subtitleId: string, { block, accept }: {
+    block?: boolean;
     accept?: string;
 } = {}, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
@@ -5458,7 +5489,9 @@ export function deleteSubtitle(subtitleId: string, { accept }: {
     } | {
         status: 500;
         data: HttpError;
-    }>(`/api/subtitles/${encodeURIComponent(subtitleId)}`, {
+    }>(`/api/subtitles/${encodeURIComponent(subtitleId)}${QS.query(QS.explode({
+        block
+    }))}`, {
         ...opts,
         method: "DELETE",
         headers: oazapfts.mergeHeaders(opts?.headers, {
