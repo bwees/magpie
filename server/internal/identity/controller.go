@@ -428,7 +428,8 @@ func setupProblem(err error) error {
 		return problem.New(problem.TypeNotFound, http.StatusNotFound, err.Error())
 	case errors.Is(err, ErrInvalidOutcome):
 		return problem.New(problem.TypeBadRequest, http.StatusBadRequest, "outcome must be DONE or SKIPPED")
-	case errors.Is(err, ErrStepRequired), errors.Is(err, ErrConnectionCheck), errors.Is(err, ErrStepsOpen):
+	case errors.Is(err, ErrStepRequired), errors.Is(err, ErrConnectionCheck), errors.Is(err, ErrStepsOpen),
+		errors.Is(err, ErrNoRootFolder):
 		return problem.New(TypeSetupStepBlocked, http.StatusUnprocessableEntity, err.Error())
 	default:
 		return err

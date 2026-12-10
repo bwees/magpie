@@ -81,8 +81,25 @@ func TestARequiredConnectionMustPassItsCheck(t *testing.T) {
 	}
 }
 
+func TestTheLibraryStepNeedsARootFolder(t *testing.T) {
+	e := newEnv(t)
+	e.folders.Set(false)
+
+	rec := e.setStep(identity.StepLibraryFolders, identity.OutcomeDone)
+	if rec.Code != http.StatusUnprocessableEntity || problemType(t, rec) != string(identity.TypeSetupStepBlocked) {
+		t.Errorf("library step with no root folder = %d, want 422 step blocked", rec.Code)
+	}
+
+	e.folders.Set(true)
+	progress := decode[identity.SetupProgressResponse](t, e.setStep(identity.StepLibraryFolders, identity.OutcomeDone))
+	if got := outcomeOf(t, progress, identity.StepLibraryFolders); got != identity.OutcomeDone {
+		t.Errorf("library step = %s with a root folder, want DONE", got)
+	}
+}
+
 func TestFinishNeedsEveryRequiredStep(t *testing.T) {
 	e := newEnv(t)
+	e.folders.Set(true)
 	if rec := e.do(http.MethodPost, pathSetupFinish, nil, e.admin); rec.Code != http.StatusUnprocessableEntity {
 		t.Errorf("finish with required steps open = %d, want 422", rec.Code)
 	}

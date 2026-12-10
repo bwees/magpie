@@ -85,7 +85,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	env.service = NewService(d, bus.New(), repo, nil, store, nil)
 	env.service.now = func() time.Time { return env.clock }
 	env.service.limiter.now = env.service.now
-	setup := NewSetupService(store, nil)
+	setup := NewSetupService(store, nil, nil)
 	controllers := []httpserver.Controller{httpserver.NewHealthController(), NewController(env.service, setup), adminOnlyController{}}
 	env.handler = httpserver.Build(config.Env{}, httpserver.ModeServe, controllers, env.service.Middleware).Mux
 	return env

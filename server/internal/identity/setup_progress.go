@@ -45,6 +45,7 @@ var (
 	ErrStepRequired    = errors.New("identity: a required step cannot be skipped")
 	ErrConnectionCheck = errors.New("identity: the connection check did not pass")
 	ErrStepsOpen       = errors.New("identity: required steps are not done")
+	ErrNoRootFolder    = errors.New("identity: add a root folder first")
 )
 
 // ConnectionChecker probes the stored config of one external service.
@@ -52,12 +53,19 @@ type ConnectionChecker interface {
 	Check(ctx context.Context, service platformapi.Service) (health.Check, error)
 }
 
-// SetupStepSpec says whether a step is required, and which connection must pass its check for it to be done.
+// RootFolderChecker says whether Library has a root folder to import into.
+type RootFolderChecker interface {
+	HasRootFolder(ctx context.Context) (bool, error)
+}
+
+// SetupStepSpec says whether a step is required, and what must be true for it to be done.
 type SetupStepSpec struct {
 	Step     SetupStep
 	Required bool
 	// Connection is the service whose stored config must pass a check before the step is done. Empty for none.
 	Connection platformapi.Service
+	// NeedsRootFolder means the step is done only when Library has a root folder.
+	NeedsRootFolder bool
 }
 
 // SetupSteps lists every wizard step in order.
@@ -67,7 +75,7 @@ var SetupSteps = []SetupStepSpec{
 	{Step: StepQBittorrent, Required: true, Connection: platformapi.ServiceQBittorrent},
 	{Step: StepProwlarr},
 	{Step: StepJellyfin},
-	{Step: StepLibraryFolders, Required: true},
+	{Step: StepLibraryFolders, Required: true, NeedsRootFolder: true},
 	{Step: StepQualityPreset},
 	{Step: StepWantedLanguages},
 	{Step: StepOpenSubtitles},
@@ -99,10 +107,11 @@ func startedSetup() SetupProgress {
 type SetupService struct {
 	store   *settings.Store
 	checker ConnectionChecker
+	folders RootFolderChecker
 }
 
-func NewSetupService(store *settings.Store, checker ConnectionChecker) *SetupService {
-	return &SetupService{store: store, checker: checker}
+func NewSetupService(store *settings.Store, checker ConnectionChecker, folders RootFolderChecker) *SetupService {
+	return &SetupService{store: store, checker: checker, folders: folders}
 }
 
 func (s *SetupService) Progress(ctx context.Context) (SetupProgress, error) {
@@ -130,13 +139,9 @@ func (s *SetupService) SetStep(ctx context.Context, step SetupStep, outcome Step
 	if !progress.Active {
 		return SetupProgress{}, ErrSetupNotActive
 	}
-	if outcome == OutcomeDone && spec.Connection != "" {
-		check, err := s.checker.Check(ctx, spec.Connection)
-		if err != nil {
+	if outcome == OutcomeDone {
+		if err := s.checkDone(ctx, spec); err != nil {
 			return SetupProgress{}, err
-		}
-		if check.Status != health.StatusHealthy {
-			return SetupProgress{}, fmt.Errorf("%w: %s", ErrConnectionCheck, checkProblem(check))
 		}
 	}
 	next := SetupProgress{Active: true, Outcomes: maps.Clone(progress.Outcomes)}
@@ -166,6 +171,29 @@ func (s *SetupService) Finish(ctx context.Context) (SetupProgress, error) {
 	}
 	progress.Active = false
 	return progress, setupProgressKey.Set(ctx, s.store, progress)
+}
+
+// checkDone returns why the step cannot be done now, or nil.
+func (s *SetupService) checkDone(ctx context.Context, spec SetupStepSpec) error {
+	if spec.Connection != "" {
+		check, err := s.checker.Check(ctx, spec.Connection)
+		if err != nil {
+			return err
+		}
+		if check.Status != health.StatusHealthy {
+			return fmt.Errorf("%w: %s", ErrConnectionCheck, checkProblem(check))
+		}
+	}
+	if spec.NeedsRootFolder {
+		exists, err := s.folders.HasRootFolder(ctx)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return ErrNoRootFolder
+		}
+	}
+	return nil
 }
 
 func checkProblem(check health.Check) string {
