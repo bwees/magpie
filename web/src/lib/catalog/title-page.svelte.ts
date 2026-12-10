@@ -232,6 +232,10 @@ export class TitlePage {
 		this.confirmingRemove = true;
 	}
 
+	cancelRemove(): void {
+		this.confirmingRemove = false;
+	}
+
 	/** Removes the Title; true when it is gone and the page should leave. */
 	async remove(): Promise<boolean> {
 		this.removing = true;

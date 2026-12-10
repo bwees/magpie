@@ -83,6 +83,11 @@ async function openStepDetails(page: Page): Promise<void> {
 	await expect(page.locator('[data-slot=detail-popover]')).toBeVisible();
 }
 
+async function openTitleSettings(page: Page): Promise<void> {
+	await page.getByRole('tab', { name: 'Settings' }).click();
+	await expect(page.getByRole('region', { name: 'Danger zone' })).toBeVisible();
+}
+
 async function openSeasonRequest(page: Page): Promise<void> {
 	await page.getByRole('button', { name: 'Request seasons' }).click();
 	const dialog = page.getByRole('dialog');
@@ -132,6 +137,7 @@ const SCREENS: Screen[] = [
 	{ name: 'movie-progress', path: `/titles/${W1_OPPENHEIMER_ID}` },
 	{ name: 'series-title-requester', path: `/titles/${SERIES_ID}`, requester: true },
 	{ name: 'step-details', path: `/titles/${SERIES_ID}`, open: openStepDetails },
+	{ name: 'title-settings', path: `/titles/${SERIES_ID}`, open: openTitleSettings },
 	{
 		name: 'season-request',
 		path: `/titles/${SERIES_ID}`,
@@ -395,6 +401,16 @@ test('an admin does not get the season request picker', async ({ page }) => {
 	await visit(page, `/titles/${SERIES_ID}`);
 	await expect(page.getByRole('button', { name: 'Request seasons' })).toHaveCount(0);
 	await expect(page.getByRole('tab', { name: 'Settings' })).toBeVisible();
+});
+
+test('Delete title asks first, and Cancel keeps the title', async ({ page }) => {
+	await visit(page, `/titles/${SERIES_ID}`);
+	await openTitleSettings(page);
+	await page.getByRole('button', { name: 'Delete title…' }).click();
+	const confirm = page.getByRole('alertdialog');
+	await expect(confirm).toContainText('Delete Severance?');
+	await confirm.getByRole('button', { name: 'Cancel' }).click();
+	await expect(confirm).toHaveCount(0);
 });
 
 // --- End of the W1 block. ---
