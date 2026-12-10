@@ -1,6 +1,7 @@
 import type { Page, Route } from '@playwright/test';
-import type { SearchResponse, StartSearchRequest } from '../../src/lib/sdk';
+import type { MeResponse, SearchResponse, StartSearchRequest } from '../../src/lib/sdk';
 import * as data from './fake-data';
+import * as settings from './fake-data-settings';
 
 enum Method {
 	GET = 'GET',
@@ -29,14 +30,33 @@ function searchById(id: string): SearchResponse {
 const NOT_FOUND = 404;
 const SVG_TYPE = 'image/svg+xml';
 const POSTER_PATH = /^\/api\/catalog\/images\/([^/]+)\/poster$/;
+const ME_PATH = /^\/api\/identity\/me$/;
 
 function byIds<T>(items: T[], params: URLSearchParams, key: keyof T, param: string): T[] {
 	const ids = params.getAll(param).flatMap((value) => value.split(','));
 	return items.filter((item) => ids.includes(String(item[key])));
 }
 
+/** Settings and setup screens (stream W4). */
+const SETTINGS_ENDPOINTS: Endpoint[] = [
+	{ path: /^\/api\/acquisition\/download-options$/, respond: () => settings.DOWNLOAD_OPTIONS },
+	{ path: /^\/api\/acquisition\/search-options$/, respond: () => settings.SEARCH_OPTIONS },
+	{ path: /^\/api\/platform\/connections$/, respond: () => settings.CONNECTIONS },
+	{
+		method: Method.POST,
+		path: /^\/api\/platform\/connections\/([^/]+)\/probe$/,
+		respond: (_url, match) => settings.probe(match[1])
+	},
+	{ path: /^\/api\/library\/hardlink-check$/, respond: () => settings.HARDLINK_CHECK },
+	{ path: /^\/api\/library\/scan$/, respond: () => settings.LIBRARY_SCAN },
+	{ path: /^\/api\/catalog\/scan-review$/, respond: () => [] },
+	{ path: /^\/api\/library\/storage\/thresholds$/, respond: () => settings.STORAGE_THRESHOLDS },
+	{ path: /^\/api\/activity\/notification-kinds$/, respond: () => settings.NOTIFICATION_KINDS },
+	{ path: /^\/api\/activity\/notification-urls$/, respond: () => settings.NOTIFICATION_URLS },
+	{ path: /^\/api\/identity\/setup\/progress$/, respond: () => settings.SETUP_PROGRESS }
+];
+
 const ENDPOINTS: Endpoint[] = [
-	{ path: /^\/api\/identity\/me$/, respond: () => data.ME },
 	{ path: /^\/api\/access\/titles\/[^/]+$/, respond: () => data.TITLE_ACCESS },
 	{ path: /^\/api\/activity\/attention$/, respond: () => data.ATTENTION },
 	{
@@ -131,7 +151,8 @@ const ENDPOINTS: Endpoint[] = [
 	{ path: /^\/api\/transcode\/jobs$/, respond: () => data.JOBS },
 	{ path: /^\/api\/transcode\/settings$/, respond: () => data.TRANSCODE_SETTINGS },
 	{ path: /^\/api\/transcode\/backlog$/, respond: () => data.TRANSCODE_BACKLOG },
-	{ path: /^\/api\/transcode\/exclusions$/, respond: () => [] }
+	{ path: /^\/api\/transcode\/exclusions$/, respond: () => [] },
+	...SETTINGS_ENDPOINTS
 ];
 
 function posterSvg(id: string): string {
@@ -145,6 +166,8 @@ function posterSvg(id: string): string {
  */
 export class FakeApi {
 	readonly unhandled: string[] = [];
+	/** Who /api/identity/me says is signed in. */
+	me: MeResponse = data.ME;
 
 	async install(page: Page): Promise<void> {
 		await page.routeWebSocket(/\/api\/live$/, () => {});
@@ -157,6 +180,9 @@ export class FakeApi {
 		const poster = url.pathname.match(POSTER_PATH);
 		if (poster) {
 			return route.fulfill({ contentType: SVG_TYPE, body: posterSvg(poster[1]) });
+		}
+		if (ME_PATH.test(url.pathname)) {
+			return route.fulfill({ json: this.me });
 		}
 		for (const endpoint of ENDPOINTS) {
 			const match = url.pathname.match(endpoint.path);
