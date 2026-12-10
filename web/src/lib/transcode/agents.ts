@@ -77,25 +77,18 @@ export function slotRange(): number[] {
 	);
 }
 
-const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
 const BIT_UNITS = ['bit/s', 'kbit/s', 'Mbit/s', 'Gbit/s'];
 const UNIT_STEP = 1000;
 const BITS_PER_BYTE = 8;
 const ONE_DECIMAL_BELOW = 10;
 
-function scaled(value: number, units: string[]): string {
-	const power = value < UNIT_STEP ? 0 : Math.floor(Math.log(value) / Math.log(UNIT_STEP));
-	const unit = Math.min(power, units.length - 1);
-	const amount = value / UNIT_STEP ** unit;
-	const digits = amount < ONE_DECIMAL_BELOW && unit > 0 ? 1 : 0;
-	return `${amount.toFixed(digits)} ${units[unit]}`;
-}
-
-export function formatBytes(bytes: number): string {
-	return scaled(bytes, BYTE_UNITS);
-}
-
 /** Link speed from the agent's EWMA throughput in bytes per second; 0 means not measured yet. */
 export function formatLinkSpeed(bytesPerSecond: number): string {
-	return bytesPerSecond > 0 ? scaled(bytesPerSecond * BITS_PER_BYTE, BIT_UNITS) : '—';
+	if (bytesPerSecond <= 0) return '—';
+	const bits = bytesPerSecond * BITS_PER_BYTE;
+	const power = bits < UNIT_STEP ? 0 : Math.floor(Math.log(bits) / Math.log(UNIT_STEP));
+	const unit = Math.min(power, BIT_UNITS.length - 1);
+	const amount = bits / UNIT_STEP ** unit;
+	const digits = amount < ONE_DECIMAL_BELOW && unit > 0 ? 1 : 0;
+	return `${amount.toFixed(digits)} ${BIT_UNITS[unit]}`;
 }

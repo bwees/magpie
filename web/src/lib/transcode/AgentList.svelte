@@ -6,11 +6,12 @@
 	import { agentStatus } from './agent-status';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import type { ActivityBoard } from '$lib/activity/activity-board.svelte';
-	import { formatWhen } from '$lib/activity/format';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
+	import { formatSize } from '$lib/format';
 	import { AGENTS_PATH } from '$lib/activity/problems-inbox.svelte';
 	import { cn } from '$lib/utils';
 	import { LoadState } from './agents-manager.svelte';
-	import { formatBytes, formatLinkSpeed } from './agents';
+	import { formatLinkSpeed } from './agents';
 
 	let { board }: { board: ActivityBoard } = $props();
 
@@ -70,9 +71,9 @@
 						<span class="truncate text-xs text-muted-foreground">
 							{#if agent.online}
 								{agent.devices.map((device) => device.name).join(', ') || 'No GPU'} ·
-								{formatBytes(agent.scratchFreeBytes)} free · {formatLinkSpeed(agent.throughputBps)}
+								{formatSize(agent.scratchFreeBytes)} free · {formatLinkSpeed(agent.throughputBps)}
 							{:else}
-								Last seen {formatWhen(agent.lastSeenAt)}
+								Last seen <RelativeTime at={agent.lastSeenAt} />
 							{/if}
 						</span>
 					</a>

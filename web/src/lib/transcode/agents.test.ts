@@ -5,7 +5,6 @@ import { agentStatus } from './agent-status';
 import {
 	Capability,
 	CapabilityStatus,
-	formatBytes,
 	formatLinkSpeed,
 	gpuSlotsLabel,
 	slotRange,
@@ -85,15 +84,6 @@ describe('summarizeCapability', () => {
 });
 
 describe('formatting', () => {
-	it.each([
-		[0, '0 B'],
-		[999, '999 B'],
-		[1_500_000, '1.5 MB'],
-		[512_000_000_000, '512 GB']
-	])('formats %d bytes as %s', (bytes, text) => {
-		expect(formatBytes(bytes)).toBe(text);
-	});
-
 	it('shows link speed in bits and a dash before any transfer', () => {
 		expect(formatLinkSpeed(0)).toBe('—');
 		expect(formatLinkSpeed(125_000_000)).toBe('1.0 Gbit/s');
