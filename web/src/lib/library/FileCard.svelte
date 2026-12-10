@@ -2,7 +2,7 @@
 	import Info from '@lucide/svelte/icons/info';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
-	import HoverPopover from '$lib/components/HoverPopover.svelte';
+	import DetailPopover from '$lib/components/DetailPopover.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { formatWhen } from '$lib/activity/format';
@@ -62,7 +62,7 @@
 				</span>
 			</span>
 		</div>
-		<HoverPopover class="w-96 max-w-[calc(100vw-2rem)]">
+		<DetailPopover class="w-96 max-w-[calc(100vw-2rem)]">
 			{#snippet trigger(props)}
 				<Button
 					{...props}
@@ -88,7 +88,7 @@
 				<dt class="text-muted-foreground">Imported</dt>
 				<dd>{formatWhen(file.importedAt)}</dd>
 			</dl>
-		</HoverPopover>
+		</DetailPopover>
 		<Button
 			variant="ghost"
 			size="icon-sm"

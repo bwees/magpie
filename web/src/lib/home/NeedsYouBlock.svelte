@@ -1,7 +1,7 @@
 <script lang="ts">
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import Inbox from '@lucide/svelte/icons/inbox';
-	import BlockState from '$lib/components/BlockState.svelte';
+	import LoadState from '$lib/components/LoadState.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Skeleton } from '$lib/components/ui/skeleton';
@@ -39,7 +39,12 @@
 			</Button>
 		{/if}
 	</div>
-	<BlockState {block} label="what needs you" empty="All clear" onRetry={() => needsYou.list.load()}>
+	<LoadState
+		{block}
+		what="items that need you"
+		empty="All clear"
+		onRetry={() => needsYou.list.load()}
+	>
 		{#snippet skeleton()}
 			<div class="flex flex-col gap-2">
 				{#each { length: SKELETON_ROWS }, i (i)}
@@ -75,7 +80,7 @@
 				</li>
 			{/each}
 		</ul>
-	</BlockState>
+	</LoadState>
 </section>
 
 <RegrabWarningDialog fix={needsYou.fix} />
