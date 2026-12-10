@@ -3,6 +3,7 @@ import { HttpError } from '@oazapfts/runtime';
 import type { MigrationResponse, MigrationReviews } from '$lib/sdk';
 import {
 	ArrApp,
+	commitPlan,
 	MIGRATION_PROGRESSED_EVENT,
 	MigrationPhase,
 	PathAccess,
@@ -192,6 +193,38 @@ describe('MigrationWizard', () => {
 
 		await wizard.setCutover(true);
 		expect(wizard.canCommit).toBe(true);
+	});
+
+	it('starts the import only after the admin confirms the planned writes', async () => {
+		const ready = { ...PLANNED, cutoverConfirmed: true, canCommit: true };
+		const api = fakeApi([ready, { ...ready, phase: MigrationPhase.COMMIT_RUNNING }]);
+		const wizard = new MigrationWizard(api);
+		await wizard.load();
+
+		wizard.requestCommit();
+		expect(wizard.confirmingCommit).toBe(true);
+		expect(api.commit).not.toHaveBeenCalled();
+		wizard.cancelCommit();
+		expect(wizard.confirmingCommit).toBe(false);
+
+		wizard.requestCommit();
+		await wizard.confirmCommit();
+		expect(api.commit).toHaveBeenCalledOnce();
+		expect(wizard.confirmingCommit).toBe(false);
+	});
+
+	it('lists the planned writes for the confirm', () => {
+		expect(
+			commitPlan({
+				...REPORT,
+				apps: [{ app: ArrApp.SONARR, matched: 12, review: 0, skipped: 1 }],
+				files: 40,
+				history: 0
+			})
+		).toEqual([
+			{ label: 'Titles', count: 12 },
+			{ label: 'Files', count: 40 }
+		]);
 	});
 
 	it('lands on Review while a queue is open and settles it with Skip', async () => {

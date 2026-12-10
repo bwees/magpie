@@ -106,6 +106,8 @@ export class MigrationWizard {
 	/** The action in flight, so its button shows it and the rest wait. */
 	busy = $state(false);
 	actionError = $state('');
+	/** The final import confirm is open. */
+	confirmingCommit = $state(false);
 	readonly forms: Record<ArrApp, ConnectionForm> = {
 		[ArrApp.SONARR]: new ConnectionForm(),
 		[ArrApp.RADARR]: new ConnectionForm()
@@ -352,6 +354,20 @@ export class MigrationWizard {
 		search.picked = search.picked.includes(tmdb)
 			? search.picked.filter((t) => t !== tmdb)
 			: [...search.picked, tmdb];
+	}
+
+	/** Opens the final confirm, which lists what the import writes. */
+	requestCommit(): void {
+		if (this.canCommit) this.confirmingCommit = true;
+	}
+
+	cancelCommit(): void {
+		this.confirmingCommit = false;
+	}
+
+	async confirmCommit(): Promise<void> {
+		this.confirmingCommit = false;
+		await this.startCommit();
 	}
 
 	async startCommit(): Promise<void> {

@@ -1,4 +1,5 @@
 // Mirrors server/internal/platform/migrate: phases, apps, review queues and their decisions.
+import type { MigrationReport } from '$lib/sdk';
 
 export enum MigrationPhase {
 	SETUP = 'SETUP',
@@ -189,5 +190,23 @@ export const WIZARD_STEPS: { step: WizardStep; label: string }[] = [
 	{ step: WizardStep.DRY_RUN, label: 'Dry run' },
 	{ step: WizardStep.REVIEW, label: 'Review' },
 	{ step: WizardStep.OPTIONS, label: 'Options' },
-	{ step: WizardStep.COMMIT, label: 'Commit' }
+	{ step: WizardStep.COMMIT, label: 'Import' }
 ];
+
+export interface PlannedWrite {
+	label: string;
+	count: number;
+}
+
+/** What the import writes to Magpie, from the dry run report. Rows with nothing to write are left out. */
+export function commitPlan(report: MigrationReport): PlannedWrite[] {
+	const titles = report.apps.reduce((sum, app) => sum + app.matched, 0);
+	return [
+		{ label: 'Titles', count: titles },
+		{ label: 'Files', count: report.files },
+		{ label: 'Quality profiles', count: report.profiles },
+		{ label: 'Custom formats', count: report.formats },
+		{ label: 'History events', count: report.history },
+		{ label: 'Blocked releases', count: report.blocklistWithHash }
+	].filter((write) => write.count > 0);
+}
