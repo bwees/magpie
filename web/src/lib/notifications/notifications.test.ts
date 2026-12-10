@@ -17,7 +17,12 @@ import {
 	type BellQuery,
 	type NotificationSource
 } from './notification-source';
-import { groupKinds, NotificationSettings, TestOutcome } from './notification-settings.svelte';
+import {
+	groupKinds,
+	NotificationSettings,
+	SendResult,
+	TestOutcome
+} from './notification-settings.svelte';
 
 const AT = '2026-10-11T12:00:00Z';
 const URL_ID = '01URL';
@@ -396,5 +401,92 @@ describe('NotificationSettings', () => {
 		expect(deleteUrl).toHaveBeenCalledWith(URL_ID);
 		expect(settings.cards).toHaveLength(0);
 		expect(settings.pendingRemove).toBeUndefined();
+	});
+});
+
+describe('destination rows', () => {
+	const kinds = [
+		{ ...kind(GRABBED, KindScope.ADMIN, true), label: 'Release grabbed' },
+		{ ...kind(IMPORT_FAILED, KindScope.ADMIN), label: 'Import failed' },
+		{ ...kind(REQUEST_AVAILABLE, KindScope.REQUESTER), label: 'Title available' }
+	];
+
+	async function row(url: Partial<NotificationUrlResponse>) {
+		const settings = new NotificationSettings(
+			source({ kinds: async () => kinds, urls: async () => [stored(url)] }),
+			true
+		);
+		await settings.load();
+		return { settings, card: settings.cards[0] };
+	}
+
+	it('names the service from the URL scheme', async () => {
+		expect((await row({ maskedUrl: 'ntfy://ntfy.sh…' })).card.service).toBe('ntfy');
+		expect((await row({ maskedUrl: 'discord://…' })).card.service).toBe('Discord');
+		expect((await row({ maskedUrl: 'smtp://mail…' })).card.service).toBe('Email');
+		expect((await row({ maskedUrl: 'gotify://host…' })).card.service).toBe('gotify');
+	});
+
+	it('counts the events and names the first two, in the order the form lists them', async () => {
+		const { settings, card } = await row({ kinds: [GRABBED, REQUEST_AVAILABLE, IMPORT_FAILED] });
+		expect(settings.eventSummary(card)).toEqual({
+			count: 3,
+			names: 'Title available · Import failed +1'
+		});
+	});
+
+	it('flags a destination with no events', async () => {
+		const { settings, card } = await row({ kinds: [] });
+		expect(settings.eventSummary(card)).toEqual({ count: 0, names: '' });
+	});
+
+	it('gives the last send result', async () => {
+		expect((await row({ lastSentAt: AT })).card.sendResult).toBe(SendResult.SENT);
+		expect((await row({ lastSentAt: AT, lastError: 'timeout' })).card.sendResult).toBe(
+			SendResult.FAILED
+		);
+		expect((await row({})).card.sendResult).toBe(SendResult.NONE);
+	});
+
+	it('closes the form of a deleted destination', async () => {
+		const settings = new NotificationSettings(
+			source({ urls: async () => [stored()], deleteUrl: async () => undefined }),
+			true
+		);
+		await settings.load();
+		const [card] = settings.cards;
+
+		settings.edit(card);
+		settings.askRemove(card);
+		await settings.confirmRemove();
+		expect(settings.editing).toBeUndefined();
+	});
+
+	it('opens the form of a new destination so it shows its default events', async () => {
+		const settings = new NotificationSettings(
+			source({ addUrl: async () => stored({ kinds: [IMPORT_FAILED] }) }),
+			true
+		);
+		await settings.load();
+		settings.toggleAdd();
+		settings.newUrl = NTFY;
+		await settings.add();
+		expect(settings.addOpen).toBe(false);
+		expect(settings.editing).toBe(settings.cards[0]);
+	});
+
+	it('opens one form at a time with Edit', async () => {
+		const settings = new NotificationSettings(
+			source({ urls: async () => [stored({ id: 'A' }), stored({ id: 'B' })] }),
+			true
+		);
+		await settings.load();
+		const [first, second] = settings.cards;
+
+		settings.edit(first);
+		settings.edit(second);
+		expect(settings.editing).toBe(second);
+		settings.edit(second);
+		expect(settings.editing).toBeUndefined();
 	});
 });

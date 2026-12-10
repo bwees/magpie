@@ -88,6 +88,17 @@ func SlotLimit(agent api.Agent, device api.Device, defaultSlots int) int {
 	return limit
 }
 
+// UsableSlots is how many jobs the agent's healthy devices may run at once, each at its own limit.
+func UsableSlots(agent api.Agent, defaultSlots int) int {
+	total := 0
+	for _, device := range agent.Devices {
+		if device.Healthy {
+			total += SlotLimit(agent, device, defaultSlots)
+		}
+	}
+	return total
+}
+
 // FreeSlots is scheduler step 1. It returns every healthy device of an online, non-draining agent that
 // can take more jobs, with how many more it can take.
 func FreeSlots(agents []api.Agent, running map[SlotKey]int, defaultSlots int) map[SlotKey]int {

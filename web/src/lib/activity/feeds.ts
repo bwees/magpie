@@ -15,6 +15,8 @@ export interface ActivityFeeds {
 	recent(): Promise<PipelineRowResponse[]>;
 	/** The summary row of each title Activity knows. */
 	stages(titles: string[]): Promise<PipelineRowResponse[]>;
+	/** The least-advanced row of each request's own seasons, with its requestId. */
+	requestStages(requests: string[]): Promise<PipelineRowResponse[]>;
 }
 
 export const SDK_FEEDS: ActivityFeeds = {
@@ -24,6 +26,13 @@ export const SDK_FEEDS: ActivityFeeds = {
 	stages: async (titles) => {
 		if (titles.length === 0) return [];
 		const pages = await Promise.all(chunked(titles).map((chunk) => getPipeline({ titles: chunk })));
+		return pages.flat();
+	},
+	requestStages: async (requests) => {
+		if (requests.length === 0) return [];
+		const pages = await Promise.all(
+			chunked(requests).map((chunk) => getPipeline({ requests: chunk }))
+		);
 		return pages.flat();
 	}
 };

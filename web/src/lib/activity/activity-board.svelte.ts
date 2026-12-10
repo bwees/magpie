@@ -58,6 +58,7 @@ export class ActivityBoard {
 	/** Kept after closing, so the panel keeps its content while it slides out. */
 	sheet = $state<ActivitySheet | undefined>();
 	sheetOpen = $state(false);
+	#online: () => boolean = () => true;
 
 	constructor(admin: boolean, parts: BoardParts = sdkParts(SDK_SOURCE)) {
 		this.admin = admin;
@@ -67,11 +68,15 @@ export class ActivityBoard {
 		this.agents = parts.agents;
 		this.blocklist = parts.blocklist;
 		this.history = parts.history;
-		this.throughput = new Throughput(this.downloads);
+		this.throughput = new Throughput(this.downloads, { online: () => this.#online() });
 	}
 
-	/** Loads what the user may see and follows it until the returned function is called. */
-	start(live: LiveEvents): () => void {
+	/**
+	 * Loads what the user may see and follows it until the returned function is called. online says
+	 * whether the live connection is open; the speed charts stop while it is not.
+	 */
+	start(live: LiveEvents, online: () => boolean = () => true): () => void {
+		this.#online = online;
 		void this.downloads.load().then(() => this.throughput.record());
 		const stops = [this.downloads.watch(live), this.throughput.start()];
 		if (this.admin) {
@@ -121,8 +126,9 @@ export class ActivityBoard {
 		else this.openRuns.add(key);
 	}
 
-	totalSlots(agent: AgentResponse): number {
-		return agent.devices.reduce((total, device) => total + device.slots, 0);
+	/** The server counts only healthy GPUs, each at its own limit, as the scheduler does. */
+	usableSlots(agent: AgentResponse): number {
+		return agent.usableSlots;
 	}
 
 	/** Prefetched jobs download ahead without a slot, as the scheduler counts them. */

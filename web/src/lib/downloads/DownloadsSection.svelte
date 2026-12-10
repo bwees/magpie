@@ -1,7 +1,10 @@
 <script lang="ts">
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
-	import * as AlertDialog from '$lib/components/ui/alert-dialog';
+	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+	import LoadError from '$lib/components/LoadError.svelte';
+	import ThroughputStats from './ThroughputStats.svelte';
+	import type { Throughput } from './throughput.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { Switch } from '$lib/components/ui/switch';
@@ -15,7 +18,7 @@
 	import type { DownloadsManager } from './downloads-manager.svelte';
 	import { DownloadState as State, etaOrGoal, formatRatio, isFinished } from './downloads';
 
-	let { manager }: { manager: DownloadsManager } = $props();
+	let { manager, throughput }: { manager: DownloadsManager; throughput: Throughput } = $props();
 
 	const SKELETON_ROWS = 3;
 	const COLUMNS = [
@@ -61,7 +64,7 @@
 {/snippet}
 
 <section aria-labelledby="downloads" class="@container">
-	<h2 id="downloads" class="mb-3 text-sm font-semibold">
+	<h2 id="downloads" class="type-section mb-3">
 		Downloads
 		{#if manager.downloads.length > 0}
 			<span class="ml-1 font-normal text-muted-foreground tabular-nums">
@@ -77,96 +80,80 @@
 			{/each}
 		</div>
 	{:else if manager.status === LoadStatus.ERROR}
-		<div
-			class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm"
-			role="alert"
-		>
-			<span class="text-destructive">{manager.error}</span>
-			<Button variant="outline" size="sm" onclick={() => manager.load()}>Retry</Button>
-		</div>
+		<LoadError what="downloads" detail={manager.error} onRetry={() => manager.load()} />
 	{:else if manager.downloads.length === 0}
 		<EmptyState>Nothing is downloading right now.</EmptyState>
 	{:else}
-		<div class="hidden rounded-xl border @xl:block">
-			<Table.Root class="table-fixed">
-				<Table.Header>
-					<Table.Row>
-						{#each COLUMNS as column, i (i)}
-							<Table.Head class="whitespace-nowrap {column.width}">{column.label}</Table.Head>
-						{/each}
-					</Table.Row>
-				</Table.Header>
-				<Table.Body>
-					{#each manager.downloads as d (d.id)}
+		<div class="overflow-hidden rounded-xl border bg-card">
+			<ThroughputStats {throughput} />
+			<div class="hidden border-t @xl:block">
+				<Table.Root class="table-fixed">
+					<Table.Header>
 						<Table.Row>
-							<Table.Cell class="min-w-0">{@render heading(d)}</Table.Cell>
-							<Table.Cell
-								><ProgressBar
-									progress={d.progress}
-									label={`Download progress for ${d.titleName}`}
-								/></Table.Cell
-							>
-							<Table.Cell class="whitespace-nowrap tabular-nums"
-								>{formatSpeed(d.speedBps)}</Table.Cell
-							>
-							<Table.Cell class="whitespace-normal tabular-nums">{@render goal(d)}</Table.Cell>
-							<Table.Cell class="whitespace-nowrap tabular-nums"
-								>{formatSize(d.sizeBytes)}</Table.Cell
-							>
-							<Table.Cell class="text-right">{@render removeButton(d)}</Table.Cell>
+							{#each COLUMNS as column, i (i)}
+								<Table.Head class="whitespace-nowrap {column.width}">{column.label}</Table.Head>
+							{/each}
 						</Table.Row>
-					{/each}
-				</Table.Body>
-			</Table.Root>
-		</div>
+					</Table.Header>
+					<Table.Body>
+						{#each manager.downloads as d (d.id)}
+							<Table.Row>
+								<Table.Cell class="min-w-0">{@render heading(d)}</Table.Cell>
+								<Table.Cell
+									><ProgressBar
+										progress={d.progress}
+										label={`Download progress for ${d.titleName}`}
+									/></Table.Cell
+								>
+								<Table.Cell class="whitespace-nowrap tabular-nums"
+									>{formatSpeed(d.speedBps)}</Table.Cell
+								>
+								<Table.Cell class="whitespace-normal tabular-nums">{@render goal(d)}</Table.Cell>
+								<Table.Cell class="whitespace-nowrap tabular-nums"
+									>{formatSize(d.sizeBytes)}</Table.Cell
+								>
+								<Table.Cell class="text-right">{@render removeButton(d)}</Table.Cell>
+							</Table.Row>
+						{/each}
+					</Table.Body>
+				</Table.Root>
+			</div>
 
-		<ul class="flex flex-col gap-3 @xl:hidden">
-			{#each manager.downloads as d (d.id)}
-				<li class="flex flex-col gap-2 rounded-xl border p-3">
-					<div class="flex items-start justify-between gap-2">
-						<div class="min-w-0 text-sm">{@render heading(d)}</div>
-						{@render removeButton(d)}
-					</div>
-					<ProgressBar progress={d.progress} label={`Download progress for ${d.titleName}`} />
-					<div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
-						<span>{formatSpeed(d.speedBps)}</span>
-						<span>{etaOrGoal(d)}</span>
-						{#if isFinished(d.state)}
-							<span>Ratio {formatRatio(d.ratio)}</span>
-						{/if}
-						<span>{formatSize(d.sizeBytes)}</span>
-					</div>
-				</li>
-			{/each}
-		</ul>
+			<ul class="divide-y border-t @xl:hidden">
+				{#each manager.downloads as d (d.id)}
+					<li class="flex flex-col gap-2 px-3 py-2.5">
+						<div class="flex items-start justify-between gap-2">
+							<div class="min-w-0 text-sm">{@render heading(d)}</div>
+							{@render removeButton(d)}
+						</div>
+						<ProgressBar progress={d.progress} label={`Download progress for ${d.titleName}`} />
+						<div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
+							<span>{formatSpeed(d.speedBps)}</span>
+							<span>{etaOrGoal(d)}</span>
+							{#if isFinished(d.state)}
+								<span>Ratio {formatRatio(d.ratio)}</span>
+							{/if}
+							<span>{formatSize(d.sizeBytes)}</span>
+						</div>
+					</li>
+				{/each}
+			</ul>
+		</div>
 	{/if}
 </section>
 
-<AlertDialog.Root
+<ConfirmDialog
 	open={manager.confirming !== undefined}
-	onOpenChange={(open) => {
-		if (!open) manager.confirming = undefined;
-	}}
+	title={`Remove the download of ${manager.confirming?.titleName ?? ''}?`}
+	effect={manager.removeEffect}
+	confirmLabel={manager.confirmLabel}
+	destructive={manager.deleteData}
+	onConfirm={() => manager.confirmRemove()}
+	onCancel={() => (manager.confirming = undefined)}
 >
-	<AlertDialog.Content>
-		<AlertDialog.Header>
-			<AlertDialog.Title>Remove this download?</AlertDialog.Title>
-			<AlertDialog.Description class="font-mono text-xs break-all">
-				{manager.confirming?.releaseName}
-			</AlertDialog.Description>
-		</AlertDialog.Header>
-		<div class="flex items-center justify-between gap-4">
-			<label for="delete-data" class="text-sm">Also delete the downloaded data</label>
-			<Switch id="delete-data" bind:checked={manager.deleteData} />
-		</div>
-		<AlertDialog.Footer>
-			<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
-			<AlertDialog.Action
-				class="bg-destructive text-white hover:bg-destructive/90"
-				onclick={() => manager.confirmRemove()}
-			>
-				Remove
-			</AlertDialog.Action>
-		</AlertDialog.Footer>
-	</AlertDialog.Content>
-</AlertDialog.Root>
+	<p class="font-mono text-xs break-all text-muted-foreground">{manager.confirming?.releaseName}</p>
+	<div class="flex items-center justify-between gap-4">
+		<label for="delete-data" class="text-sm">Also delete the downloaded data</label>
+		<Switch id="delete-data" bind:checked={manager.deleteData} />
+	</div>
+</ConfirmDialog>

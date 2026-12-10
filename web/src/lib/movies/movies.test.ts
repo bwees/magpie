@@ -42,7 +42,7 @@ function setup(
 	const files = overrides.files ?? vi.fn<LibraryFeeds['files']>(async () => FILES);
 	const page = new MoviesPage(
 		lister,
-		{ attention: vi.fn(), active: vi.fn(), recent: vi.fn(), stages },
+		{ attention: vi.fn(), active: vi.fn(), recent: vi.fn(), stages, requestStages: vi.fn() },
 		{ files, coverage: vi.fn() }
 	);
 	return { page, lister, stages, files };

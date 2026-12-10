@@ -20,8 +20,10 @@ import type {
 	JobResponse,
 	MeResponse,
 	MediaFileResponse,
+	NotificationKindResponse,
 	NotificationListResponse,
 	NotificationResponse,
+	NotificationUrlResponse,
 	PipelineRowResponse,
 	ProfileSummaryResponse,
 	Quality,
@@ -954,6 +956,7 @@ export const AGENTS: AgentResponse[] = [
 		draining: false,
 		lastSeenAt: NOW,
 		lifetimeSavedBytes: 812 * GIB,
+		usableSlots: 2,
 		mode: TransferMode.DOWNLOAD_FIRST,
 		scratchFreeBytes: 420 * GIB,
 		slotsOverride: null,
@@ -969,6 +972,7 @@ export const AGENTS: AgentResponse[] = [
 		draining: false,
 		lastSeenAt: ago(2 * HOUR_MS),
 		lifetimeSavedBytes: 96 * GIB,
+		usableSlots: 1,
 		mode: TransferMode.DIRECT_READ,
 		scratchFreeBytes: 80 * GIB,
 		slotsOverride: 1,
@@ -1055,6 +1059,7 @@ export const JOBS: JobListResponse = {
 	backlog: TRANSCODE_BACKLOG.backlog,
 	skipped: TRANSCODE_BACKLOG.skipped,
 	counts: {},
+	total: 2,
 	jobs: [
 		job({}),
 		job({
@@ -1589,3 +1594,224 @@ export const HISTORY: HistoryEntryResponse[] = [
 		at: ago(DAY_MS + 4 * HOUR_MS)
 	})
 ];
+
+// ---- W5 Home and Activity: the GPU board with named phases and a waiting job, and a queue that
+// pages on the server. ----
+
+const W5_QUEUED_JOBS = 12;
+const W5_CHECKING_PROGRESS = 0.12;
+const W5_FETCHED = 1;
+
+const W5_BOARD_JOBS: JobResponse[] = [
+	job({}),
+	job({
+		id: 'J3',
+		state: JobState.CHECKING,
+		title: 'M6',
+		titleName: 'The Holdovers',
+		fileName: 'The Holdovers (2023).mkv',
+		mediaFile: 'F6',
+		progress: W5_CHECKING_PROGRESS
+	}),
+	job({
+		id: 'J4',
+		state: JobState.FETCHING,
+		title: 'M4',
+		titleName: 'Aftersun',
+		fileName: 'Aftersun (2022).mkv',
+		mediaFile: 'F4',
+		prefetched: true,
+		progress: W5_FETCHED
+	})
+];
+
+const W5_QUEUE: JobResponse[] = Array.from({ length: W5_QUEUED_JOBS }, (_, index) =>
+	job({
+		id: `Q${index + 1}`,
+		state: JobState.QUEUED,
+		title: 'S1',
+		titleName: 'Severance',
+		episodes: `S01E${String(index + 1).padStart(2, '0')}`,
+		fileName: `Severance S01E${index + 1}.mkv`,
+		mediaFile: `FQ${index + 1}`,
+		agent: null,
+		agentName: '',
+		origin: JobOrigin.LIBRARY_SCAN,
+		progress: 0
+	})
+);
+
+/** The board without the queue, as the server lists it. */
+export const W5_JOBS: JobListResponse = {
+	...JOBS,
+	counts: {
+		[JobState.ENCODING]: 1,
+		[JobState.CHECKING]: 1,
+		[JobState.FETCHING]: 1,
+		[JobState.QUEUED]: W5_QUEUED_JOBS
+	},
+	jobs: W5_BOARD_JOBS,
+	total: W5_BOARD_JOBS.length
+};
+
+/** One page of the queue, from the offset and limit the client asks for. */
+export function w5QueuePage(params: URLSearchParams): JobListResponse {
+	const offset = Number(params.get('offset') ?? 0);
+	const limit = Number(params.get('limit') ?? W5_QUEUED_JOBS);
+	return { ...W5_JOBS, jobs: W5_QUEUE.slice(offset, offset + limit), total: W5_QUEUE.length };
+}
+
+// Live now: Severance's season 2 pack downloads two episodes under one Download, and Dune encodes.
+const W5_PACK_DOWNLOAD = 'D2';
+const W5_PACK_PERCENT = 71;
+const W5_PACK_SECONDS_LEFT = 360;
+const W5_PACK_EPISODES = ['S1-S2E3', 'S1-S2E4'];
+
+function w5PackRow(entry: PipelineRowResponse): PipelineRowResponse {
+	const steps = stepsNotRun();
+	steps.download = w1Step(StepState.RUNNING, {
+		at: ago(30 * MINUTE_MS),
+		release: W1_SEVERANCE_S2_RELEASE,
+		phase: W1_DOWNLOAD_PHASE,
+		percent: W5_PACK_PERCENT,
+		speedBps: W1_SEVERANCE_SPEED_BPS,
+		secondsLeft: W5_PACK_SECONDS_LEFT
+	});
+	return { ...entry, stage: Stage.DOWNLOADING, downloadId: W5_PACK_DOWNLOAD, steps };
+}
+
+const W5_ENCODING_MOVIE = PIPELINE.filter((entry) => entry.titleId === 'M1');
+
+/** What "Live now" and the Activity badge read: each Title once on Home, however many rows it has. */
+export const W5_ACTIVE_PIPELINE: PipelineRowResponse[] = [
+	...ACTIVE_PIPELINE.map((entry) =>
+		W5_PACK_EPISODES.includes(entry.episodeId ?? '') ? w5PackRow(entry) : entry
+	),
+	...W5_ENCODING_MOVIE
+];
+
+// Requester Home: Maya asked for Severance season 2, which downloads while season 1 waits for a
+// missing episode, and a movie request that an admin declined with a reason.
+const W5_SEVERANCE_TMDB = 205;
+const W5_DECLINED_TMDB = 206;
+export const W5_DECLINE_REASON = 'Already in the library as a 4K remux.';
+
+const W5_SEASON_REQUEST = request({
+	id: 'R5',
+	kind: MediaKind.SERIES,
+	tmdbId: W5_SEVERANCE_TMDB,
+	titleId: SERIES_ID,
+	scope: RequestScope.SEASONS,
+	seasons: [2],
+	status: RequestStatus.APPROVED,
+	createdAt: ago(10 * MINUTE_MS),
+	totalItems: 4
+});
+
+const W5_DECLINED_REQUEST = request({
+	id: 'R6',
+	tmdbId: W5_DECLINED_TMDB,
+	status: RequestStatus.DECLINED,
+	declineReason: W5_DECLINE_REASON,
+	createdAt: ago(2 * HOUR_MS),
+	decidedAt: ago(HOUR_MS)
+});
+
+const W5_REQUESTED_MEDIA: Record<number, Pick<DiscoverDetailResponse, 'name' | 'year' | 'kind'>> = {
+	[W5_SEVERANCE_TMDB]: { name: 'Severance', year: 2022, kind: MediaKind.SERIES },
+	[W5_DECLINED_TMDB]: { name: 'Perfect Days', year: 2023, kind: MediaKind.MOVIE }
+};
+
+/** The requester's list: their two W5 requests around the shared ones. */
+export function w5RequesterRequests(params: URLSearchParams): RequestListResponse {
+	if (params.has('titleId')) return requestList(params);
+	const items = [W5_SEASON_REQUEST, ...REQUESTS, W5_DECLINED_REQUEST];
+	return { items, total: items.length, counts: REQUEST_COUNTS };
+}
+
+export function w5DiscoverDetail(tmdbId: number): DiscoverDetailResponse {
+	const media = W5_REQUESTED_MEDIA[tmdbId];
+	return media ? { ...discoverDetail(tmdbId), ...media } : discoverDetail(tmdbId);
+}
+
+/** The stage of each request's own seasons: season 2 downloads, whatever season 1 does. */
+export function w5RequestStages(params: URLSearchParams): PipelineRowResponse[] {
+	const ids = params.getAll('requests').flatMap((value) => value.split(','));
+	const seasonTwo = PIPELINE.find((entry) => entry.episodeId === 'S1-S2E3');
+	if (!ids.includes(W5_SEASON_REQUEST.id) || !seasonTwo) return [];
+	return [{ ...w5PackRow(seasonTwo), requestId: W5_SEASON_REQUEST.id }];
+}
+
+// Notification destinations: one that sent, one whose last send failed, and one with no events.
+const W5_KIND_SCOPE = { REQUESTER: 'REQUESTER', ADMIN: 'ADMIN' } as const;
+
+export const W5_NOTIFICATION_KINDS: NotificationKindResponse[] = [
+	{
+		kind: 'REQUEST_APPROVED',
+		label: 'Request approved',
+		scope: W5_KIND_SCOPE.REQUESTER,
+		optIn: false,
+		default: false
+	},
+	{
+		kind: 'TITLE_AVAILABLE',
+		label: 'Title available',
+		scope: W5_KIND_SCOPE.REQUESTER,
+		optIn: false,
+		default: false
+	},
+	{
+		kind: 'DOWNLOAD_FAILED',
+		label: 'Download failed',
+		scope: W5_KIND_SCOPE.ADMIN,
+		optIn: false,
+		default: true
+	},
+	{
+		kind: 'IMPORT_FAILED',
+		label: 'Import failed',
+		scope: W5_KIND_SCOPE.ADMIN,
+		optIn: false,
+		default: true
+	},
+	{
+		kind: 'AGENT_OFFLINE',
+		label: 'Agent offline',
+		scope: W5_KIND_SCOPE.ADMIN,
+		optIn: false,
+		default: true
+	}
+];
+
+function w5Destination(overrides: Partial<NotificationUrlResponse>): NotificationUrlResponse {
+	return {
+		id: 'N1',
+		label: '',
+		maskedUrl: 'ntfy://ntfy.sh/…',
+		kinds: [],
+		createdAt: ago(30 * DAY_MS),
+		lastSentAt: null,
+		lastError: '',
+		...overrides
+	};
+}
+
+export const W5_NOTIFICATION_URLS: NotificationUrlResponse[] = [
+	w5Destination({
+		id: 'N1',
+		label: 'Phone',
+		kinds: ['REQUEST_APPROVED', 'TITLE_AVAILABLE'],
+		lastSentAt: ago(18 * MINUTE_MS)
+	}),
+	w5Destination({
+		id: 'N2',
+		label: 'Discord',
+		maskedUrl: 'discord://…@…',
+		kinds: ['DOWNLOAD_FAILED', 'IMPORT_FAILED', 'AGENT_OFFLINE'],
+		lastSentAt: ago(HOUR_MS),
+		lastError: 'The webhook answered 404 Not Found.'
+	}),
+	w5Destination({ id: 'N3', label: 'Email', maskedUrl: 'smtp://…@mail.example.com' })
+];
+
+// ---- end W5 ----

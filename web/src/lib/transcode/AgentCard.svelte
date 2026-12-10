@@ -1,14 +1,17 @@
 <script lang="ts">
 	import Check from '@lucide/svelte/icons/check';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import CirclePause from '@lucide/svelte/icons/circle-pause';
 	import CirclePlay from '@lucide/svelte/icons/circle-play';
+	import Cpu from '@lucide/svelte/icons/cpu';
 	import Minus from '@lucide/svelte/icons/minus';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import X from '@lucide/svelte/icons/x';
 	import DetailPopover from '$lib/components/DetailPopover.svelte';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
+	import { StatusTone, TONE_SOFT, TONE_TEXT } from '$lib/components/status';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
-	import * as Card from '$lib/components/ui/card';
 	import * as Select from '$lib/components/ui/select';
 	import type { AgentResponse } from '$lib/sdk';
 	import { cn } from '$lib/utils';
@@ -17,184 +20,256 @@
 		CapabilityStatus,
 		formatBytes,
 		formatLinkSpeed,
+		gpuSlotsLabel,
 		slotRange,
 		summarizeCapability,
 		TRANSFER_MODE_LABELS,
 		TransferMode
 	} from './agents';
+	import { agentStatus } from './agent-status';
 	import type { AgentsManager } from './agents-manager.svelte';
 
 	let { agent, manager }: { agent: AgentResponse; manager: AgentsManager } = $props();
 
 	const DEFAULT_SLOTS = 'default';
+	const NO_GPU = 'No GPU';
+
+	const TEST_OUTCOMES: Record<CapabilityStatus, { text: string; tone: StatusTone }> = {
+		[CapabilityStatus.PASSED]: { text: 'passed', tone: StatusTone.DONE },
+		[CapabilityStatus.FAILED]: { text: 'failed', tone: StatusTone.ACTION },
+		[CapabilityStatus.UNTESTED]: { text: 'no test yet', tone: StatusTone.INFO }
+	};
 
 	const busy = $derived(manager.busy.has(agent.id));
-	const slots = $derived(agent.devices.length > 0 ? `${agent.devices[0].slots} per GPU` : '—');
+	const status = $derived(agentStatus(agent));
+	const gpus = $derived(agent.devices.map((device) => device.name).join(', ') || NO_GPU);
 	const slotsValue = $derived(
 		agent.slotsOverride === null ? DEFAULT_SLOTS : String(agent.slotsOverride)
 	);
 	const slotsLabel = $derived(
 		agent.slotsOverride === null ? 'Default slots' : `${agent.slotsOverride} per GPU`
 	);
-	const lastSeen = $derived(new Date(agent.lastSeenAt).toLocaleString());
 
 	function onSlots(value: string) {
 		void manager.setSlots(agent, value === DEFAULT_SLOTS ? null : Number(value));
 	}
+
+	function deviceOutcome(device: AgentResponse['devices'][number], capability: string): string {
+		const result = device.capabilities.find((test) => test.capability === capability);
+		if (!result) return TEST_OUTCOMES[CapabilityStatus.UNTESTED].text;
+		const outcome = TEST_OUTCOMES[result.ok ? CapabilityStatus.PASSED : CapabilityStatus.FAILED];
+		return [outcome.text, result.error].filter(Boolean).join(' · ');
+	}
 </script>
 
-<Card.Root class="gap-4">
-	<Card.Header>
-		<Card.Title class="flex min-w-0 items-center gap-2">
-			<span
-				class={cn(
-					'size-2.5 shrink-0 rounded-full',
-					agent.online ? 'bg-emerald-500' : 'bg-muted-foreground/50'
-				)}
-				aria-label={agent.online ? 'Online' : 'Offline'}
-				role="img"
-			></span>
-			<span class="truncate">{agent.hostname}</span>
-		</Card.Title>
-		<Card.Description class="truncate">
-			{#if agent.online}
-				Agent {agent.version} · ffmpeg {agent.ffmpegVersion || 'unknown'}
-			{:else}
-				Offline · last seen {lastSeen}
-			{/if}
-		</Card.Description>
-		<Card.Action class="flex gap-1">
-			{#if agent.draining}
-				<Badge variant="secondary">Draining</Badge>
-			{/if}
-		</Card.Action>
-	</Card.Header>
-
-	<Card.Content class="flex flex-col gap-4">
-		{#if agent.devices.length === 0}
-			<p class="text-sm text-muted-foreground">
-				No GPU found. Check the device flags on the container.
-			</p>
-		{:else}
-			<ul class="flex flex-col gap-1 text-sm">
-				{#each agent.devices as device (device.id)}
-					<li class="flex min-w-0 flex-wrap items-center gap-x-2">
-						<span class="truncate font-medium">{device.name}</span>
-						<span class="truncate text-muted-foreground">{device.driver}</span>
-						{#if !device.healthy}
-							<Badge variant="destructive">Unhealthy</Badge>
+<li class="min-w-0">
+	<article class="overflow-hidden rounded-xl border bg-card">
+		<header class="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 p-4 sm:p-5">
+			<div class="flex min-w-0 items-start gap-3">
+				<div
+					class="grid size-9 shrink-0 place-items-center rounded-lg border bg-muted/50 text-muted-foreground"
+				>
+					<Cpu class="size-4" aria-hidden="true" />
+				</div>
+				<div class="min-w-0">
+					<div class="flex flex-wrap items-center gap-2">
+						<h2 id="agent-{agent.id}" class="type-section break-words">{agent.hostname}</h2>
+						<Badge variant="secondary" class={TONE_SOFT[status.tone]}>{status.label}</Badge>
+					</div>
+					<p class="type-meta mt-1">
+						{gpus}
+						{#if !agent.online}
+							· Last seen <RelativeTime at={agent.lastSeenAt} />
 						{/if}
-					</li>
-				{/each}
-			</ul>
-		{/if}
-
-		<ul class="flex flex-wrap gap-x-4 gap-y-1 text-sm" aria-label="Tested capabilities">
-			{#each CARD_CAPABILITIES as { capability, label } (capability)}
-				{@const summary = summarizeCapability(agent, capability)}
-				<li class="flex items-center gap-1">
-					{#if summary.status === CapabilityStatus.PASSED}
-						<Check class="size-4 text-emerald-500" aria-label="passed" />
-						{label}
-					{:else if summary.status === CapabilityStatus.FAILED}
-						<DetailPopover class="w-72" align="start">
-							{#snippet trigger(props)}
-								<button
-									{...props}
-									type="button"
-									class="flex items-center gap-1 underline decoration-dotted underline-offset-4"
-									aria-label="{label}: failed"
-								>
-									<X class="size-4 text-destructive" />
-									{label}
-								</button>
-							{/snippet}
-							<ul class="type-meta break-words">
-								{#each summary.errors as error, i (i)}
-									<li>{error}</li>
-								{/each}
-							</ul>
-						</DetailPopover>
+					</p>
+				</div>
+			</div>
+			<div class="grid gap-1 sm:justify-items-end">
+				<Button
+					variant="outline"
+					size="sm"
+					disabled={busy}
+					onclick={() => manager.setDraining(agent, !agent.draining)}
+				>
+					{#if agent.draining}
+						<CirclePlay />
+						Resume jobs
 					{:else}
-						<Minus class="size-4 text-muted-foreground" aria-label="not tested" />
-						{label}
+						<CirclePause />
+						Pause new jobs
 					{/if}
-				</li>
-			{/each}
-		</ul>
+				</Button>
+				<p class="text-xs text-muted-foreground">Current jobs continue.</p>
+			</div>
+		</header>
 
-		<dl class="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
-			<div>
-				<dt class="text-muted-foreground">Slots</dt>
-				<dd>{slots}</dd>
-			</div>
-			<div>
-				<dt class="text-muted-foreground">Scratch free</dt>
-				<dd>{formatBytes(agent.scratchFreeBytes)}</dd>
-			</div>
-			<div>
-				<dt class="text-muted-foreground">Link speed</dt>
-				<dd>{formatLinkSpeed(agent.throughputBps)}</dd>
-			</div>
-			<div>
-				<dt class="text-muted-foreground">Saved</dt>
-				<dd>{formatBytes(agent.lifetimeSavedBytes)}</dd>
-			</div>
-		</dl>
-	</Card.Content>
-
-	<Card.Footer class="flex flex-wrap items-center gap-2">
-		<Select.Root type="single" value={slotsValue} onValueChange={onSlots} disabled={busy}>
-			<Select.Trigger size="sm" aria-label="Slots per GPU" class="w-32">{slotsLabel}</Select.Trigger
+		<section class="px-4 pb-4 sm:px-5" aria-label="Capacity of {agent.hostname}">
+			<h3 class="mb-2 text-sm font-medium">Capacity</h3>
+			<dl
+				class="grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg bg-muted/50 px-3 py-2.5 sm:grid-cols-4"
 			>
-			<Select.Content>
-				<Select.Item value={DEFAULT_SLOTS} label="Default slots" />
-				{#each slotRange() as slots (slots)}
-					<Select.Item value={String(slots)} label={`${slots} per GPU`} />
-				{/each}
-			</Select.Content>
-		</Select.Root>
+				<div>
+					<dt class="type-meta">Job slots</dt>
+					<dd class="mt-0.5 text-sm font-semibold tabular-nums">{agent.usableSlots}</dd>
+					{#if agent.devices.length > 0}
+						<dd class="type-meta">{gpuSlotsLabel(agent)}</dd>
+					{/if}
+				</div>
+				<div>
+					<dt class="type-meta">Scratch free</dt>
+					<dd class="mt-0.5 text-sm font-semibold tabular-nums">
+						{formatBytes(agent.scratchFreeBytes)}
+					</dd>
+				</div>
+				<div>
+					<dt class="type-meta">Link speed</dt>
+					<dd class="mt-0.5 text-sm font-semibold tabular-nums">
+						{formatLinkSpeed(agent.throughputBps)}
+					</dd>
+				</div>
+				<div>
+					<dt class="type-meta">Space saved</dt>
+					<dd class="mt-0.5 text-sm font-semibold tabular-nums">
+						{formatBytes(agent.lifetimeSavedBytes)}
+					</dd>
+				</div>
+			</dl>
+		</section>
 
-		<Select.Root
-			type="single"
-			value={agent.mode}
-			onValueChange={(mode) => void manager.setMode(agent, mode as TransferMode)}
-			disabled={busy}
+		<section
+			class="grid gap-2 border-t px-4 py-4 sm:px-5"
+			aria-label="GPU tests of {agent.hostname}"
 		>
-			<Select.Trigger size="sm" aria-label="Transfer mode" class="w-36">
-				{TRANSFER_MODE_LABELS[agent.mode as TransferMode] ?? agent.mode}
-			</Select.Trigger>
-			<Select.Content>
-				{#each Object.values(TransferMode) as mode (mode)}
-					<Select.Item value={mode} label={TRANSFER_MODE_LABELS[mode]} />
+			<h3 class="text-sm font-medium">GPU tests</h3>
+			{#if agent.devices.length === 0}
+				<p class="type-meta">No GPU found. Check the device flags on the container.</p>
+			{:else}
+				<ul class="flex flex-wrap gap-1.5" aria-label="Tested capabilities">
+					{#each CARD_CAPABILITIES as { capability, label } (capability)}
+						{@const summary = summarizeCapability(agent, capability)}
+						{@const outcome = TEST_OUTCOMES[summary.status]}
+						<li>
+							{#if summary.status === CapabilityStatus.FAILED}
+								<DetailPopover class="w-72" align="start">
+									{#snippet trigger(props)}
+										<button
+											{...props}
+											type="button"
+											class={cn(
+												'flex items-center gap-1 rounded-md px-1.5 py-1 text-xs underline decoration-dotted underline-offset-4',
+												TONE_SOFT[outcome.tone]
+											)}
+											aria-label="{label}: failed"
+										>
+											<X class="size-3.5" aria-hidden="true" />
+											{label}
+											{outcome.text}
+										</button>
+									{/snippet}
+									<ul class="type-meta break-words">
+										{#each summary.errors as error, i (i)}
+											<li>{error}</li>
+										{/each}
+									</ul>
+								</DetailPopover>
+							{:else}
+								<span
+									class={cn(
+										'flex items-center gap-1 rounded-md px-1.5 py-1 text-xs',
+										TONE_SOFT[outcome.tone]
+									)}
+								>
+									{#if summary.status === CapabilityStatus.PASSED}
+										<Check class="size-3.5" aria-hidden="true" />
+									{:else}
+										<Minus class="size-3.5" aria-hidden="true" />
+									{/if}
+									{label}
+									{outcome.text}
+								</span>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+				{#each agent.devices.filter((device) => !device.healthy) as device (device.id)}
+					<p class={cn('text-xs', TONE_TEXT[StatusTone.ACTION])}>
+						{device.name} is unhealthy. It takes no jobs.
+					</p>
 				{/each}
-			</Select.Content>
-		</Select.Root>
+				<details class="group/test">
+					<summary
+						class="inline-flex cursor-pointer list-none items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline"
+					>
+						Test details
+						<ChevronDown class="size-3.5 group-open/test:rotate-180" aria-hidden="true" />
+					</summary>
+					<ul class="mt-2 grid gap-2 rounded-lg border p-3 text-sm">
+						{#each agent.devices as device (device.id)}
+							<li class="grid gap-1">
+								<span class="font-medium">{device.name} · Driver {device.driver}</span>
+								{#each CARD_CAPABILITIES as { capability, label } (capability)}
+									<p class="type-meta break-words">{label} {deviceOutcome(device, capability)}</p>
+								{/each}
+							</li>
+						{/each}
+					</ul>
+					<Button
+						variant="outline"
+						size="sm"
+						class="mt-2"
+						disabled={busy || !agent.online}
+						onclick={() => manager.retest(agent)}
+					>
+						<RefreshCw />
+						Run tests again
+					</Button>
+				</details>
+			{/if}
+		</section>
 
-		<div class="ml-auto flex gap-2">
-			<Button
-				variant="outline"
-				size="sm"
-				disabled={busy || !agent.online}
-				onclick={() => manager.retest(agent)}
+		<details class="group/settings border-t">
+			<summary
+				class="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-medium hover:bg-muted/50 sm:px-5"
 			>
-				<RefreshCw />
-				Re-test
-			</Button>
-			<Button
-				variant="outline"
-				size="sm"
-				disabled={busy}
-				onclick={() => manager.setDraining(agent, !agent.draining)}
-			>
-				{#if agent.draining}
-					<CirclePlay />
-					Resume
-				{:else}
-					<CirclePause />
-					Drain
-				{/if}
-			</Button>
-		</div>
-	</Card.Footer>
-</Card.Root>
+				Agent settings
+				<ChevronDown
+					class="size-4 text-muted-foreground group-open/settings:rotate-180"
+					aria-hidden="true"
+				/>
+			</summary>
+			<div class="grid gap-2 px-4 pb-4 sm:px-5">
+				<p class="type-meta">
+					Agent {agent.version} · FFmpeg {agent.ffmpegVersion || 'unknown'}
+				</p>
+				<div class="flex flex-wrap items-center gap-2">
+					<Select.Root type="single" value={slotsValue} onValueChange={onSlots} disabled={busy}>
+						<Select.Trigger size="sm" aria-label="Slots per GPU" class="w-32">
+							{slotsLabel}
+						</Select.Trigger>
+						<Select.Content>
+							<Select.Item value={DEFAULT_SLOTS} label="Default slots" />
+							{#each slotRange() as slots (slots)}
+								<Select.Item value={String(slots)} label={`${slots} per GPU`} />
+							{/each}
+						</Select.Content>
+					</Select.Root>
+					<Select.Root
+						type="single"
+						value={agent.mode}
+						onValueChange={(mode) => void manager.setMode(agent, mode as TransferMode)}
+						disabled={busy}
+					>
+						<Select.Trigger size="sm" aria-label="Transfer mode" class="w-36">
+							{TRANSFER_MODE_LABELS[agent.mode as TransferMode] ?? agent.mode}
+						</Select.Trigger>
+						<Select.Content>
+							{#each Object.values(TransferMode) as mode (mode)}
+								<Select.Item value={mode} label={TRANSFER_MODE_LABELS[mode]} />
+							{/each}
+						</Select.Content>
+					</Select.Root>
+				</div>
+			</div>
+		</details>
+	</article>
+</li>

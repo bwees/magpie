@@ -30,6 +30,7 @@ function agent(overrides: Partial<AgentResponse> = {}): AgentResponse {
 		scratchFreeBytes: 0,
 		throughputBps: 0,
 		lifetimeSavedBytes: 0,
+		usableSlots: 0,
 		devices: [],
 		...overrides
 	};

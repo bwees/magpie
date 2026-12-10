@@ -28,7 +28,8 @@ function feeds(attention: ActivityFeeds['attention']): ActivityFeeds {
 		attention,
 		active: vi.fn(async () => []),
 		recent: vi.fn(async () => []),
-		stages: vi.fn(async () => [])
+		stages: vi.fn(async () => []),
+		requestStages: vi.fn(async () => [])
 	};
 }
 

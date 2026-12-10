@@ -28,6 +28,12 @@ const sdkApi: DownloadsApi = {
 
 export type DownloadsLive = Pick<LiveConnection, 'on' | 'onReset'>;
 
+const REMOVE_ONLY = 'Remove download';
+const REMOVE_AND_DELETE = 'Remove and delete data';
+const KEEP_EFFECT = 'qBittorrent stops this torrent. The downloaded files stay on disk.';
+const DELETE_EFFECT =
+	'qBittorrent stops this torrent and deletes its downloaded files. You cannot undo this.';
+
 /** State and actions behind Activity → Downloads. Progress patches rows in place; grabs and endings reload. */
 export class DownloadsManager {
 	downloads = $state<DownloadResponse[]>([]);
@@ -35,7 +41,8 @@ export class DownloadsManager {
 	error = $state('');
 	/** The download whose remove dialog is open. */
 	confirming = $state<DownloadResponse | undefined>();
-	deleteData = $state(true);
+	/** Deleting the data cannot be undone, so the user must choose it. */
+	deleteData = $state(false);
 	readonly removing = new SvelteSet<string>();
 
 	readonly #api: DownloadsApi;
@@ -84,7 +91,16 @@ export class DownloadsManager {
 
 	askRemove(download: DownloadResponse): void {
 		this.confirming = download;
-		this.deleteData = true;
+		this.deleteData = false;
+	}
+
+	/** The confirm button names the deletion when the user chose it. */
+	get confirmLabel(): string {
+		return this.deleteData ? REMOVE_AND_DELETE : REMOVE_ONLY;
+	}
+
+	get removeEffect(): string {
+		return this.deleteData ? DELETE_EFFECT : KEEP_EFFECT;
 	}
 
 	async confirmRemove(): Promise<void> {

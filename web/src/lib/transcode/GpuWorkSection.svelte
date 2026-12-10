@@ -1,5 +1,6 @@
 <script lang="ts">
 	import EmptyState from '$lib/components/EmptyState.svelte';
+	import LoadError from '$lib/components/LoadError.svelte';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import SkipForward from '@lucide/svelte/icons/skip-forward';
 	import X from '@lucide/svelte/icons/x';
@@ -12,7 +13,9 @@
 	import { SettingsSection, settingsPath } from '$lib/settings/sections';
 	import { SKIP_LABELS } from './transcode-settings';
 	import type { GpuJobsManager } from './gpu-jobs-manager.svelte';
-	import { detailLabel, jobName, kindLabel, stateLabel } from './gpu-jobs';
+	import { StatusTone, TONE_TEXT } from '$lib/components/status';
+	import { cn } from '$lib/utils';
+	import { detailLabel, isWaiting, jobName, kindLabel, stateLabel } from './gpu-jobs';
 
 	let { manager, onShowQueue }: { manager: GpuJobsManager; onShowQueue: () => void } = $props();
 
@@ -20,7 +23,7 @@
 </script>
 
 <section aria-labelledby="gpu-work">
-	<h2 id="gpu-work" class="mb-3 text-sm font-semibold">
+	<h2 id="gpu-work" class="type-section mb-3">
 		GPU work
 		{#if manager.running.length > 0}
 			<span class="ml-1 font-normal text-muted-foreground tabular-nums">
@@ -36,13 +39,7 @@
 			{/each}
 		</div>
 	{:else if manager.status === LoadStatus.ERROR}
-		<div
-			class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm"
-			role="alert"
-		>
-			<span class="text-destructive">{manager.error}</span>
-			<Button variant="outline" size="sm" onclick={() => manager.load()}>Retry</Button>
-		</div>
+		<LoadError what="GPU jobs" detail={manager.error} onRetry={() => manager.load()} />
 	{:else}
 		{#if manager.running.length === 0}
 			<EmptyState>
@@ -60,14 +57,26 @@
 									{kindLabel(job)}{job.agentName ? ` · ${job.agentName}` : ''}
 								</span>
 							</div>
-							<div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-								<div class="min-w-40 flex-1">
-									<ProgressBar progress={job.progress} label={`Job progress for ${jobName(job)}`} />
-								</div>
-								<span class="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+							{#if isWaiting(job)}
+								<p class={cn('mt-1 text-xs', TONE_TEXT[StatusTone.WAITING])}>
 									{stateLabel(job)} · {detailLabel(job, manager.details.get(job.id))}
-								</span>
-							</div>
+								</p>
+							{:else}
+								<div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+									<div class="min-w-40 flex-1">
+										<ProgressBar
+											progress={job.progress}
+											label={`${stateLabel(job)} progress for ${jobName(job)}`}
+										/>
+									</div>
+									<span class="text-xs whitespace-nowrap tabular-nums">
+										<span class={TONE_TEXT[StatusTone.PROCESSING]}>{stateLabel(job)}</span>
+										<span class="text-muted-foreground">
+											· {detailLabel(job, manager.details.get(job.id))}</span
+										>
+									</span>
+								</div>
+							{/if}
 						</div>
 						<Button
 							size="icon-sm"

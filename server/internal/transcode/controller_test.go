@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"magpie/internal/domain"
 	"magpie/internal/platform/config"
@@ -85,6 +88,62 @@ func TestListAgentsShowsEffectiveSlots(t *testing.T) {
 	got := agents[0]
 	if got.ID != string(id) || !got.Online || got.SlotsOverride != nil || got.Devices[0].Slots != defaultSlotsPerGPU {
 		t.Fatalf("agent = %+v", got)
+	}
+}
+
+func TestAgentResponseHasUsableSlotsAndEachGPUsLimit(t *testing.T) {
+	agent, two := mixedAgent()
+
+	got := agentResponse(agent, testDefault)
+
+	limits := []int{got.Devices[0].Slots, got.Devices[1].Slots, got.Devices[2].Slots}
+	if want := []int{1, two, two}; !slices.Equal(limits, want) || got.UsableSlots != 1+two {
+		t.Fatalf("per-GPU limits %v (want %v), usable %d (want %d)", limits, want, got.UsableSlots, 1+two)
+	}
+}
+
+// touchUnseen moves the jobs not yet listed to the newest update time, as progress or a retry does.
+func (f *fixture) touchUnseen(seen []string) {
+	f.t.Helper()
+	err := f.db.Write(context.Background(), func(tx *gorm.DB) error {
+		q := tx.Model(&jobRow{})
+		if len(seen) > 0 {
+			q = q.Where("id NOT IN ?", seen)
+		}
+		return q.Update("updated_at", time.Now().Add(time.Hour)).Error
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestJobListPagesTheQueueInAStableOrder(t *testing.T) {
+	const queued = 5
+	const pageSize = 2
+	f := newFixture(t)
+	for i := range queued {
+		f.cutoff(f.addFile(h264Movie(int64(i))), domain.OriginLibraryScan)
+	}
+	c := f.api()
+
+	var seen []string
+	for offset := 0; offset < queued; offset += pageSize {
+		path := fmt.Sprintf("/transcode/jobs?state=QUEUED&limit=%d&offset=%d", pageSize, offset)
+		list := decodeJSON[JobListResponse](t, c.do(admin, http.MethodGet, path, nil))
+		if list.Total != queued {
+			t.Fatalf("offset %d: total = %d, want %d", offset, list.Total, queued)
+		}
+		for _, job := range list.Jobs {
+			seen = append(seen, job.ID)
+		}
+		f.touchUnseen(seen)
+	}
+	slices.Sort(seen)
+	if distinct := slices.Compact(seen); len(distinct) != queued {
+		t.Fatalf("pages reached %d distinct jobs, want %d", len(distinct), queued)
+	}
+	if rec := c.do(admin, http.MethodGet, "/transcode/jobs?offset=-1", nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("negative offset = %d, want 400", rec.Code)
 	}
 }
 

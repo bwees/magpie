@@ -121,6 +121,25 @@ describe('DownloadsManager', () => {
 		expect(api.list).toHaveBeenCalledTimes(3);
 	});
 
+	it('keeps the data by default, and names the deletion on the button when chosen (HA01)', async () => {
+		const api: DownloadsApi = {
+			list: vi.fn(async () => [download('a')]),
+			remove: vi.fn(async () => undefined)
+		};
+		const manager = new DownloadsManager(api, notifier());
+		await manager.load();
+
+		manager.askRemove(manager.downloads[0]);
+		expect(manager.deleteData).toBe(false);
+		expect(manager.confirmLabel).toBe('Remove download');
+		manager.deleteData = true;
+		expect(manager.confirmLabel).toBe('Remove and delete data');
+		manager.deleteData = false;
+		await manager.confirmRemove();
+
+		expect(api.remove).toHaveBeenCalledWith('a', false);
+	});
+
 	it('removes a download with or without its data after confirming', async () => {
 		const api: DownloadsApi = {
 			list: vi.fn(async () => [download('a'), download('b')]),

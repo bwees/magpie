@@ -234,6 +234,9 @@
 						"format": "int64",
 						"type": "integer"
 					},
+					"usableSlots": {
+						"type": "integer"
+					},
 					"version": {
 						"type": "string"
 					}
@@ -251,6 +254,7 @@
 					"scratchFreeBytes",
 					"slotsOverride",
 					"throughputBps",
+					"usableSlots",
 					"version"
 				],
 				"type": "object"
@@ -2914,13 +2918,17 @@
 							"type": "integer"
 						},
 						"type": "object"
+					},
+					"total": {
+						"type": "integer"
 					}
 				},
 				"required": [
 					"backlog",
 					"counts",
 					"jobs",
-					"skipped"
+					"skipped",
+					"total"
 				],
 				"type": "object"
 			},
@@ -20561,6 +20569,14 @@
 						"description": "At most this many jobs (default 200)",
 						"in": "query",
 						"name": "limit",
+						"schema": {
+							"type": "integer"
+						}
+					},
+					{
+						"description": "Skip this many jobs of the order, for the next page (default 0)",
+						"in": "query",
+						"name": "offset",
 						"schema": {
 							"type": "integer"
 						}

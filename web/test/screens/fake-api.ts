@@ -76,8 +76,45 @@ const SETTINGS_ENDPOINTS: Endpoint[] = [
 	{ path: /^\/api\/identity\/setup\/progress$/, respond: () => settings.SETUP_PROGRESS }
 ];
 
+// ---- W5 Home and Activity: Live now, request stages, the GPU board and the queue that pages on the
+// server. The requester sees two more requests of their own. ----
+
+const W5_QUEUED = 'QUEUED';
+
+const W5_REQUESTER_ENDPOINTS: Endpoint[] = [
+	{ path: /^\/api\/requests$/, respond: (url) => data.w5RequesterRequests(url.searchParams) },
+	{
+		path: /^\/api\/catalog\/discover\/[^/]+\/(\d+)$/,
+		respond: (_, match) => data.w5DiscoverDetail(Number(match[1]))
+	}
+];
+
+const W5_ENDPOINTS: Endpoint[] = [
+	{
+		path: /^\/api\/activity\/pipeline$/,
+		when: (params) => params.has('active'),
+		respond: () => data.W5_ACTIVE_PIPELINE
+	},
+	{
+		path: /^\/api\/activity\/pipeline$/,
+		when: (params) => params.has('requests'),
+		respond: (url) => data.w5RequestStages(url.searchParams)
+	},
+	{
+		path: /^\/api\/transcode\/jobs$/,
+		when: (params) => params.getAll('state').join(',').split(',').includes(W5_QUEUED),
+		respond: (url) => data.w5QueuePage(url.searchParams)
+	},
+	{ path: /^\/api\/transcode\/jobs$/, respond: () => data.W5_JOBS },
+	{ path: /^\/api\/activity\/notification-kinds$/, respond: () => data.W5_NOTIFICATION_KINDS },
+	{ path: /^\/api\/activity\/notification-urls$/, respond: () => data.W5_NOTIFICATION_URLS }
+];
+
+// ---- end W5 ----
+
 const ENDPOINTS: Endpoint[] = [
 	...W1_ENDPOINTS,
+	...W5_ENDPOINTS,
 	{ path: /^\/api\/access\/titles\/[^/]+$/, respond: () => data.TITLE_ACCESS },
 	{ path: /^\/api\/activity\/attention$/, respond: () => data.ATTENTION },
 	// W2 shell and events.
@@ -204,8 +241,8 @@ export class FakeApi {
 
 	/** Answers as a requester when requester is true, and as the admin when it is false. */
 	signIn(requester: boolean): void {
-		this.#overrides = requester ? W1_REQUESTER_ENDPOINTS : [];
 		this.me = data.ME;
+		this.#overrides = requester ? [...W5_REQUESTER_ENDPOINTS, ...W1_REQUESTER_ENDPOINTS] : [];
 	}
 
 	async install(page: Page): Promise<void> {

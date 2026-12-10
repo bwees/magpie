@@ -8,7 +8,8 @@ import {
 	SERIES_ID,
 	W3_DOWNLOAD_PERCENT,
 	W1_OPPENHEIMER_ID,
-	W1_REQUEST_SEASONS
+	W1_REQUEST_SEASONS,
+	W5_DECLINE_REASON
 } from './fake-data';
 import { SETUP_ME } from './fake-data-settings';
 
@@ -164,6 +165,12 @@ const SETTINGS_SCREENS: Screen[] = [
 	{ name: 'setup-resume', path: '/setup', prepare: resumeSetup, open: failQbittorrent }
 ];
 
+/** W5: opens the form of the destination whose last send failed. */
+async function openDestination(page: Page): Promise<void> {
+	await page.getByRole('button', { name: 'Edit Discord' }).click();
+	await expect(page.getByRole('button', { name: 'Send test' })).toBeVisible();
+}
+
 const SCREENS: Screen[] = [
 	{ name: 'home', path: '/' },
 	{ name: 'movie-title', path: `/titles/${MOVIE_ID}` },
@@ -206,6 +213,13 @@ const SCREENS: Screen[] = [
 		viewportOnly: true
 	},
 	{ name: 'title-search', path: '/', open: openTitleSearch, viewportOnly: true },
+	{ name: 'requester-home', path: '/', requester: true },
+	{ name: 'notification-destinations', path: '/settings/notifications' },
+	{
+		name: 'notification-destination-edit',
+		path: '/settings/notifications',
+		open: openDestination
+	},
 	{ name: 'design-system', path: DESIGN_SYSTEM_PATH },
 	{
 		name: 'confirm-dialog',
@@ -306,6 +320,8 @@ test('the tracker pill opens a list of trackers on tap', async ({ page }, info) 
 
 test('no screen scrolls sideways at 360 px', async ({ page }, info) => {
 	test.skip(!isPhone(info), 'phone layout only');
+	// One test visits every screen, so it needs more than the default time.
+	test.slow();
 	await page.setViewportSize({
 		width: NARROWEST_PHONE_PX,
 		height: page.viewportSize()?.height ?? 0
@@ -557,3 +573,53 @@ test('"/" moves the focus to the search', async ({ page }, info) => {
 	await page.keyboard.press('/');
 	await expect(page.getByRole('searchbox', { name: 'Search titles' })).toBeFocused();
 });
+
+// ---- W5 Home and Activity ----
+
+const W5_LAST_QUEUED_JOB = 'Severance S01E12';
+
+test('the GPU queue pages on the server and reaches the last queued job (HA06)', async ({
+	page
+}) => {
+	await visit(page, '/activity');
+	await page.getByRole('button', { name: /queued/ }).click();
+	const sheet = page.getByRole('dialog');
+	await expect(sheet.getByText('Page 1 of 2')).toBeVisible();
+	const nextPage = page.waitForRequest((request) =>
+		new URL(request.url()).search.includes('offset=10')
+	);
+	await sheet.getByRole('button', { name: 'Next page' }).click();
+	await nextPage;
+	await expect(sheet.getByText(W5_LAST_QUEUED_JOB)).toBeVisible();
+});
+
+test('Remove on a download keeps the data unless the user chooses to delete it (HA01)', async ({
+	page
+}) => {
+	await visit(page, '/activity');
+	await page
+		.getByRole('button', { name: /^Remove Oppenheimer/ })
+		.first()
+		.click();
+	const dialog = page.getByRole('alertdialog');
+	await expect(
+		dialog.getByRole('switch', { name: 'Also delete the downloaded data' })
+	).not.toBeChecked();
+	await expect(dialog.getByRole('button', { name: 'Remove download' })).toBeVisible();
+	await dialog.getByRole('switch').click();
+	await expect(dialog.getByRole('button', { name: 'Remove and delete data' })).toBeVisible();
+});
+
+test('requester Home shows the requested season’s stage and why a request was declined', async ({
+	page
+}) => {
+	api.signIn(true);
+	await visit(page, '/');
+	const requests = page.getByRole('region', { name: 'Your recent requests' });
+	const severance = requests.getByRole('listitem').filter({ hasText: 'Severance' });
+	await expect(severance.getByText('Downloading', { exact: true })).toBeVisible();
+	await expect(requests.getByText(W5_DECLINE_REASON)).toBeVisible();
+	await expect(page.getByRole('link', { name: 'See all' })).toHaveAttribute('href', '/requests');
+});
+
+// ---- end W5 ----
