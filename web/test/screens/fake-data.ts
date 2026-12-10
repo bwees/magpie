@@ -1657,4 +1657,33 @@ export function w5QueuePage(params: URLSearchParams): JobListResponse {
 	return { ...W5_JOBS, jobs: W5_QUEUE.slice(offset, offset + limit), total: W5_QUEUE.length };
 }
 
+// Live now: Severance's season 2 pack downloads two episodes under one Download, and Dune encodes.
+const W5_PACK_DOWNLOAD = 'D2';
+const W5_PACK_PERCENT = 71;
+const W5_PACK_SECONDS_LEFT = 360;
+const W5_PACK_EPISODES = ['S1-S2E3', 'S1-S2E4'];
+
+function w5PackRow(entry: PipelineRowResponse): PipelineRowResponse {
+	const steps = stepsNotRun();
+	steps.download = w1Step(StepState.RUNNING, {
+		at: ago(30 * MINUTE_MS),
+		release: W1_SEVERANCE_S2_RELEASE,
+		phase: W1_DOWNLOAD_PHASE,
+		percent: W5_PACK_PERCENT,
+		speedBps: W1_SEVERANCE_SPEED_BPS,
+		secondsLeft: W5_PACK_SECONDS_LEFT
+	});
+	return { ...entry, stage: Stage.DOWNLOADING, downloadId: W5_PACK_DOWNLOAD, steps };
+}
+
+const W5_ENCODING_MOVIE = PIPELINE.filter((entry) => entry.titleId === 'M1');
+
+/** What "Live now" and the Activity badge read: each Title once on Home, however many rows it has. */
+export const W5_ACTIVE_PIPELINE: PipelineRowResponse[] = [
+	...ACTIVE_PIPELINE.map((entry) =>
+		W5_PACK_EPISODES.includes(entry.episodeId ?? '') ? w5PackRow(entry) : entry
+	),
+	...W5_ENCODING_MOVIE
+];
+
 // ---- end W5 ----

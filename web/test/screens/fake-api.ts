@@ -61,6 +61,11 @@ const W5_QUEUED = 'QUEUED';
 
 const W5_ENDPOINTS: Endpoint[] = [
 	{
+		path: /^\/api\/activity\/pipeline$/,
+		when: (params) => params.has('active'),
+		respond: () => data.W5_ACTIVE_PIPELINE
+	},
+	{
 		path: /^\/api\/transcode\/jobs$/,
 		when: (params) => params.getAll('state').join(',').split(',').includes(W5_QUEUED),
 		respond: (url) => data.w5QueuePage(url.searchParams)

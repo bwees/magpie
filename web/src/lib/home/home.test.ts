@@ -5,7 +5,8 @@ import { AttentionKind, AttentionTier } from '$lib/activity/attention';
 import { AttentionList } from '$lib/activity/attention-list.svelte';
 import type { ActivityFeeds } from '$lib/activity/feeds';
 import { LivePipeline } from '$lib/activity/live-pipeline.svelte';
-import { Stage, TranscodeState, transcodeChipText } from '$lib/activity/pipeline';
+import { Stage } from '$lib/activity/pipeline';
+import { StepState, stepsNotRun } from '$lib/activity/steps';
 import { JobState } from '$lib/transcode/gpu-jobs';
 import { TitleDirectory } from '$lib/catalog/title-directory.svelte';
 import { LoadStatus } from '$lib/load-status';
@@ -117,39 +118,82 @@ describe('Needs you', () => {
 });
 
 describe('Live now', () => {
-	const downloading = pipelineRow({ stage: Stage.DOWNLOADING, downloadId: 'D1' });
-	const transcoding = pipelineRow({
-		titleId: 'T2',
-		stage: Stage.AVAILABLE,
-		transcode: { state: TranscodeState.RUNNING, jobId: 'J1', reason: '', savedPercent: null }
+	const SPEED_BPS = 18.2 * 1024 ** 2;
+	const SECONDS_LEFT = 240;
+	const PACK_EPISODES = 8;
+
+	function downloadingRow(overrides: Partial<PipelineRowResponse> = {}): PipelineRowResponse {
+		const steps = stepsNotRun();
+		steps.download = { ...steps.download, state: StepState.RUNNING, phase: 'DOWNLOADING' };
+		return pipelineRow({ stage: Stage.DOWNLOADING, downloadId: 'D1', steps, ...overrides });
+	}
+
+	function transcodingRow(): PipelineRowResponse {
+		const steps = stepsNotRun();
+		steps.transcode = {
+			...steps.transcode,
+			state: StepState.RUNNING,
+			jobId: 'J1',
+			phase: JobState.ENCODING
+		};
+		return pipelineRow({ titleId: 'T2', stage: Stage.AVAILABLE, steps });
+	}
+
+	const searching = pipelineRow({
+		titleId: 'T3',
+		stage: Stage.SEARCHING,
+		detail: '7 of 9 trackers answered'
 	});
 
-	it('overlays download and transcode percents from progress events without refetching', async () => {
-		const active = vi.fn(async () => [downloading, transcoding]);
+	async function livePipeline(rows: PipelineRowResponse[]) {
+		const pipeline = new LivePipeline(feeds({ active: vi.fn(async () => rows) }));
+		const live = new FakeLive();
+		await pipeline.load();
+		pipeline.watch(live);
+		return { pipeline, live };
+	}
+
+	it('shows one row per title with its active count, and counts searches (HA03)', async () => {
+		const pack = Array.from({ length: PACK_EPISODES }, (_, i) =>
+			downloadingRow({ episodeId: `E${i + 1}`, season: 1, number: i + 1 })
+		);
+		const { pipeline } = await livePipeline([...pack, searching]);
+
+		expect(pipeline.titles.map((title) => [title.titleId, title.active])).toEqual([
+			['T1', PACK_EPISODES],
+			['T3', 1]
+		]);
+		expect(pipeline.count).toBe(2);
+		const search = pipeline.titles[1];
+		expect(search.step).toBe('Searching');
+		expect(search.detail).toBe('7 of 9 trackers answered');
+		expect(search.running).toBe(false);
+	});
+
+	it('shows the download speed and time left from progress events, without a refetch', async () => {
+		const active = vi.fn(async () => [downloadingRow()]);
 		const pipeline = new LivePipeline(feeds({ active }));
 		const live = new FakeLive();
 		await pipeline.load();
 		pipeline.watch(live);
 
-		live.emit(LiveEventType.DOWNLOAD_PROGRESSED, { download: 'D1', progress: HALF });
-		live.emit(LiveEventType.JOB_PROGRESSED, {
-			job: 'J1',
-			stage: JobState.ENCODING,
-			progress: HALF
+		live.emit(LiveEventType.DOWNLOAD_PROGRESSED, {
+			download: 'D1',
+			state: 'DOWNLOADING',
+			progress: HALF,
+			speedBps: SPEED_BPS,
+			eta: SECONDS_LEFT * 1e9
 		});
-		live.emit(LiveEventType.DOWNLOAD_PROGRESSED, { download: 'OTHER', progress: HALF });
 
-		expect(pipeline.progress.of(downloading)).toBe(HALF_PERCENT);
-		expect(pipeline.progress.of(transcoding)).toBe(HALF_PERCENT);
+		const [title] = pipeline.titles;
+		expect(title.step).toBe('Downloading');
+		expect(title.percent).toBe(HALF_PERCENT);
+		expect(title.detail).toBe('18.2 MB/s · 4m left');
 		expect(active).toHaveBeenCalledTimes(1);
-		expect(pipeline.count).toBe(2);
 	});
 
-	it('restarts the percent with the check once the encode is done', async () => {
-		const pipeline = new LivePipeline(feeds({ active: vi.fn(async () => [transcoding]) }));
-		const live = new FakeLive();
-		await pipeline.load();
-		pipeline.watch(live);
+	it('names the transcode phase, so a new phase does not read as the old one (HA05)', async () => {
+		const { pipeline, live } = await livePipeline([transcodingRow()]);
 
 		live.emit(LiveEventType.JOB_PROGRESSED, { job: 'J1', stage: JobState.ENCODING, progress: 1 });
 		live.emit(LiveEventType.JOB_PROGRESSED, {
@@ -158,13 +202,43 @@ describe('Live now', () => {
 			progress: HALF
 		});
 
-		const job = pipeline.progress.job(transcoding);
-		expect(job).toEqual({ state: JobState.CHECKING, percent: HALF_PERCENT });
-		expect(transcodeChipText(transcoding.transcode!, job)).toBe('Transcode check 50%');
+		const [title] = pipeline.titles;
+		expect(title.step).toBe('Checking output');
+		expect(title.percent).toBe(HALF_PERCENT);
+	});
+
+	it('keeps the last values and marks them paused while offline (HA07)', async () => {
+		let online = true;
+		const { pipeline, live } = await livePipeline([downloadingRow()]);
+		const stop = pipeline.followConnection(() => online);
+		live.emit(LiveEventType.DOWNLOAD_PROGRESSED, {
+			download: 'D1',
+			state: 'DOWNLOADING',
+			progress: HALF,
+			speedBps: SPEED_BPS,
+			eta: 0
+		});
+
+		online = false;
+		pipeline.store.sample();
+
+		expect(pipeline.titles[0].stale).toBe(true);
+		expect(pipeline.titles[0].percent).toBe(HALF_PERCENT);
+		expect(pipeline.store.samples.at(-1)?.downBps).toBeNull();
+		stop();
+	});
+
+	it('has no percent before the first sample, so the bar shows unknown progress (HV-07)', async () => {
+		const { pipeline } = await livePipeline([downloadingRow()]);
+
+		expect(pipeline.titles[0].running).toBe(true);
+		expect(pipeline.titles[0].percent).toBeNull();
 	});
 
 	it('refetches when the pipeline projection changes, and shows the empty state', async () => {
-		const active = vi.fn<() => Promise<PipelineRowResponse[]>>().mockResolvedValue([downloading]);
+		const active = vi
+			.fn<() => Promise<PipelineRowResponse[]>>()
+			.mockResolvedValue([downloadingRow()]);
 		const pipeline = new LivePipeline(feeds({ active }));
 		const live = new FakeLive();
 		await pipeline.load();
