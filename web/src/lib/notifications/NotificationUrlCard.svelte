@@ -26,7 +26,6 @@
 	const name = $derived(card.url.label || card.service);
 	const open = $derived(settings.editing === card);
 	const summary = $derived(settings.eventSummary(card));
-	const count = $derived(settings.eventCount(card));
 </script>
 
 <li>
@@ -48,12 +47,12 @@
 		<div
 			class="col-span-2 col-start-1 row-start-2 min-w-0 sm:col-span-1 sm:col-start-2 sm:row-start-1"
 		>
-			{#if summary.count === 0}
+			{#if summary.chosen === 0}
 				<Badge variant="secondary" class={TONE_SOFT[StatusTone.WAITING]}>No events</Badge>
 			{:else}
 				<Badge variant="secondary" class="tabular-nums">
-					{summary.count}
-					{summary.count === 1 ? 'event' : 'events'}
+					{summary.chosen}
+					{summary.chosen === 1 ? 'event' : 'events'}
 				</Badge>
 				<p class="type-meta mt-0.5 truncate" title={summary.names}>{summary.names}</p>
 			{/if}
@@ -105,13 +104,13 @@
 					</p>
 				{/if}
 			</div>
-			{#if count.chosen === 0}
+			{#if summary.chosen === 0}
 				<p class={cn('rounded-lg px-3 py-2 text-sm', TONE_SOFT[StatusTone.WAITING])} role="status">
 					This URL gets no events. Tick the events it should get.
 				</p>
 			{:else if card.added}
 				<p class={cn('rounded-lg px-3 py-2 text-sm', TONE_SOFT[StatusTone.PROCESSING])}>
-					This URL starts with the {count.chosen} of {count.total} events below. Send a test to check
+					This URL starts with the {summary.chosen} of {summary.total} events below. Send a test to check
 					that it works.
 				</p>
 			{/if}

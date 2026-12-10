@@ -296,8 +296,8 @@ describe('NotificationSettings', () => {
 		await settings.load();
 		const [chosen, none] = settings.cards;
 
-		expect(settings.eventCount(chosen)).toEqual({ chosen: 1, total: 3 });
-		expect(settings.eventCount(none)).toEqual({ chosen: 0, total: 3 });
+		expect(settings.eventSummary(chosen)).toMatchObject({ chosen: 1, total: 3 });
+		expect(settings.eventSummary(none)).toMatchObject({ chosen: 0, total: 3 });
 		expect(chosen.chosenIn(settings.groups[1])).toBe(1);
 	});
 
@@ -429,15 +429,15 @@ describe('destination rows', () => {
 
 	it('counts the events and names the first two, in the order the form lists them', async () => {
 		const { settings, card } = await row({ kinds: [GRABBED, REQUEST_AVAILABLE, IMPORT_FAILED] });
-		expect(settings.eventSummary(card)).toEqual({
-			count: 3,
+		expect(settings.eventSummary(card)).toMatchObject({
+			chosen: 3,
 			names: 'Title available · Import failed +1'
 		});
 	});
 
 	it('flags a destination with no events', async () => {
 		const { settings, card } = await row({ kinds: [] });
-		expect(settings.eventSummary(card)).toEqual({ count: 0, names: '' });
+		expect(settings.eventSummary(card)).toMatchObject({ chosen: 0, names: '' });
 	});
 
 	it('gives the last send result', async () => {
