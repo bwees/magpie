@@ -126,7 +126,9 @@
 					</div>
 					<Switch
 						id="allow-jellyfin"
-						bind:checked={() => manager.allowJellyfin, (value) => manager.requestAllowJellyfin(value)}
+						bind:checked={
+							() => manager.allowJellyfin, (value) => manager.requestAllowJellyfin(value)
+						}
 						disabled={manager.status !== LoadStatus.READY}
 					/>
 				</div>
