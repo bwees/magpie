@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.11.0](https://github.com/bwees/magpie/compare/v0.10.0...v0.11.0) (2026-12-10)
+
+
+### Features
+
+* **search:** filter interactive search by resolution, size and features ([#22](https://github.com/bwees/magpie/issues/22)) ([0e6d1ec](https://github.com/bwees/magpie/commit/0e6d1ec0abcba65a21dfc564923a33b96672d74c))
+
+
+### Bug Fixes
+
+* **web:** answer title access requests in the screenshot fake API ([253d039](https://github.com/bwees/magpie/commit/253d039ac1073a26c94e7d728f91438a8beaa116))
+
 ## [0.10.0](https://github.com/bwees/magpie/compare/v0.9.1...v0.10.0) (2026-11-29)
 
 
