@@ -7,7 +7,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { formatWhen } from '$lib/activity/format';
 	import type { MediaFileResponse } from '$lib/sdk';
-	import { formatSize } from '$lib/search/format';
+	import { formatSize } from '$lib/format';
 	import FileSubtitles from '$lib/subtitles/FileSubtitles.svelte';
 	import {
 		audioTracks,

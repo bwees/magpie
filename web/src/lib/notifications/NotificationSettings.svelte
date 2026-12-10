@@ -33,7 +33,7 @@
 	const pending = $derived(settings.pendingRemove);
 	const pendingEvents = $derived.by(() => {
 		if (!pending) return '';
-		const { chosen } = settings.eventCount(pending);
+		const { chosen } = settings.eventSummary(pending);
 		return `${chosen} ${chosen === 1 ? 'event' : 'events'}`;
 	});
 </script>

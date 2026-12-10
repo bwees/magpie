@@ -163,24 +163,3 @@ export function formatResponseTime(ms: number): string {
 	}
 	return `${(ms / MS_PER_SECOND).toFixed(1)} s`;
 }
-
-const RELATIVE_UNITS: { unit: Intl.RelativeTimeFormatUnit; seconds: number }[] = [
-	{ unit: 'day', seconds: 86_400 },
-	{ unit: 'hour', seconds: 3_600 },
-	{ unit: 'minute', seconds: 60 }
-];
-
-const relativeFormat = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
-
-/** "5 minutes ago" style text for a past timestamp, or "—" when there is none. */
-export function formatSince(iso: string | undefined, now: Date): string {
-	if (!iso) {
-		return '—';
-	}
-	const elapsedSeconds = (now.getTime() - new Date(iso).getTime()) / MS_PER_SECOND;
-	const match = RELATIVE_UNITS.find(({ seconds }) => elapsedSeconds >= seconds);
-	if (!match) {
-		return 'just now';
-	}
-	return relativeFormat.format(-Math.floor(elapsedSeconds / match.seconds), match.unit);
-}

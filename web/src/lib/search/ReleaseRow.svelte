@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { fly } from 'svelte/transition';
 	import type { ReleaseDecision } from '$lib/sdk';
-	import { formatSize } from './format';
+	import { formatSize } from '$lib/format';
 	import GrabButton from './GrabButton.svelte';
 	import { isAccepted, type InteractiveSearch } from './interactive-search.svelte';
 	import {

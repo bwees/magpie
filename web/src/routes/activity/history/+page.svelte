@@ -9,12 +9,10 @@
 	import { historyQueryFrom, historySearch } from '$lib/activity/history-query';
 	import RunRow from '$lib/activity/RunRow.svelte';
 	import FilterChips from '$lib/components/FilterChips.svelte';
-	import LoadError from '$lib/components/LoadError.svelte';
+	import LoadState from '$lib/components/LoadState.svelte';
 	import PageHeader from '$lib/components/PageHeader.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
-	import { Skeleton } from '$lib/components/ui/skeleton';
-	import { LoadStatus } from '$lib/load-status';
 	import { getLive } from '$lib/live/live-client.svelte';
 	import { NAV_ITEMS } from '$lib/navigation/nav';
 
@@ -81,17 +79,14 @@
 		}}
 	/>
 
-	{#if feed.status === LoadStatus.LOADING}
-		<div class="flex flex-col gap-2" aria-busy="true" aria-label="Loading the history">
-			{#each { length: SKELETON_ROWS }, i (i)}
-				<Skeleton class="h-14 w-full rounded-lg" />
-			{/each}
-		</div>
-	{:else if feed.status === LoadStatus.ERROR}
-		<LoadError what="the history" detail={feed.error} onRetry={() => feed.retry()} />
-	{:else if feed.empty}
-		<p class="type-meta">Nothing matches. Magpie keeps 90 days of history.</p>
-	{:else}
+	<LoadState
+		block={feed}
+		what="the history"
+		empty="Nothing matches. Magpie keeps 90 days of history."
+		onRetry={() => feed.retry()}
+		rows={SKELETON_ROWS}
+		rowClass="h-14"
+	>
 		{#each days as day (day.key)}
 			<section aria-label={day.label} class="flex flex-col gap-2">
 				<h2 class="type-meta font-medium">{day.label}</h2>
@@ -115,5 +110,5 @@
 				{feed.loadingMore ? 'Loading…' : 'Show older'}
 			</Button>
 		{/if}
-	{/if}
+	</LoadState>
 </div>

@@ -15,10 +15,6 @@ export enum TestOutcome {
 /** No kinds in the add request: the server starts the URL with the role's default events. */
 const DEFAULT_KINDS = null;
 
-export interface EventCount {
-	chosen: number;
-	total: number;
-}
 /** The result of the destination's newest send. */
 export enum SendResult {
 	SENT = 'SENT',
@@ -41,7 +37,9 @@ const NAMED_EVENTS = 2;
 const NAME_SEPARATOR = ' · ';
 
 export interface EventSummary {
-	count: number;
+	chosen: number;
+	/** How many events this account may pick. */
+	total: number;
 	/** "Request approved · Title available +1"; empty when no event is on. */
 	names: string;
 }
@@ -161,13 +159,12 @@ export class NotificationSettings {
 		const on = this.groups
 			.flatMap((group) => group.kinds)
 			.filter((kind) => card.subscribes(kind.kind));
-		const count = card.url.kinds.length;
 		const shown = on.slice(0, NAMED_EVENTS).map((kind) => kind.label);
-		const more = count - shown.length;
+		const more = on.length - shown.length;
 		const names = [shown.join(NAME_SEPARATOR), more > 0 ? `+${more}` : '']
 			.filter(Boolean)
 			.join(' ');
-		return { count, names };
+		return { chosen: on.length, total: this.kinds.length, names };
 	}
 
 	async load(): Promise<void> {
@@ -222,14 +219,6 @@ export class NotificationSettings {
 	saveLabel(card: NotificationUrlCard): Promise<void> {
 		if (!card.labelChanged) return Promise.resolve();
 		return this.#update(card, { label: card.label.trim(), kinds: null });
-	}
-
-	/** How many of the events this account may pick the URL sends. */
-	eventCount(card: NotificationUrlCard): EventCount {
-		return {
-			chosen: this.kinds.filter((kind) => card.subscribes(kind.kind)).length,
-			total: this.kinds.length
-		};
 	}
 
 	askRemove(card: NotificationUrlCard): void {

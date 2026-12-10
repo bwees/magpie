@@ -14,11 +14,11 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as Select from '$lib/components/ui/select';
 	import type { AgentResponse } from '$lib/sdk';
+	import { formatSize } from '$lib/format';
 	import { cn } from '$lib/utils';
 	import {
 		CARD_CAPABILITIES,
 		CapabilityStatus,
-		formatBytes,
 		formatLinkSpeed,
 		gpuSlotsLabel,
 		slotRange,
@@ -118,7 +118,7 @@
 				<div>
 					<dt class="type-meta">Scratch free</dt>
 					<dd class="mt-0.5 text-sm font-semibold tabular-nums">
-						{formatBytes(agent.scratchFreeBytes)}
+						{formatSize(agent.scratchFreeBytes)}
 					</dd>
 				</div>
 				<div>
@@ -130,7 +130,7 @@
 				<div>
 					<dt class="type-meta">Space saved</dt>
 					<dd class="mt-0.5 text-sm font-semibold tabular-nums">
-						{formatBytes(agent.lifetimeSavedBytes)}
+						{formatSize(agent.lifetimeSavedBytes)}
 					</dd>
 				</div>
 			</dl>

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
 	formatResponseTime,
-	formatSince,
 	indexerDraftError,
 	optionsDraftError,
 	SeedingOverride,
@@ -72,14 +71,6 @@ describe('formatting', () => {
 		expect(formatResponseTime(0)).toBe('—');
 		expect(formatResponseTime(420)).toBe('420 ms');
 		expect(formatResponseTime(2210)).toBe('2.2 s');
-	});
-
-	it('shows how long ago an indexer was OK', () => {
-		const now = new Date('2026-10-11T12:00:00Z');
-		expect(formatSince(undefined, now)).toBe('—');
-		expect(formatSince('2026-10-11T11:59:30Z', now)).toBe('just now');
-		expect(formatSince('2026-10-11T11:55:00Z', now)).toMatch(/5 minutes ago/);
-		expect(formatSince('2026-10-11T09:00:00Z', now)).toMatch(/3 hours ago/);
 	});
 
 	it("disables seeding goals for Don't seed", () => {

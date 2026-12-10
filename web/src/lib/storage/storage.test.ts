@@ -197,7 +197,7 @@ describe('formatting', () => {
 		expect(formatLastWatched({ ...unwatched, started: true }, NOW)).toBe('Watched');
 		expect(
 			formatLastWatched({ ...unwatched, started: true, lastPlayedAt: '2026-08-29T12:00:00Z' }, NOW)
-		).toBe('3 months ago');
+		).toBe('Aug 29');
 	});
 
 	it('splits a disk into Magpie, other and free', () => {
