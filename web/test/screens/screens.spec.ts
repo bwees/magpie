@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { FakeApi } from './fake-api';
-import { MOVIE_ID, NOW, SERIES_ID } from './fake-data';
+import { FAILED_CHECK_REASON, LONG_REQUEST_REASON, MOVIE_ID, NOW, SERIES_ID } from './fake-data';
 
 const PHONE_PROJECT = 'phone';
 const NARROWEST_PHONE_PX = 360;
@@ -62,6 +62,15 @@ async function openActivityHistory(page: Page): Promise<void> {
 	await settleAnimations(sheet);
 }
 
+const DESIGN_SYSTEM_PATH = '/proposal-styles';
+
+async function openConfirmDialog(page: Page): Promise<void> {
+	await page.getByRole('button', { name: 'Delete files…' }).click();
+	const dialog = page.getByRole('alertdialog');
+	await expect(dialog).toBeVisible();
+	await settleAnimations(dialog);
+}
+
 const SCREENS: Screen[] = [
 	{ name: 'home', path: '/' },
 	{ name: 'movie-title', path: `/titles/${MOVIE_ID}` },
@@ -92,7 +101,14 @@ const SCREENS: Screen[] = [
 		open: (page) => openInteractiveSearch(page, SEASON_INTERACTIVE_SEARCH),
 		viewportOnly: true
 	},
-	{ name: 'title-search', path: '/', open: openTitleSearch, viewportOnly: true }
+	{ name: 'title-search', path: '/', open: openTitleSearch, viewportOnly: true },
+	{ name: 'design-system', path: DESIGN_SYSTEM_PATH },
+	{
+		name: 'confirm-dialog',
+		path: DESIGN_SYSTEM_PATH,
+		open: openConfirmDialog,
+		viewportOnly: true
+	}
 ];
 
 function isPhone(info: TestInfo): boolean {
@@ -222,6 +238,42 @@ test('the phone search opens full screen with the input focused', async ({ page 
 	await openTitleSearch(page, true);
 	await expect(page.getByRole('dialog').getByRole('searchbox')).toBeFocused();
 	await expect(page.getByRole('button', { name: 'Close search' })).toBeVisible();
+});
+
+test('a tap on a status icon shows its label and detail', async ({ page }) => {
+	await visit(page, DESIGN_SYSTEM_PATH);
+	await page.getByRole('button', { name: 'Import failed' }).tap();
+	const details = page.locator('[data-slot=detail-popover]');
+	await expect(details).toContainText('Import failed');
+	await expect(details).toContainText('No video file in the download folder.');
+});
+
+test('the processing icon stops turning under reduced motion', async ({ page }) => {
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	await visit(page, DESIGN_SYSTEM_PATH);
+	const spinner = page.getByRole('button', { name: 'Processing' }).locator('svg');
+	expect(await spinner.evaluate((icon) => getComputedStyle(icon).animationName)).toBe('none');
+
+	await page.emulateMedia({ reducedMotion: 'no-preference' });
+	expect(await spinner.evaluate((icon) => getComputedStyle(icon).animationName)).toBe('spin');
+});
+
+test('Undo appears in the toast after an action that can be undone', async ({ page }) => {
+	await visit(page, DESIGN_SYSTEM_PATH);
+	await page.getByRole('button', { name: 'Dismiss with Undo' }).click();
+	await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
+});
+
+test('a tap on a failed agent check shows the reason', async ({ page }) => {
+	await visit(page, '/activity/agents');
+	await page.getByRole('button', { name: 'HEVC 10: failed' }).first().tap();
+	await expect(page.locator('[data-slot=detail-popover]')).toContainText(FAILED_CHECK_REASON);
+});
+
+test('a tap on a request reason shows the full text', async ({ page }) => {
+	await visit(page, '/requests');
+	await page.getByRole('button', { name: LONG_REQUEST_REASON }).first().tap();
+	await expect(page.locator('[data-slot=detail-popover]')).toContainText(LONG_REQUEST_REASON);
 });
 
 test('the phone avatar menu has Settings and Sign out', async ({ page }, info) => {
