@@ -167,11 +167,11 @@ describe('TitlePipeline', () => {
 		const manager = new TitlePipeline(TITLE, source({ pipeline }));
 		await manager.load();
 
-		await manager.refresh();
-		expect(manager.status).toBe(LoadStatus.READY);
+		await manager.block.refresh();
+		expect(manager.block.status).toBe(LoadStatus.READY);
 
 		await manager.load();
-		expect(manager.status).toBe(LoadStatus.ERROR);
+		expect(manager.block.status).toBe(LoadStatus.ERROR);
 	});
 
 	it('shows an error until a retry succeeds', async () => {
@@ -179,10 +179,10 @@ describe('TitlePipeline', () => {
 		const manager = new TitlePipeline(TITLE, source({ pipeline }));
 
 		await manager.load();
-		expect(manager.status).toBe(LoadStatus.ERROR);
+		expect(manager.block.status).toBe(LoadStatus.ERROR);
 
-		await manager.retry();
-		expect(manager.empty).toBe(true);
+		await manager.load();
+		expect(manager.block.empty).toBe(true);
 	});
 });
 

@@ -46,13 +46,13 @@
 	<div class="col-span-2 min-w-0 sm:col-span-1 lg:px-4" data-testid="title-status">
 		<dt class="sr-only">Status</dt>
 		<dd>
-			{#if pipeline.status === LoadStatus.LOADING}
+			{#if pipeline.block.status === LoadStatus.LOADING}
 				<Skeleton class="h-4 w-32 bg-white/20" />
-			{:else if pipeline.status === LoadStatus.ERROR}
+			{:else if pipeline.block.status === LoadStatus.ERROR}
 				<p class="type-row text-status-action">Status unavailable</p>
 				<p class="flex items-center gap-2 text-xs text-white/70">
-					{pipeline.error}
-					<Button size="xs" variant="outline" onclick={() => pipeline.retry()}>Retry</Button>
+					{pipeline.block.error}
+					<Button size="xs" variant="outline" onclick={() => pipeline.load()}>Retry</Button>
 				</p>
 			{:else}
 				<p class={cn('type-row flex items-center gap-1.5', TONE_TEXT[style.tone])}>

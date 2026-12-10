@@ -45,7 +45,7 @@
 	const list = new EpisodeList();
 	const seasons = $derived(newestSeasonsFirst(page.title?.seasons ?? []));
 	const titleName = $derived(page.title?.name ?? '');
-	const loading = $derived(pipeline.status === LoadStatus.LOADING);
+	const loading = $derived(pipeline.block.status === LoadStatus.LOADING);
 
 	$effect(() => {
 		list.openNewest(seasons.map((season) => season.number));
