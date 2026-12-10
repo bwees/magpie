@@ -322,12 +322,8 @@ func (r *Repository) timeline(ctx context.Context, title domain.TitleID, milesto
 	return convert(rows, timelineRow.entry)
 }
 
-func (r *Repository) History(ctx context.Context, minSeverity string, p api.Page) ([]api.TimelineEntry, error) {
-	return r.filteredHistory(ctx, HistoryFilter{MinSeverity: minSeverity}, p)
-}
-
-// filteredHistory returns the history rows that match f, newest first, without hidden event types.
-func (r *Repository) filteredHistory(ctx context.Context, f HistoryFilter, p api.Page) ([]api.TimelineEntry, error) {
+// History returns the history rows that match f, newest first, without hidden event types.
+func (r *Repository) History(ctx context.Context, f HistoryFilter, p api.Page) ([]api.TimelineEntry, error) {
 	q := r.db.Read(ctx).Where("type NOT IN ?", hiddenHistoryTypes)
 	if least := severityAtLeast(f.MinSeverity); least != nil {
 		q = q.Where("severity IN ?", least)

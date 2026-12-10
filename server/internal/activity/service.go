@@ -504,5 +504,5 @@ func (s *Service) visible(ctx context.Context, viewer domain.Principal, titles [
 }
 
 func (s *Service) History(ctx context.Context, f HistoryFilter, p api.Page) ([]api.TimelineEntry, error) {
-	return s.repo.filteredHistory(ctx, f, p)
+	return s.repo.History(ctx, f, p)
 }

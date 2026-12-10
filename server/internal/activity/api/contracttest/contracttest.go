@@ -146,20 +146,6 @@ func Run(t *testing.T, newReader Factory) {
 		assertEntries(t, got, movieOld)
 	})
 
-	t.Run("History is newest first and filtered by minimum severity", func(t *testing.T) {
-		r := newReader(t, fixture)
-		all, err := r.History(ctx, "", api.Page{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertEntries(t, all, historyWarn, historyError, historyInfo)
-		warned, err := r.History(ctx, api.SeverityWarn, api.Page{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertEntries(t, warned, historyWarn, historyError)
-	})
-
 	t.Run("Pipeline orders episodes by season, then number", func(t *testing.T) {
 		got, err := newReader(t, fixture).Pipeline(ctx, series)
 		if err != nil {

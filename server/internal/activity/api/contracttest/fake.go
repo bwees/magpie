@@ -14,7 +14,6 @@ import (
 
 const (
 	ReaderTimeline      scripted.Method = "activity.Reader.Timeline"
-	ReaderHistory       scripted.Method = "activity.Reader.History"
 	ReaderPipeline      scripted.Method = "activity.Reader.Pipeline"
 	ReaderNotifications scripted.Method = "activity.Reader.Notifications"
 	ReaderUnreadCount   scripted.Method = "activity.Reader.UnreadCount"
@@ -62,22 +61,6 @@ func (f *Fake) Timeline(ctx context.Context, title domain.TitleID, p api.Page) (
 	for _, e := range f.state.Timeline {
 		if e.Title == title {
 			entries = append(entries, e.Entry)
-		}
-	}
-	return page(entries, p, func(e api.TimelineEntry) time.Time { return e.At }), nil
-}
-
-func (f *Fake) History(ctx context.Context, minSeverity string, p api.Page) ([]api.TimelineEntry, error) {
-	if err := f.Enter(ctx, ReaderHistory); err != nil {
-		return nil, err
-	}
-	f.mu.RLock()
-	defer f.mu.RUnlock()
-	least := max(slices.Index(severities, minSeverity), 0)
-	entries := []api.TimelineEntry{}
-	for _, e := range f.state.History {
-		if slices.Index(severities, e.Severity) >= least {
-			entries = append(entries, e)
 		}
 	}
 	return page(entries, p, func(e api.TimelineEntry) time.Time { return e.At }), nil

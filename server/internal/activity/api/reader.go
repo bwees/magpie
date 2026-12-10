@@ -233,9 +233,6 @@ func (p Page) EffectiveLimit() int {
 type Reader interface {
 	// Timeline returns a title's entries, newest first. Unknown title → empty slice, no error.
 	Timeline(ctx context.Context, title domain.TitleID, p Page) ([]TimelineEntry, error)
-	// History returns the global feed (90-day retention), newest first. minSeverity keeps entries at
-	// that severity or above (INFO < WARN < ERROR); "" keeps all.
-	History(ctx context.Context, minSeverity string, p Page) ([]TimelineEntry, error)
 	// Pipeline returns one row per movie or per episode of the title, episodes in season/number order.
 	// A title with no events yet returns rows at REQUESTED once catalog.TitleAdded is processed; unknown → empty.
 	Pipeline(ctx context.Context, title domain.TitleID) ([]PipelineRow, error)
