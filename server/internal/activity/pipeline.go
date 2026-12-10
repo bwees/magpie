@@ -2,6 +2,7 @@ package activity
 
 import (
 	"math"
+	"time"
 
 	"magpie/internal/activity/api"
 	"magpie/internal/domain"
@@ -55,6 +56,9 @@ type facets struct {
 	Note      string
 	Subs      *api.SubsChip
 	Transcode *api.TranscodeChip
+	Steps     stepRecords
+	// At is when the event being applied occurred. It is not stored.
+	At time.Time
 }
 
 type stageOf struct {

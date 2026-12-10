@@ -37,6 +37,7 @@ import type {
 } from '../../src/lib/sdk';
 import { AttentionAction, AttentionKind } from '../../src/lib/activity/attention';
 import { Severity, Stage, SubsState, TranscodeState } from '../../src/lib/activity/pipeline';
+import { stepsNotRun } from '../../src/lib/activity/steps';
 import { DownloadState, SeedingMode } from '../../src/lib/downloads/downloads';
 import { MediaKind } from '../../src/lib/library/library';
 import {
@@ -267,6 +268,22 @@ export const TITLES = [...MOVIES, ...SERIES];
 export const MOVIE_ID = 'M1';
 export const SERIES_ID = 'S1';
 
+// --- W0 shared data model: the wanted flag, live percent and per-episode steps of pipeline rows,
+// and the wanted count of coverage rows. Pages do not read these fields yet. ---
+
+function w0PipelineFields(): Pick<
+	PipelineRowResponse,
+	'wanted' | 'percent' | 'requestId' | 'steps'
+> {
+	return { wanted: true, percent: null, requestId: null, steps: stepsNotRun() };
+}
+
+function w0WantedEpisodes(titleId: string): number {
+	return SERIES.find((title) => title.id === titleId)?.wantedEpisodeCount ?? 0;
+}
+
+// --- End of the W0 block. ---
+
 function row(overrides: Partial<PipelineRowResponse>): PipelineRowResponse {
 	return {
 		titleId: MOVIE_ID,
@@ -278,6 +295,7 @@ function row(overrides: Partial<PipelineRowResponse>): PipelineRowResponse {
 		failed: false,
 		detail: '',
 		updatedAt: ago(HOUR_MS),
+		...w0PipelineFields(),
 		...overrides
 	};
 }
@@ -873,7 +891,7 @@ export const COVERAGE: TitleCoverageResponse[] = [
 	{ title: 'S2', episodesWithFile: 6, episodesAvailable: 6, sizeBytes: 24 * GIB },
 	{ title: 'S3', episodesWithFile: 2, episodesAvailable: 2, sizeBytes: 9 * GIB },
 	{ title: 'S4', episodesWithFile: 9, episodesAvailable: 9, sizeBytes: 31 * GIB }
-];
+].map((coverage) => ({ ...coverage, episodesWanted: w0WantedEpisodes(coverage.title) }));
 
 export function mediaFile(titleId: string): MediaFileResponse {
 	return {
