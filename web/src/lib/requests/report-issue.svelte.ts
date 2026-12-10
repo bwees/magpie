@@ -49,9 +49,10 @@ export class ReportIssue {
 		return this.text.trim() !== '';
 	}
 
-	start(): void {
+	/** Opens the form; episodeId preselects the episode a file view or episode row opened it from. */
+	start(episodeId: string = WHOLE_TITLE): void {
 		this.kind = IssueKind.VIDEO;
-		this.episodeId = WHOLE_TITLE;
+		this.episodeId = episodeId;
 		this.text = '';
 		this.open = true;
 	}

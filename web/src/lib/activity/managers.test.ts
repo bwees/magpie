@@ -11,8 +11,9 @@ import {
 	type LiveEvents
 } from './activity-source';
 import { ActivityHistory, HistoryFilter } from './activity-history.svelte';
-import { Severity, Stage, TranscodeState } from './pipeline';
-import { stepsNotRun } from './steps';
+import { StatusStage } from '$lib/components/status';
+import { Severity, Stage } from './pipeline';
+import { StepState, stepsNotRun } from './steps';
 import { TitlePipeline } from './title-pipeline.svelte';
 import { COLLAPSED_ENTRIES, TitleTimeline } from './title-timeline.svelte';
 import { JobState } from '$lib/transcode/gpu-jobs';
@@ -90,15 +91,19 @@ function source(overrides: Partial<ActivitySource> = {}): ActivitySource {
 const settle = () => new Promise((resolve) => setTimeout(resolve));
 
 describe('TitlePipeline', () => {
-	it('gives each episode row its stage and counts the available ones', async () => {
+	const AIRED = { released: true, monitored: true };
+
+	it('gives each episode its status', async () => {
 		const pipeline = vi.fn(async () => [
 			row({ episodeId: 'E1', season: 1, number: 1, stage: Stage.AVAILABLE }),
-			row({ episodeId: 'E2', season: 1, number: 2, stage: Stage.DOWNLOADING })
+			row({ episodeId: 'E2', season: 1, number: 2, stage: Stage.SEARCHING })
 		]);
 		const manager = new TitlePipeline(TITLE, source({ pipeline }));
 		await manager.load();
-		expect(manager.byEpisode['E2']?.stage).toBe(Stage.DOWNLOADING);
-		expect(manager.availableCount(['E1', 'E2', 'E3'])).toBe(1);
+		expect(manager.episodeStatus('E1', AIRED).stage).toBe(StatusStage.AVAILABLE);
+		expect(manager.episodeStatus('E2', AIRED).label).toBe('Searching');
+		expect(manager.episodeStatus('E3', AIRED).label).toBe('Missing');
+		expect(manager.watchableCount).toBe(1);
 	});
 
 	it('refetches only for its own pipeline updates', async () => {
@@ -117,30 +122,44 @@ describe('TitlePipeline', () => {
 		await settle();
 
 		expect(pipeline).toHaveBeenCalledTimes(2);
-		expect(manager.summary?.row.stage).toBe(Stage.REQUESTED);
+		expect(manager.titleStatus.label).toBe('Waiting');
 	});
 
-	it('overlays live download and transcode percents', async () => {
+	it('puts live download and transcode progress into the steps', async () => {
 		const live = new FakeLive();
-		const running = { state: TranscodeState.RUNNING, jobId: JOB, savedPercent: null, reason: '' };
+		const steps = stepsNotRun();
+		steps.download = { ...steps.download, state: StepState.RUNNING };
+		steps.transcode = { ...steps.transcode, state: StepState.RUNNING, jobId: JOB };
 		const manager = new TitlePipeline(
 			TITLE,
 			source({
 				pipeline: async () => [
-					row({ stage: Stage.DOWNLOADING, downloadId: DOWNLOAD, transcode: running })
+					row({ episodeId: 'E1', stage: Stage.DOWNLOADING, downloadId: DOWNLOAD, steps })
 				]
 			})
 		);
 		await manager.load();
 		manager.connect(live);
 
-		live.emit(LiveEventType.DOWNLOAD_PROGRESSED, { download: DOWNLOAD, progress: HALF });
-		live.emit(LiveEventType.JOB_PROGRESSED, { job: JOB, stage: JobState.ENCODING, progress: HALF });
-		expect(manager.downloadPercent).toBe(HALF_PERCENT);
-		expect(manager.transcodeProgress).toEqual({ state: JobState.ENCODING, percent: HALF_PERCENT });
+		live.emit(LiveEventType.DOWNLOAD_PROGRESSED, {
+			download: DOWNLOAD,
+			state: 'DOWNLOADING',
+			progress: HALF,
+			speedBps: 0,
+			eta: 0
+		});
+		expect(manager.titleStatus).toMatchObject({ percent: HALF_PERCENT, detail: '0 B/s' });
 
-		live.emit(LiveEventType.JOB_PROGRESSED, { job: JOB, stage: JobState.CHECKING, progress: 0 });
-		expect(manager.transcodeProgress).toEqual({ state: JobState.CHECKING, percent: 0 });
+		live.emit(LiveEventType.JOB_PROGRESSED, {
+			job: JOB,
+			stage: JobState.CHECKING,
+			progress: HALF,
+			eta: 0
+		});
+		expect(manager.row('E1')?.steps.transcode).toMatchObject({
+			phase: JobState.CHECKING,
+			percent: HALF_PERCENT
+		});
 	});
 
 	it('shows the error when a reload fails, and keeps the rows when a refetch fails', async () => {

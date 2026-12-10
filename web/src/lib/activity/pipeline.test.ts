@@ -6,8 +6,6 @@ import {
 	Stage,
 	SubsState,
 	TranscodeState,
-	phoneStageLabel,
-	stageProgress,
 	subsChipText,
 	summarize,
 	transcodeChipText
@@ -38,18 +36,6 @@ function row(overrides: Partial<PipelineRowResponse> = {}): PipelineRowResponse 
 		...overrides
 	};
 }
-
-describe('stage bar', () => {
-	it('labels the stage for phones as a step of five', () => {
-		expect(phoneStageLabel(Stage.DOWNLOADING)).toBe('Downloading · step 3 of 5');
-		expect(phoneStageLabel(Stage.AVAILABLE)).toBe('Available · step 5 of 5');
-	});
-
-	it('fills done segments and half-fills the current one', () => {
-		expect(stageProgress(Stage.DOWNLOADING)).toEqual(['DONE', 'DONE', 'CURRENT', 'TODO', 'TODO']);
-		expect(stageProgress(Stage.AVAILABLE)).toEqual(['DONE', 'DONE', 'DONE', 'DONE', 'DONE']);
-	});
-});
 
 describe('chips', () => {
 	it('reads subtitle coverage', () => {

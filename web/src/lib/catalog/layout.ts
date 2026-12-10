@@ -7,7 +7,8 @@ export enum SearchLayout {
 export enum TitleTab {
 	EPISODES = 'EPISODES',
 	TIMELINE = 'TIMELINE',
-	FILES = 'FILES',
+	/** A movie's file, quality and subtitles. */
+	OVERVIEW = 'OVERVIEW',
 	SETTINGS = 'SETTINGS'
 }
 

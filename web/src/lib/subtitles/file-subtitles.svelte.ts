@@ -7,7 +7,8 @@ import {
 	listSubtitleCandidates,
 	searchFileSubtitles,
 	type CandidateResponse,
-	type FileSubtitlesResponse
+	type FileSubtitlesResponse,
+	type SubtitleResponse
 } from '$lib/sdk';
 import type { LiveConnection } from '$lib/live/live-connection';
 import { LoadStatus } from '$lib/load-status';
@@ -31,7 +32,8 @@ export interface FileSubtitlesApi {
 		language: string,
 		forced: boolean
 	) => Promise<FileSubtitlesResponse>;
-	remove: (subtitle: string) => Promise<unknown>;
+	/** block also stops later searches from picking the same OpenSubtitles file for this media file. */
+	remove: (subtitle: string, block: boolean) => Promise<unknown>;
 }
 
 export interface Notifier {
@@ -47,7 +49,7 @@ const sdkApi: FileSubtitlesApi = {
 	candidates: (file, language, forced) => listSubtitleCandidates(file, language, { forced }),
 	download: (file, fileId, language, forced) =>
 		downloadSubtitle(file, { fileId, language, forced }),
-	remove: (subtitle) => deleteSubtitle(subtitle)
+	remove: (subtitle, block) => deleteSubtitle(subtitle, { block })
 };
 
 const FALLBACK_LANGUAGE = 'en';
@@ -59,6 +61,9 @@ export class FileSubtitles {
 	error = $state('');
 	searching = $state(false);
 	removing = $state<string>();
+	/** The subtitle whose remove confirm is open. */
+	confirmingRemove = $state<SubtitleResponse>();
+	blockProviderFile = $state(false);
 	readonly unmet = $derived(unmetCoverage(this.data?.coverage ?? []));
 	readonly added = $derived(externalTracks(this.data?.subtitles ?? []));
 	readonly embedded: LanguageCount[] = $derived(embeddedLanguages(this.data?.subtitles ?? []));
@@ -110,10 +115,23 @@ export class FileSubtitles {
 		}
 	}
 
-	async remove(subtitle: string): Promise<void> {
-		this.removing = subtitle;
+	/** Opens the confirm for a subtitle. Blocking the provider file is off until the user turns it on. */
+	askRemove(subtitle: SubtitleResponse): void {
+		this.blockProviderFile = false;
+		this.confirmingRemove = subtitle;
+	}
+
+	cancelRemove(): void {
+		this.confirmingRemove = undefined;
+	}
+
+	async confirmRemove(): Promise<void> {
+		const subtitle = this.confirmingRemove;
+		if (!subtitle) return;
+		this.confirmingRemove = undefined;
+		this.removing = subtitle.id;
 		try {
-			await this.#api.remove(subtitle);
+			await this.#api.remove(subtitle.id, this.blockProviderFile);
 			await this.load();
 		} catch (error) {
 			this.#notify.error(apiErrorMessage(error, 'Could not remove the subtitle.'));

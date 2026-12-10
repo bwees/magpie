@@ -113,6 +113,20 @@ export class IssuesTab {
 		this.thread = undefined;
 	}
 
+	/** The sheet description while there is no issue to describe. */
+	get threadHeading(): string {
+		return this.threadStatus === LoadStatus.ERROR
+			? 'Could not load this issue'
+			: 'Loading the thread';
+	}
+
+	async retryThread(): Promise<void> {
+		const id = this.openId;
+		if (!id) return;
+		this.threadStatus = LoadStatus.LOADING;
+		await this.#loadThread(id);
+	}
+
 	async #loadThread(id: string): Promise<void> {
 		try {
 			const thread = await this.#api.thread(id);

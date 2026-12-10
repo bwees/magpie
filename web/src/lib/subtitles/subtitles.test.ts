@@ -205,11 +205,30 @@ describe('FileSubtitles', () => {
 		expect(subs.status).toBe(LoadStatus.READY);
 	});
 
+	it('blocks the provider file only when the user asks, and keeps it by default (LB06)', async () => {
+		const api = fakeApi();
+		const subs = new FileSubtitles(FILE, api, notify());
+		subs.blockProviderFile = true;
+		subs.askRemove(PROVIDER);
+		expect(subs.blockProviderFile).toBe(false);
+
+		subs.blockProviderFile = true;
+		await subs.confirmRemove();
+		expect(api.remove).toHaveBeenCalledWith(PROVIDER.id, true);
+
+		subs.askRemove(PROVIDER);
+		subs.cancelRemove();
+		expect(subs.confirmingRemove).toBeUndefined();
+	});
+
 	it('removes a subtitle and reloads, and reloads on its own live events only', async () => {
 		const api = fakeApi();
 		const subs = new FileSubtitles(FILE, api, notify());
-		await subs.remove('s1');
-		expect(api.remove).toHaveBeenCalledWith('s1');
+		subs.askRemove(PROVIDER);
+		expect(subs.confirmingRemove).toBe(PROVIDER);
+		await subs.confirmRemove();
+		expect(api.remove).toHaveBeenCalledWith(PROVIDER.id, false);
+		expect(subs.confirmingRemove).toBeUndefined();
 		expect(api.get).toHaveBeenCalledTimes(1);
 
 		const handlers = new Map<string, (m: LiveMessage) => void>();
