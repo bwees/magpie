@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProfileResponse, TrashStatusResponse } from '$lib/sdk';
 import { LoadStatus } from '$lib/load-status';
 import {
-	formatSyncedAt,
 	presetProfile,
 	profileDraft,
 	profileDraftError,
@@ -105,13 +104,6 @@ describe('quality helpers', () => {
 		draft.cutoff = 0;
 		draft.items[0].minMbPerMin = 3000;
 		expect(profileDraftError(draft)).toMatch(/min ≤ preferred ≤ max/);
-	});
-
-	it('words the last sync time', () => {
-		const now = new Date('2026-10-11T12:00:00Z');
-		expect(formatSyncedAt(undefined, now)).toBe('Never synced');
-		expect(formatSyncedAt('2026-10-11T11:30:00Z', now)).toBe('Synced 30 min ago');
-		expect(formatSyncedAt('2026-10-11T09:00:00Z', now)).toBe('Synced 3 h ago');
 	});
 });
 

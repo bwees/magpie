@@ -48,10 +48,6 @@ export const LIMITS = {
 /** TRaSH's "never grab" score, which "Block term" gives its format. */
 export const BLOCK_SCORE = -10000;
 
-const MS_PER_MINUTE = 60_000;
-const MINUTES_PER_HOUR = 60;
-const HOURS_PER_DAY = 24;
-
 /** A number input's value: Svelte binds an empty number input to null. */
 type NumberField = number | null;
 
@@ -204,23 +200,4 @@ export function profileRequest(draft: ProfileDraft): ProfileRequest {
 			score: score.score
 		}))
 	};
-}
-
-/** "3 hours ago"-style text for the last TRaSH sync. */
-export function formatSyncedAt(iso: string | undefined, now: Date): string {
-	if (!iso) {
-		return 'Never synced';
-	}
-	const minutes = Math.round((now.getTime() - new Date(iso).getTime()) / MS_PER_MINUTE);
-	if (minutes < 1) {
-		return 'Synced just now';
-	}
-	if (minutes < MINUTES_PER_HOUR) {
-		return `Synced ${minutes} min ago`;
-	}
-	const hours = Math.round(minutes / MINUTES_PER_HOUR);
-	if (hours < HOURS_PER_DAY) {
-		return `Synced ${hours} h ago`;
-	}
-	return `Synced ${Math.round(hours / HOURS_PER_DAY)} d ago`;
 }

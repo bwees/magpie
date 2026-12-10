@@ -5,6 +5,7 @@
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import { toast } from 'svelte-sonner';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import * as Alert from '$lib/components/ui/alert';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -19,14 +20,13 @@
 	import { trackUnsaved } from '$lib/settings/form/settings-form.svelte';
 	import PresetCards from './PresetCards.svelte';
 	import ProfileMatrix from './ProfileMatrix.svelte';
-	import { BLOCK_SCORE, formatSyncedAt, LIMITS } from './quality';
+	import { BLOCK_SCORE, LIMITS } from './quality';
 	import { QualitySettingsManager } from './quality-manager.svelte';
 
 	const SKELETON_CARDS = ['720', '1080', '2160'];
 
 	const manager = new QualitySettingsManager((message) => toast.success(message));
 	trackUnsaved(manager);
-	const now = new Date();
 
 	const profileName = (id: string | undefined) =>
 		manager.profiles.find((profile) => profile.id === id)?.name ?? 'Pick a profile';
@@ -152,7 +152,13 @@
 					<div>
 						<div class="text-sm font-medium">TRaSH Guides sync</div>
 						<div class="text-xs text-muted-foreground">
-							Daily · {formatSyncedAt(manager.trash?.lastSyncedAt, now)} · your score changes are kept
+							Daily ·
+							{#if manager.trash?.lastSyncedAt}
+								Synced <RelativeTime at={manager.trash.lastSyncedAt} />
+							{:else}
+								Never synced
+							{/if}
+							· your score changes are kept
 						</div>
 					</div>
 					<div class="flex items-center gap-3">
