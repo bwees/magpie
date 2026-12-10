@@ -113,6 +113,16 @@ export class SessionState {
 		return this.isAdmin || (this.user?.permissions.manageFiles ?? false);
 	}
 
+	/** Monitoring, the quality profile, title settings and removal. The server allows them to admins only. */
+	get canManageTitle(): boolean {
+		return this.isAdmin;
+	}
+
+	/** Requesters ask for more seasons of a tracked series. Admins change monitoring directly. */
+	get canRequestSeasons(): boolean {
+		return this.user !== undefined && !this.canManageTitle;
+	}
+
 	get navRole(): NavRole {
 		if (this.isAdmin) return NavRole.ADMIN;
 		return this.canManageFiles ? NavRole.FILE_MANAGER : NavRole.REQUESTER;

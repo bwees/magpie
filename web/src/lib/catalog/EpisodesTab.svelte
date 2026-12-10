@@ -1,242 +1,241 @@
 <script lang="ts">
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import Flag from '@lucide/svelte/icons/flag';
 	import Search from '@lucide/svelte/icons/search';
 	import TextSearch from '@lucide/svelte/icons/text-search';
-	import { Badge } from '$lib/components/ui/badge';
-	import { Button } from '$lib/components/ui/button';
-	import * as Card from '$lib/components/ui/card';
-	import { Switch } from '$lib/components/ui/switch';
-	import * as Table from '$lib/components/ui/table';
-	import * as Tooltip from '$lib/components/ui/tooltip';
-	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { LoadStatus } from '$lib/activity/activity-source';
-	import { STAGE_LABELS, Stage } from '$lib/activity/pipeline';
 	import type { TitlePipeline } from '$lib/activity/title-pipeline.svelte';
-	import type { EpisodeResponse, SeasonResponse, TitleResponse } from '$lib/sdk';
-	import { AutomaticSearch } from '$lib/search/automatic-search.svelte';
-	import InteractiveSearchDialog from '$lib/search/InteractiveSearchDialog.svelte';
+	import EmptyState from '$lib/components/EmptyState.svelte';
+	import { Button } from '$lib/components/ui/button';
+	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
+	import { Skeleton } from '$lib/components/ui/skeleton';
+	import * as Tooltip from '$lib/components/ui/tooltip';
+	import FileList from '$lib/library/FileList.svelte';
+	import type { TitleFiles } from '$lib/library/title-files.svelte';
+	import type { EpisodeResponse, MediaFileResponse, SeasonResponse } from '$lib/sdk';
 	import type { SearchTarget } from '$lib/search/search-target';
-	import {
-		airDateLabel,
-		AVAILABLE_UNKNOWN,
-		episodeCode,
-		newestSeasonsFirst,
-		seasonLabel
-	} from './episodes';
+	import { cn } from '$lib/utils';
+	import { episodeCode, newestSeasonsFirst, seasonLabel } from './episodes';
+	import { EpisodeList } from './episode-list.svelte';
+	import PipelineStatusIcon from './PipelineStatusIcon.svelte';
+	import RowMenu from './RowMenu.svelte';
+	import type { TitleActions } from './title-actions.svelte';
+	import { fileFacts } from './title-facts';
 	import type { TitlePage } from './title-page.svelte';
-	import EpisodeFilesDialog from '$lib/library/EpisodeFilesDialog.svelte';
-	import type { OpenEpisode, TitleFiles } from '$lib/library/title-files.svelte';
+	import { seasonStatus } from './title-status';
 
 	let {
 		page,
 		pipeline,
 		files,
-		manageFiles
-	}: { page: TitlePage; pipeline: TitlePipeline; files: TitleFiles; manageFiles: boolean } =
-		$props();
+		actions,
+		manageFiles,
+		canManageTitle,
+		canReportIssues
+	}: {
+		page: TitlePage;
+		pipeline: TitlePipeline;
+		files: TitleFiles;
+		actions: TitleActions;
+		manageFiles: boolean;
+		canManageTitle: boolean;
+		canReportIssues: boolean;
+	} = $props();
 
-	const SEARCH_LABEL = 'Search episode';
-	const INTERACTIVE_LABEL = 'Interactive search';
-	/** Shown for a released episode nobody wants, which has no pipeline row. */
-	const NO_STAGE = '—';
+	const list = new EpisodeList();
+	const seasons = $derived(newestSeasonsFirst(page.title?.seasons ?? []));
+	const titleName = $derived(page.title?.name ?? '');
+	const loading = $derived(pipeline.status === LoadStatus.LOADING);
 
-	const automatic = new AutomaticSearch();
-	let interactiveTarget = $state.raw<SearchTarget>();
-	let searching = $state(false);
+	$effect(() => {
+		list.openNewest(seasons.map((season) => season.number));
+	});
 
-	function searchInteractively(target: SearchTarget): void {
-		interactiveTarget = target;
-		searching = true;
+	function facts(episode: EpisodeResponse) {
+		return { released: episode.released, monitored: episode.monitored };
 	}
 
-	function episodeTarget(
-		title: TitleResponse,
-		episode: EpisodeResponse,
-		season: number
-	): SearchTarget {
+	function seasonFiles(season: SeasonResponse): MediaFileResponse[] {
+		const ids = new Set(season.episodes.map((episode) => episode.id));
+		return files.files.filter((file) => file.episodes.some((ref) => ids.has(ref.episode)));
+	}
+
+	function seasonTarget(season: SeasonResponse): SearchTarget {
 		return {
-			titleId: title.id,
-			episodeIds: [episode.id],
-			label: `${title.name} ${episodeCode(season, episode.number)}`
-		};
-	}
-
-	function episodeFiles(episode: EpisodeResponse, season: number): OpenEpisode {
-		const code = episodeCode(season, episode.number);
-		return { id: episode.id, label: episode.name ? `${code} · ${episode.name}` : code };
-	}
-
-	/** The row opens the episode's files, so its controls keep their clicks to themselves. */
-	function stopRowClick(event: MouseEvent): void {
-		event.stopPropagation();
-	}
-
-	function seasonTarget(title: TitleResponse, season: SeasonResponse): SearchTarget {
-		return {
-			titleId: title.id,
+			titleId: page.id,
 			episodeIds: season.episodes.map((episode) => episode.id),
-			label: `${title.name} ${seasonLabel(season.number)}`
+			label: `${titleName} ${seasonLabel(season.number)}`
 		};
 	}
+
+	function episodeTarget(episode: EpisodeResponse): SearchTarget {
+		return {
+			titleId: page.id,
+			episodeIds: [episode.id],
+			label: `${titleName} ${episodeCode(episode.season, episode.number)}`
+		};
+	}
+
+	/** A phone puts the name on the first line and the facts with the status on the second. */
+	const ROW =
+		'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-2 py-2 sm:flex sm:px-3';
+	const TOGGLE = 'flex min-w-0 items-center gap-2 text-left sm:flex-1';
+	const FACTS = 'col-start-1 flex min-w-0 items-center gap-2 sm:justify-end';
+	const MENU = 'col-start-2 row-span-2 row-start-1';
+	const CHEVRON = 'size-4 shrink-0 text-muted-foreground transition-transform';
 </script>
+
+{#snippet searchItems(target: SearchTarget)}
+	<DropdownMenu.Item
+		disabled={actions.automatic.isStarting(target)}
+		onclick={() => actions.automatic.search(target)}
+	>
+		<Search />Search automatically
+	</DropdownMenu.Item>
+	<DropdownMenu.Item onclick={() => actions.searchInteractively(target)}>
+		<TextSearch />Interactive search
+	</DropdownMenu.Item>
+{/snippet}
 
 {#if page.title}
 	<Tooltip.Provider>
-		<div class="grid gap-4">
-			{#each newestSeasonsFirst(page.title.seasons) as season (season.number)}
-				{@const label = seasonLabel(season.number)}
-				<Card.Root class="gap-0 py-0">
-					<Card.Header class="flex flex-row items-center justify-between gap-3 border-b py-3">
-						<div class="flex items-baseline gap-3">
-							<Card.Title class="text-base">{label}</Card.Title>
-							<span class="text-xs text-muted-foreground tabular-nums">
-								{pipeline.status === LoadStatus.READY
-									? pipeline.availableCount(season.episodes.map((episode) => episode.id))
-									: AVAILABLE_UNKNOWN} / {season.episodes.length}
-							</span>
-						</div>
-						<div class="flex items-center gap-3">
-							{#if manageFiles && season.episodes.length > 0}
-								{@const target = seasonTarget(page.title, season)}
-								<Tooltip.Root>
-									<Tooltip.Trigger>
-										{#snippet child({ props })}
-											<Button
-												{...props}
-												size="icon-sm"
-												variant="ghost"
-												aria-label="{INTERACTIVE_LABEL} {label}"
-												onclick={() => searchInteractively(target)}
-											>
-												<TextSearch />
-											</Button>
-										{/snippet}
-									</Tooltip.Trigger>
-									<Tooltip.Content>{INTERACTIVE_LABEL} {label}</Tooltip.Content>
-								</Tooltip.Root>
-							{/if}
-							<label class="flex items-center gap-2 text-xs text-muted-foreground">
-								Monitored
-								<Switch
-									checked={season.monitored}
-									aria-label="Monitor {label}"
-									onCheckedChange={(checked) => page.setSeasonMonitored(season.number, checked)}
-								/>
-							</label>
-						</div>
-					</Card.Header>
-					{#if season.episodes.length === 0}
-						<p class="px-4 py-3 text-sm text-muted-foreground">No episodes announced yet.</p>
-					{:else}
-						<Table.Root>
-							<Table.Body>
-								{#each season.episodes as episode (episode.id)}
-									{@const showFiles = () => files.showEpisode(episodeFiles(episode, season.number))}
-									<Table.Row class="cursor-pointer" onclick={showFiles}>
-										<Table.Cell class="w-10 pl-4 text-muted-foreground tabular-nums">
-											{episode.number}
-										</Table.Cell>
-										<Table.Cell class="max-w-0 w-full">
-											<button
-												type="button"
-												class="block w-full truncate text-left font-medium"
-												aria-label="Show files of {episodeCode(season.number, episode.number)}"
-												onclick={(event) => {
-													event.stopPropagation();
-													showFiles();
-												}}>{episode.name || 'TBA'}</button
-											>
-										</Table.Cell>
-										<Table.Cell
-											class="hidden w-32 text-right text-muted-foreground tabular-nums sm:table-cell"
+		{#if seasons.length === 0}
+			<EmptyState>TMDB lists no seasons for this series yet.</EmptyState>
+		{:else}
+			<div class="divide-y overflow-hidden rounded-xl border bg-card" aria-label="Seasons">
+				{#each seasons as season (season.number)}
+					{@const label = seasonLabel(season.number)}
+					{@const open = list.isSeasonOpen(season.number)}
+					{@const statuses = season.episodes.map((episode) =>
+						pipeline.episodeStatus(episode.id, facts(episode))
+					)}
+					{@const summary = seasonStatus(statuses)}
+					{@const seasonFacts = fileFacts(
+						seasonFiles(season),
+						season.episodes.map((episode) => pipeline.row(episode.id))
+					)}
+					<section aria-label={label}>
+						<div class={cn(ROW, 'bg-muted/30')}>
+							<button
+								type="button"
+								class={TOGGLE}
+								aria-expanded={open}
+								onclick={() => list.toggleSeason(season.number)}
+							>
+								<ChevronRight class={cn(CHEVRON, open && 'rotate-90')} />
+								<span class="type-section">{label}</span>
+							</button>
+							<div class={cn(FACTS, 'pl-6 sm:pl-0')}>
+								<span class="type-meta truncate">{seasonFacts}</span>
+								{#if loading}
+									<Skeleton class="h-5 w-24" />
+								{:else if season.episodes.length > 0}
+									<span class="flex shrink-0 items-center gap-1.5">
+										<PipelineStatusIcon stage={summary.stage} label={summary.label} name={label} />
+										<span class="type-meta tabular-nums">{summary.label}</span>
+									</span>
+								{/if}
+							</div>
+							{#if (manageFiles && season.episodes.length > 0) || canManageTitle}
+								<RowMenu label="Actions for {label}" class={MENU}>
+									{#if manageFiles && season.episodes.length > 0}
+										{@render searchItems(seasonTarget(season))}
+									{/if}
+									{#if canManageTitle}
+										<DropdownMenu.CheckboxItem
+											checked={season.monitored}
+											onCheckedChange={(checked) => page.setSeasonMonitored(season.number, checked)}
 										>
-											{airDateLabel(episode.airDate)}
-										</Table.Cell>
-										<Table.Cell class="w-28 text-center">
-											{@const row = pipeline.byEpisode[episode.id]}
-											{#if pipeline.status === LoadStatus.LOADING}
-												<Skeleton class="mx-auto h-5 w-20" />
-											{:else if row}
-												<Badge
-													variant={row.failed
-														? 'destructive'
-														: row.stage === Stage.AVAILABLE
-															? 'secondary'
-															: 'default'}
-													title={row.detail || undefined}
+											Monitored
+										</DropdownMenu.CheckboxItem>
+									{/if}
+								</RowMenu>
+							{/if}
+						</div>
+						{#if open}
+							{#if season.episodes.length === 0}
+								<p class="type-meta border-t px-4 py-3">No episodes announced yet.</p>
+							{:else}
+								<ul class="divide-y border-t">
+									{#each season.episodes as episode, index (episode.id)}
+										{@const code = episodeCode(season.number, episode.number)}
+										{@const status = statuses[index]}
+										{@const expanded = list.isEpisodeOpen(episode.id)}
+										{@const episodeFiles = files.forEpisode(episode.id)}
+										<li>
+											<div class={cn(ROW, 'pl-4 sm:pl-6')}>
+												<button
+													type="button"
+													class={TOGGLE}
+													aria-expanded={expanded}
+													aria-label="Files of {code}"
+													onclick={() => list.toggleEpisode(episode.id)}
 												>
-													{STAGE_LABELS[row.stage as Stage] ?? row.stage}
-												</Badge>
-											{:else if !episode.released}
-												<Badge variant="outline">Unaired</Badge>
-											{:else}
-												<span class="text-muted-foreground">{NO_STAGE}</span>
-											{/if}
-										</Table.Cell>
-										<Table.Cell onclick={stopRowClick}>
-											<Switch
-												checked={episode.monitored}
-												aria-label="Monitor episode {episode.number}"
-												onCheckedChange={(checked) => page.setEpisodeMonitored(episode.id, checked)}
-											/>
-										</Table.Cell>
-										{#if manageFiles}
-											{@const target = episodeTarget(page.title, episode, season.number)}
-											{@const code = episodeCode(season.number, episode.number)}
-											<Table.Cell class="pr-4" onclick={stopRowClick}>
-												<div class="flex items-center gap-1">
-													<Tooltip.Root>
-														<Tooltip.Trigger>
-															{#snippet child({ props })}
-																<Button
-																	{...props}
-																	size="icon-sm"
-																	variant="ghost"
-																	aria-label={SEARCH_LABEL}
-																	disabled={automatic.isStarting(target)}
-																	onclick={() => automatic.search(target)}
-																>
-																	<Search />
-																</Button>
-															{/snippet}
-														</Tooltip.Trigger>
-														<Tooltip.Content>{SEARCH_LABEL}</Tooltip.Content>
-													</Tooltip.Root>
-													<Tooltip.Root>
-														<Tooltip.Trigger>
-															{#snippet child({ props })}
-																<Button
-																	{...props}
-																	size="icon-sm"
-																	variant="ghost"
-																	aria-label="{INTERACTIVE_LABEL} {code}"
-																	onclick={() => searchInteractively(target)}
-																>
-																	<TextSearch />
-																</Button>
-															{/snippet}
-														</Tooltip.Trigger>
-														<Tooltip.Content>{INTERACTIVE_LABEL}</Tooltip.Content>
-													</Tooltip.Root>
+													<ChevronRight class={cn(CHEVRON, expanded && 'rotate-90')} />
+													<span class="type-meta w-5 shrink-0 tabular-nums">{episode.number}</span>
+													<span class="type-row truncate">{episode.name || 'TBA'}</span>
+												</button>
+												<div class={cn(FACTS, 'pl-13 sm:pl-0')}>
+													<span class="type-meta truncate">
+														{fileFacts(episodeFiles, pipeline.row(episode.id))}
+													</span>
+													{#if loading}
+														<Skeleton class="size-6 rounded-full" />
+													{:else}
+														<PipelineStatusIcon
+															stage={status.stage}
+															label={status.label}
+															name={code}
+															row={pipeline.row(episode.id)}
+														/>
+													{/if}
 												</div>
-											</Table.Cell>
-										{/if}
-									</Table.Row>
-								{/each}
-							</Table.Body>
-						</Table.Root>
-					{/if}
-				</Card.Root>
-			{:else}
-				<p class="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-					TMDB lists no seasons for this series yet.
-				</p>
-			{/each}
-		</div>
+												{#if manageFiles || canManageTitle || canReportIssues}
+													<RowMenu label="Actions for {code}" class={MENU}>
+														{#if manageFiles}
+															{@render searchItems(episodeTarget(episode))}
+														{/if}
+														{#if canManageTitle}
+															<DropdownMenu.CheckboxItem
+																checked={episode.monitored}
+																onCheckedChange={(checked) =>
+																	page.setEpisodeMonitored(episode.id, checked)}
+															>
+																Monitored
+															</DropdownMenu.CheckboxItem>
+														{/if}
+														{#if canReportIssues}
+															<DropdownMenu.Item onclick={() => actions.reportIssue(episode.id)}>
+																<Flag />Report issue
+															</DropdownMenu.Item>
+														{/if}
+													</RowMenu>
+												{/if}
+											</div>
+											{#if expanded}
+												<div class="grid gap-3 bg-muted/20 px-4 py-3 sm:pl-14">
+													<FileList {files} list={episodeFiles} {manageFiles} />
+													{#if canReportIssues}
+														<div>
+															<Button
+																size="sm"
+																variant="outline"
+																onclick={() => actions.reportIssue(episode.id)}
+															>
+																<Flag />Report an issue with {code}
+															</Button>
+														</div>
+													{/if}
+												</div>
+											{/if}
+										</li>
+									{/each}
+								</ul>
+							{/if}
+						{/if}
+					</section>
+				{/each}
+			</div>
+		{/if}
 	</Tooltip.Provider>
 {/if}
-
-{#if interactiveTarget}
-	<InteractiveSearchDialog bind:open={searching} target={interactiveTarget} />
-{/if}
-
-<EpisodeFilesDialog {files} />

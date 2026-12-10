@@ -153,9 +153,19 @@ func (s *Service) manualTarget(ctx context.Context, file domain.MediaFileID, tra
 	return st, t, err
 }
 
-// DeleteSubtitle removes a sidecar and its record. A provider file is blocklisted for this media file, and
-// a wanted track left without a subtitle is searched again.
-func (s *Service) DeleteSubtitle(ctx context.Context, id SubtitleID) error {
+// ProviderFileChoice says what a delete does with the subtitle's OpenSubtitles file.
+type ProviderFileChoice bool
+
+const (
+	// KeepProviderFile lets a later search pick the same provider file again.
+	KeepProviderFile ProviderFileChoice = false
+	// BlockProviderFile stops searches from picking the provider file for this media file again.
+	BlockProviderFile ProviderFileChoice = true
+)
+
+// DeleteSubtitle removes a sidecar and its record. With BlockProviderFile, a provider file is blocklisted
+// for this media file. A wanted track left without a subtitle is searched again.
+func (s *Service) DeleteSubtitle(ctx context.Context, id SubtitleID, provider ProviderFileChoice) error {
 	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
 		sub, err := subtitle(tx, id)
 		if err != nil {
@@ -167,7 +177,7 @@ func (s *Service) DeleteSubtitle(ctx context.Context, id SubtitleID) error {
 		if err := deleteSubtitles(tx, []SubtitleID{id}); err != nil {
 			return err
 		}
-		if sub.ProviderFileID != nil {
+		if provider == BlockProviderFile && sub.ProviderFileID != nil {
 			if err := block(tx, sub.MediaFileID, *sub.ProviderFileID); err != nil {
 				return err
 			}

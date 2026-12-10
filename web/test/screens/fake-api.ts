@@ -35,7 +35,28 @@ function byIds<T>(items: T[], params: URLSearchParams, key: keyof T, param: stri
 	return items.filter((item) => ids.includes(String(item[key])));
 }
 
+// --- W1 Title page: Severance's episode files and the season request picker. ---
+
+const W1_ENDPOINTS: Endpoint[] = [
+	{
+		path: /^\/api\/library\/files$/,
+		when: (params) => params.get('title') === data.SERIES_ID,
+		respond: () => data.w1SeriesFiles()
+	},
+	{ path: /^\/api\/requests\/titles\/[^/]+\/seasons$/, respond: () => data.W1_REQUEST_SEASONS },
+	{ method: Method.POST, path: /^\/api\/requests$/, respond: () => data.TITLE_REQUEST }
+];
+
+/** A requester with no file permissions, in place of the admin. */
+const W1_REQUESTER_ENDPOINTS: Endpoint[] = [
+	{ path: /^\/api\/identity\/me$/, respond: () => data.W1_REQUESTER },
+	{ path: /^\/api\/access\/titles\/[^/]+$/, respond: () => data.W1_NO_FILE_ACCESS }
+];
+
+// --- End of the W1 block. ---
+
 const ENDPOINTS: Endpoint[] = [
+	...W1_ENDPOINTS,
 	{ path: /^\/api\/identity\/me$/, respond: () => data.ME },
 	{ path: /^\/api\/access\/titles\/[^/]+$/, respond: () => data.TITLE_ACCESS },
 	{ path: /^\/api\/activity\/attention$/, respond: () => data.ATTENTION },
@@ -148,6 +169,13 @@ function posterSvg(id: string): string {
  */
 export class FakeApi {
 	readonly unhandled: string[] = [];
+	/** Endpoints that answer before the shared ones, such as another signed-in user. */
+	#overrides: Endpoint[] = [];
+
+	/** Answers as a requester when requester is true, and as the admin when it is false. */
+	signIn(requester: boolean): void {
+		this.#overrides = requester ? W1_REQUESTER_ENDPOINTS : [];
+	}
 
 	async install(page: Page): Promise<void> {
 		await page.routeWebSocket(/\/api\/live$/, () => {});
@@ -161,7 +189,7 @@ export class FakeApi {
 		if (poster) {
 			return route.fulfill({ contentType: SVG_TYPE, body: posterSvg(poster[1]) });
 		}
-		for (const endpoint of ENDPOINTS) {
+		for (const endpoint of [...this.#overrides, ...ENDPOINTS]) {
 			const match = url.pathname.match(endpoint.path);
 			if (
 				match &&

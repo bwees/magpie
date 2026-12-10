@@ -26,6 +26,7 @@ const (
 	pathSubtitleID  = "subtitleId"
 	queryLanguage   = "language"
 	queryForced     = "forced"
+	queryBlock      = "block"
 
 	TypeFileNotFound           problem.Type = "urn:magpie:problem:subtitles-file-not-found"
 	TypeSubtitleNotFound       problem.Type = "urn:magpie:problem:subtitle-not-found"
@@ -163,6 +164,7 @@ func (c *Controller) Register(s *fuego.Server) {
 		fuego.OptionPath(pathSubtitleID, "Subtitle ID"),
 		fuego.OptionOperationID("deleteSubtitle"),
 		fuego.OptionSummary("Remove a sidecar subtitle (file managers)"),
+		fuego.OptionQueryBool(queryBlock, "Also stop searches from picking this OpenSubtitles file again for the media file"),
 		fuego.OptionDefaultStatusCode(http.StatusNoContent))
 	fuego.Get(s, "/subtitles/settings", c.settings, tags,
 		fuego.OptionOperationID("getSubtitleSettings"),
@@ -247,6 +249,10 @@ func (c *Controller) remove(ctx fuego.ContextNoBody) (any, error) {
 	if err := access.RequireManager(ctx.Context()); err != nil {
 		return nil, err
 	}
+	provider, err := providerFileChoice(ctx.QueryParam(queryBlock))
+	if err != nil {
+		return nil, err
+	}
 	id := SubtitleID(ctx.PathParam(pathSubtitleID))
 	title, err := c.subtitles.SubtitleTitle(ctx.Context(), id)
 	if err != nil {
@@ -255,7 +261,19 @@ func (c *Controller) remove(ctx fuego.ContextNoBody) (any, error) {
 	if err := c.gate.Require(ctx.Context(), title); err != nil {
 		return nil, err
 	}
-	return nil, subtitlesProblem(c.subtitles.DeleteSubtitle(ctx.Context(), id))
+	return nil, subtitlesProblem(c.subtitles.DeleteSubtitle(ctx.Context(), id, provider))
+}
+
+// providerFileChoice reads the block query. An absent value keeps the provider file.
+func providerFileChoice(value string) (ProviderFileChoice, error) {
+	if value == "" {
+		return KeepProviderFile, nil
+	}
+	blocked, err := strconv.ParseBool(value)
+	if err != nil {
+		return KeepProviderFile, problem.New(TypeInvalidSubtitleRequest, http.StatusBadRequest, "block must be true or false")
+	}
+	return ProviderFileChoice(blocked), nil
 }
 
 func (c *Controller) settings(ctx fuego.ContextNoBody) (SubtitleSettingsBody, error) {

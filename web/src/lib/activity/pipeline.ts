@@ -46,12 +46,6 @@ export enum Severity {
 	ERROR = 'ERROR'
 }
 
-export enum SegmentState {
-	DONE = 'DONE',
-	CURRENT = 'CURRENT',
-	TODO = 'TODO'
-}
-
 /** Severities shown with the failure styling: rejections, failures and nothing-accepted searches. */
 export const ALERT_SEVERITIES: string[] = [Severity.WARN, Severity.ERROR];
 
@@ -60,20 +54,6 @@ const MISSING_SEPARATOR = ' · ';
 
 function stageIndex(stage: string): number {
 	return STAGES.indexOf(stage as Stage);
-}
-
-/** "Downloading · step 3 of 5", the phone stage bar's heading. */
-export function phoneStageLabel(stage: Stage): string {
-	return `${STAGE_LABELS[stage]} · step ${stageIndex(stage) + 1} of ${STAGES.length}`;
-}
-
-/** Each segment's fill. Available is the last stage, so reaching it completes the bar. */
-export function stageProgress(stage: Stage): SegmentState[] {
-	const current = stageIndex(stage);
-	return STAGES.map((_, index) => {
-		if (index < current || stage === Stage.AVAILABLE) return SegmentState.DONE;
-		return index === current ? SegmentState.CURRENT : SegmentState.TODO;
-	});
 }
 
 export function subsChipText(chip: SubsChipResponse): string {

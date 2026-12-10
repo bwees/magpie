@@ -19,13 +19,22 @@
 	} from './library';
 	import { CutoffState, type TitleFiles } from './title-files.svelte';
 
-	let { file, files }: { file: MediaFileResponse; files: TitleFiles } = $props();
+	let {
+		file,
+		files,
+		manageFiles
+	}: {
+		file: MediaFileResponse;
+		files: TitleFiles;
+		/** Shows delete and the subtitle actions. The server allows them to file managers only. */
+		manageFiles: boolean;
+	} = $props();
 
 	const CUTOFF_BADGES: Record<CutoffState, { label: string; class: string } | undefined> = {
-		[CutoffState.MET]: { label: 'Meets cutoff', class: 'border-primary/50 text-primary' },
+		[CutoffState.MET]: { label: 'Meets cutoff', class: 'border-status-done/50 text-status-done' },
 		[CutoffState.UPGRADING]: {
 			label: 'Below cutoff · upgrading',
-			class: 'border-amber-500/50 text-amber-400'
+			class: 'border-status-waiting/50 text-status-waiting'
 		},
 		[CutoffState.KEPT]: { label: 'Below cutoff · not upgrading', class: 'text-muted-foreground' },
 		[CutoffState.UNKNOWN]: undefined
@@ -38,28 +47,26 @@
 
 <article class="rounded-xl border bg-card">
 	<div class="flex items-start gap-2 py-3 pr-2 pl-4">
-		<div class="grid min-w-0 flex-1 gap-1.5">
-			<span class="flex min-w-0 items-baseline gap-2">
-				{#if file.episodes.length > 0}
-					<span class="shrink-0 text-base font-semibold tabular-nums"
-						>{episodeLabel(file.episodes)}</span
-					>
-				{/if}
-				<span class="truncate font-mono text-sm text-muted-foreground" title={file.path}
-					>{baseName(file.path)}</span
-				>
-			</span>
-			<span class="flex flex-wrap items-center gap-1.5">
-				<Badge variant="outline" class="border-primary/50 text-primary">{file.quality.name}</Badge>
-				{#if cutoffBadge}
-					<Badge variant="outline" class={cutoffBadge.class}>{cutoffBadge.label}</Badge>
-				{/if}
-				<span class="text-xs text-muted-foreground tabular-nums">
+		<div class="grid min-w-0 flex-1 gap-1">
+			<span class="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+				<span class="type-section">{file.quality.name}</span>
+				<span class="type-meta tabular-nums">
 					{formatSize(file.size)}
 					{#if file.mediaInfo.durationSeconds > 0}
 						· {formatDuration(file.mediaInfo.durationSeconds)}
 					{/if}
 				</span>
+				{#if cutoffBadge}
+					<Badge variant="outline" class={cutoffBadge.class}>{cutoffBadge.label}</Badge>
+				{/if}
+			</span>
+			<span class="flex min-w-0 items-baseline gap-2">
+				{#if file.episodes.length > 0}
+					<span class="type-meta shrink-0 tabular-nums">{episodeLabel(file.episodes)}</span>
+				{/if}
+				<span class="truncate font-mono text-xs text-muted-foreground" title={file.path}
+					>{baseName(file.path)}</span
+				>
 			</span>
 		</div>
 		<DetailPopover class="w-96 max-w-[calc(100vw-2rem)]">
@@ -89,21 +96,22 @@
 				<dd>{formatWhen(file.importedAt)}</dd>
 			</dl>
 		</DetailPopover>
-		<Button
-			variant="ghost"
-			size="icon-sm"
-			class="shrink-0 text-muted-foreground hover:text-destructive"
-			aria-label="Delete file"
-			disabled={files.deleting.has(file.id)}
-			onclick={() => files.askDelete(file)}
-		>
-			<Trash2 />
-		</Button>
+		{#if manageFiles}
+			<Button
+				variant="ghost"
+				size="sm"
+				class="shrink-0 text-muted-foreground hover:text-destructive"
+				disabled={files.deleting.has(file.id)}
+				onclick={() => files.askDelete(file)}
+			>
+				<Trash2 />Delete file
+			</Button>
+		{/if}
 	</div>
 
 	<div class="grid gap-4 border-t px-4 py-3">
 		{#if file.renameProblem}
-			<p class="flex items-start gap-1.5 text-xs text-amber-400" role="status">
+			<p class="flex items-start gap-1.5 text-xs text-status-waiting" role="status">
 				<TriangleAlert class="mt-px size-3.5 shrink-0" />
 				Kept its old name after the episode order changed. {file.renameProblem}
 			</p>
@@ -124,6 +132,6 @@
 				</ul>
 			</section>
 		</div>
-		<FileSubtitles fileId={file.id} />
+		<FileSubtitles fileId={file.id} {manageFiles} />
 	</div>
 </article>

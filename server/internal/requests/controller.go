@@ -34,6 +34,9 @@ const (
 	TypeRequestNotFound  problem.Type = "urn:magpie:problem:request-not-found"
 	TypeWrongStatus      problem.Type = "urn:magpie:problem:request-status"
 	TypeUnknownProfile   problem.Type = "urn:magpie:problem:unknown-profile"
+	TypeTitleNotFound    problem.Type = "urn:magpie:problem:title-not-found"
+
+	pathTitleID = "titleId"
 )
 
 type CreateRequestRequest struct {
@@ -95,6 +98,20 @@ type RequestListResponse struct {
 	Counts []StatusCountResponse `json:"counts" validate:"required"`
 }
 
+// SeasonStateResponse is one season of a tracked series, for the season request picker.
+type SeasonStateResponse struct {
+	Number int `json:"number" validate:"required"`
+	// Monitored is true when Magpie monitors every episode of the season.
+	Monitored bool `json:"monitored" validate:"required"`
+	// Requested is true when an open request of any user covers the season.
+	Requested bool `json:"requested" validate:"required"`
+}
+
+type TitleSeasonsResponse struct {
+	// Seasons are in number order. A movie has none.
+	Seasons []SeasonStateResponse `json:"seasons" validate:"required"`
+}
+
 type Controller struct {
 	service *Service
 }
@@ -120,6 +137,12 @@ func (c *Controller) Register(server *fuego.Server) {
 		fuego.OptionQuery(queryUser, "Only this user's requests"),
 		fuego.OptionQuery(queryTitle, "Only requests linked to this Title"),
 		fuego.OptionQueryBool(queryCount, "Return only the total and counts, without items"),
+	)
+	fuego.Get(server, root+"/titles/{titleId}/seasons", c.titleSeasons,
+		fuego.OptionOperationID("getTitleRequestSeasons"),
+		fuego.OptionSummary("Each season of a tracked series: whether Magpie monitors it and whether an open request covers it"),
+		fuego.OptionTags(tagRequests),
+		fuego.OptionPath(pathTitleID, "Title ID"),
 	)
 	fuego.Get(server, root+"/{id}", c.get,
 		fuego.OptionOperationID("getRequest"),
@@ -288,6 +311,21 @@ func (c *Controller) cancel(ctx fuego.ContextNoBody) (any, error) {
 	return nil, requestProblem(c.service.Cancel(ctx.Context(), principal.User, domain.RequestID(ctx.PathParam(pathRequestID))))
 }
 
+func (c *Controller) titleSeasons(ctx fuego.ContextNoBody) (TitleSeasonsResponse, error) {
+	if _, err := viewer(ctx.Context()); err != nil {
+		return TitleSeasonsResponse{}, err
+	}
+	states, err := c.service.SeasonStates(ctx.Context(), domain.TitleID(ctx.PathParam(pathTitleID)))
+	if err != nil {
+		return TitleSeasonsResponse{}, requestProblem(err)
+	}
+	seasons := make([]SeasonStateResponse, 0, len(states))
+	for _, state := range states {
+		seasons = append(seasons, SeasonStateResponse(state))
+	}
+	return TitleSeasonsResponse{Seasons: seasons}, nil
+}
+
 func viewer(ctx context.Context) (domain.Principal, error) {
 	principal, ok := domain.PrincipalFrom(ctx)
 	if !ok {
@@ -342,6 +380,8 @@ func requestProblem(err error) error {
 		return problem.New(TypeAlreadyMonitored, http.StatusConflict, "already in the library and monitored")
 	case errors.Is(err, api.ErrNotFound):
 		return problem.New(TypeRequestNotFound, http.StatusNotFound, "no such request")
+	case errors.Is(err, ErrTitleNotFound):
+		return problem.New(TypeTitleNotFound, http.StatusNotFound, "no such title")
 	case errors.Is(err, ErrWrongStatus):
 		return problem.New(TypeWrongStatus, http.StatusConflict, err.Error())
 	case errors.Is(err, ErrNotYours):

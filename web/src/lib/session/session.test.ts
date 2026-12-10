@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { NavRole } from '$lib/navigation/nav';
-import { AuthRoute, isAuthRoute, redirectFor, SessionStatus } from './session.svelte';
+import {
+	AuthRoute,
+	isAuthRoute,
+	redirectFor,
+	Role,
+	SessionState,
+	SessionStatus
+} from './session.svelte';
 
 const HOME = '/';
 const SETTINGS = '/settings/general';
@@ -62,5 +69,44 @@ describe('isAuthRoute', () => {
 		expect(isAuthRoute(AuthRoute.SIGN_IN)).toBe(true);
 		expect(isAuthRoute(AuthRoute.SETUP)).toBe(true);
 		expect(isAuthRoute(SETTINGS)).toBe(false);
+	});
+});
+
+describe('title capabilities', () => {
+	const NO_PERMISSIONS = {
+		autoApproveMovies: false,
+		autoApproveTv: false,
+		manageFiles: false,
+		reportIssues: false,
+		viewOthersRequests: false
+	};
+
+	function signedIn(role: Role): SessionState {
+		const session = new SessionState();
+		session.signedIn({
+			id: 'U1',
+			username: 'user',
+			displayName: 'User',
+			localAdmin: false,
+			role,
+			permissions: NO_PERMISSIONS
+		});
+		return session;
+	}
+
+	it('lets only admins manage a title', () => {
+		expect(signedIn(Role.ADMIN).canManageTitle).toBe(true);
+		expect(signedIn(Role.REQUESTER).canManageTitle).toBe(false);
+	});
+
+	it('lets requesters request seasons, since admins monitor them directly', () => {
+		expect(signedIn(Role.REQUESTER).canRequestSeasons).toBe(true);
+		expect(signedIn(Role.ADMIN).canRequestSeasons).toBe(false);
+	});
+
+	it('gives no title capability while signed out', () => {
+		const session = new SessionState();
+		expect(session.canManageTitle).toBe(false);
+		expect(session.canRequestSeasons).toBe(false);
 	});
 });

@@ -6,7 +6,9 @@ import {
 	MOVIE_ID,
 	NOW,
 	SERIES_ID,
-	W3_DOWNLOAD_PERCENT
+	W3_DOWNLOAD_PERCENT,
+	W1_OPPENHEIMER_ID,
+	W1_REQUEST_SEASONS
 } from './fake-data';
 
 const PHONE_PROJECT = 'phone';
@@ -20,6 +22,8 @@ interface Screen {
 	open?: (page: Page, phone: boolean) => Promise<void>;
 	/** Dialogs cover the viewport, so they are captured without scrolling the page. */
 	viewportOnly?: boolean;
+	/** Signs in as a requester with no file permissions, in place of the admin. */
+	requester?: boolean;
 }
 
 /** Waits for an opening dialog's zoom, so sizes are measured at full scale. */
@@ -34,13 +38,16 @@ async function settleAnimations(target: Locator): Promise<void> {
 	);
 }
 
-const HERO_INTERACTIVE_SEARCH = 'Interactive search';
-const SEASON_INTERACTIVE_SEARCH = 'Interactive search Season 1';
-const EPISODE_INTERACTIVE_SEARCH = 'Interactive search S01E02';
+/** The menus that hold Interactive search: the movie header's, and a season or episode row's. */
+const MOVIE_RELEASE_MENU = 'Release search';
+const SEASON_MENU = 'Actions for Season 1';
+const EPISODE_MENU = 'Actions for S02E02';
+const INTERACTIVE_SEARCH = 'Interactive search';
 const SEARCHES_PATH = '/api/acquisition/searches';
 
-async function openInteractiveSearch(page: Page, button = HERO_INTERACTIVE_SEARCH): Promise<void> {
-	await page.getByRole('button', { name: button, exact: true }).click();
+async function openInteractiveSearch(page: Page, menu = MOVIE_RELEASE_MENU): Promise<void> {
+	await page.getByRole('button', { name: menu, exact: true }).click();
+	await page.getByRole('menuitem', { name: INTERACTIVE_SEARCH }).click();
 	const dialog = page.getByRole('dialog');
 	await expect(dialog).toBeVisible();
 	await settleAnimations(dialog);
@@ -67,6 +74,26 @@ async function openActivityHistory(page: Page): Promise<void> {
 	const sheet = page.getByRole('dialog');
 	await expect(sheet).toBeVisible();
 	await settleAnimations(sheet);
+}
+
+const FAILED_EPISODE_STATUS = 'S02E01: Subtitles failed';
+
+/** Opens the step details of the episode whose Spanish subtitle search failed. */
+async function openStepDetails(page: Page): Promise<void> {
+	await page.getByRole('button', { name: FAILED_EPISODE_STATUS }).click();
+	await expect(page.locator('[data-slot=detail-popover]')).toBeVisible();
+}
+
+async function openTitleSettings(page: Page): Promise<void> {
+	await page.getByRole('tab', { name: 'Settings' }).click();
+	await expect(page.getByRole('region', { name: 'Danger zone' })).toBeVisible();
+}
+
+async function openSeasonRequest(page: Page): Promise<void> {
+	await page.getByRole('button', { name: 'Request seasons' }).click();
+	const dialog = page.getByRole('dialog');
+	await expect(dialog.getByRole('checkbox')).toHaveCount(W1_REQUEST_SEASONS.seasons.length);
+	await settleAnimations(dialog);
 }
 
 const DESIGN_SYSTEM_PATH = '/proposal-styles';
@@ -106,7 +133,18 @@ const SCREENS: Screen[] = [
 	{
 		name: 'interactive-search-season',
 		path: `/titles/${SERIES_ID}`,
-		open: (page) => openInteractiveSearch(page, SEASON_INTERACTIVE_SEARCH),
+		open: (page) => openInteractiveSearch(page, SEASON_MENU),
+		viewportOnly: true
+	},
+	{ name: 'movie-progress', path: `/titles/${W1_OPPENHEIMER_ID}` },
+	{ name: 'series-title-requester', path: `/titles/${SERIES_ID}`, requester: true },
+	{ name: 'step-details', path: `/titles/${SERIES_ID}`, open: openStepDetails },
+	{ name: 'title-settings', path: `/titles/${SERIES_ID}`, open: openTitleSettings },
+	{
+		name: 'season-request',
+		path: `/titles/${SERIES_ID}`,
+		requester: true,
+		open: openSeasonRequest,
 		viewportOnly: true
 	},
 	{ name: 'title-search', path: '/', open: openTitleSearch, viewportOnly: true },
@@ -147,6 +185,7 @@ test.afterEach(() => {
 
 for (const screen of SCREENS) {
 	test(`${screen.name} matches its screenshot`, async ({ page }, info) => {
+		api.signIn(screen.requester ?? false);
 		await visit(page, screen.path);
 		await screen.open?.(page, isPhone(info));
 		await page.waitForLoadState('networkidle');
@@ -182,21 +221,19 @@ test('a series searches interactively by season or episode, not from the hero', 
 	page
 }) => {
 	await visit(page, `/titles/${SERIES_ID}`);
-	await expect(
-		page.getByRole('button', { name: HERO_INTERACTIVE_SEARCH, exact: true })
-	).toHaveCount(0);
+	await expect(page.getByRole('button', { name: MOVIE_RELEASE_MENU, exact: true })).toHaveCount(0);
 
 	const started = page.waitForRequest(
 		(request) => request.method() === 'POST' && new URL(request.url()).pathname === SEARCHES_PATH
 	);
-	await openInteractiveSearch(page, EPISODE_INTERACTIVE_SEARCH);
+	await openInteractiveSearch(page, EPISODE_MENU);
 
 	expect((await started).postDataJSON()).toEqual({
 		title: SERIES_ID,
-		episodes: [`${SERIES_ID}-S1E2`],
+		episodes: [`${SERIES_ID}-S2E2`],
 		interactive: true
 	});
-	await expect(page.getByRole('heading', { name: 'Search · Severance S01E02' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Search · Severance S02E02' })).toBeVisible();
 });
 
 test('the tracker pill opens a list of trackers on tap', async ({ page }, info) => {
@@ -215,6 +252,7 @@ test('no screen scrolls sideways at 360 px', async ({ page }, info) => {
 		height: page.viewportSize()?.height ?? 0
 	});
 	for (const screen of SCREENS) {
+		api.signIn(screen.requester ?? false);
 		await visit(page, screen.path);
 		await screen.open?.(page, true);
 		const overflow = await page.evaluate(
@@ -234,7 +272,7 @@ test('nav tabs, primary actions and grab buttons are touch sized', async ({ page
 	await expectTouchSized(page.getByRole('button', { name: 'Decline', exact: true }).first());
 
 	await visit(page, `/titles/${MOVIE_ID}`);
-	await expectTouchSized(page.getByRole('button', { name: 'Search', exact: true }).last());
+	await expectTouchSized(page.getByRole('button', { name: MOVIE_RELEASE_MENU }));
 	await openInteractiveSearch(page);
 	await page.getByRole('dialog').getByRole('listitem').first().getByRole('button').first().tap();
 	await expectTouchSized(page.getByRole('button', { name: 'Grab' }).first());
@@ -324,3 +362,90 @@ test('approve acts at once and offers Undo', async ({ page }) => {
 });
 
 // ---- end W3 ----
+
+// --- W1 Title page ---
+
+const REQUESTS_PATH = '/api/requests';
+const SEASON_REQUEST_MONITORED = 1;
+const SEASON_REQUEST_FREE = 2;
+const STEP_NAMES = ['Download', 'Import', 'Subtitles', 'Transcode'];
+
+test('a tap on an episode status icon shows its four steps and the failure reason', async ({
+	page
+}) => {
+	await visit(page, `/titles/${SERIES_ID}`);
+	await page.getByRole('button', { name: FAILED_EPISODE_STATUS }).tap();
+	const details = page.locator('[data-slot=detail-popover]');
+	for (const step of STEP_NAMES) {
+		await expect(details.getByText(step, { exact: true })).toBeVisible();
+	}
+	await expect(details).toContainText('No Spanish subtitle met the score limit.');
+	await expect(details.getByText(/Severance\.S02/)).toHaveCount(1);
+});
+
+test('an episode row shows its status as an icon with no text label', async ({ page }) => {
+	await visit(page, `/titles/${SERIES_ID}`);
+	const row = page.getByRole('listitem').filter({ has: page.getByText('Good News About Hell') });
+	await expect(row.getByRole('button', { name: FAILED_EPISODE_STATUS })).toBeVisible();
+	await expect(row.getByText('Subtitles failed')).toHaveCount(0);
+});
+
+test('a phone puts the episode facts and status under the episode title', async ({
+	page
+}, info) => {
+	test.skip(!isPhone(info), 'phone layout only');
+	await visit(page, `/titles/${SERIES_ID}`);
+	const title = await page.getByText('Good News About Hell').first().boundingBox();
+	const icon = await page.getByRole('button', { name: FAILED_EPISODE_STATUS }).boundingBox();
+	expect(icon?.y ?? 0).toBeGreaterThan((title?.y ?? 0) + (title?.height ?? 0));
+});
+
+test('a requester sees no admin or file controls on a title (LB05)', async ({ page }) => {
+	api.signIn(true);
+	await visit(page, `/titles/${SERIES_ID}`);
+	await expect(page.getByRole('tab', { name: 'Settings' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Find releases' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: SEASON_MENU })).toHaveCount(0);
+
+	await page.getByRole('button', { name: EPISODE_MENU }).click();
+	await expect(page.getByRole('menuitem', { name: 'Report issue' })).toBeVisible();
+	await expect(page.getByRole('menuitemcheckbox', { name: 'Monitored' })).toHaveCount(0);
+	await expect(page.getByRole('menuitem', { name: INTERACTIVE_SEARCH })).toHaveCount(0);
+});
+
+test('a requester asks for a season that Magpie does not monitor (LB02)', async ({ page }) => {
+	api.signIn(true);
+	await visit(page, `/titles/${SERIES_ID}`);
+	await openSeasonRequest(page);
+	const dialog = page.getByRole('dialog');
+	await expect(
+		dialog.getByRole('checkbox', { name: `Season ${SEASON_REQUEST_MONITORED}` })
+	).toBeDisabled();
+	await expect(dialog.getByText('Monitored', { exact: true })).toBeVisible();
+	await expect(dialog.getByText('Requested', { exact: true })).toBeVisible();
+
+	const sent = page.waitForRequest(
+		(request) => request.method() === 'POST' && new URL(request.url()).pathname === REQUESTS_PATH
+	);
+	await dialog.getByRole('checkbox', { name: `Season ${SEASON_REQUEST_FREE}` }).click();
+	await dialog.getByRole('button', { name: 'Request', exact: true }).click();
+	expect((await sent).postDataJSON()).toMatchObject({ seasons: [SEASON_REQUEST_FREE] });
+});
+
+test('an admin does not get the season request picker', async ({ page }) => {
+	await visit(page, `/titles/${SERIES_ID}`);
+	await expect(page.getByRole('button', { name: 'Request seasons' })).toHaveCount(0);
+	await expect(page.getByRole('tab', { name: 'Settings' })).toBeVisible();
+});
+
+test('Delete title asks first, and Cancel keeps the title', async ({ page }) => {
+	await visit(page, `/titles/${SERIES_ID}`);
+	await openTitleSettings(page);
+	await page.getByRole('button', { name: 'Delete title…' }).click();
+	const confirm = page.getByRole('alertdialog');
+	await expect(confirm).toContainText('Delete Severance?');
+	await confirm.getByRole('button', { name: 'Cancel' }).click();
+	await expect(confirm).toHaveCount(0);
+});
+
+// --- End of the W1 block. ---

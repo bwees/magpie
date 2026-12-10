@@ -1,5 +1,5 @@
 <script lang="ts">
-	import CircleAlert from '@lucide/svelte/icons/circle-alert';
+	import LoadError from '$lib/components/LoadError.svelte';
 	import * as Avatar from '$lib/components/ui/avatar';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -49,7 +49,7 @@
 					{KIND_LABELS[issue.kind as keyof typeof KIND_LABELS] ?? issue.kind} issue reported by
 					{issue.reporter.displayName || 'an unknown user'} · {formatWhen(issue.createdAt)}
 				{:else}
-					Loading the thread
+					{tab.threadHeading}
 				{/if}
 			</Sheet.Description>
 		</Sheet.Header>
@@ -62,10 +62,7 @@
 					{/each}
 				</div>
 			{:else if tab.threadStatus === LoadStatus.ERROR || !issue}
-				<p class="flex items-center gap-2 text-sm text-destructive" role="alert">
-					<CircleAlert class="size-4" />
-					{tab.threadError}
-				</p>
+				<LoadError what="this issue" detail={tab.threadError} onRetry={() => tab.retryThread()} />
 			{:else}
 				<div class="flex flex-wrap items-center gap-2">
 					{#if issue.status === IssueStatus.ACTION_PENDING}

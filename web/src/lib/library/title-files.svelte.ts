@@ -56,12 +56,6 @@ export function cutoffState(status: CutoffStatusResponse | undefined): CutoffSta
 	return status.upgradesAllowed ? CutoffState.UPGRADING : CutoffState.KEPT;
 }
 
-export interface OpenEpisode {
-	id: string;
-	/** "S01E03 · Pilot". */
-	label: string;
-}
-
 /** The title page's media files with their cutoff state, and deleting one. */
 export class TitleFiles {
 	files = $state<MediaFileResponse[]>([]);
@@ -71,8 +65,6 @@ export class TitleFiles {
 	readonly deleting = new SvelteSet<string>();
 	/** The file whose delete dialog is open. */
 	confirmingDelete = $state<MediaFileResponse | undefined>();
-	/** The episode whose files dialog is open. */
-	openEpisode = $state<OpenEpisode>();
 
 	readonly #title: string;
 	readonly #api: FilesApi;
@@ -108,14 +100,6 @@ export class TitleFiles {
 			if (this.status !== LoadStatus.READY) this.status = LoadStatus.ERROR;
 			this.error = apiErrorMessage(error, 'Could not load the files.');
 		}
-	}
-
-	showEpisode(episode: OpenEpisode): void {
-		this.openEpisode = episode;
-	}
-
-	closeEpisode(): void {
-		this.openEpisode = undefined;
 	}
 
 	askDelete(file: MediaFileResponse): void {

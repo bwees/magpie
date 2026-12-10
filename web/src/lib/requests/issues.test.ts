@@ -292,6 +292,19 @@ describe('IssuesTab', () => {
 		expect(tab.items[0].comments).toBe(1);
 	});
 
+	it('shows a failed thread load as an error, not as loading, until a retry works (LB12)', async () => {
+		const api = new FakeIssues();
+		const tab = new IssuesTab(ADMIN, api);
+		await tab.load();
+		await tab.open('missing');
+		expect(tab.threadStatus).toBe(LoadStatus.ERROR);
+		expect(tab.threadHeading).toBe('Could not load this issue');
+
+		api.rows = [...api.rows, issue({ id: 'missing' })];
+		await tab.retryThread();
+		expect(tab.threadStatus).toBe(LoadStatus.READY);
+	});
+
 	it('reloads the open thread after a fix', async () => {
 		const api = new FakeIssues();
 		const tab = new IssuesTab(ADMIN, api);
@@ -365,6 +378,18 @@ describe('ReportIssue', () => {
 			{ titleId: 'T1', episodeId: 'E1', kind: IssueKind.AUDIO, text: 'Out of sync' }
 		]);
 		expect(report.open).toBe(false);
+	});
+
+	it('keeps the episode it was opened from (LB11)', async () => {
+		const api = new FakeIssues();
+		const report = new ReportIssue('T1', api);
+		report.start('E1');
+		report.text = 'No sound';
+		await report.submit();
+		expect(api.reported[0].episodeId).toBe('E1');
+
+		report.start();
+		expect(report.episodeId).toBe(WHOLE_TITLE);
 	});
 
 	it('reports the whole title without an episode', async () => {
