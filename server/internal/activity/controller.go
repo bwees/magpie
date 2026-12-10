@@ -98,7 +98,6 @@ type PipelineRowResponse struct {
 	Stage      string                `json:"stage" validate:"required"`
 	Failed     bool                  `json:"failed" validate:"required"`
 	Detail     string                `json:"detail" validate:"required"`
-	Percent    *int                  `json:"percent"`
 	Steps      PipelineStepsResponse `json:"steps" validate:"required"`
 	DownloadID *string               `json:"downloadId"`
 	Subs       *SubsChipResponse     `json:"subs,omitempty"`
@@ -344,7 +343,7 @@ func historyEntryResponse(e api.TimelineEntry) HistoryEntryResponse {
 func pipelineRowResponse(r api.PipelineRow) PipelineRowResponse {
 	response := PipelineRowResponse{
 		TitleID: string(r.Title), EpisodeID: optional(r.Episode), Season: r.Season, Number: r.Number, Wanted: r.Wanted,
-		Stage: string(r.Stage), Failed: r.Failed, Detail: r.Detail, Percent: r.Percent, DownloadID: optional(r.Download),
+		Stage: string(r.Stage), Failed: r.Failed, Detail: r.Detail, DownloadID: optional(r.Download),
 		UpdatedAt: r.Updated,
 		Steps: PipelineStepsResponse{
 			Download:  pipelineStepResponse(r.Steps.Download),

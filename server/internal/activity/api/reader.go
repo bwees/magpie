@@ -139,9 +139,6 @@ type PipelineRow struct {
 	Failed bool
 	Detail string // human text, e.g. "Waiting for Jellyfin", "No accepted release"
 	Steps  Steps
-	// Percent is the live 0–100 progress of the running download, else of the running transcode; nil when
-	// unknown. Activity's service sets it from ephemeral progress events.
-	Percent *int
 	// Download is set while DOWNLOADING; the UI overlays live % from ephemeral acquisition.DownloadProgressed.
 	Download *domain.DownloadID
 	Subs     *SubsChip // nil until a file exists

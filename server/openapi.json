@@ -4629,10 +4629,6 @@
 					"number": {
 						"type": "integer"
 					},
-					"percent": {
-						"nullable": true,
-						"type": "integer"
-					},
 					"requestId": {
 						"nullable": true,
 						"type": "string"
@@ -4666,7 +4662,6 @@
 					"episodeId",
 					"failed",
 					"number",
-					"percent",
 					"requestId",
 					"season",
 					"stage",
