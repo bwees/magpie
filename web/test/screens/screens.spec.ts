@@ -115,6 +115,12 @@ async function openConfirmDialog(page: Page): Promise<void> {
 	await settleAnimations(dialog);
 }
 
+/** W5: opens the form of the destination whose last send failed. */
+async function openDestination(page: Page): Promise<void> {
+	await page.getByRole('button', { name: 'Edit Discord' }).click();
+	await expect(page.getByRole('button', { name: 'Send test' })).toBeVisible();
+}
+
 const SCREENS: Screen[] = [
 	{ name: 'home', path: '/' },
 	{ name: 'movie-title', path: `/titles/${MOVIE_ID}` },
@@ -157,6 +163,12 @@ const SCREENS: Screen[] = [
 	},
 	{ name: 'title-search', path: '/', open: openTitleSearch, viewportOnly: true },
 	{ name: 'requester-home', path: '/', requester: true },
+	{ name: 'notification-destinations', path: '/settings/notifications' },
+	{
+		name: 'notification-destination-edit',
+		path: '/settings/notifications',
+		open: openDestination
+	},
 	{ name: 'design-system', path: DESIGN_SYSTEM_PATH },
 	{
 		name: 'confirm-dialog',

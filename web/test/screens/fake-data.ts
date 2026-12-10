@@ -20,8 +20,10 @@ import type {
 	JobResponse,
 	MeResponse,
 	MediaFileResponse,
+	NotificationKindResponse,
 	NotificationListResponse,
 	NotificationResponse,
+	NotificationUrlResponse,
 	PipelineRowResponse,
 	ProfileSummaryResponse,
 	Quality,
@@ -1737,5 +1739,57 @@ export function w5RequestStages(params: URLSearchParams): PipelineRowResponse[] 
 	if (!ids.includes(W5_SEASON_REQUEST.id) || !seasonTwo) return [];
 	return [{ ...w5PackRow(seasonTwo), requestId: W5_SEASON_REQUEST.id }];
 }
+
+// Notification destinations: one that sent, one whose last send failed, and one with no events.
+const W5_KIND_SCOPE = { REQUESTER: 'REQUESTER', ADMIN: 'ADMIN' } as const;
+
+export const W5_NOTIFICATION_KINDS: NotificationKindResponse[] = [
+	{
+		kind: 'REQUEST_APPROVED',
+		label: 'Request approved',
+		scope: W5_KIND_SCOPE.REQUESTER,
+		optIn: false
+	},
+	{
+		kind: 'TITLE_AVAILABLE',
+		label: 'Title available',
+		scope: W5_KIND_SCOPE.REQUESTER,
+		optIn: false
+	},
+	{ kind: 'DOWNLOAD_FAILED', label: 'Download failed', scope: W5_KIND_SCOPE.ADMIN, optIn: false },
+	{ kind: 'IMPORT_FAILED', label: 'Import failed', scope: W5_KIND_SCOPE.ADMIN, optIn: false },
+	{ kind: 'AGENT_OFFLINE', label: 'Agent offline', scope: W5_KIND_SCOPE.ADMIN, optIn: false }
+];
+
+function w5Destination(overrides: Partial<NotificationUrlResponse>): NotificationUrlResponse {
+	return {
+		id: 'N1',
+		label: '',
+		maskedUrl: 'ntfy://ntfy.sh/…',
+		kinds: [],
+		createdAt: ago(30 * DAY_MS),
+		lastSentAt: null,
+		lastError: '',
+		...overrides
+	};
+}
+
+export const W5_NOTIFICATION_URLS: NotificationUrlResponse[] = [
+	w5Destination({
+		id: 'N1',
+		label: 'Phone',
+		kinds: ['REQUEST_APPROVED', 'TITLE_AVAILABLE'],
+		lastSentAt: ago(18 * MINUTE_MS)
+	}),
+	w5Destination({
+		id: 'N2',
+		label: 'Discord',
+		maskedUrl: 'discord://…@…',
+		kinds: ['DOWNLOAD_FAILED', 'IMPORT_FAILED', 'AGENT_OFFLINE'],
+		lastSentAt: ago(HOUR_MS),
+		lastError: 'The webhook answered 404 Not Found.'
+	}),
+	w5Destination({ id: 'N3', label: 'Email', maskedUrl: 'smtp://…@mail.example.com' })
+];
 
 // ---- end W5 ----

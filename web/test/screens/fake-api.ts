@@ -84,7 +84,9 @@ const W5_ENDPOINTS: Endpoint[] = [
 		when: (params) => params.getAll('state').join(',').split(',').includes(W5_QUEUED),
 		respond: (url) => data.w5QueuePage(url.searchParams)
 	},
-	{ path: /^\/api\/transcode\/jobs$/, respond: () => data.W5_JOBS }
+	{ path: /^\/api\/transcode\/jobs$/, respond: () => data.W5_JOBS },
+	{ path: /^\/api\/activity\/notification-kinds$/, respond: () => data.W5_NOTIFICATION_KINDS },
+	{ path: /^\/api\/activity\/notification-urls$/, respond: () => data.W5_NOTIFICATION_URLS }
 ];
 
 // ---- end W5 ----
