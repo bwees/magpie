@@ -98,6 +98,7 @@ type MediaFileResponse struct {
 // TitleCoverageResponse is one series row's coverage on the TV page.
 type TitleCoverageResponse struct {
 	Title             domain.TitleID `json:"title" validate:"required"`
+	EpisodesWanted    int            `json:"episodesWanted" validate:"required"`
 	EpisodesWithFile  int            `json:"episodesWithFile" validate:"required"`
 	EpisodesAvailable int            `json:"episodesAvailable" validate:"required"`
 	SizeBytes         int64          `json:"sizeBytes" validate:"required"`

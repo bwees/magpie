@@ -194,22 +194,6 @@ func Run(t *testing.T, newReader Factory) {
 			t.Errorf("AvailableEpisodes(no files) = %v, %v; want empty, nil", got, err)
 		}
 	})
-
-	t.Run("Coverage counts files and confirmations, zero for titles without files", func(t *testing.T) {
-		r := newReader(t, fixture)
-		got, err := r.Coverage(ctx, []domain.TitleID{withoutFiles, series, movie})
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := []api.TitleCoverage{
-			{Title: withoutFiles},
-			{Title: series, EpisodesWithFile: episodesWithFile, EpisodesAvailable: episodesInJelly, SizeBytes: episodesWithFile * episodeSize},
-			{Title: movie, SizeBytes: 2 * episodeSize},
-		}
-		if !slices.Equal(got, want) {
-			t.Errorf("Coverage = %+v, want %+v", got, want)
-		}
-	})
 }
 
 func movieFile(title domain.TitleID, at time.Time) api.MediaFile {

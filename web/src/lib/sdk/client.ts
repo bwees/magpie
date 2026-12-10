@@ -417,6 +417,24 @@ export type NotificationListResponse = {
     notifications: NotificationResponse[];
     unreadCount: number;
 };
+export type PipelineStepResponse = {
+    agentId: string | null;
+    at: string | null;
+    jobId: string | null;
+    percent: number | null;
+    phase: string;
+    reason: string;
+    release: string;
+    secondsLeft: number | null;
+    speedBps: number | null;
+    state: string;
+};
+export type PipelineStepsResponse = {
+    download: PipelineStepResponse;
+    "import": PipelineStepResponse;
+    subtitles: PipelineStepResponse;
+    transcode: PipelineStepResponse;
+};
 export type SubsChipResponse = {
     missing: string[];
     satisfied: string[];
@@ -434,12 +452,16 @@ export type PipelineRowResponse = {
     episodeId: string | null;
     failed: boolean;
     "number": number;
+    percent: number | null;
+    requestId: string | null;
     season: number;
     stage: string;
+    steps: PipelineStepsResponse;
     subs?: SubsChipResponse;
     titleId: string;
     transcode?: TranscodeChipResponse;
     updatedAt: string;
+    wanted: boolean;
 };
 export type TimelineEntryResponse = {
     at: string;
@@ -698,6 +720,7 @@ export type UpdateUserRequest = {
 };
 export type TitleCoverageResponse = {
     episodesAvailable: number;
+    episodesWanted: number;
     episodesWithFile: number;
     sizeBytes: number;
     title: string;
@@ -3049,11 +3072,12 @@ export function markNotificationRead(id: string, { accept }: {
     }));
 }
 /**
- * Pipeline rows: one title's rows, each listed title's summary row, the active rows, or the recently active titles' summary rows
+ * Pipeline rows: one title's rows, each listed title's or request's summary row, the active rows, or the recently active titles' summary rows
  */
-export function getPipeline({ title, titles, active, recent, accept }: {
+export function getPipeline({ title, titles, requests, active, recent, accept }: {
     title?: string;
     titles?: string[];
+    requests?: string[];
     active?: boolean;
     recent?: boolean;
     accept?: string;
@@ -3070,6 +3094,7 @@ export function getPipeline({ title, titles, active, recent, accept }: {
     }>(`/api/activity/pipeline${QS.query(QS.explode({
         title,
         titles,
+        requests,
         active,
         recent
     }))}`, {

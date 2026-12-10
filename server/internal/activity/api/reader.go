@@ -68,14 +68,59 @@ const (
 	ActionOpenSettings = "OPEN_SETTINGS"
 )
 
+// StepState is where one pipeline step of a movie or episode is.
+type StepState string
+
+const (
+	// StepNone: the step has not run for the current file or grab.
+	StepNone    StepState = "NONE"
+	StepQueued  StepState = "QUEUED"
+	StepRunning StepState = "RUNNING"
+	StepDone    StepState = "DONE"
+	StepFailed  StepState = "FAILED"
+	// StepSkipped: the step did not run and will not, e.g. no download for a file a library scan found.
+	StepSkipped StepState = "SKIPPED"
+)
+
+// Step is what one step did for a movie or episode. Readers fill the stored fields only; the live fields
+// come from ephemeral progress events and are set by Activity's service.
+type Step struct {
+	State StepState
+	// At is when the step reached State; nil when no event recorded it.
+	At      *time.Time
+	Reason  string // why it failed, was skipped, or waits
+	Release string // the release the step worked on, when known
+	Agent   *domain.AgentID
+	Job     *domain.JobID
+
+	// Phase names the running part of the step, e.g. ENCODING or CHECKING; "" when unknown.
+	Phase string
+	// Percent is 0–100 within Phase; nil when unknown.
+	Percent *int
+	// SpeedBps and Remaining are set for a running download.
+	SpeedBps  *int64
+	Remaining *time.Duration
+}
+
+// Steps are the four steps a movie or episode goes through, in order.
+type Steps struct {
+	Download, Import, Subtitles, Transcode Step
+}
+
 type PipelineRow struct {
 	Title   domain.TitleID
 	Episode *domain.EpisodeID // nil for movies
 	// Season and Number are the episode's current numbering; 0 for movies.
 	Season, Number int
-	Stage          Stage
-	Failed         bool
-	Detail         string // human text, e.g. "Waiting for Jellyfin", "No accepted release"
+	// Wanted is the projection's monitoring flag. Activity's service replaces it with Catalog's wanted scope.
+	Wanted bool
+	Stage  Stage
+	Failed bool
+	Detail string // human text, e.g. "Waiting for Jellyfin", "No accepted release"
+	Steps  Steps
+	// Percent is the live 0–100 progress of the running download, else of the running transcode; nil when
+	// unknown. Activity's service sets it from ephemeral progress events.
+	Percent *int
 	// Download is set while DOWNLOADING; the UI overlays live % from ephemeral acquisition.DownloadProgressed.
 	Download  *domain.DownloadID
 	Subs      *SubsChip      // nil until a file exists

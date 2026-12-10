@@ -48,6 +48,8 @@ type ServiceParams struct {
 	Sender     NotificationSender
 	Jobs       jobs.Enqueuer
 	Env        config.Env
+	// Live is optional: without it, pipeline reads leave the live values unset.
+	Live *LiveProgress `optional:"true"`
 }
 
 type Service struct {
@@ -62,6 +64,7 @@ type Service struct {
 	jobs     jobs.Enqueuer
 	// baseURL makes external notification links absolute; nil leaves them out.
 	baseURL *url.URL
+	live    *LiveProgress
 	now     func() time.Time
 }
 
@@ -77,6 +80,7 @@ func NewService(p ServiceParams) *Service {
 		sender:   p.Sender,
 		jobs:     p.Jobs,
 		baseURL:  p.Env.BaseURL,
+		live:     p.Live,
 		now:      time.Now,
 	}
 }
@@ -430,6 +434,7 @@ func applyChange(row *pipelineRow, change pipelineChange, ev bus.Event) (bool, e
 	if err != nil {
 		return false, err
 	}
+	f.At = ev.OccurredAt.UTC()
 	change.Apply(&f)
 	if err := row.setFacets(f); err != nil {
 		return false, err
@@ -538,74 +543,6 @@ func (s *Service) Timeline(ctx context.Context, viewer domain.Principal, title d
 		entries[i].Detail = ""
 	}
 	return entries, nil
-}
-
-func (s *Service) Pipeline(ctx context.Context, viewer domain.Principal, title domain.TitleID) ([]api.PipelineRow, error) {
-	allowed, err := s.mayView(ctx, viewer, title)
-	if err != nil {
-		return nil, err
-	}
-	if !allowed {
-		return nil, ErrTitleHidden
-	}
-	return s.repo.Pipeline(ctx, title)
-}
-
-// TitleStages returns the summary row of each title the viewer may see.
-func (s *Service) TitleStages(ctx context.Context, viewer domain.Principal, titles []domain.TitleID) (map[domain.TitleID]api.PipelineRow, error) {
-	visible, err := s.visible(ctx, viewer, titles)
-	if err != nil {
-		return nil, err
-	}
-	return s.repo.TitleStages(ctx, visible)
-}
-
-// ActivePipeline returns the rows in "Live now" that the viewer may see.
-func (s *Service) ActivePipeline(ctx context.Context, viewer domain.Principal) ([]api.PipelineRow, error) {
-	rows, err := s.repo.ActivePipeline(ctx, api.MaxPageLimit)
-	if err != nil || viewer.Admin {
-		return rows, err
-	}
-	var titles []domain.TitleID
-	for _, row := range rows {
-		if !slices.Contains(titles, row.Title) {
-			titles = append(titles, row.Title)
-		}
-	}
-	visible, err := s.visible(ctx, viewer, titles)
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(rows, func(row api.PipelineRow) bool { return !slices.Contains(visible, row.Title) }), nil
-}
-
-// RecentStages returns the summary row of up to limit titles the viewer may see, most recently changed
-// first. Requesters' titles are found among the latest scanLimit.
-func (s *Service) RecentStages(ctx context.Context, viewer domain.Principal, limit, scanLimit int) ([]api.PipelineRow, error) {
-	scan := limit
-	if !viewer.Admin {
-		scan = scanLimit
-	}
-	recent, err := s.repo.RecentTitles(ctx, scan)
-	if err != nil {
-		return nil, err
-	}
-	visible, err := s.visible(ctx, viewer, recent)
-	if err != nil {
-		return nil, err
-	}
-	visible = visible[:min(limit, len(visible))]
-	stages, err := s.repo.TitleStages(ctx, visible)
-	if err != nil {
-		return nil, err
-	}
-	rows := make([]api.PipelineRow, 0, len(visible))
-	for _, title := range visible {
-		if row, ok := stages[title]; ok {
-			rows = append(rows, row)
-		}
-	}
-	return rows, nil
 }
 
 func (s *Service) visible(ctx context.Context, viewer domain.Principal, titles []domain.TitleID) ([]domain.TitleID, error) {

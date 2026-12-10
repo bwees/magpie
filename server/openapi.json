@@ -4544,11 +4544,22 @@
 					"number": {
 						"type": "integer"
 					},
+					"percent": {
+						"nullable": true,
+						"type": "integer"
+					},
+					"requestId": {
+						"nullable": true,
+						"type": "string"
+					},
 					"season": {
 						"type": "integer"
 					},
 					"stage": {
 						"type": "string"
+					},
+					"steps": {
+						"$ref": "#/components/schemas/PipelineStepsResponse"
 					},
 					"subs": {
 						"$ref": "#/components/schemas/SubsChipResponse"
@@ -4562,6 +4573,9 @@
 					"updatedAt": {
 						"format": "date-time",
 						"type": "string"
+					},
+					"wanted": {
+						"type": "boolean"
 					}
 				},
 				"required": [
@@ -4570,10 +4584,92 @@
 					"episodeId",
 					"failed",
 					"number",
+					"percent",
+					"requestId",
 					"season",
 					"stage",
+					"steps",
 					"titleId",
-					"updatedAt"
+					"updatedAt",
+					"wanted"
+				],
+				"type": "object"
+			},
+			"PipelineStepResponse": {
+				"properties": {
+					"agentId": {
+						"nullable": true,
+						"type": "string"
+					},
+					"at": {
+						"format": "date-time",
+						"nullable": true,
+						"type": "string"
+					},
+					"jobId": {
+						"nullable": true,
+						"type": "string"
+					},
+					"percent": {
+						"nullable": true,
+						"type": "integer"
+					},
+					"phase": {
+						"type": "string"
+					},
+					"reason": {
+						"type": "string"
+					},
+					"release": {
+						"type": "string"
+					},
+					"secondsLeft": {
+						"nullable": true,
+						"type": "integer"
+					},
+					"speedBps": {
+						"format": "int64",
+						"nullable": true,
+						"type": "integer"
+					},
+					"state": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"agentId",
+					"at",
+					"jobId",
+					"percent",
+					"phase",
+					"reason",
+					"release",
+					"secondsLeft",
+					"speedBps",
+					"state"
+				],
+				"type": "object"
+			},
+			"PipelineStepsResponse": {
+				"properties": {
+					"download": {
+						"$ref": "#/components/schemas/PipelineStepResponse"
+					},
+					"import": {
+						"$ref": "#/components/schemas/PipelineStepResponse"
+					},
+					"subtitles": {
+						"$ref": "#/components/schemas/PipelineStepResponse"
+					},
+					"transcode": {
+						"$ref": "#/components/schemas/PipelineStepResponse"
+					}
+				},
+				"required": [
+					"download",
+					"import",
+					"subtitles",
+					"transcode"
 				],
 				"type": "object"
 			},
@@ -6959,6 +7055,9 @@
 					"episodesAvailable": {
 						"type": "integer"
 					},
+					"episodesWanted": {
+						"type": "integer"
+					},
 					"episodesWithFile": {
 						"type": "integer"
 					},
@@ -6972,6 +7071,7 @@
 				},
 				"required": [
 					"episodesAvailable",
+					"episodesWanted",
 					"episodesWithFile",
 					"sizeBytes",
 					"title"
@@ -11441,7 +11541,7 @@
 		},
 		"/api/activity/pipeline": {
 			"get": {
-				"description": "#### Controller: \n\n`magpie/internal/activity.(*Controller).pipeline`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"description": "#### Controller: \n\n`magpie/internal/activity.(*Controller).pipeline`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\nEach row has its steps (download, import, subtitles, transcode). Catalog's wanted episodes set each row's wanted flag, and a summary row is the least-advanced wanted row.",
 				"operationId": "getPipeline",
 				"parameters": [
 					{
@@ -11456,6 +11556,17 @@
 						"description": "The least-advanced row of each title, for library grids",
 						"in": "query",
 						"name": "titles",
+						"schema": {
+							"items": {
+								"type": "string"
+							},
+							"type": "array"
+						}
+					},
+					{
+						"description": "The least-advanced row of each request's seasons, in input order; the viewer's own requests, or any for an admin",
+						"in": "query",
+						"name": "requests",
 						"schema": {
 							"items": {
 								"type": "string"
@@ -11532,7 +11643,7 @@
 						"description": "Internal Server Error _(panics)_"
 					}
 				},
-				"summary": "Pipeline rows: one title's rows, each listed title's summary row, the active rows, or the recently active titles' summary rows",
+				"summary": "Pipeline rows: one title's rows, each listed title's or request's summary row, the active rows, or the recently active titles' summary rows",
 				"tags": [
 					"api",
 					"activity"

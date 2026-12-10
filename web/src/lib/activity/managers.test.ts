@@ -12,6 +12,7 @@ import {
 } from './activity-source';
 import { ActivityHistory, HistoryFilter } from './activity-history.svelte';
 import { Severity, Stage, TranscodeState } from './pipeline';
+import { stepsNotRun } from './steps';
 import { TitlePipeline } from './title-pipeline.svelte';
 import { COLLAPSED_ENTRIES, TitleTimeline } from './title-timeline.svelte';
 import { JobState } from '$lib/transcode/gpu-jobs';
@@ -56,6 +57,10 @@ function row(overrides: Partial<PipelineRowResponse> = {}): PipelineRowResponse 
 		stage: Stage.REQUESTED,
 		failed: false,
 		detail: '',
+		wanted: true,
+		percent: null,
+		requestId: null,
+		steps: stepsNotRun(),
 		updatedAt: AT,
 		...overrides
 	};

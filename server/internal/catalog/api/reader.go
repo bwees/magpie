@@ -88,6 +88,13 @@ type TitleFilter struct {
 	IDs       []domain.TitleID
 }
 
+// WantedScope selects one Title for WantedEpisodeIDs.
+type WantedScope struct {
+	Title domain.TitleID
+	// Seasons keeps the episodes of these seasons, in the current numbering. Empty keeps every season.
+	Seasons []int
+}
+
 // Reader is read-only and backed by Catalog's repository. It never calls TMDB; it returns what is stored.
 type Reader interface {
 	// Title returns one Title. ErrNotFound if the ID is unknown or removed.
@@ -108,6 +115,11 @@ type Reader interface {
 	// with ok = the movie is monitored and released. Callers decide whether a file is missing.
 	// ErrNotFound if the Title is unknown.
 	Wanted(ctx context.Context, title domain.TitleID) (episodes []Episode, ok bool, err error)
+	// WantedEpisodeIDs is the one definition of the wanted episodes that other contexts count against.
+	// For each scope's Title it returns the IDs of the episodes Wanted returns, kept to the scope's seasons,
+	// in (Season, Number) order. A movie or an unmonitored series maps to an empty slice. Unknown Titles are
+	// absent. Give each Title once.
+	WantedEpisodeIDs(ctx context.Context, scopes []WantedScope) (map[domain.TitleID][]domain.EpisodeID, error)
 	// ImagePath returns the local cached image path for an ImageKind*, or ErrNotFound if not cached yet.
 	ImagePath(ctx context.Context, title domain.TitleID, kind string) (string, error)
 	// WantedLanguages returns the effective ordered list for a Title: its override if set,

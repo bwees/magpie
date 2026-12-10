@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	catalogapi "magpie/internal/catalog/api"
+	catalogtest "magpie/internal/catalog/api/contracttest"
 	"magpie/internal/domain"
 	"magpie/internal/library"
 	"magpie/internal/library/api"
@@ -38,11 +41,16 @@ func batchFile(title domain.TitleID, transcoded bool, episodes ...domain.Episode
 
 func serveLibrary(t *testing.T, admin bool, files ...contracttest.StoredFile) http.Handler {
 	t.Helper()
+	return serveLibraryWith(t, catalogtest.NewFake(catalogtest.Fixture{}), admin, files...)
+}
+
+func serveLibraryWith(t *testing.T, catalog catalogapi.Reader, admin bool, files ...contracttest.StoredFile) http.Handler {
+	t.Helper()
 	d := dbtest.Open(t, library.Migrations())
 	if err := library.SeedFiles(context.Background(), d, files); err != nil {
 		t.Fatal(err)
 	}
-	service := library.NewService(library.Deps{DB: d, Repo: library.NewRepository(d)})
+	service := library.NewService(library.Deps{DB: d, Repo: library.NewRepository(d), Catalog: catalog})
 	mux := httpserver.Build(config.Env{}, httpserver.ModeServe, []httpserver.Controller{library.NewController(service, access.NewFileGate(nil))}).Mux
 	principal := domain.Principal{User: domain.NewID[domain.UserID](), Admin: admin}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -93,15 +101,48 @@ func TestBatchFilesNeedsExactlyOneTitleSelector(t *testing.T) {
 	getJSON[any](t, h, "/api/library/coverage?"+tooMany, http.StatusBadRequest)
 }
 
-func TestCoverageCountsEpisodesPerTitleForAdminsOnly(t *testing.T) {
+// coverageSeries is a monitored series in the catalog fake whose episodes are wanted unless listed in unwanted.
+func coverageSeries(catalog *catalogtest.Fake, episodes int, unwanted ...int) (domain.TitleID, []domain.EpisodeRef) {
 	series := domain.NewID[domain.TitleID]()
-	episode := domain.EpisodeRef{Episode: domain.NewID[domain.EpisodeID](), Season: 1, Number: 1}
-	empty := domain.NewID[domain.TitleID]()
-	file := batchFile(series, false, episode)
+	catalog.PutTitle(catalogapi.Title{ID: series, Kind: domain.MediaKindSeries, Monitored: true, Released: true})
+	refs := make([]domain.EpisodeRef, 0, episodes)
+	for number := 1; number <= episodes; number++ {
+		ref := domain.EpisodeRef{Episode: domain.NewID[domain.EpisodeID](), Season: 1, Number: number}
+		catalog.PutEpisode(catalogapi.Episode{
+			ID: ref.Episode, Title: series, Season: 1, Number: number,
+			Monitored: !slices.Contains(unwanted, number), Released: true,
+		})
+		refs = append(refs, ref)
+	}
+	return series, refs
+}
 
-	coverage := getJSON[[]library.TitleCoverageResponse](t, serveLibrary(t, true, file),
+// LB03: a file for an unwanted episode must not hide a missing wanted episode.
+func TestCoverageCountsOnlyFilesOfWantedEpisodes(t *testing.T) {
+	const wantedEpisodes, special = 4, 5
+	catalog := catalogtest.NewFake(catalogtest.Fixture{})
+	series, refs := coverageSeries(catalog, special, special)
+	files := []contracttest.StoredFile{
+		batchFile(series, false, refs[0]), batchFile(series, false, refs[1]), batchFile(series, false, refs[2]),
+		batchFile(series, false, refs[special-1]),
+	}
+
+	coverage := getJSON[[]library.TitleCoverageResponse](t, serveLibraryWith(t, catalog, true, files...),
+		"/api/library/coverage?titles="+string(series), http.StatusOK)
+	if len(coverage) != 1 || coverage[0].EpisodesWithFile != wantedEpisodes-1 || coverage[0].EpisodesWanted != wantedEpisodes {
+		t.Errorf("coverage = %+v, want 3 of 4 wanted episodes with a file", coverage)
+	}
+}
+
+func TestCoverageCountsEpisodesPerTitleForAdminsOnly(t *testing.T) {
+	catalog := catalogtest.NewFake(catalogtest.Fixture{})
+	series, refs := coverageSeries(catalog, 1)
+	empty := domain.NewID[domain.TitleID]()
+	file := batchFile(series, false, refs[0])
+
+	coverage := getJSON[[]library.TitleCoverageResponse](t, serveLibraryWith(t, catalog, true, file),
 		fmt.Sprintf("/api/library/coverage?titles=%s&titles=%s", series, empty), http.StatusOK)
-	want := []library.TitleCoverageResponse{{Title: series, EpisodesWithFile: 1, SizeBytes: batchFileSize}, {Title: empty}}
+	want := []library.TitleCoverageResponse{{Title: series, EpisodesWithFile: 1, EpisodesWanted: 1, SizeBytes: batchFileSize}, {Title: empty}}
 	if len(coverage) != len(want) || coverage[0] != want[0] || coverage[1] != want[1] {
 		t.Errorf("coverage = %+v, want %+v", coverage, want)
 	}

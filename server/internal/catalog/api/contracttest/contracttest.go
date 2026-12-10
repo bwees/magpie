@@ -262,6 +262,31 @@ func Run(t *testing.T, newReader Factory) {
 		}
 	})
 
+	t.Run("WantedEpisodeIDs lists monitored released episodes of monitored series, kept to the seasons", func(t *testing.T) {
+		r := newReader(t, w.fixture)
+		got, err := r.WantedEpisodeIDs(ctx, []api.WantedScope{
+			{Title: w.severance.ID},
+			{Title: w.pluribus.ID},
+			{Title: w.duneNew.ID},
+			{Title: unknownTitle},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[domain.TitleID][]domain.EpisodeID{
+			w.severance.ID: {w.s1e1.ID, w.s2e1.ID},
+			w.pluribus.ID:  {},
+			w.duneNew.ID:   {},
+		}
+		assertWantedIDs(t, got, want)
+
+		seasons, err := r.WantedEpisodeIDs(ctx, []api.WantedScope{{Title: w.severance.ID, Seasons: []int{w.s2e1.Season}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertWantedIDs(t, seasons, map[domain.TitleID][]domain.EpisodeID{w.severance.ID: {w.s2e1.ID}})
+	})
+
 	t.Run("ImagePath returns cached images and ErrNotFound otherwise", func(t *testing.T) {
 		r := newReader(t, w.fixture)
 		got, err := r.ImagePath(ctx, w.duneNew.ID, api.ImageKindPoster)
@@ -340,6 +365,19 @@ func assertEpisodes(t *testing.T, got []api.Episode, want ...api.Episode) {
 	id := func(x api.Episode) domain.EpisodeID { return x.ID }
 	if g, w := mapIDs(got, id), mapIDs(want, id); !slices.Equal(g, w) {
 		t.Errorf("episodes = %v, want %v", g, w)
+	}
+}
+
+func assertWantedIDs(t *testing.T, got, want map[domain.TitleID][]domain.EpisodeID) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Errorf("wanted = %v, want %v", got, want)
+		return
+	}
+	for title, ids := range want {
+		if g, ok := got[title]; !ok || !slices.Equal(g, ids) {
+			t.Errorf("wanted[%s] = %v, want %v", title, g, ids)
+		}
 	}
 }
 

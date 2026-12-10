@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PipelineRowResponse } from '$lib/sdk';
 import { JobState } from '$lib/transcode/gpu-jobs';
+import { stepsNotRun } from './steps';
 import {
 	Stage,
 	SubsState,
@@ -29,6 +30,10 @@ function row(overrides: Partial<PipelineRowResponse> = {}): PipelineRowResponse 
 		stage: Stage.REQUESTED,
 		failed: false,
 		detail: '',
+		wanted: true,
+		percent: null,
+		requestId: null,
+		steps: stepsNotRun(),
 		updatedAt: UPDATED,
 		...overrides
 	};

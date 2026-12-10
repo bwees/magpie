@@ -79,6 +79,7 @@ type pipelineRow struct {
 	Detail        string
 	SubsChip      *string `gorm:"column:subs_chip"`
 	TranscodeChip *string `gorm:"column:transcode_chip"`
+	Steps         string  `gorm:"column:steps"`
 	LastEventID   string  `gorm:"column:last_event_id"`
 	UpdatedAt     time.Time
 }
@@ -235,6 +236,9 @@ func (r pipelineRow) facets() (facets, error) {
 		f.Transcode = &api.TranscodeChip{}
 		err = json.Unmarshal([]byte(*r.TranscodeChip), f.Transcode)
 	}
+	if r.Steps != "" && err == nil {
+		err = json.Unmarshal([]byte(r.Steps), &f.Steps)
+	}
 	return f, err
 }
 
@@ -249,6 +253,11 @@ func (r *pipelineRow) setFacets(f facets) error {
 	stage := derive(f)
 	r.Stage, r.Failed, r.Detail = stage.Stage, stage.Failed, stage.Detail
 	r.SubsChip, r.TranscodeChip = nil, nil
+	steps, err := encodeJSON(f.Steps)
+	if err != nil {
+		return err
+	}
+	r.Steps = steps
 	if f.Subs != nil {
 		chip, err := encodeJSON(f.Subs)
 		if err != nil {
@@ -269,8 +278,8 @@ func (r *pipelineRow) setFacets(f facets) error {
 func (r pipelineRow) row() (api.PipelineRow, error) {
 	f, err := r.facets()
 	row := api.PipelineRow{
-		Title: domain.TitleID(r.TitleID), Season: r.Season, Number: r.Number, Stage: r.Stage, Failed: r.Failed, Detail: r.Detail,
-		Subs: f.Subs, Transcode: f.Transcode, Updated: r.UpdatedAt,
+		Title: domain.TitleID(r.TitleID), Season: r.Season, Number: r.Number, Wanted: r.Wanted, Stage: r.Stage, Failed: r.Failed,
+		Detail: r.Detail, Steps: f.Steps.steps(), Subs: f.Subs, Transcode: f.Transcode, Updated: r.UpdatedAt,
 	}
 	if r.EpisodeID != movieEpisode {
 		episode := domain.EpisodeID(r.EpisodeID)
@@ -379,6 +388,26 @@ func (r *Repository) TitleStages(ctx context.Context, titles []domain.TitleID) (
 		stages[domain.TitleID(title)] = row
 	}
 	return stages, nil
+}
+
+// PipelineOf returns the rows of each listed title in season/number order. Titles without rows are absent.
+func (r *Repository) PipelineOf(ctx context.Context, titles []domain.TitleID) (map[domain.TitleID][]api.PipelineRow, error) {
+	byTitle := map[domain.TitleID][]api.PipelineRow{}
+	if len(titles) == 0 {
+		return byTitle, nil
+	}
+	var rows []pipelineRow
+	if err := r.db.Read(ctx).Where("title_id IN ?", titles).Order("title_id, season, number, episode_id").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, stored := range rows {
+		row, err := stored.row()
+		if err != nil {
+			return nil, err
+		}
+		byTitle[row.Title] = append(byTitle[row.Title], row)
+	}
+	return byTitle, nil
 }
 
 // ActivePipeline returns rows moving through the main stages or transcoding, most recently changed first.

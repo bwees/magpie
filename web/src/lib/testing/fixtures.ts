@@ -10,6 +10,7 @@ import type {
 	TranscodeSettingsResponse
 } from '$lib/sdk';
 import { Stage } from '$lib/activity/pipeline';
+import { stepsNotRun } from '$lib/activity/steps';
 import { MediaKind } from '$lib/catalog/title-page.svelte';
 import { Preset, ResolutionClass, TargetCodec } from '$lib/transcode/transcode-settings';
 
@@ -61,6 +62,10 @@ export function pipelineRow(overrides: Partial<PipelineRowResponse> = {}): Pipel
 		stage: Stage.REQUESTED,
 		failed: false,
 		detail: '',
+		wanted: true,
+		percent: null,
+		requestId: null,
+		steps: stepsNotRun(),
 		updatedAt: AT,
 		...overrides
 	};
@@ -94,7 +99,14 @@ export function mediaFile(overrides: Partial<MediaFileResponse> = {}): MediaFile
 }
 
 export function coverage(overrides: Partial<TitleCoverageResponse> = {}): TitleCoverageResponse {
-	return { title: 'T1', episodesWithFile: 0, episodesAvailable: 0, sizeBytes: 0, ...overrides };
+	return {
+		title: 'T1',
+		episodesWanted: 0,
+		episodesWithFile: 0,
+		episodesAvailable: 0,
+		sizeBytes: 0,
+		...overrides
+	};
 }
 
 export function attentionItem(

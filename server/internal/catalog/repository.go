@@ -205,6 +205,48 @@ func (r *Repository) Wanted(ctx context.Context, title domain.TitleID) ([]api.Ep
 	return episodesToAPI(rows), len(rows) > 0, nil
 }
 
+func (r *Repository) WantedEpisodeIDs(ctx context.Context, scopes []api.WantedScope) (map[domain.TitleID][]domain.EpisodeID, error) {
+	wanted := map[domain.TitleID][]domain.EpisodeID{}
+	if len(scopes) == 0 {
+		return wanted, nil
+	}
+	ids := make([]domain.TitleID, 0, len(scopes))
+	for _, scope := range scopes {
+		ids = append(ids, scope.Title)
+	}
+	conn := r.db.Read(ctx)
+	var titles []titleRow
+	if err := conn.Where("id IN ?", ids).Find(&titles).Error; err != nil {
+		return nil, err
+	}
+	var monitoredSeries []string
+	for _, t := range titles {
+		wanted[domain.TitleID(t.ID)] = []domain.EpisodeID{}
+		if domain.MediaKind(t.Kind) == domain.MediaKindSeries && t.Monitored {
+			monitoredSeries = append(monitoredSeries, t.ID)
+		}
+	}
+	if len(monitoredSeries) == 0 {
+		return wanted, nil
+	}
+	rows, err := r.episodeRows(conn.Where("title_id IN ? AND monitored AND released", monitoredSeries))
+	if err != nil {
+		return nil, err
+	}
+	seasons := map[domain.TitleID][]int{}
+	for _, scope := range scopes {
+		seasons[scope.Title] = scope.Seasons
+	}
+	for _, row := range rows {
+		title := domain.TitleID(row.TitleID)
+		if kept := seasons[title]; len(kept) > 0 && !slices.Contains(kept, row.SeasonNumber) {
+			continue
+		}
+		wanted[title] = append(wanted[title], domain.EpisodeID(row.ID))
+	}
+	return wanted, nil
+}
+
 func (r *Repository) ImagePath(ctx context.Context, title domain.TitleID, kind string) (string, error) {
 	var row imageRow
 	if err := first(r.db.Read(ctx).Where("title_id = ? AND kind = ?", title, kind), &row); err != nil {

@@ -21,6 +21,7 @@ const (
 
 	queryTitle    = "title"
 	queryTitles   = "titles"
+	queryRequests = "requests"
 	queryActive   = "active"
 	queryBefore   = "before"
 	queryLimit    = "limit"
@@ -63,14 +64,41 @@ type TranscodeChipResponse struct {
 	JobID        *string `json:"jobId"`
 }
 
+// PipelineStepResponse is one step of a movie or episode. State is NONE, QUEUED, RUNNING, DONE, FAILED or
+// SKIPPED. Phase, Percent, SpeedBps and SecondsLeft are live values of a running step.
+type PipelineStepResponse struct {
+	State       string     `json:"state" validate:"required"`
+	At          *time.Time `json:"at"`
+	Reason      string     `json:"reason" validate:"required"`
+	Release     string     `json:"release" validate:"required"`
+	AgentID     *string    `json:"agentId"`
+	JobID       *string    `json:"jobId"`
+	Phase       string     `json:"phase" validate:"required"`
+	Percent     *int       `json:"percent"`
+	SpeedBps    *int64     `json:"speedBps"`
+	SecondsLeft *int       `json:"secondsLeft"`
+}
+
+type PipelineStepsResponse struct {
+	Download  PipelineStepResponse `json:"download" validate:"required"`
+	Import    PipelineStepResponse `json:"import" validate:"required"`
+	Subtitles PipelineStepResponse `json:"subtitles" validate:"required"`
+	Transcode PipelineStepResponse `json:"transcode" validate:"required"`
+}
+
 type PipelineRowResponse struct {
-	TitleID    string                 `json:"titleId" validate:"required"`
-	EpisodeID  *string                `json:"episodeId"`
+	TitleID   string  `json:"titleId" validate:"required"`
+	EpisodeID *string `json:"episodeId"`
+	// RequestID is set on the rows of a requests query.
+	RequestID  *string                `json:"requestId"`
 	Season     int                    `json:"season" validate:"required"`
 	Number     int                    `json:"number" validate:"required"`
+	Wanted     bool                   `json:"wanted" validate:"required"`
 	Stage      string                 `json:"stage" validate:"required"`
 	Failed     bool                   `json:"failed" validate:"required"`
 	Detail     string                 `json:"detail" validate:"required"`
+	Percent    *int                   `json:"percent"`
+	Steps      PipelineStepsResponse  `json:"steps" validate:"required"`
 	DownloadID *string                `json:"downloadId"`
 	Subs       *SubsChipResponse      `json:"subs,omitempty"`
 	Transcode  *TranscodeChipResponse `json:"transcode,omitempty"`
@@ -108,10 +136,13 @@ func (c *Controller) Register(server *fuego.Server) {
 	}, pageOptions...)...)
 	fuego.Get(server, "/activity/pipeline", c.pipeline,
 		fuego.OptionOperationID("getPipeline"),
-		fuego.OptionSummary("Pipeline rows: one title's rows, each listed title's summary row, the active rows, or the recently active titles' summary rows"),
+		fuego.OptionSummary("Pipeline rows: one title's rows, each listed title's or request's summary row, the active rows, or the recently active titles' summary rows"),
+		fuego.OptionDescription("Each row has its steps (download, import, subtitles, transcode). Catalog's wanted episodes set "+
+			"each row's wanted flag, and a summary row is the least-advanced wanted row."),
 		fuego.OptionTags(tagActivity),
 		fuego.OptionQuery(queryTitle, "One title's rows, movies first then episodes in season/number order"),
 		fuego.OptionQueryArray(queryTitles, "The least-advanced row of each title, for library grids", reflect.String),
+		fuego.OptionQueryArray(queryRequests, "The least-advanced row of each request's seasons, in input order; the viewer's own requests, or any for an admin", reflect.String),
 		fuego.OptionQueryBool(queryActive, "Rows searching, downloading, importing or transcoding"),
 		fuego.OptionQueryBool(queryRecent, "The summary row of the 24 most recently changed titles, newest first"),
 	)
@@ -200,11 +231,15 @@ func (c *Controller) pipeline(ctx fuego.ContextNoBody) ([]PipelineRowResponse, e
 	}
 	title := ctx.QueryParam(queryTitle)
 	titles := ctx.QueryParamArr(queryTitles)
+	requests := ctx.QueryParamArr(queryRequests)
 	active := ctx.QueryParamBool(queryActive)
 	recent := ctx.QueryParamBool(queryRecent)
-	chosen := slices.DeleteFunc([]bool{title != "", len(titles) > 0, active, recent}, func(set bool) bool { return !set })
+	chosen := slices.DeleteFunc([]bool{title != "", len(titles) > 0, len(requests) > 0, active, recent}, func(set bool) bool { return !set })
 	if len(chosen) != 1 {
-		return nil, badRequest("pass exactly one of title, titles, active=true or recent=true")
+		return nil, badRequest("pass exactly one of title, titles, requests, active=true or recent=true")
+	}
+	if len(requests) > 0 {
+		return c.requestStages(ctx.Context(), principal, requests)
 	}
 
 	var rows []api.PipelineRow
@@ -240,6 +275,29 @@ func (c *Controller) titleStages(ctx context.Context, principal domain.Principal
 	for _, title := range titles {
 		if row, ok := stages[title]; ok {
 			rows = append(rows, row)
+		}
+	}
+	return rows, nil
+}
+
+func (c *Controller) requestStages(ctx context.Context, principal domain.Principal, raw []string) ([]PipelineRowResponse, error) {
+	if len(raw) > maxStageTitles {
+		return nil, badRequest("too many requests")
+	}
+	ids := make([]domain.RequestID, 0, len(raw))
+	for _, id := range raw {
+		ids = append(ids, domain.RequestID(id))
+	}
+	stages, err := c.service.RequestStages(ctx, principal, ids)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]PipelineRowResponse, 0, len(stages))
+	for _, id := range ids {
+		if row, ok := stages[id]; ok {
+			response := pipelineRowResponse(row)
+			response.RequestID = optional(&id)
+			rows = append(rows, response)
 		}
 	}
 	return rows, nil
@@ -313,8 +371,15 @@ func historyEntryResponse(e api.TimelineEntry) HistoryEntryResponse {
 
 func pipelineRowResponse(r api.PipelineRow) PipelineRowResponse {
 	response := PipelineRowResponse{
-		TitleID: string(r.Title), EpisodeID: optional(r.Episode), Season: r.Season, Number: r.Number, Stage: string(r.Stage),
-		Failed: r.Failed, Detail: r.Detail, DownloadID: optional(r.Download), UpdatedAt: r.Updated,
+		TitleID: string(r.Title), EpisodeID: optional(r.Episode), Season: r.Season, Number: r.Number, Wanted: r.Wanted,
+		Stage: string(r.Stage), Failed: r.Failed, Detail: r.Detail, Percent: r.Percent, DownloadID: optional(r.Download),
+		UpdatedAt: r.Updated,
+		Steps: PipelineStepsResponse{
+			Download:  pipelineStepResponse(r.Steps.Download),
+			Import:    pipelineStepResponse(r.Steps.Import),
+			Subtitles: pipelineStepResponse(r.Steps.Subtitles),
+			Transcode: pipelineStepResponse(r.Steps.Transcode),
+		},
 	}
 	if r.Subs != nil {
 		response.Subs = &SubsChipResponse{
@@ -327,6 +392,18 @@ func pipelineRowResponse(r api.PipelineRow) PipelineRowResponse {
 		response.Transcode = &TranscodeChipResponse{
 			State: r.Transcode.State, SavedPercent: r.Transcode.Saved, Reason: r.Transcode.Reason, JobID: optional(r.Transcode.Job),
 		}
+	}
+	return response
+}
+
+func pipelineStepResponse(s api.Step) PipelineStepResponse {
+	response := PipelineStepResponse{
+		State: string(s.State), At: s.At, Reason: s.Reason, Release: s.Release, AgentID: optional(s.Agent),
+		JobID: optional(s.Job), Phase: s.Phase, Percent: s.Percent, SpeedBps: s.SpeedBps,
+	}
+	if s.Remaining != nil {
+		seconds := int(s.Remaining.Seconds())
+		response.SecondsLeft = &seconds
 	}
 	return response
 }
