@@ -1,5 +1,5 @@
 <script lang="ts">
-	import BlockState from '$lib/components/BlockState.svelte';
+	import LoadState from '$lib/components/LoadState.svelte';
 	import { POSTER_GRID } from '$lib/catalog/layout';
 	import PosterCard from '$lib/catalog/PosterCard.svelte';
 	import PosterGridSkeleton from '$lib/catalog/PosterGridSkeleton.svelte';
@@ -16,9 +16,9 @@
 		<h2 id="recently-active" class="text-sm font-semibold">Recently active</h2>
 		<a href={Route.MOVIES} class="text-xs text-muted-foreground hover:underline">View library →</a>
 	</div>
-	<BlockState
+	<LoadState
 		block={recent.block}
-		label="recent activity"
+		what="recent activity"
 		empty="Nothing has happened in your library yet."
 		onRetry={() => recent.load()}
 	>
@@ -39,5 +39,5 @@
 				/>
 			{/each}
 		</div>
-	</BlockState>
+	</LoadState>
 </section>

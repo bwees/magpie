@@ -2,9 +2,10 @@
 	import { onMount } from 'svelte';
 	import LayoutGrid from '@lucide/svelte/icons/layout-grid';
 	import List from '@lucide/svelte/icons/list';
-	import BlockState from '$lib/components/BlockState.svelte';
+	import LoadState from '$lib/components/LoadState.svelte';
 	import FilterChips from '$lib/components/FilterChips.svelte';
-	import InlineError from '$lib/components/InlineError.svelte';
+	import LoadError from '$lib/components/LoadError.svelte';
+	import EmptyState from '$lib/components/EmptyState.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import * as Select from '$lib/components/ui/select';
 	import { Skeleton } from '$lib/components/ui/skeleton';
@@ -114,14 +115,14 @@
 {#if page.titles.ready && (page.stages.error || page.files.error)}
 	<div class="mb-4 flex flex-col gap-2">
 		{#if page.stages.error}
-			<InlineError
-				label="Pipeline stages"
-				message={page.stages.error}
+			<LoadError
+				what="pipeline stages"
+				detail={page.stages.error}
 				onRetry={() => page.stages.load()}
 			/>
 		{/if}
 		{#if page.files.error}
-			<InlineError label="Files" message={page.files.error} onRetry={() => page.files.load()} />
+			<LoadError what="files" detail={page.files.error} onRetry={() => page.files.load()} />
 		{/if}
 	</div>
 {/if}
@@ -140,9 +141,9 @@
 	</div>
 {/snippet}
 
-<BlockState
+<LoadState
 	block={page.titles}
-	label="movies"
+	what="movies"
 	empty="No movies yet. Search above to add one."
 	onRetry={() => page.load()}
 >
@@ -159,9 +160,7 @@
 		{/if}
 	{/snippet}
 	{#if page.shown.length === 0}
-		<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-			No movies match this filter.
-		</p>
+		<EmptyState>No movies match this filter.</EmptyState>
 	{:else if page.layout === MoviesLayout.GRID}
 		{@render grid()}
 	{:else}
@@ -219,4 +218,4 @@
 			</Table.Root>
 		</div>
 	{/if}
-</BlockState>
+</LoadState>

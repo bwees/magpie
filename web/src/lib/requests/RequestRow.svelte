@@ -1,4 +1,5 @@
 <script lang="ts">
+	import DetailPopover from '$lib/components/DetailPopover.svelte';
 	import * as Avatar from '$lib/components/ui/avatar';
 	import { Badge, type BadgeVariant } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -69,7 +70,18 @@
 			</div>
 			<p class="truncate text-sm text-muted-foreground">{scope}</p>
 			{#if note}
-				<p class="truncate text-xs text-muted-foreground" title={note}>{note}</p>
+				<DetailPopover class="w-80 max-w-[calc(100vw-2rem)]" align="start">
+					{#snippet trigger(props)}
+						<button
+							{...props}
+							type="button"
+							class="block max-w-full truncate text-left text-xs text-muted-foreground"
+						>
+							{note}
+						</button>
+					{/snippet}
+					<p class="type-meta break-words">{note}</p>
+				</DetailPopover>
 			{/if}
 			<div class="mt-1 flex flex-col items-start gap-1.5 lg:hidden">
 				<Badge variant={STATUS_VARIANTS[status]} class="md:hidden">{label}</Badge>

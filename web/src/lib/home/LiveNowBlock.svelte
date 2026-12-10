@@ -1,5 +1,5 @@
 <script lang="ts">
-	import BlockState from '$lib/components/BlockState.svelte';
+	import LoadState from '$lib/components/LoadState.svelte';
 	import ThinProgress from '$lib/components/ThinProgress.svelte';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import type { LivePipeline } from '$lib/activity/live-pipeline.svelte';
@@ -46,9 +46,9 @@
 
 <section aria-labelledby="live-now">
 	<h2 id="live-now" class="mb-3 text-sm font-semibold">Live now</h2>
-	<BlockState
+	<LoadState
 		block={pipeline.block}
-		label="what is running"
+		what="running work"
 		empty="Nothing running"
 		onRetry={() => pipeline.load()}
 	>
@@ -93,5 +93,5 @@
 				{hidden} more in Activity →
 			</a>
 		{/if}
-	</BlockState>
+	</LoadState>
 </section>
