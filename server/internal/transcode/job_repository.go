@@ -303,10 +303,11 @@ type JobFilter struct {
 	States []api.JobState
 	Kind   api.JobKind
 	Limit  int
+	// Offset skips this many jobs of the order, for the next page.
+	Offset int
 }
 
-// list returns jobs, those an agent holds first, then queued ones in offer order, then the rest newest first.
-func (r *JobRepository) list(ctx context.Context, f JobFilter) ([]jobRow, error) {
+func (r *JobRepository) filtered(ctx context.Context, f JobFilter) *gorm.DB {
 	q := r.db.Read(ctx).Model(&jobRow{})
 	if len(f.States) > 0 {
 		q = q.Where("state IN ?", f.States)
@@ -314,16 +315,30 @@ func (r *JobRepository) list(ctx context.Context, f JobFilter) ([]jobRow, error)
 	if f.Kind != "" {
 		q = q.Where("kind = ?", f.Kind)
 	}
+	return q
+}
+
+// list returns jobs, those an agent holds first, then queued ones in offer order, then the rest newest first.
+// Waiting jobs keep their place while they wait, so a page of the queue does not skip or repeat a job.
+func (r *JobRepository) list(ctx context.Context, f JobFilter) ([]jobRow, error) {
 	waiting := append(activeStates(), api.StateQueued)
 	order := clause.OrderBy{Expression: clause.Expr{
 		SQL: "CASE WHEN state IN (?) THEN 0 WHEN state = ? THEN 1 ELSE 2 END, " +
-			"CASE WHEN state IN (?) THEN priority END DESC, CASE WHEN state IN (?) THEN queued_at END, updated_at DESC, id",
-		Vars:               []any{activeStates(), api.StateQueued, waiting, waiting},
+			"CASE WHEN state IN (?) THEN priority END DESC, CASE WHEN state IN (?) THEN queued_at END, " +
+			"CASE WHEN state IN (?) THEN id END, updated_at DESC, id",
+		Vars:               []any{activeStates(), api.StateQueued, waiting, waiting, waiting},
 		WithoutParentheses: true,
 	}}
 	var rows []jobRow
-	err := q.Order(order).Limit(f.Limit).Find(&rows).Error
+	err := r.filtered(ctx, f).Order(order).Limit(f.Limit).Offset(f.Offset).Find(&rows).Error
 	return rows, err
+}
+
+// total counts the jobs the filter matches, on every page.
+func (r *JobRepository) total(ctx context.Context, f JobFilter) (int, error) {
+	var n int64
+	err := r.filtered(ctx, f).Count(&n).Error
+	return int(n), err
 }
 
 // stagedFile is where a job stages its output, and whether the job may still need the file.

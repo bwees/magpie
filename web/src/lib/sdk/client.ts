@@ -1369,6 +1369,7 @@ export type AgentResponse = {
     scratchFreeBytes: number;
     slotsOverride: number | null;
     throughputBps: number;
+    usableSlots: number;
     version: string;
 };
 export type UpdateAgentRequest = {
@@ -1422,6 +1423,7 @@ export type JobListResponse = {
     skipped: {
         [key: string]: number;
     };
+    total: number;
 };
 export type AgentSecretResponse = {
     configured: boolean;
@@ -5832,10 +5834,11 @@ export function excludeFromTranscoding(scope: string, ref: string, { accept }: {
 /**
  * Jobs agents hold, then queued jobs in offer order, then finished ones (admin)
  */
-export function listTranscodeJobs({ state, kind, limit, accept }: {
+export function listTranscodeJobs({ state, kind, limit, offset, accept }: {
     state?: string[];
     kind?: string;
     limit?: number;
+    offset?: number;
     accept?: string;
 } = {}, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
@@ -5850,7 +5853,8 @@ export function listTranscodeJobs({ state, kind, limit, accept }: {
     }>(`/api/transcode/jobs${QS.query(QS.explode({
         state,
         kind,
-        limit
+        limit,
+        offset
     }))}`, {
         ...opts,
         headers: oazapfts.mergeHeaders(opts?.headers, {

@@ -41,7 +41,7 @@ type AgentDeviceResponse struct {
 	Driver       string                    `json:"driver" validate:"required"`
 	MaxSessions  int                       `json:"maxSessions" validate:"required"` // 0 = unknown
 	Healthy      bool                      `json:"healthy" validate:"required"`
-	Slots        int                       `json:"slots" validate:"required"` // concurrent jobs allowed now
+	Slots        int                       `json:"slots" validate:"required"` // this GPU's own limit of concurrent jobs
 	Capabilities []AgentCapabilityResponse `json:"capabilities" validate:"required"`
 }
 
@@ -57,6 +57,8 @@ type AgentResponse struct {
 	LastSeenAt       time.Time        `json:"lastSeenAt" validate:"required"`
 	ScratchFreeBytes int64            `json:"scratchFreeBytes" validate:"required"`
 	ThroughputBps    int64            `json:"throughputBps" validate:"required"` // 0 until the agent has transferred a job
+	// UsableSlots is the jobs the healthy GPUs may run at once, as the scheduler counts them.
+	UsableSlots int `json:"usableSlots" validate:"required"`
 	// LifetimeSavedBytes is what the agent's swapped transcodes saved.
 	LifetimeSavedBytes int64                 `json:"lifetimeSavedBytes" validate:"required"`
 	Devices            []AgentDeviceResponse `json:"devices" validate:"required"`
@@ -146,6 +148,8 @@ type JobListResponse struct {
 	Jobs []JobResponse `json:"jobs" validate:"required"`
 	// Counts holds the jobs per state; states without jobs are absent.
 	Counts map[api.JobState]int `json:"counts" validate:"required"`
+	// Total is the jobs the state and kind filters match, on every page.
+	Total int `json:"total" validate:"required"`
 	// Backlog is the queued jobs of files found by a library scan or a migration.
 	Backlog int `json:"backlog" validate:"required"`
 	// Skipped counts eligible files kept as they are, per reason; reasons without files are absent.
@@ -153,9 +157,10 @@ type JobListResponse struct {
 }
 
 const (
-	queryState = "state"
-	queryKind  = "kind"
-	queryLimit = "limit"
+	queryState  = "state"
+	queryKind   = "kind"
+	queryLimit  = "limit"
+	queryOffset = "offset"
 
 	TypeJobNotFound  problem.Type = "urn:magpie:problem:job-not-found"
 	TypeJobFinished  problem.Type = "urn:magpie:problem:job-finished"
@@ -190,6 +195,7 @@ func (c *Controller) Register(s *fuego.Server) {
 		fuego.OptionQueryArray(queryState, "Only jobs in these states", reflect.String),
 		fuego.OptionQuery(queryKind, "Only TRANSCODE or WHISPER jobs"),
 		fuego.OptionQueryInt(queryLimit, "At most this many jobs (default 200)"),
+		fuego.OptionQueryInt(queryOffset, "Skip this many jobs of the order, for the next page (default 0)"),
 	)
 	fuego.Post(s, "/transcode/jobs/{id}/cancel", c.cancelJob,
 		fuego.OptionOperationID("cancelTranscodeJob"),
@@ -444,6 +450,13 @@ func (c *Controller) listJobs(ctx fuego.ContextNoBody) (JobListResponse, error) 
 		}
 		filter.Limit = limit
 	}
+	if ctx.QueryParam(queryOffset) != "" {
+		offset, err := ctx.QueryParamIntErr(queryOffset)
+		if err != nil || offset < 0 {
+			return JobListResponse{}, problem.New(problem.TypeBadRequest, http.StatusBadRequest, "offset must be zero or more")
+		}
+		filter.Offset = offset
+	}
 	list, err := c.jobs.Jobs(ctx.Context(), filter)
 	if err != nil {
 		return JobListResponse{}, err
@@ -453,7 +466,7 @@ func (c *Controller) listJobs(ctx fuego.ContextNoBody) (JobListResponse, error) 
 		return JobListResponse{}, err
 	}
 	response := JobListResponse{
-		Jobs: make([]JobResponse, 0, len(list.Jobs)), Counts: list.Counts, Backlog: backlog.Backlog, Skipped: backlog.Skipped,
+		Jobs: make([]JobResponse, 0, len(list.Jobs)), Counts: list.Counts, Total: list.Total, Backlog: backlog.Backlog, Skipped: backlog.Skipped,
 	}
 	for _, view := range list.Jobs {
 		response.Jobs = append(response.Jobs, jobResponse(view))
@@ -548,6 +561,7 @@ func agentResponse(agent api.Agent, defaultSlots int) AgentResponse {
 		LastSeenAt:       agent.LastSeenAt,
 		ScratchFreeBytes: agent.ScratchFreeBytes,
 		ThroughputBps:    agent.ThroughputBps,
+		UsableSlots:      UsableSlots(agent, defaultSlots),
 		Devices:          devices,
 	}
 }

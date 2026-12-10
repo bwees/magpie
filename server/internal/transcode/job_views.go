@@ -42,6 +42,8 @@ type JobView struct {
 type JobList struct {
 	Jobs   []JobView
 	Counts map[api.JobState]int
+	// Total is the jobs the filter matches, past this page too.
+	Total int
 }
 
 const defaultJobListLimit = 200
@@ -56,6 +58,10 @@ func (s *JobService) Jobs(ctx context.Context, filter JobFilter) (JobList, error
 		return JobList{}, err
 	}
 	counts, err := s.deps.Jobs.counts(ctx)
+	if err != nil {
+		return JobList{}, err
+	}
+	total, err := s.deps.Jobs.total(ctx, filter)
 	if err != nil {
 		return JobList{}, err
 	}
@@ -76,7 +82,7 @@ func (s *JobService) Jobs(ctx context.Context, filter JobFilter) (JobList, error
 		}
 		views = append(views, view)
 	}
-	return JobList{Jobs: views, Counts: counts}, nil
+	return JobList{Jobs: views, Counts: counts, Total: total}, nil
 }
 
 // Job returns one job as the list shows it.
