@@ -324,6 +324,24 @@ func TestReleaseDecisionsCarryQualityFormatsAndRank(t *testing.T) {
 	}
 }
 
+func TestReleaseDecisionsCarryFeatures(t *testing.T) {
+	f := newSearchFixture(t)
+	f.indexer(t, fastID, "Fast", idCaps, 0, release("Movie.Title.2024.1080p.WEB-DL.DDP5.1.Atmos.DV.H.264-GRP"), release(acceptedName))
+
+	f.start(t)
+	got := results(t, f.events.waitFor(t, api.TypeSearchResultsReceived, 1))[0]
+
+	if len(got.Releases) != 2 {
+		t.Fatalf("releases = %+v", got.Releases)
+	}
+	if want := []api.ReleaseFeature{api.FeatureDolbyVision, api.FeatureAtmos}; !slices.Equal(got.Releases[0].Features, want) {
+		t.Errorf("features = %v, want %v", got.Releases[0].Features, want)
+	}
+	if got.Releases[1].Features == nil || len(got.Releases[1].Features) != 0 {
+		t.Errorf("features = %#v, want an empty list", got.Releases[1].Features)
+	}
+}
+
 func TestALateAnswerStillStreamsIntoAnOpenSearch(t *testing.T) {
 	const lateAnswer = searchTimeout + 200*time.Millisecond
 	f := newSearchFixture(t)

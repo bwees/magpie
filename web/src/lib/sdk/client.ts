@@ -295,6 +295,7 @@ export type Rejection = {
 };
 export type ReleaseDecision = {
     cfScore: number;
+    features: string[] | null;
     formats: string[] | null;
     freeleech: boolean;
     indexer: string;

@@ -5098,6 +5098,15 @@
 					"cfScore": {
 						"type": "integer"
 					},
+					"features": {
+						"items": {
+							"type": "string"
+						},
+						"type": [
+							"array",
+							"null"
+						]
+					},
 					"formats": {
 						"items": {
 							"type": "string"
@@ -5151,6 +5160,7 @@
 				},
 				"required": [
 					"cfScore",
+					"features",
 					"formats",
 					"freeleech",
 					"indexer",

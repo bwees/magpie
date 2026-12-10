@@ -920,6 +920,7 @@ function release(overrides: Partial<ReleaseDecision>): ReleaseDecision {
 		quality: WEB_DL_2160,
 		cfScore: 2100,
 		formats: ['DV', 'HDR10', 'Atmos'],
+		features: [],
 		freeleech: false,
 		rank: 1,
 		rejections: null,
@@ -957,13 +958,14 @@ export const SEARCH: SearchResponse = {
 		{ name: 'PassThePopcorn', status: SEARCH_INDEXER.PENDING, message: '' }
 	],
 	releases: [
-		release({}),
+		release({ features: ['DOLBY_VISION', 'HDR', 'ATMOS', 'LOSSLESS_AUDIO'] }),
 		release({
 			release: 'X2',
 			name: 'Dune.Part.Two.2024.2160p.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-FLUX',
 			indexer: 'TorrentLeech',
 			cfScore: 1800,
 			formats: ['DV', 'HDR10'],
+			features: ['DOLBY_VISION', 'HDR', 'ATMOS'],
 			freeleech: true,
 			rank: 2,
 			seeders: 412,
@@ -1010,6 +1012,7 @@ export const SERIES_SEARCH: SearchResponse = {
 			name: 'Severance.S01.2160p.ATVP.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-FLUX',
 			cfScore: 1800,
 			formats: ['DV', 'HDR10'],
+			features: ['DOLBY_VISION', 'HDR', 'ATMOS'],
 			seeders: 212,
 			sizeBytes: 58 * GIB
 		}),

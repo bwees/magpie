@@ -1,103 +1,90 @@
 <script lang="ts">
 	import { fly } from 'svelte/transition';
-	import Ban from '@lucide/svelte/icons/ban';
-	import CircleCheck from '@lucide/svelte/icons/circle-check';
-	import Download from '@lucide/svelte/icons/download';
-	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
-	import Star from '@lucide/svelte/icons/star';
-	import { Button } from '$lib/components/ui/button';
 	import type { ReleaseDecision } from '$lib/sdk';
-	import { getSession } from '$lib/session/session.svelte';
 	import { formatSize } from './format';
-	import { GrabState, isAccepted, type InteractiveSearch } from './interactive-search.svelte';
+	import GrabButton from './GrabButton.svelte';
+	import { isAccepted, type InteractiveSearch } from './interactive-search.svelte';
+	import {
+		FEATURE_COLUMNS,
+		HEALTH_TEXT_CLASS,
+		hasFeature,
+		health,
+		rejectionText,
+		resolutionLabel,
+		sourceLabel
+	} from './release-facts';
+	import { HIDDEN_SEGMENT, type ReleaseFilter } from './release-filter.svelte';
+	import { segmentClass } from './segment-colors';
 
 	let {
 		search,
-		release,
-		best = false
-	}: { search: InteractiveSearch; release: ReleaseDecision; best?: boolean } = $props();
+		filter,
+		release
+	}: { search: InteractiveSearch; filter: ReleaseFilter; release: ReleaseDecision } = $props();
 
 	const ENTER_OFFSET_PX = 8;
 	const ENTER_DURATION_MS = 300;
 
-	const session = getSession();
 	const rejected = $derived(!isAccepted(release));
-	const reasons = $derived((release.rejections ?? []).map((r) => r.message).join(' · '));
-	const grabState = $derived(search.grabState(release));
+	const best = $derived(release.release === filter.best);
+	const releaseHealth = $derived(health(release));
+	const features = $derived(FEATURE_COLUMNS.filter((f) => hasFeature(release, f.column)));
 </script>
 
-<div
-	in:fly={{ y: ENTER_OFFSET_PX, duration: ENTER_DURATION_MS }}
-	class={[
-		'flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border px-3 py-2 lg:flex-nowrap',
-		best && 'border-primary/50 bg-primary/5',
-		rejected && 'opacity-70'
-	]}
-	data-best={best || undefined}
->
-	{#if best}
-		<Star class="size-4 shrink-0 fill-primary text-primary" aria-label="Best in this quality" />
-	{:else}
-		<span class="hidden size-4 shrink-0 lg:block"></span>
-	{/if}
-	<div class={['min-w-0 flex-1 lg:basis-auto', best ? 'basis-[calc(100%-2rem)]' : 'basis-full']}>
-		<div
-			class={[
-				'font-mono text-xs break-all lg:truncate lg:break-normal',
-				rejected && 'text-muted-foreground'
-			]}
-			title={release.name}
-		>
-			{release.name}
-		</div>
-		<div class="mt-1 flex flex-wrap items-center gap-1">
-			{#each release.formats ?? [] as format (format)}
+<li in:fly={{ y: ENTER_OFFSET_PX, duration: ENTER_DURATION_MS }}>
+	<div
+		role="button"
+		tabindex="0"
+		class={[
+			'flex cursor-pointer items-center gap-3 border-b px-4 py-2.5 hover:bg-muted/50 md:px-6',
+			best && 'bg-primary/5',
+			rejected && 'opacity-60'
+		]}
+		data-best={best || undefined}
+		onclick={() => filter.select(release)}
+		onkeydown={(event) => event.key === 'Enter' && filter.select(release)}
+	>
+		<div class="min-w-0 flex-1">
+			<div class="flex items-center gap-1.5 text-sm font-medium">
 				<span
-					class="rounded px-1.5 py-px text-[10px] {search.isPenalized(format)
-						? 'bg-destructive/20 text-destructive'
-						: 'bg-primary/15 text-primary'}">{format}</span
-				>
-			{/each}
-			{#if release.freeleech}
-				<span class="rounded border border-primary/40 px-1.5 py-px text-[10px] text-primary">
-					Freeleech
-				</span>
-			{/if}
-			{#if reasons}
-				<span class="text-[11px] text-destructive">{reasons}</span>
+					class="size-2 shrink-0 rounded-full {segmentClass(
+						rejected ? HIDDEN_SEGMENT : resolutionLabel(release)
+					)}"
+				></span>
+				<span class="truncate">{resolutionLabel(release)} · {sourceLabel(release)}</span>
+			</div>
+			<div class="truncate text-xs text-muted-foreground">
+				{#if best}<span class="text-primary">Best match · </span>{/if}
+				{#if rejected}
+					<span class="text-destructive">{rejectionText(release)}</span>
+				{:else}
+					<span class={HEALTH_TEXT_CLASS[releaseHealth]}>{releaseHealth}</span> · {release.indexer}
+				{/if}
+			</div>
+			{#if features.length > 0}
+				<div class="mt-1 flex flex-wrap gap-1 md:hidden">
+					{#each features as feature (feature.column)}
+						<span class="rounded bg-primary/15 px-1.5 py-px text-[10px] text-primary">
+							{feature.label}
+						</span>
+					{/each}
+				</div>
 			{/if}
 		</div>
-	</div>
-	<div class="flex min-w-0 flex-1 items-center gap-3 text-xs text-muted-foreground lg:contents">
-		<span class="text-foreground tabular-nums lg:w-14 lg:text-right" title="Custom format score">
-			{release.cfScore}
-		</span>
-		<span class="whitespace-nowrap tabular-nums lg:w-16 lg:text-right"
+		{#each FEATURE_COLUMNS as feature (feature.column)}
+			<span class="hidden w-14 justify-center md:flex">
+				<span
+					class={[
+						'size-2.5 rounded-full',
+						hasFeature(release, feature.column) ? 'bg-primary' : 'border border-muted-foreground/30'
+					]}
+					aria-label="{feature.title}: {hasFeature(release, feature.column) ? 'yes' : 'no'}"
+				></span>
+			</span>
+		{/each}
+		<span class="w-16 shrink-0 text-right text-sm tabular-nums"
 			>{formatSize(release.sizeBytes)}</span
 		>
-		<span class="tabular-nums lg:w-12 lg:text-right" title="Seeders">↑{release.seeders}</span>
-		<span class="truncate lg:w-28">{release.indexer}</span>
+		<span class="hidden w-9 md:block"><GrabButton {search} {release} iconOnly /></span>
 	</div>
-	{#if grabState === GrabState.CHECKING}
-		<Button size="sm" variant="outline" disabled>
-			<LoaderCircle class="animate-spin" />Checking…
-		</Button>
-	{:else if grabState === GrabState.DOWNLOADING}
-		<Button size="sm" variant="outline" class="border-primary/50 text-primary" disabled>
-			<CircleCheck />Downloading
-		</Button>
-	{:else if grabState === GrabState.REJECTED}
-		<Button size="sm" variant="outline" class="border-destructive/50 text-destructive" disabled>
-			<Ban />Rejected
-		</Button>
-	{:else if !rejected || session.isAdmin}
-		<Button
-			size="sm"
-			variant={rejected ? 'ghost' : 'default'}
-			title={rejected ? 'Grab anyway (override)' : 'Grab'}
-			onclick={() => search.grab(release)}
-		>
-			<Download />{rejected ? 'Override' : 'Grab'}
-		</Button>
-	{/if}
-</div>
+</li>

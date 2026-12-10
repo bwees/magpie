@@ -66,6 +66,7 @@ function release(id: string, rank: number, change: Partial<ReleaseDecision> = {}
 		infoHash: '',
 		quality: { id: WEB_1080P, name: 'WEBDL-1080p', source: 'WEBDL', resolution: 1080, revision: 1 },
 		formats: [],
+		features: [],
 		cfScore: 0,
 		sizeBytes: 1024 ** 3,
 		seeders: 10,
@@ -207,15 +208,13 @@ describe('InteractiveSearch', () => {
 		expect(search.releases.map((r) => r.release)).toEqual(['a']);
 	});
 
-	it('appends streamed releases to their bucket without reordering and stars the best', async () => {
+	it('appends streamed releases without reordering and ranks them best first', async () => {
 		await search.start(MOVIE);
 
 		live.results('Nyaa', IndexerStatus.DONE, [release('a', 1), rejected('r')]);
 		live.results('Beyond', IndexerStatus.DONE, [release('b', 1)]);
 
-		const [bucket] = search.buckets;
-		expect(bucket.releases.map((r) => r.release)).toEqual(['a', 'b']);
-		expect(bucket.best).toBe('b');
+		expect(search.accepted.map((r) => r.release)).toEqual(['a', 'b']);
 		expect(search.order).toEqual(['b', 'a']);
 		expect(search.rejected.map((r) => r.release)).toEqual(['r']);
 		expect(search.answered).toBe(2);
@@ -265,7 +264,6 @@ describe('InteractiveSearch', () => {
 		await vi.waitFor(() => expect(search.completed).toBe(true));
 
 		expect(search.order).toEqual(['b', 'a']);
-		expect(search.buckets[0].best).toBe('b');
 	});
 
 	it('sends override for a rejected release and shows why a grab failed', async () => {

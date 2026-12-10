@@ -73,6 +73,16 @@ const (
 	DontSeed       SeedingMode = "DONT_SEED"        // Library moves
 )
 
+// ReleaseFeature is a picture or sound feature that a release name tags.
+type ReleaseFeature string
+
+const (
+	FeatureDolbyVision   ReleaseFeature = "DOLBY_VISION"
+	FeatureHDR           ReleaseFeature = "HDR"
+	FeatureAtmos         ReleaseFeature = "ATMOS"
+	FeatureLosslessAudio ReleaseFeature = "LOSSLESS_AUDIO"
+)
+
 // RejectionReason names the decision-engine spec that rejected a release, or why a grabbed release was dropped.
 type RejectionReason string
 
@@ -151,6 +161,7 @@ type ReleaseDecision struct {
 	InfoHash    string           `json:"infoHash"` // may be empty until grab
 	Quality     domain.Quality   `json:"quality"`
 	Formats     []string         `json:"formats"` // matched custom format names
+	Features    []ReleaseFeature `json:"features"`
 	CFScore     int              `json:"cfScore"`
 	SizeBytes   int64            `json:"sizeBytes"`
 	Seeders     int              `json:"seeders"`
