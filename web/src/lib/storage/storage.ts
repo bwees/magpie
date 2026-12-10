@@ -6,6 +6,7 @@ import type {
 	StorageTitleResponse,
 	WatchResponse
 } from '$lib/sdk';
+import { formatRelative } from '$lib/format';
 import { MediaKind } from '$lib/library/library';
 
 /** Mirrors the Go `library.SuggestionReason` values. */
@@ -224,25 +225,6 @@ export function seasonsSummary(units: StorageUnit[]): string {
 	return seasons.map(short).join(', ');
 }
 
-const MS_PER_DAY = 86_400_000;
-
-const RELATIVE_UNITS: { unit: Intl.RelativeTimeFormatUnit; days: number }[] = [
-	{ unit: 'year', days: 365 },
-	{ unit: 'month', days: 30 },
-	{ unit: 'week', days: 7 },
-	{ unit: 'day', days: 1 }
-];
-
-const relativeFormat = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
-
-/** "3 months ago", "yesterday", "today". */
-export function formatAge(iso: string, now: number): string {
-	const days = (now - Date.parse(iso)) / MS_PER_DAY;
-	const match = RELATIVE_UNITS.find((unit) => days >= unit.days);
-	if (!match) return 'today';
-	return relativeFormat.format(-Math.floor(days / match.days), match.unit);
-}
-
 export const NEVER_WATCHED_LABEL = 'Never';
 /** Marked played in Jellyfin without a play date. */
 export const WATCHED_UNDATED_LABEL = 'Watched';
@@ -250,7 +232,7 @@ export const WATCHED_UNDATED_LABEL = 'Watched';
 export function formatLastWatched(watch: WatchResponse, now: number): string {
 	if (!watch.started) return NEVER_WATCHED_LABEL;
 	if (!watch.lastPlayedAt) return WATCHED_UNDATED_LABEL;
-	return formatAge(watch.lastPlayedAt, now);
+	return formatRelative(watch.lastPlayedAt, now);
 }
 
 /** A disk's bar: Magpie's files, everything else and what's free, as fractions of its size. */
