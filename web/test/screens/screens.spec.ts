@@ -109,7 +109,7 @@ async function openSeasonRequest(page: Page): Promise<void> {
 	await settleAnimations(dialog);
 }
 
-/** Settings and setup screens (stream W4). */
+/** Settings and setup screens. */
 const DOWNLOADS_PATH = '/settings/downloads';
 const UNSAVED_SEED_RATIO = '0';
 
@@ -155,7 +155,7 @@ const SETTINGS_SCREENS: Screen[] = [
 	{ name: 'setup-resume', path: '/setup', prepare: resumeSetup, open: failQbittorrent }
 ];
 
-/** W5: opens the form of the destination whose last send failed. */
+/** Opens the form of the destination whose last send failed. */
 async function openDestination(page: Page): Promise<void> {
 	await page.getByRole('button', { name: 'Edit Discord' }).click();
 	await expect(page.getByRole('button', { name: 'Send test' })).toBeVisible();
@@ -395,8 +395,6 @@ test('the phone avatar menu has Storage, Settings and Sign out', async ({ page }
 	await expect(page.getByRole('menuitem', { name: 'Sign out' })).toBeVisible();
 });
 
-// ---- W3 library, requests and storage ----
-
 test('a series poster names its missing episodes', async ({ page }) => {
 	await visit(page, '/tv');
 	await expect(page.getByRole('button', { name: /episodes? missing/ }).first()).toBeVisible();
@@ -418,10 +416,6 @@ test('approve acts at once and offers Undo', async ({ page }) => {
 	await page.getByRole('button', { name: 'Approve', exact: true }).first().click();
 	await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
 });
-
-// ---- end W3 ----
-
-// --- W1 Title page ---
 
 const REQUESTS_PATH = '/api/requests';
 const SEASON_REQUEST_MONITORED = 1;
@@ -506,8 +500,6 @@ test('Delete title asks first, and Cancel keeps the title', async ({ page }) => 
 	await expect(confirm).toHaveCount(0);
 });
 
-// --- End of the W1 block. ---
-
 test('Home has no Clear, and a request row has no Dismiss', async ({ page }) => {
 	await visit(page, '/');
 	await expect(page.getByRole('button', { name: 'Clear' })).toHaveCount(0);
@@ -555,8 +547,6 @@ test('"/" moves the focus to the search', async ({ page }, info) => {
 	await expect(page.getByRole('searchbox', { name: 'Search titles' })).toBeFocused();
 });
 
-// ---- W5 Home and Activity ----
-
 const W5_LAST_QUEUED_JOB = 'Severance S01E12';
 
 test('the GPU queue pages on the server and reaches the last queued job (HA06)', async ({
@@ -602,5 +592,3 @@ test('requester Home shows the requested season’s stage and why a request was 
 	await expect(requests.getByText(W5_DECLINE_REASON)).toBeVisible();
 	await expect(page.getByRole('link', { name: 'See all' })).toHaveAttribute('href', '/requests');
 });
-
-// ---- end W5 ----

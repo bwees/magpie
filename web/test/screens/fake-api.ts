@@ -37,8 +37,6 @@ function byIds<T>(items: T[], params: URLSearchParams, key: keyof T, param: stri
 	return items.filter((item) => ids.includes(String(item[key])));
 }
 
-// --- W1 Title page: Severance's episode files and the season request picker. ---
-
 const W1_ENDPOINTS: Endpoint[] = [
 	{
 		path: /^\/api\/library\/files$/,
@@ -55,9 +53,7 @@ const W1_REQUESTER_ENDPOINTS: Endpoint[] = [
 	{ path: /^\/api\/access\/titles\/[^/]+$/, respond: () => data.W1_NO_FILE_ACCESS }
 ];
 
-// --- End of the W1 block. ---
-
-/** Settings and setup screens (stream W4). */
+/** Settings and setup screens. */
 const SETTINGS_ENDPOINTS: Endpoint[] = [
 	{ path: /^\/api\/acquisition\/download-options$/, respond: () => settings.DOWNLOAD_OPTIONS },
 	{ path: /^\/api\/acquisition\/search-options$/, respond: () => settings.SEARCH_OPTIONS },
@@ -73,9 +69,6 @@ const SETTINGS_ENDPOINTS: Endpoint[] = [
 	{ path: /^\/api\/library\/storage\/thresholds$/, respond: () => settings.STORAGE_THRESHOLDS },
 	{ path: /^\/api\/identity\/setup\/progress$/, respond: () => settings.SETUP_PROGRESS }
 ];
-
-// ---- W5 Home and Activity: Live now, request stages, the GPU board and the queue that pages on the
-// server. The requester sees two more requests of their own. ----
 
 const W5_QUEUED = 'QUEUED';
 
@@ -104,14 +97,11 @@ const W5_ENDPOINTS: Endpoint[] = [
 	{ path: /^\/api\/activity\/notification-urls$/, respond: () => data.W5_NOTIFICATION_URLS }
 ];
 
-// ---- end W5 ----
-
 const ENDPOINTS: Endpoint[] = [
 	...W1_ENDPOINTS,
 	...W5_ENDPOINTS,
 	{ path: /^\/api\/access\/titles\/[^/]+$/, respond: () => data.TITLE_ACCESS },
 	{ path: /^\/api\/activity\/attention$/, respond: () => data.ATTENTION },
-	// W2 shell and events.
 	{ path: /^\/api\/activity\/attention\/resolved$/, respond: () => data.RESOLVED_ATTENTION },
 	{
 		method: Method.POST,
@@ -205,9 +195,7 @@ const ENDPOINTS: Endpoint[] = [
 	{ path: /^\/api\/transcode\/settings$/, respond: () => data.TRANSCODE_SETTINGS },
 	{ path: /^\/api\/transcode\/backlog$/, respond: () => data.TRANSCODE_BACKLOG },
 	{ path: /^\/api\/transcode\/exclusions$/, respond: () => [] },
-	// ---- W3 library, requests and storage ----
 	{ path: /^\/api\/library\/storage$/, respond: () => data.STORAGE },
-	// ---- end W3 ----
 	...SETTINGS_ENDPOINTS
 ];
 

@@ -1,4 +1,4 @@
-// Fake data for the Settings and setup screens (stream W4). Kept apart from fake-data.ts to limit merge conflicts.
+// Fake data for the Settings and setup screens. Kept apart from fake-data.ts to limit merge conflicts.
 import type {
 	ConnectionsResponse,
 	DownloadOptionsResponse,
