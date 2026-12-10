@@ -13,7 +13,7 @@ import {
 	type StorageTitleResponse,
 	type WatchSyncResponse
 } from '$lib/sdk';
-import { showUndoToast } from '$lib/components/undo-toast';
+import { showUndoToast, type UndoNotifier } from '$lib/components/undo-toast';
 import { CatalogEvent } from '$lib/catalog/library-titles';
 import { LibraryEvent } from '$lib/library/library';
 import type { Notifier } from '$lib/library/imports-manager.svelte';
@@ -55,8 +55,6 @@ const sdkApi: StorageApi = {
 	removeTitle: (title) => removeTitle(title, { deleteFiles: true })
 };
 
-/** Shows a toast with an Undo action. */
-export type UndoNotifier = (message: string, onUndo: () => void) => void;
 
 export type StorageLive = Pick<LiveConnection, 'on' | 'onReset'>;
 

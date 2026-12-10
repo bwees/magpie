@@ -5,6 +5,7 @@ import {
 	type StatusCountResponse
 } from '$lib/sdk';
 import { LibraryEvent } from '$lib/library/library';
+import { StatusTone } from '$lib/components/status';
 
 // Mirrors server/internal/requests/api: status and scope values, and the request events.
 
@@ -76,6 +77,25 @@ export enum StatusFilter {
 }
 
 export const STATUS_FILTERS: StatusFilter[] = Object.values(StatusFilter);
+
+/** One status colour per request status: in progress is acquisition, declined is information. */
+export const REQUEST_STATUS_TONES: Record<RequestStatus, StatusTone> = {
+	[RequestStatus.PENDING]: StatusTone.WAITING,
+	[RequestStatus.APPROVED]: StatusTone.ACQUIRING,
+	[RequestStatus.PROCESSING]: StatusTone.ACQUIRING,
+	[RequestStatus.PARTIALLY_AVAILABLE]: StatusTone.ACQUIRING,
+	[RequestStatus.AVAILABLE]: StatusTone.DONE,
+	[RequestStatus.DECLINED]: StatusTone.INFO,
+	[RequestStatus.FAILED]: StatusTone.ACTION
+};
+
+export const EMPTY_TEXT: Record<StatusFilter, string> = {
+	[StatusFilter.PENDING]: 'No pending requests. New requests show here.',
+	[StatusFilter.APPROVED]: 'No approved requests are in progress.',
+	[StatusFilter.AVAILABLE]: 'No requests are available yet.',
+	[StatusFilter.DECLINED]: 'No declined requests.',
+	[StatusFilter.ALL]: 'No requests yet.'
+};
 
 export const FILTER_LABELS: Record<StatusFilter, string> = {
 	[StatusFilter.PENDING]: 'Pending',

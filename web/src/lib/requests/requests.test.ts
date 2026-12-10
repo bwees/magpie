@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
 	CreateRequestRequest,
 	DiscoverDetailResponse,
@@ -12,6 +12,8 @@ import type { LiveMessage } from '$lib/live/protocol';
 import type { RequestsApi } from './requests-api';
 import { PendingRequests } from './pending-requests.svelte';
 import { RequestsPage } from './requests-page.svelte';
+import { UNDO_TOAST_MS } from '$lib/components/undo-toast';
+import { StatusTone } from '$lib/components/status';
 import {
 	RequestEvent,
 	RequestProblem,
@@ -22,6 +24,7 @@ import {
 	filterCount,
 	ITEM_AVAILABLE_EVENT,
 	ITEM_AVAILABLE_SETTLE_MS,
+	REQUEST_STATUS_TONES,
 	initials,
 	scopeLabel,
 	statusLabel
@@ -161,6 +164,16 @@ class FakeLive {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve));
 
+describe('request status tones', () => {
+	it('colours pending amber, in progress blue, available green, failed red, declined grey', () => {
+		expect(REQUEST_STATUS_TONES[RequestStatus.PENDING]).toBe(StatusTone.WAITING);
+		expect(REQUEST_STATUS_TONES[RequestStatus.PROCESSING]).toBe(StatusTone.ACQUIRING);
+		expect(REQUEST_STATUS_TONES[RequestStatus.AVAILABLE]).toBe(StatusTone.DONE);
+		expect(REQUEST_STATUS_TONES[RequestStatus.FAILED]).toBe(StatusTone.ACTION);
+		expect(REQUEST_STATUS_TONES[RequestStatus.DECLINED]).toBe(StatusTone.INFO);
+	});
+});
+
 describe('request helpers', () => {
 	it('counts a chip over its statuses, and every status for All', () => {
 		const counts = [
@@ -225,17 +238,68 @@ describe('RequestsPage', () => {
 		expect(page.titleOf(api.rows[0])).toBe('Title 1');
 	});
 
-	it('approves with the default profile and refetches', async () => {
-		const page = new RequestsPage(ADMIN, api);
-		await page.load();
-		await page.askToApprove(page.items[0]);
-		expect(page.approveProfile).toBe('2160p');
+	describe('one-click approve', () => {
+		beforeEach(() => vi.useFakeTimers());
+		afterEach(() => vi.useRealTimers());
 
-		await page.approve();
+		it('approves with the default profile after the Undo time, and refetches', async () => {
+			const undo = vi.fn();
+			const page = new RequestsPage(ADMIN, api, undo);
+			await page.load();
 
-		expect(api.approved).toEqual([{ id: 'p1', profileId: '2160p' }]);
-		expect(page.approving).toBeUndefined();
-		expect(page.items.map((r) => r.id)).toEqual(['p2']);
+			await page.approveWith(page.items[0]);
+			expect(undo).toHaveBeenCalledOnce();
+			expect(page.isApproving(page.items[0])).toBe(true);
+			expect(api.approved).toEqual([]);
+
+			await vi.advanceTimersByTimeAsync(UNDO_TOAST_MS);
+
+			expect(api.approved).toEqual([{ id: 'p1', profileId: '2160p' }]);
+			expect(page.items.map((r) => r.id)).toEqual(['p2']);
+		});
+
+		it('sends nothing when the admin presses Undo', async () => {
+			const undo = vi.fn();
+			const page = new RequestsPage(ADMIN, api, undo);
+			await page.load();
+			await page.approveWith(page.items[0], '1080p');
+
+			const [, onUndo] = undo.mock.calls[0];
+			onUndo();
+			await vi.advanceTimersByTimeAsync(UNDO_TOAST_MS);
+
+			expect(api.approved).toEqual([]);
+			expect(page.isApproving(page.items[0])).toBe(false);
+		});
+
+		// LB04: the default profile arrives after the admin picked another profile.
+		it('keeps the profile the admin picked when the default arrives late', async () => {
+			let answer: (id: string) => void = () => {};
+			api.defaultProfile = () => new Promise((resolve) => (answer = resolve));
+			const page = new RequestsPage(ADMIN, api, vi.fn());
+			await page.load();
+
+			const first = page.approveWith(page.items[0]);
+			await page.approveWith(page.items[1], '1080p');
+			answer('2160p');
+			await first;
+			await vi.advanceTimersByTimeAsync(UNDO_TOAST_MS);
+
+			expect(api.approved).toContainEqual({ id: 'p2', profileId: '1080p' });
+			expect(api.approved).toContainEqual({ id: 'p1', profileId: '2160p' });
+		});
+
+		it('sends a waiting approval at once when the page closes', async () => {
+			const page = new RequestsPage(ADMIN, api, vi.fn());
+			await page.load();
+			const stop = page.watch(new FakeLive());
+			await page.approveWith(page.items[0], '1080p');
+
+			stop();
+			await vi.advanceTimersByTimeAsync(0);
+
+			expect(api.approved).toEqual([{ id: 'p1', profileId: '1080p' }]);
+		});
 	});
 
 	it('declines with the trimmed reason', async () => {
