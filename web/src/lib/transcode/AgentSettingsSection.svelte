@@ -9,8 +9,10 @@
 	import { AgentSettingsManager } from './agent-settings-manager.svelte';
 	import { DEFAULT_SLOTS_PER_GPU, TRANSFER_CAP } from './agents';
 	import { LoadState } from './agents-manager.svelte';
+	import { trackUnsaved } from '$lib/settings/form/settings-form.svelte';
 
 	const manager = new AgentSettingsManager(location.origin);
+	trackUnsaved(manager);
 
 	onMount(() => {
 		void manager.load();
@@ -128,7 +130,6 @@
 							aria-invalid={!manager.defaultSlotsValid}
 						/>
 					</label>
-					<Button type="submit" class="self-end" disabled={!manager.canSave}>Save</Button>
 				</form>
 			</Card.Content>
 		</Card.Root>

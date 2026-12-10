@@ -1,6 +1,11 @@
 package settings
 
-import "magpie/internal/platform/owner"
+import (
+	"context"
+	"errors"
+
+	"magpie/internal/platform/owner"
+)
 
 // Connection settings hold credentials for external services. Adapters read them; contexts never store credentials.
 
@@ -44,3 +49,23 @@ var (
 	Jellyfin      = NewKey(owner.Platform, connectionsPrefix+"jellyfin", JellyfinConnection{})
 	OpenSubtitles = NewKey(owner.Platform, connectionsPrefix+"opensubtitles", OpenSubtitlesConnection{})
 )
+
+// Connections holds the config of every external service, stored or draft.
+type Connections struct {
+	TMDB          TMDBConnection
+	QBittorrent   QBittorrentConnection
+	Prowlarr      ProwlarrConnection
+	Jellyfin      JellyfinConnection
+	OpenSubtitles OpenSubtitlesConnection
+}
+
+// LoadConnections reads every stored connection.
+func LoadConnections(ctx context.Context, s *Store) (Connections, error) {
+	tmdb, tmdbErr := TMDB.Get(ctx, s)
+	qbittorrent, qbittorrentErr := QBittorrent.Get(ctx, s)
+	prowlarr, prowlarrErr := Prowlarr.Get(ctx, s)
+	jellyfin, jellyfinErr := Jellyfin.Get(ctx, s)
+	openSubtitles, openSubtitlesErr := OpenSubtitles.Get(ctx, s)
+	c := Connections{TMDB: tmdb, QBittorrent: qbittorrent, Prowlarr: prowlarr, Jellyfin: jellyfin, OpenSubtitles: openSubtitles}
+	return c, errors.Join(tmdbErr, qbittorrentErr, prowlarrErr, jellyfinErr, openSubtitlesErr)
+}

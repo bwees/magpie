@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
+	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import * as Alert from '$lib/components/ui/alert';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -25,6 +26,13 @@
 
 	onMount(() => {
 		settings.load();
+	});
+
+	const pending = $derived(settings.pendingRemove);
+	const pendingEvents = $derived.by(() => {
+		if (!pending) return '';
+		const { chosen } = settings.eventCount(pending);
+		return `${chosen} ${chosen === 1 ? 'event' : 'events'}`;
 	});
 </script>
 
@@ -133,3 +141,13 @@
 		</Card.Root>
 	{/if}
 </div>
+
+<ConfirmDialog
+	open={pending !== undefined}
+	title="Delete {pending?.url.label || pending?.url.maskedUrl}?"
+	effect="Magpie stops sending {pendingEvents} to this URL and forgets the stored URL. To get them again, paste the full URL again."
+	confirmLabel="Delete URL"
+	busy={pending?.saving ?? false}
+	onConfirm={() => settings.confirmRemove()}
+	onCancel={() => settings.cancelRemove()}
+/>

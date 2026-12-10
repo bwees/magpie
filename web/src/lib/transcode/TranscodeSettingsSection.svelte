@@ -12,6 +12,7 @@
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { Switch } from '$lib/components/ui/switch';
 	import { LoadStatus } from '$lib/load-status';
+	import { trackUnsaved } from '$lib/settings/form/settings-form.svelte';
 	import { TranscodeSettingsManager } from './transcode-settings-manager.svelte';
 	import {
 		BITRATE_CAP_MBPS,
@@ -30,6 +31,7 @@
 
 	const SKELETON_CARDS = 3;
 	const manager = new TranscodeSettingsManager();
+	trackUnsaved(manager);
 
 	onMount(() => {
 		void manager.load();
@@ -263,19 +265,6 @@
 					</Collapsible.Content>
 				</Collapsible.Root>
 			</Card.Root>
-
-			<div class="flex justify-end gap-2">
-				<Button
-					variant="ghost"
-					disabled={!manager.dirty || manager.saving}
-					onclick={() => manager.discard()}
-				>
-					Discard
-				</Button>
-				<Button type="submit" disabled={!manager.canSave}>
-					{manager.saving ? 'Saving…' : 'Save'}
-				</Button>
-			</div>
 		</form>
 
 		<Card.Root>

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
+	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import * as Alert from '$lib/components/ui/alert';
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
@@ -125,9 +126,10 @@
 					</div>
 					<Switch
 						id="allow-jellyfin"
-						checked={manager.allowJellyfin}
+						bind:checked={
+							() => manager.allowJellyfin, (value) => manager.requestAllowJellyfin(value)
+						}
 						disabled={manager.status !== LoadStatus.READY}
-						onCheckedChange={(value) => manager.setAllowJellyfin(value)}
 					/>
 				</div>
 				{#if manager.signInError}
@@ -137,3 +139,12 @@
 		</Card.Root>
 	{/if}
 </div>
+
+<ConfirmDialog
+	open={manager.pending !== undefined}
+	title={manager.pending?.title ?? ''}
+	effect={manager.pending?.effect ?? ''}
+	confirmLabel={manager.pending?.confirmLabel ?? ''}
+	onConfirm={() => manager.confirmPending()}
+	onCancel={() => manager.cancelPending()}
+/>

@@ -34,6 +34,12 @@ export function seedingGoalDraft(options: DownloadOptionsResponse): SeedingGoalD
 	return { seedRatio: options.seedRatio, seedDays: options.seedDays };
 }
 
+/** Seeding stops at the first goal met, so a goal of 0 is met the moment the download finishes. */
+export function zeroGoalWarning(draft: SeedingGoalDraft): string | undefined {
+	if (draft.seedRatio !== 0 && draft.seedDays !== 0) return undefined;
+	return 'A goal of 0 is met at once: Magpie removes the torrent and its download data as soon as it finishes.';
+}
+
 export function seedingGoalError(draft: SeedingGoalDraft): string | undefined {
 	if (outside(draft.seedRatio, LIMITS.SEED_RATIO)) {
 		return `Seed ratio must be ${LIMITS.SEED_RATIO.MIN}–${LIMITS.SEED_RATIO.MAX}`;

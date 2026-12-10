@@ -152,6 +152,9 @@ func (s *Service) SetupAdmin(ctx context.Context, username, password, userAgent 
 		if err := s.bus.Publish(tx, bus.EventOf(created)); err != nil {
 			return err
 		}
+		if err := setupProgressKey.SetTx(tx, startedSetup()); err != nil {
+			return err
+		}
 		issued, err = s.startSession(tx, row.ID, userAgent)
 		return err
 	})

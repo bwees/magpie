@@ -75,7 +75,7 @@ function stored(overrides: Partial<NotificationUrlResponse> = {}): NotificationU
 }
 
 function kind(name: string, scope: KindScope, optIn = false): NotificationKindResponse {
-	return { kind: name, label: name, scope, optIn };
+	return { kind: name, label: name, scope, optIn, default: scope === KindScope.ADMIN && !optIn };
 }
 
 function source(overrides: Partial<NotificationSource> = {}): NotificationSource {
@@ -263,15 +263,37 @@ describe('groupKinds', () => {
 });
 
 describe('NotificationSettings', () => {
-	it('adds a URL and clears the field', async () => {
-		const addUrl = vi.fn(async () => stored());
-		const settings = new NotificationSettings(source({ addUrl }), false);
+	it('adds a URL with the default events and clears the field', async () => {
+		const addUrl = vi.fn(async () => stored({ kinds: [IMPORT_FAILED] }));
+		const settings = new NotificationSettings(source({ addUrl }), true);
 		await settings.load();
 		settings.newUrl = ` ${NTFY} `;
 		await settings.add();
-		expect(addUrl).toHaveBeenCalledWith({ label: '', url: NTFY, kinds: [] });
+		expect(addUrl).toHaveBeenCalledWith({ label: '', url: NTFY, kinds: null });
 		expect(settings.cards).toHaveLength(1);
+		expect(settings.cards[0].added).toBe(true);
 		expect(settings.newUrl).toBe('');
+	});
+
+	it('counts the chosen events and marks a URL with none', async () => {
+		const kinds = [
+			kind(REQUEST_AVAILABLE, KindScope.REQUESTER),
+			kind(IMPORT_FAILED, KindScope.ADMIN),
+			kind(GRABBED, KindScope.ADMIN, true)
+		];
+		const settings = new NotificationSettings(
+			source({
+				kinds: async () => kinds,
+				urls: async () => [stored({ kinds: [IMPORT_FAILED] }), stored({ id: 'none', kinds: [] })]
+			}),
+			true
+		);
+		await settings.load();
+		const [chosen, none] = settings.cards;
+
+		expect(settings.eventCount(chosen)).toEqual({ chosen: 1, total: 3 });
+		expect(settings.eventCount(none)).toEqual({ chosen: 0, total: 3 });
+		expect(chosen.chosenIn(settings.groups[1])).toBe(1);
 	});
 
 	it('keeps the field and shows the error when the URL is invalid', async () => {
@@ -356,10 +378,23 @@ describe('NotificationSettings', () => {
 		expect(card.testMessage).toBe("couldn't be reached");
 	});
 
-	it('removes a deleted card', async () => {
-		const settings = new NotificationSettings(source({ urls: async () => [stored()] }), false);
+	it('deletes a URL only after the confirm', async () => {
+		const deleteUrl = vi.fn(async () => undefined);
+		const settings = new NotificationSettings(
+			source({ urls: async () => [stored()], deleteUrl }),
+			false
+		);
 		await settings.load();
-		await settings.remove(settings.cards[0]);
+
+		settings.askRemove(settings.cards[0]);
+		expect(settings.pendingRemove).toBe(settings.cards[0]);
+		settings.cancelRemove();
+		expect(deleteUrl).not.toHaveBeenCalled();
+
+		settings.askRemove(settings.cards[0]);
+		await settings.confirmRemove();
+		expect(deleteUrl).toHaveBeenCalledWith(URL_ID);
 		expect(settings.cards).toHaveLength(0);
+		expect(settings.pendingRemove).toBeUndefined();
 	});
 });

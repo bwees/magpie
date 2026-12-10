@@ -368,6 +368,42 @@ func (r *Repository) RootFolders(ctx context.Context) ([]RootFolder, error) {
 	return folders, nil
 }
 
+// FolderUse is what a root folder holds: titles with tracked files, and folders in scan review.
+type FolderUse struct {
+	Titles  int
+	Reviews int
+}
+
+// RootFolderUse counts the use of each root folder by its ID. A folder with no use is absent.
+func (r *Repository) RootFolderUse(ctx context.Context) (map[string]FolderUse, error) {
+	type count struct {
+		RootFolderID string
+		N            int
+	}
+	var titles, reviews []count
+	conn := r.db.Read(ctx)
+	if err := conn.Model(&mediaFileRow{}).Select("root_folder_id, COUNT(DISTINCT title_id) AS n").
+		Group("root_folder_id").Scan(&titles).Error; err != nil {
+		return nil, err
+	}
+	if err := conn.Model(&scanFolderRow{}).Select("root_folder_id, COUNT(*) AS n").
+		Group("root_folder_id").Scan(&reviews).Error; err != nil {
+		return nil, err
+	}
+	use := map[string]FolderUse{}
+	for _, c := range titles {
+		u := use[c.RootFolderID]
+		u.Titles = c.N
+		use[c.RootFolderID] = u
+	}
+	for _, c := range reviews {
+		u := use[c.RootFolderID]
+		u.Reviews = c.N
+		use[c.RootFolderID] = u
+	}
+	return use, nil
+}
+
 // rootFolderFor is the oldest root folder of a kind; imports go there.
 func (r *Repository) rootFolderFor(ctx context.Context, kind domain.MediaKind) (RootFolder, error) {
 	var rows []rootFolderRow

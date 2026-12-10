@@ -54,10 +54,10 @@ type Result struct {
 	Detail  string
 }
 
-// Probe is a minimal health method on one adapter. It reads its connection config itself.
+// Probe is a minimal health method on one adapter. It uses its own service's config from conns.
 type Probe interface {
 	Service() platformapi.Service
-	Probe(ctx context.Context) (Result, error)
+	Probe(ctx context.Context, conns settings.Connections) (Result, error)
 }
 
 // AsProbe provides constructor's Probe to the checker.
@@ -106,15 +106,35 @@ func NewChecker(p CheckerParams) *Checker {
 	return &Checker{db: p.DB, bus: p.Bus, store: p.Store, probes: probes, now: time.Now, latest: map[platformapi.Service]Check{}}
 }
 
-// Check probes one service, records its status and publishes ServiceHealthChanged if it flipped.
+// Check probes one service's stored config, records its status and publishes ServiceHealthChanged if it flipped.
 func (c *Checker) Check(ctx context.Context, service platformapi.Service) (Check, error) {
+	stored, err := settings.LoadConnections(ctx, c.store)
+	if err != nil {
+		return Check{}, err
+	}
+	check, err := c.ProbeDraft(ctx, service, stored)
+	if err != nil {
+		return Check{}, err
+	}
+	if err := c.record(ctx, check); err != nil {
+		return Check{}, err
+	}
+	c.mu.Lock()
+	c.latest[service] = check
+	c.mu.Unlock()
+	return check, nil
+}
+
+// ProbeDraft probes one service with the given config. It records nothing, so a draft never changes the
+// stored status.
+func (c *Checker) ProbeDraft(ctx context.Context, service platformapi.Service, conns settings.Connections) (Check, error) {
 	probe, ok := c.probes[service]
 	if !ok {
 		return Check{}, fmt.Errorf("%w: %s", ErrUnknownService, service)
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	result, err := probe.Probe(probeCtx)
+	result, err := probe.Probe(probeCtx, conns)
 
 	check := Check{Service: service, CheckedAt: c.now()}
 	switch {
@@ -128,13 +148,6 @@ func (c *Checker) Check(ctx context.Context, service platformapi.Service) (Check
 		check.Version = result.Version
 		check.Detail = result.Detail
 	}
-
-	if err := c.record(ctx, check); err != nil {
-		return Check{}, err
-	}
-	c.mu.Lock()
-	c.latest[service] = check
-	c.mu.Unlock()
 	return check, nil
 }
 

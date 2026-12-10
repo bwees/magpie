@@ -26,7 +26,9 @@ type scriptedProbe struct {
 
 func (p *scriptedProbe) Service() platformapi.Service { return p.service }
 
-func (p *scriptedProbe) Probe(context.Context) (Result, error) { return p.result, p.err }
+func (p *scriptedProbe) Probe(context.Context, settings.Connections) (Result, error) {
+	return p.result, p.err
+}
 
 func newChecker(t *testing.T, probes ...Probe) (*Checker, *db.DB) {
 	t.Helper()
@@ -141,5 +143,31 @@ func TestCheckRejectsAServiceWithoutAProbe(t *testing.T) {
 	checker, _ := newChecker(t)
 	if _, err := checker.Check(context.Background(), platformapi.ServiceTMDB); !errors.Is(err, ErrUnknownService) {
 		t.Errorf("err = %v, want ErrUnknownService", err)
+	}
+}
+
+func TestProbeDraftRecordsAndPublishesNothing(t *testing.T) {
+	probe := &scriptedProbe{service: platformapi.ServiceProwlarr, err: errRefused}
+	checker, d := newChecker(t, probe)
+	ctx := context.Background()
+
+	check, err := checker.ProbeDraft(ctx, probe.service, settings.Connections{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if check.Status != StatusUnhealthy || check.Error != errRefused.Error() {
+		t.Errorf("draft check = %+v, want UNHEALTHY with the probe error", check)
+	}
+	checks, err := checker.Latest(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, latest := range checks {
+		if latest.Status != StatusUnknown {
+			t.Errorf("%s status = %s after a draft probe, want UNKNOWN", latest.Service, latest.Status)
+		}
+	}
+	if got := published(t, d); len(got) != 0 {
+		t.Errorf("a draft probe published %+v", got)
 	}
 }

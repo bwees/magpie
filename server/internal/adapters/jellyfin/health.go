@@ -27,23 +27,19 @@ type systemInfo struct {
 
 // HealthProbe checks the API key and that the server runs Jellyfin 12 or newer.
 type HealthProbe struct {
-	store  *settings.Store
 	client *http.Client
 }
 
 var _ health.Probe = (*HealthProbe)(nil)
 
-func NewHealthProbe(store *settings.Store) *HealthProbe {
-	return &HealthProbe{store: store, client: &http.Client{}}
+func NewHealthProbe() *HealthProbe {
+	return &HealthProbe{client: &http.Client{}}
 }
 
 func (p *HealthProbe) Service() platformapi.Service { return platformapi.ServiceJellyfin }
 
-func (p *HealthProbe) Probe(ctx context.Context) (health.Result, error) {
-	conn, err := settings.Jellyfin.Get(ctx, p.store)
-	if err != nil {
-		return health.Result{}, err
-	}
+func (p *HealthProbe) Probe(ctx context.Context, conns settings.Connections) (health.Result, error) {
+	conn := conns.Jellyfin
 	if conn.URL == "" || conn.APIKey == "" {
 		return health.Result{}, health.ErrNotConfigured
 	}

@@ -12,6 +12,7 @@ import { DEFAULT_SLOTS_PER_GPU, TRANSFER_CAP } from './agents';
 import { inRange, toUpdate } from './transcode-settings';
 import { dockerRunCommand } from './docker-run';
 import { LoadState, type Notifier } from './agents-manager.svelte';
+import type { UnsavedSection } from '$lib/settings/form/settings-form.svelte';
 
 export interface AgentSettingsApi {
 	secret: () => Promise<AgentSecretResponse>;
@@ -30,7 +31,7 @@ const sdkApi: AgentSettingsApi = {
 };
 
 /** State and actions behind Settings → Agents. */
-export class AgentSettingsManager {
+export class AgentSettingsManager implements UnsavedSection {
 	loadState = $state(LoadState.LOADING);
 	error = $state('');
 	secret = $state<AgentSecretResponse>({ configured: false, masked: '', secret: '' });
@@ -65,9 +66,19 @@ export class AgentSettingsManager {
 			(this.transferCap !== this.saved.transferCap ||
 				this.defaultSlotsPerGpu !== this.saved.defaultSlotsPerGpu)
 	);
+	readonly dirtyCount = $derived(
+		this.saved === null
+			? 0
+			: Number(this.transferCap !== this.saved.transferCap) +
+					Number(this.defaultSlotsPerGpu !== this.saved.defaultSlotsPerGpu)
+	);
 	readonly canSave = $derived(
 		this.dirty && this.transferCapValid && this.defaultSlotsValid && !this.saving
 	);
+
+	discard(): void {
+		if (this.saved) this.#apply(this.saved);
+	}
 
 	async load(): Promise<void> {
 		try {
@@ -81,8 +92,9 @@ export class AgentSettingsManager {
 		}
 	}
 
-	async save(): Promise<void> {
-		if (!this.canSave || !this.saved) return;
+	/** Returns false and keeps the edits when a value is out of range or the server rejects it. */
+	async save(): Promise<boolean> {
+		if (!this.canSave || !this.saved) return false;
 		this.saving = true;
 		try {
 			this.#apply(
@@ -93,8 +105,10 @@ export class AgentSettingsManager {
 				})
 			);
 			this.#notify.success('Agent settings saved.');
+			return true;
 		} catch (error) {
 			this.#notify.error(apiErrorMessage(error, 'Could not save agent settings.'));
+			return false;
 		} finally {
 			this.saving = false;
 		}

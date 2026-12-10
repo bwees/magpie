@@ -10,6 +10,7 @@ import {
 	W1_OPPENHEIMER_ID,
 	W1_REQUEST_SEASONS
 } from './fake-data';
+import { SETUP_ME } from './fake-data-settings';
 
 const PHONE_PROJECT = 'phone';
 const NARROWEST_PHONE_PX = 360;
@@ -24,6 +25,8 @@ interface Screen {
 	viewportOnly?: boolean;
 	/** Signs in as a requester with no file permissions, in place of the admin. */
 	requester?: boolean;
+	/** Changes the fake API before the page loads. */
+	prepare?: (api: FakeApi) => void;
 }
 
 /** Waits for an opening dialog's zoom, so sizes are measured at full scale. */
@@ -114,6 +117,53 @@ async function openConfirmDialog(page: Page): Promise<void> {
 	await settleAnimations(dialog);
 }
 
+/** Settings and setup screens (stream W4). */
+const DOWNLOADS_PATH = '/settings/downloads';
+const UNSAVED_SEED_RATIO = '0';
+
+async function editSeedRatio(page: Page): Promise<void> {
+	await page.getByLabel('Ratio goal').fill(UNSAVED_SEED_RATIO);
+	await expect(page.getByRole('region', { name: 'Unsaved changes' })).toBeVisible();
+}
+
+async function testProwlarr(page: Page): Promise<void> {
+	await page
+		.getByRole('region', { name: 'Prowlarr' })
+		.getByRole('button', { name: 'Test' })
+		.click();
+	await expect(page.getByText("Magpie can't reach Prowlarr")).toBeVisible();
+}
+
+async function openRemoveFolder(page: Page): Promise<void> {
+	await page.getByRole('button', { name: 'Remove' }).last().click();
+	const dialog = page.getByRole('alertdialog');
+	await expect(dialog).toBeVisible();
+	await settleAnimations(dialog);
+}
+
+async function failQbittorrent(page: Page): Promise<void> {
+	await page.getByRole('button', { name: 'Test and continue' }).click();
+	await expect(page.getByRole('button', { name: 'Test again' })).toBeVisible();
+}
+
+function resumeSetup(fake: FakeApi): void {
+	fake.me = SETUP_ME;
+}
+
+const SETTINGS_SCREENS: Screen[] = [
+	{ name: 'settings-downloads', path: DOWNLOADS_PATH },
+	{ name: 'settings-unsaved', path: DOWNLOADS_PATH, open: editSeedRatio },
+	{ name: 'settings-connections', path: '/settings/connections', open: testProwlarr },
+	{
+		name: 'settings-remove-folder',
+		path: '/settings/library',
+		open: openRemoveFolder,
+		viewportOnly: true
+	},
+	{ name: 'settings-notifications', path: '/settings/notifications' },
+	{ name: 'setup-resume', path: '/setup', prepare: resumeSetup, open: failQbittorrent }
+];
+
 const SCREENS: Screen[] = [
 	{ name: 'home', path: '/' },
 	{ name: 'movie-title', path: `/titles/${MOVIE_ID}` },
@@ -131,6 +181,7 @@ const SCREENS: Screen[] = [
 	{ name: 'needs-you-menu', path: '/activity', open: openProblemMenu, viewportOnly: true },
 	{ name: 'settings', path: '/settings/indexers' },
 	{ name: 'settings-transcode', path: '/settings/transcode' },
+	...SETTINGS_SCREENS,
 	{
 		name: 'interactive-search',
 		path: `/titles/${MOVIE_ID}`,
@@ -193,6 +244,7 @@ test.afterEach(() => {
 for (const screen of SCREENS) {
 	test(`${screen.name} matches its screenshot`, async ({ page }, info) => {
 		api.signIn(screen.requester ?? false);
+		screen.prepare?.(api);
 		await visit(page, screen.path);
 		await screen.open?.(page, isPhone(info));
 		await page.waitForLoadState('networkidle');
@@ -260,6 +312,7 @@ test('no screen scrolls sideways at 360 px', async ({ page }, info) => {
 	});
 	for (const screen of SCREENS) {
 		api.signIn(screen.requester ?? false);
+		screen.prepare?.(api);
 		await visit(page, screen.path);
 		await screen.open?.(page, true);
 		const overflow = await page.evaluate(

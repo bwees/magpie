@@ -23,6 +23,8 @@ const (
 	pathService  = "service"
 	routeAll     = "/platform/connections"
 	routeTestOne = routeAll + "/{" + pathService + "}/test"
+	routeProbe   = routeAll + "/{" + pathService + "}/probe"
+	serviceNames = "tmdb, qbittorrent, prowlarr, jellyfin or opensubtitles"
 
 	TypeInvalidConnection problem.Type = "urn:magpie:problem:invalid-connection"
 	TypeUnknownService    problem.Type = "urn:magpie:problem:unknown-service"
@@ -86,8 +88,46 @@ func (c *Controller) Register(api *fuego.Server) {
 		fuego.OptionOperationID("testConnection"),
 		fuego.OptionSummary("Probe one stored connection now (admin)"),
 		fuego.OptionTags(tagPlatform),
-		fuego.OptionPath(pathService, "tmdb, qbittorrent, prowlarr, jellyfin or opensubtitles"),
+		fuego.OptionPath(pathService, serviceNames),
 	)
+	fuego.Post(api, routeProbe, c.probe,
+		fuego.OptionOperationID("probeConnection"),
+		fuego.OptionSummary("Probe unsaved values for one connection without saving them (admin)"),
+		fuego.OptionDescription("The body holds the draft for the named service. A masked secret uses the stored secret. "+
+			"The result does not change the stored health status."),
+		fuego.OptionTags(tagPlatform),
+		fuego.OptionPath(pathService, serviceNames),
+	)
+}
+
+func (c *Controller) probe(ctx fuego.ContextWithBody[UpdateConnectionsRequest]) (ServiceHealthResponse, error) {
+	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
+		return ServiceHealthResponse{}, err
+	}
+	service, err := serviceOf(ctx.PathParam(pathService))
+	if err != nil {
+		return ServiceHealthResponse{}, err
+	}
+	body, err := ctx.Body()
+	if err != nil {
+		return ServiceHealthResponse{}, err
+	}
+	check, err := c.service.Probe(ctx.Context(), service, Update(body))
+	if errors.Is(err, ErrInvalidConnection) || errors.Is(err, ErrNoDraft) {
+		return ServiceHealthResponse{}, problem.New(TypeInvalidConnection, http.StatusBadRequest, err.Error())
+	}
+	if err != nil {
+		return ServiceHealthResponse{}, err
+	}
+	return healthResponse(check), nil
+}
+
+func serviceOf(name string) (platformapi.Service, error) {
+	service := platformapi.Service(strings.ToUpper(name))
+	if !slices.Contains(health.Services, service) {
+		return "", problem.New(TypeUnknownService, http.StatusNotFound, "no connection named "+name)
+	}
+	return service, nil
 }
 
 func (c *Controller) get(ctx fuego.ContextNoBody) (ConnectionsResponse, error) {
@@ -123,10 +163,9 @@ func (c *Controller) test(ctx fuego.ContextNoBody) (ServiceHealthResponse, error
 	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
 		return ServiceHealthResponse{}, err
 	}
-	name := ctx.PathParam(pathService)
-	service := platformapi.Service(strings.ToUpper(name))
-	if !slices.Contains(health.Services, service) {
-		return ServiceHealthResponse{}, problem.New(TypeUnknownService, http.StatusNotFound, "no connection named "+name)
+	service, err := serviceOf(ctx.PathParam(pathService))
+	if err != nil {
+		return ServiceHealthResponse{}, err
 	}
 	check, err := c.service.Test(ctx.Context(), service)
 	if err != nil {

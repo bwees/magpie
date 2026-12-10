@@ -15,9 +15,14 @@
 	import PathsStep from './PathsStep.svelte';
 	import ReviewStep from './ReviewStep.svelte';
 
-	let { live }: { live?: MigrationLive } = $props();
-
-	const wizard = new MigrationWizard();
+	let {
+		live,
+		wizard = new MigrationWizard()
+	}: {
+		live?: MigrationLive;
+		/** Pass one in when the page must know that a job runs, such as the setup wizard. */
+		wizard?: MigrationWizard;
+	} = $props();
 	const SKELETON_ROWS = 3;
 
 	onMount(() => {

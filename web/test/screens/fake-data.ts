@@ -233,6 +233,7 @@ export const ME: MeResponse = {
 	displayName: 'Brandon',
 	username: 'admin',
 	localAdmin: true,
+	setupInProgress: false,
 	role: ADMIN_ROLE,
 	permissions: {
 		autoApproveMovies: true,

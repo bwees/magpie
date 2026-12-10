@@ -1,10 +1,11 @@
 import { toast } from 'svelte-sonner';
 import type { LiveConnection } from '$lib/live/live-connection';
 import { LoadStatus } from '$lib/load-status';
+import type { UnsavedSection } from '$lib/settings/form/settings-form.svelte';
 import {
 	apiErrorMessage,
 	getConnections,
-	testConnection,
+	probeConnection,
 	updateConnections,
 	type ConnectionsResponse,
 	type ServiceHealthChanged,
@@ -24,6 +25,16 @@ import {
 	type ServiceSpec
 } from './services';
 
+/** The result of the last Test of the values in the form. */
+export interface ConnectionTest {
+	passed: boolean;
+	status: HealthStatus;
+	error: string;
+	/** The line under a passed test: detected version, then what the probe found. */
+	summary: string;
+	testedAt: string;
+}
+
 /** One service's editable fields next to what the server has stored. */
 export class ConnectionForm {
 	readonly spec: ServiceSpec;
@@ -31,15 +42,21 @@ export class ConnectionForm {
 	saved = $state<FieldValues>({});
 	saving = $state(false);
 	testing = $state(false);
+	/** Stays until the next test, so a failure stays readable. */
+	lastTest = $state<ConnectionTest>();
 
 	constructor(spec: ServiceSpec) {
 		this.spec = spec;
 	}
 
-	get dirty(): boolean {
-		return this.spec.fields.some(
+	get dirtyCount(): number {
+		return this.spec.fields.filter(
 			(field) => (this.values[field.key] ?? '') !== (this.saved[field.key] ?? '')
-		);
+		).length;
+	}
+
+	get dirty(): boolean {
+		return this.dirtyCount > 0;
 	}
 
 	get busy(): boolean {
@@ -72,7 +89,7 @@ function healthFor(): Record<Service, ServiceHealthResponse> {
  * Every connection's form and health. Saving or testing one service never touches the others' unsaved edits.
  * With a live connection, health badges follow `platform.ServiceHealthChanged`.
  */
-export class ConnectionsState {
+export class ConnectionsState implements UnsavedSection {
 	status = $state(LoadStatus.LOADING);
 	error = $state('');
 	readonly forms = formsFor();
@@ -105,8 +122,24 @@ export class ConnectionsState {
 		}
 	}
 
+	get dirtyCount(): number {
+		return SERVICE_ORDER.reduce((total, service) => total + this.forms[service].dirtyCount, 0);
+	}
+
+	/** Stores every service with edits. It stops at the first service that the server rejects. */
+	async save(): Promise<boolean> {
+		for (const service of SERVICE_ORDER) {
+			if (this.forms[service].dirty && !(await this.saveService(service))) return false;
+		}
+		return true;
+	}
+
+	discard(): void {
+		for (const service of SERVICE_ORDER) this.forms[service].discard();
+	}
+
 	/** Stores the service's fields. Returns false and toasts when the server rejects them. */
-	async save(service: Service): Promise<boolean> {
+	async saveService(service: Service): Promise<boolean> {
 		const form = this.forms[service];
 		form.saving = true;
 		try {
@@ -122,22 +155,27 @@ export class ConnectionsState {
 		}
 	}
 
-	/** Saves unsaved edits, probes the service and toasts the outcome with the detected version. */
-	async test(service: Service): Promise<ServiceHealthResponse | undefined> {
+	/**
+	 * Probes the values in the form and saves nothing. A pass shows a toast. A failure stays on the
+	 * form as lastTest. A probe of the stored values also updates the health badge.
+	 */
+	async test(service: Service): Promise<ConnectionTest> {
 		const form = this.forms[service];
-		if (form.dirty && !(await this.save(service))) return undefined;
+		const probedStored = !form.dirty;
 		form.testing = true;
 		try {
-			const result = await testConnection(form.spec.path);
-			this.health[service] = result;
-			this.#toastResult(form.spec, result);
-			return result;
+			const result = await probeConnection(form.spec.path, updateFor(form.spec, form.values));
+			if (probedStored) this.health[service] = result;
+			form.lastTest = testOf(result);
 		} catch (error) {
-			toast.error(`${form.spec.label} test failed`, { description: apiErrorMessage(error) });
-			return undefined;
+			form.lastTest = failedTest(apiErrorMessage(error));
 		} finally {
 			form.testing = false;
 		}
+		if (form.lastTest.passed) {
+			toast.success(`${form.spec.label} connected`, { description: form.lastTest.summary });
+		}
+		return form.lastTest;
 	}
 
 	applyHealthChange(change: ServiceHealthChanged): void {
@@ -160,17 +198,22 @@ export class ConnectionsState {
 			this.health[health.service as Service] = health;
 		}
 	}
+}
 
-	#toastResult(spec: ServiceSpec, result: ServiceHealthResponse): void {
-		switch (result.status) {
-			case HealthStatus.HEALTHY:
-				toast.success(`${spec.label} connected`, { description: testSummary(result) });
-				return;
-			case HealthStatus.NOT_CONFIGURED:
-				toast.warning(`${spec.label} is not set up`, { description: 'Fill in every field first.' });
-				return;
-			default:
-				toast.error(`${spec.label} unreachable`, { description: result.error });
-		}
-	}
+const NOT_SET_UP = 'Fill in every field first.';
+
+function testOf(result: ServiceHealthResponse): ConnectionTest {
+	const status = result.status as HealthStatus;
+	if (status === HealthStatus.NOT_CONFIGURED) return failedTest(NOT_SET_UP, status);
+	return {
+		passed: status === HealthStatus.HEALTHY,
+		status,
+		error: result.error,
+		summary: testSummary(result),
+		testedAt: new Date().toISOString()
+	};
+}
+
+function failedTest(error: string, status = HealthStatus.UNHEALTHY): ConnectionTest {
+	return { passed: false, status, error, summary: '', testedAt: new Date().toISOString() };
 }

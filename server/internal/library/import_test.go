@@ -572,6 +572,24 @@ func TestRootFoldersMustExistAndReportTheHardlinkCheck(t *testing.T) {
 	}
 }
 
+func TestRootFoldersCountTheTitlesInThem(t *testing.T) {
+	f := newImportFixture(t, oneDevice)
+	f.download(t, "Dune.2021.1080p/Dune.2021.1080p.mkv", 2*time.Hour)
+	f.deliver(t, f.movieDownload(acquisitionapi.SeedUntilGoals, "Dune.2021.1080p", "Dune.2021.1080p/Dune.2021.1080p.mkv"))
+
+	check, err := f.service.HardlinkCheck(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, folder := range check.Folders {
+		counts[folder.Path] = folder.TitleCount
+	}
+	if counts[f.layout.movies] != 1 || counts[f.layout.tv] != 0 {
+		t.Errorf("title counts = %v, want 1 in the movies root and 0 in the TV root", counts)
+	}
+}
+
 // queue records enqueued tasks; tests run them.
 type queue struct {
 	mu    sync.Mutex

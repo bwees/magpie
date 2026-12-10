@@ -115,6 +115,10 @@ type RootFolderResponse struct {
 	Path string           `json:"path"`
 	// Link is HARDLINK (same filesystem as the downloads), COPY or UNKNOWN.
 	Link LinkMode `json:"link"`
+	// TitleCount is how many titles have tracked files in the folder. Magpie refuses to remove a folder in use.
+	TitleCount int `json:"titleCount" validate:"required"`
+	// ReviewCount is how many of its folders wait in scan review. Removal deletes these records.
+	ReviewCount int `json:"reviewCount" validate:"required"`
 }
 
 type AddRootFolderRequest struct {
@@ -504,7 +508,9 @@ func mediaFileResponse(f api.MediaFile) MediaFileResponse {
 }
 
 func rootFolderResponse(f FolderLink) RootFolderResponse {
-	return RootFolderResponse{ID: f.ID, Kind: f.Kind, Path: f.Path, Link: f.Link}
+	return RootFolderResponse{
+		ID: f.ID, Kind: f.Kind, Path: f.Path, Link: f.Link, TitleCount: f.TitleCount, ReviewCount: f.ReviewCount,
+	}
 }
 
 func rootFolderResponses(folders []FolderLink) []RootFolderResponse {

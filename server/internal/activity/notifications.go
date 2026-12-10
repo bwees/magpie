@@ -49,6 +49,7 @@ type NotificationURL struct {
 	LastError  string
 }
 
+// NewNotificationURL is a URL to add. Nil Kinds means the role's default kinds; an empty list means none.
 type NewNotificationURL struct {
 	Label string
 	URL   string
@@ -282,7 +283,11 @@ func (s *Service) AddNotificationURL(ctx context.Context, viewer domain.Principa
 	if err := s.sender.Validate(raw); err != nil {
 		return NotificationURL{}, err
 	}
-	kinds, err := allowedKinds(viewer, in.Kinds)
+	requested := in.Kinds
+	if requested == nil {
+		requested = defaultKinds(viewer.Admin)
+	}
+	kinds, err := allowedKinds(viewer, requested)
 	if err != nil {
 		return NotificationURL{}, err
 	}

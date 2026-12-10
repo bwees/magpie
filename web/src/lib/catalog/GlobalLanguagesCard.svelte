@@ -4,10 +4,12 @@
 	import * as Card from '$lib/components/ui/card';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { LoadStatus } from '$lib/load-status';
+	import { trackUnsaved } from '$lib/settings/form/settings-form.svelte';
 	import WantedLanguagesEditor from './WantedLanguagesEditor.svelte';
 	import { GlobalLanguages } from './wanted-languages.svelte';
 
 	const languages = new GlobalLanguages();
+	trackUnsaved(languages);
 
 	onMount(() => {
 		languages.load();
@@ -34,14 +36,4 @@
 			<WantedLanguagesEditor list={languages.list} disabled={languages.saving} />
 		{/if}
 	</Card.Content>
-	{#if languages.list.dirty}
-		<Card.Footer class="justify-end gap-2">
-			<Button variant="ghost" disabled={languages.saving} onclick={() => languages.list.discard()}>
-				Discard
-			</Button>
-			<Button disabled={languages.saving} onclick={() => languages.save()}>
-				{languages.saving ? 'Saving…' : 'Save'}
-			</Button>
-		</Card.Footer>
-	{/if}
 </Card.Root>

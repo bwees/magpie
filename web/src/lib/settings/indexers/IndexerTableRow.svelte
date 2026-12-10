@@ -21,7 +21,7 @@
 
 	const failing = $derived(row.indexer.status === IndexerStatus.FAILING);
 	const goalsApply = $derived(seedingGoalsApply(row.draft.seedingOverride));
-	const save = () => manager.save(row);
+	const save = () => manager.saveRow(row);
 
 	function setOverride(value: string) {
 		row.draft.seedingOverride = value as SeedingOverride;

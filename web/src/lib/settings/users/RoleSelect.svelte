@@ -15,9 +15,8 @@
 
 <Select.Root
 	type="single"
-	value={row.user.role}
+	bind:value={() => row.user.role, (role) => manager.requestRole(row, role as Role)}
 	disabled={row.lockedReason !== undefined || row.saving}
-	onValueChange={(role) => manager.setRole(row, role as Role)}
 >
 	<Select.Trigger class={cn('w-32', className)} aria-label={`Role of ${row.user.displayName}`}>
 		{ROLE_LABELS[row.user.role as Role] ?? row.user.role}

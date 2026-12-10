@@ -53,7 +53,7 @@ describe('UsersManager', () => {
 
 	beforeEach(async () => {
 		vi.resetAllMocks();
-		sdk.listUsers.mockResolvedValue([ADMIN, ALICE]);
+		sdk.listUsers.mockResolvedValue([structuredClone(ADMIN), structuredClone(ALICE)]);
 		sdk.getUserDefaults.mockResolvedValue(NO_PERMISSIONS);
 		sdk.getSignInSettings.mockResolvedValue({ allowJellyfin: true });
 		manager = new UsersManager(ADMIN.id);
@@ -121,5 +121,48 @@ describe('UsersManager', () => {
 		await manager.setAllowJellyfin(false);
 		expect(manager.allowJellyfin).toBe(true);
 		expect(manager.signInError).toBe('nope');
+	});
+
+	it('asks before it grants admin access and does nothing on cancel', async () => {
+		const alice = manager.rows[1];
+		await manager.requestRole(alice, Role.ADMIN);
+		expect(sdk.updateUser).not.toHaveBeenCalled();
+		expect(manager.pending?.title).toContain('Alice');
+
+		manager.cancelPending();
+		expect(manager.pending).toBeUndefined();
+		expect(alice.user.role).toBe(Role.REQUESTER);
+
+		sdk.updateUser.mockResolvedValue({ ...ALICE, role: Role.ADMIN });
+		await manager.requestRole(alice, Role.ADMIN);
+		await manager.confirmPending();
+		expect(sdk.updateUser).toHaveBeenCalledWith('alice', { role: Role.ADMIN });
+		expect(manager.pending).toBeUndefined();
+	});
+
+	it('asks before it disables a user, but enables at once', async () => {
+		const alice = manager.rows[1];
+		await manager.requestEnabled(alice, false);
+		expect(sdk.updateUser).not.toHaveBeenCalled();
+		expect(manager.pending?.effect).toContain('signed out');
+
+		sdk.updateUser.mockResolvedValue({ ...ALICE, disabled: true });
+		await manager.confirmPending();
+		expect(sdk.updateUser).toHaveBeenCalledWith('alice', { disabled: true });
+
+		sdk.updateUser.mockResolvedValue(ALICE);
+		await manager.requestEnabled(alice, true);
+		expect(manager.pending).toBeUndefined();
+		expect(sdk.updateUser).toHaveBeenLastCalledWith('alice', { disabled: false });
+	});
+
+	it('asks before it turns off Jellyfin sign-in', async () => {
+		await manager.requestAllowJellyfin(false);
+		expect(sdk.setSignInSettings).not.toHaveBeenCalled();
+		expect(manager.pending?.effect).toContain('local admin');
+
+		sdk.setSignInSettings.mockResolvedValue({ allowJellyfin: false });
+		await manager.confirmPending();
+		expect(manager.allowJellyfin).toBe(false);
 	});
 });

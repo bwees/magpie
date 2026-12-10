@@ -395,6 +395,7 @@ export type HistoryEntryResponse = {
     "type": string;
 };
 export type NotificationKindResponse = {
+    "default": boolean;
     kind: string;
     label: string;
     optIn: boolean;
@@ -700,6 +701,7 @@ export type MeResponse = {
     localAdmin: boolean;
     permissions: Permissions;
     role: string;
+    setupInProgress: boolean;
     username: string;
 };
 export type SignInMethodsResponse = {
@@ -718,6 +720,18 @@ export type QuickConnectPollResponse = {
 };
 export type SignedOutResponse = {
     signedOut: boolean;
+};
+export type SetupStepResponse = {
+    outcome: string;
+    required: boolean;
+    step: string;
+};
+export type SetupProgressResponse = {
+    active: boolean;
+    steps: SetupStepResponse[];
+};
+export type SetupStepRequest = {
+    outcome: string;
 };
 export type SignInSettings = {
     allowJellyfin: boolean;
@@ -798,6 +812,8 @@ export type RootFolderResponse = {
     kind: string;
     link: string;
     path: string;
+    reviewCount: number;
+    titleCount: number;
 };
 export type HardlinkCheckResponse = {
     downloadPath: string;
@@ -922,6 +938,10 @@ export type StorageThresholdsRequest = {
     largeGbPerHour: number;
     neverWatchedDays: number;
     staleDays: number;
+};
+export type AboutResponse = {
+    buildDate?: string;
+    version: string;
 };
 export type BackupResponse = {
     createdAt: string;
@@ -4065,6 +4085,75 @@ export function setupAdmin(credentialsRequest: CredentialsRequest, { accept }: {
     })));
 }
 /**
+ * The first-run wizard steps and what the admin did with each (admin)
+ */
+export function getSetupProgress({ accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: SetupProgressResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>("/api/identity/setup/progress", {
+        ...opts,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
+ * End the first-run wizard once every required step is done (admin)
+ */
+export function finishSetup({ accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: SetupProgressResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>("/api/identity/setup/progress/finish", {
+        ...opts,
+        method: "POST",
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
+ * Mark a wizard step done or skipped; a connection step must pass a check of the saved values (admin)
+ */
+export function setSetupStep(step: string, setupStepRequest: SetupStepRequest, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: SetupProgressResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>(`/api/identity/setup/progress/steps/${encodeURIComponent(step)}`, oazapfts.json({
+        ...opts,
+        method: "PUT",
+        body: setupStepRequest,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    })));
+}
+/**
  * Whether Jellyfin users may sign in (admin)
  */
 export function getSignInSettings({ accept }: {
@@ -4651,6 +4740,28 @@ export function setStorageThresholds(storageThresholdsRequest: StorageThresholds
     })));
 }
 /**
+ * The Magpie version and build date
+ */
+export function getAbout({ accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: AboutResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>("/api/platform/about", {
+        ...opts,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
  * List database backups, newest first (admin)
  */
 export function listBackups({ accept }: {
@@ -4758,6 +4869,30 @@ export function updateConnections(updateConnectionsRequest: UpdateConnectionsReq
     }>("/api/platform/connections", oazapfts.json({
         ...opts,
         method: "PUT",
+        body: updateConnectionsRequest,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    })));
+}
+/**
+ * Probe unsaved values for one connection without saving them (admin)
+ */
+export function probeConnection(service: string, updateConnectionsRequest: UpdateConnectionsRequest, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: ServiceHealthResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>(`/api/platform/connections/${encodeURIComponent(service)}/probe`, oazapfts.json({
+        ...opts,
+        method: "POST",
         body: updateConnectionsRequest,
         headers: oazapfts.mergeHeaders(opts?.headers, {
             Accept: accept

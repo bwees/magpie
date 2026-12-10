@@ -8,6 +8,25 @@ import {
 	SessionState,
 	SessionStatus
 } from './session.svelte';
+import type { MeResponse } from '$lib/sdk';
+
+function adminMe(setupInProgress: boolean): MeResponse {
+	return {
+		id: '01JADMIN',
+		username: 'admin',
+		displayName: 'admin',
+		role: 'ADMIN',
+		localAdmin: true,
+		setupInProgress,
+		permissions: {
+			autoApproveMovies: true,
+			autoApproveTv: true,
+			reportIssues: true,
+			viewOthersRequests: true,
+			manageFiles: true
+		}
+	};
+}
 
 const HOME = '/';
 const SETTINGS = '/settings/general';
@@ -34,9 +53,14 @@ describe('redirectFor', () => {
 		expect(redirectFor(SessionStatus.SIGNED_OUT, AuthRoute.SIGN_IN, false, ADMIN)).toBeUndefined();
 	});
 
-	it('keeps the wizard open only while it is running in this tab', () => {
+	it('keeps the wizard open only while the server says setup is in progress', () => {
 		expect(redirectFor(SessionStatus.SIGNED_IN, AuthRoute.SETUP, true, ADMIN)).toBeUndefined();
 		expect(redirectFor(SessionStatus.SIGNED_IN, AuthRoute.SETUP, false, ADMIN)).toBe(HOME);
+	});
+
+	it('resumes the wizard after a reload until the admin finishes it', () => {
+		expect(redirectFor(SessionStatus.SIGNED_IN, HOME, true, ADMIN)).toBe(AuthRoute.SETUP);
+		expect(redirectFor(SessionStatus.SIGNED_IN, SETTINGS, true, ADMIN)).toBe(AuthRoute.SETUP);
 	});
 
 	it('moves signed-in users off the sign-in page and leaves app pages alone', () => {
@@ -61,6 +85,18 @@ describe('redirectFor', () => {
 
 	it('waits while the session loads', () => {
 		expect(redirectFor(SessionStatus.LOADING, SETTINGS, false, REQUESTER)).toBeUndefined();
+	});
+});
+
+describe('SessionState', () => {
+	it('starts the wizard for an admin whose setup is in progress', () => {
+		const session = new SessionState();
+		session.signedIn(adminMe(true));
+		expect(session.wizardActive).toBe(true);
+		session.finishWizard();
+		expect(session.wizardActive).toBe(false);
+		session.signedIn(adminMe(false));
+		expect(session.wizardActive).toBe(false);
 	});
 });
 

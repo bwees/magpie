@@ -81,10 +81,12 @@ func newTestEnv(t *testing.T) *testEnv {
 	d := dbtest.Open(t, Migrations())
 	repo := NewRepository(d)
 	env := &testEnv{t: t, db: d, repo: repo, clock: startOfTest}
-	env.service = NewService(d, bus.New(), repo, nil, settings.NewStore(d), nil)
+	store := settings.NewStore(d)
+	env.service = NewService(d, bus.New(), repo, nil, store, nil)
 	env.service.now = func() time.Time { return env.clock }
 	env.service.limiter.now = env.service.now
-	controllers := []httpserver.Controller{httpserver.NewHealthController(), NewController(env.service), adminOnlyController{}}
+	setup := NewSetupService(store, nil, nil)
+	controllers := []httpserver.Controller{httpserver.NewHealthController(), NewController(env.service, setup), adminOnlyController{}}
 	env.handler = httpserver.Build(config.Env{}, httpserver.ModeServe, controllers, env.service.Middleware).Mux
 	return env
 }

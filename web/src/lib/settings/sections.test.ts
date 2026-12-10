@@ -1,12 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import {
 	filterSections,
+	SectionGroup,
 	sectionFor,
+	sectionGroups,
 	sectionsFor,
 	SETTINGS_SECTIONS,
 	SettingsSection,
-	settingsPath
+	settingsPath,
+	showsSectionNav
 } from './sections';
+
+describe('sectionGroups', () => {
+	it('puts the sections under the sidebar headings in heading order and drops empty groups', () => {
+		const groups = sectionGroups(SETTINGS_SECTIONS);
+		expect(groups.map((entry) => entry.group)).toEqual(Object.values(SectionGroup));
+		expect(groups.flatMap((entry) => entry.sections)).toHaveLength(SETTINGS_SECTIONS.length);
+		expect(sectionGroups(sectionsFor(false)).map((entry) => entry.group)).toEqual([
+			SectionGroup.SYSTEM
+		]);
+	});
+});
+
+describe('showsSectionNav', () => {
+	it('hides the section list and search when there is only one section', () => {
+		expect(showsSectionNav(sectionsFor(true))).toBe(true);
+		expect(showsSectionNav(sectionsFor(false))).toBe(false);
+	});
+});
 
 describe('filterSections', () => {
 	it('lists every section for an empty query', () => {

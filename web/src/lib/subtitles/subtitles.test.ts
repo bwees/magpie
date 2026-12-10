@@ -282,13 +282,15 @@ describe('SubtitleSettings', () => {
 		expect(settings.quota?.remaining).toBe(17);
 
 		settings.draft!.minScoreMovie = 101;
-		expect(settings.dirty).toBe(true);
-		await settings.save();
+		settings.draft!.autoSync = false;
+		expect(settings.dirtyCount).toBe(2);
+		expect(await settings.save()).toBe(false);
 		expect(settings.draftError).toBe('Minimum scores must be 50–100%');
 		expect(api.set).not.toHaveBeenCalled();
 
+		settings.draft!.autoSync = SAVED.autoSync;
 		settings.draft!.minScoreMovie = 80;
-		await settings.save();
+		expect(await settings.save()).toBe(true);
 		expect(api.set).toHaveBeenCalledWith({ ...SAVED, minScoreMovie: 80 });
 		expect(settings.dirty).toBe(false);
 		expect(n.success).toHaveBeenCalledWith('Subtitle settings saved');
