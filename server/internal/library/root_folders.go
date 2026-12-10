@@ -33,10 +33,14 @@ const (
 	LinkUnknown LinkMode = "UNKNOWN"
 )
 
-// FolderLink is one root folder's result in the hardlink check.
+// FolderLink is one root folder's result in the hardlink check, with what the folder holds.
 type FolderLink struct {
 	RootFolder
 	Link LinkMode
+	// TitleCount is how many titles have tracked files in the folder.
+	TitleCount int
+	// ReviewCount is how many of its folders wait in scan review. Removal deletes these records.
+	ReviewCount int
 }
 
 // HardlinkCheck says whether imports from qBittorrent's download folder can be hardlinks.
@@ -115,7 +119,16 @@ func (s *Service) HardlinkCheck(ctx context.Context) (HardlinkCheck, error) {
 	if err != nil {
 		return HardlinkCheck{}, err
 	}
-	return s.linksTo(ctx, folders), nil
+	use, err := s.deps.Repo.RootFolderUse(ctx)
+	if err != nil {
+		return HardlinkCheck{}, err
+	}
+	check := s.linksTo(ctx, folders)
+	for i, folder := range check.Folders {
+		check.Folders[i].TitleCount = use[folder.ID].Titles
+		check.Folders[i].ReviewCount = use[folder.ID].Reviews
+	}
+	return check, nil
 }
 
 func (s *Service) linksTo(ctx context.Context, folders []RootFolder) HardlinkCheck {

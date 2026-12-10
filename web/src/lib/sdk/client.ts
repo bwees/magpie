@@ -774,6 +774,8 @@ export type RootFolderResponse = {
     kind: string;
     link: string;
     path: string;
+    reviewCount: number;
+    titleCount: number;
 };
 export type HardlinkCheckResponse = {
     downloadPath: string;

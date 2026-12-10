@@ -5732,13 +5732,21 @@
 					},
 					"path": {
 						"type": "string"
+					},
+					"reviewCount": {
+						"type": "integer"
+					},
+					"titleCount": {
+						"type": "integer"
 					}
 				},
 				"required": [
 					"id",
 					"kind",
 					"link",
-					"path"
+					"path",
+					"reviewCount",
+					"titleCount"
 				],
 				"type": "object"
 			},
