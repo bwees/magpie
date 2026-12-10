@@ -5,6 +5,7 @@
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Rss from '@lucide/svelte/icons/rss';
 	import { toast } from 'svelte-sonner';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import * as Alert from '$lib/components/ui/alert';
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
@@ -14,7 +15,7 @@
 	import * as Table from '$lib/components/ui/table';
 	import { trackUnsaved } from '$lib/settings/form/settings-form.svelte';
 	import IndexerTableRow from './IndexerTableRow.svelte';
-	import { formatSince, LIMITS } from './indexer-settings';
+	import { LIMITS } from './indexer-settings';
 	import { IndexersManager, LoadState } from './indexers-manager.svelte';
 
 	const SKELETON_ROWS = ['first', 'second', 'third'];
@@ -35,7 +36,6 @@
 		})
 	);
 	trackUnsaved(manager);
-	const now = new Date();
 
 	onMount(() => {
 		manager.load();
@@ -52,7 +52,7 @@
 			{#if manager.lastSyncedAt}
 				<p class="mt-1 text-xs text-muted-foreground">
 					{manager.syncError ? 'Last attempt' : 'Last synced'}
-					{formatSince(manager.lastSyncedAt, now)}
+					<RelativeTime at={manager.lastSyncedAt} />
 				</p>
 			{/if}
 		</div>
@@ -123,7 +123,7 @@
 						{/each}
 					{:else}
 						{#each manager.rows as row (row.indexer.id)}
-							<IndexerTableRow {row} {manager} {now} />
+							<IndexerTableRow {row} {manager} />
 						{/each}
 					{/if}
 				</Table.Body>

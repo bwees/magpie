@@ -1,7 +1,7 @@
 <script lang="ts">
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import * as Sheet from '$lib/components/ui/sheet';
 	import { IsMobile } from '$lib/hooks/is-mobile.svelte';
-	import { formatSince } from '$lib/settings/indexers/indexer-settings';
 	import { formatSize } from '$lib/format';
 	import GrabButton from './GrabButton.svelte';
 	import type { InteractiveSearch } from './interactive-search.svelte';
@@ -36,7 +36,7 @@
 			<Sheet.Description class="text-sm">
 				{formatSize(release.sizeBytes)} ·
 				<span class={HEALTH_TEXT_CLASS[releaseHealth]}>{release.seeders} seeders</span>
-				· {release.indexer} · {formatSince(release.publishedAt, new Date())}
+				· {release.indexer} · <RelativeTime at={release.publishedAt} />
 			</Sheet.Description>
 
 			<div class="mt-4 flex flex-col gap-4 text-sm">

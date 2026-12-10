@@ -4,13 +4,13 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import EmptyState from '$lib/components/EmptyState.svelte';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import LoadError from '$lib/components/LoadError.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { getLive } from '$lib/live/live-client.svelte';
 	import { LoadStatus } from '$lib/load-status';
-	import { formatSince } from '$lib/settings/indexers/indexer-settings';
 	import { cn } from '$lib/utils';
 	import DeleteStorageDialog from './DeleteStorageDialog.svelte';
 	import StorageSummary from './StorageSummary.svelte';
@@ -29,18 +29,21 @@
 	});
 
 	const sync = $derived(manager.overview?.sync);
-	const syncLabel = $derived.by(() => {
-		if (sync?.running) return 'Syncing watch history…';
-		if (!sync?.syncedAt) return 'Watch history not synced yet';
-		return `Watch history synced ${formatSince(sync.syncedAt, new Date(manager.loadedAt))}`;
-	});
 </script>
 
 <div class="mb-5 flex flex-wrap items-center gap-3">
 	<h1 class="text-2xl font-semibold tracking-tight">Storage</h1>
 	{#if manager.overview}
 		<div class="ml-auto flex items-center gap-3 text-xs text-muted-foreground">
-			<span>{syncLabel}</span>
+			<span>
+				{#if sync?.running}
+					Syncing watch history…
+				{:else if sync?.syncedAt}
+					Watch history synced <RelativeTime at={sync.syncedAt} now={manager.loadedAt} />
+				{:else}
+					Watch history not synced yet
+				{/if}
+			</span>
 			<Button size="sm" variant="outline" disabled={manager.syncing} onclick={() => manager.sync()}>
 				<RefreshCw class={cn(manager.syncing && 'animate-spin')} />Sync now
 			</Button>
