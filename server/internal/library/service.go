@@ -94,11 +94,7 @@ func (s *Service) Coverage(ctx context.Context, titles []domain.TitleID, order C
 }
 
 func (s *Service) coverage(ctx context.Context, titles []domain.TitleID) ([]TitleCoverage, error) {
-	scopes := make([]catalogapi.WantedScope, 0, len(titles))
-	for _, title := range titles {
-		scopes = append(scopes, catalogapi.WantedScope{Title: title})
-	}
-	wanted, err := s.deps.Catalog.WantedEpisodeIDs(ctx, scopes)
+	wanted, err := s.deps.Catalog.WantedEpisodeIDs(ctx, catalogapi.WantedScopesOf(titles))
 	if err != nil {
 		return nil, err
 	}

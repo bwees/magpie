@@ -128,7 +128,7 @@ func (s *Service) summaries(ctx context.Context, viewer domain.Principal, titles
 	if err != nil {
 		return nil, err
 	}
-	wanted, err := s.wantedOf(ctx, scopesOf(titles))
+	wanted, err := s.wantedOf(ctx, catalogapi.WantedScopesOf(titles))
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +163,7 @@ func (s *Service) scopedSummary(ctx context.Context, viewer domain.Principal, sc
 
 // present marks the rows wanted as Catalog says and adds what the viewer may see of the live progress.
 func (s *Service) present(ctx context.Context, viewer domain.Principal, rows []api.PipelineRow) error {
-	wanted, err := s.wantedOf(ctx, scopesOf(titlesOf(rows)))
+	wanted, err := s.wantedOf(ctx, catalogapi.WantedScopesOf(titlesOf(rows)))
 	if err != nil {
 		return err
 	}
@@ -201,14 +201,6 @@ func titlesOf(rows []api.PipelineRow) []domain.TitleID {
 		}
 	}
 	return titles
-}
-
-func scopesOf(titles []domain.TitleID) []catalogapi.WantedScope {
-	scopes := make([]catalogapi.WantedScope, 0, len(titles))
-	for _, title := range titles {
-		scopes = append(scopes, catalogapi.WantedScope{Title: title})
-	}
-	return scopes
 }
 
 // markWanted sets each episode row's Wanted from Catalog's wanted episodes. A movie row keeps the
