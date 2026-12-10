@@ -524,4 +524,21 @@ test('the GPU queue pages on the server and reaches the last queued job (HA06)',
 	await expect(sheet.getByText(W5_LAST_QUEUED_JOB)).toBeVisible();
 });
 
+test('Remove on a download keeps the data unless the user chooses to delete it (HA01)', async ({
+	page
+}) => {
+	await visit(page, '/activity');
+	await page
+		.getByRole('button', { name: /^Remove Oppenheimer/ })
+		.first()
+		.click();
+	const dialog = page.getByRole('alertdialog');
+	await expect(
+		dialog.getByRole('switch', { name: 'Also delete the downloaded data' })
+	).not.toBeChecked();
+	await expect(dialog.getByRole('button', { name: 'Remove download' })).toBeVisible();
+	await dialog.getByRole('switch').click();
+	await expect(dialog.getByRole('button', { name: 'Remove and delete data' })).toBeVisible();
+});
+
 // ---- end W5 ----

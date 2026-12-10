@@ -7,8 +7,7 @@
 	import RecentActivity from '$lib/activity/RecentActivity.svelte';
 	import BlocklistList from '$lib/downloads/BlocklistList.svelte';
 	import DownloadsSection from '$lib/downloads/DownloadsSection.svelte';
-	import ThroughputStats from '$lib/downloads/ThroughputStats.svelte';
-	import { getLive } from '$lib/live/live-client.svelte';
+	import { getLive, LiveStatus } from '$lib/live/live-client.svelte';
 	import { LoadStatus } from '$lib/load-status';
 	import { NAV_ITEMS } from '$lib/navigation/nav';
 	import { getSession } from '$lib/session/session.svelte';
@@ -36,7 +35,7 @@
 	});
 
 	onMount(() => {
-		const stops = [board.start(live)];
+		const stops = [board.start(live, () => live.status === LiveStatus.OPEN)];
 		if (board.admin) stops.push(inbox.watch(live));
 		return () => stops.forEach((stop) => stop());
 	});
@@ -52,11 +51,10 @@
 	<div class="grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1fr)_340px]">
 		<div class="flex min-w-0 flex-col gap-8">
 			<NeedsYouSection {board} {inbox} />
-			<DownloadsSection manager={board.downloads} />
+			<DownloadsSection manager={board.downloads} throughput={board.throughput} />
 			<GpuWorkSection manager={board.jobs} onShowQueue={() => board.open(ActivitySheet.QUEUE)} />
 		</div>
 		<aside class="flex min-w-0 flex-col gap-8">
-			<ThroughputStats throughput={board.throughput} />
 			<AgentList {board} />
 			<RecentActivity {board} />
 			<button
@@ -79,8 +77,7 @@
 	</div>
 {:else}
 	<div class="flex flex-col gap-8">
-		<ThroughputStats throughput={board.throughput} />
-		<DownloadsSection manager={board.downloads} />
+		<DownloadsSection manager={board.downloads} throughput={board.throughput} />
 	</div>
 {/if}
 

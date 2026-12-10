@@ -22,7 +22,7 @@
 </script>
 
 <section aria-labelledby="gpu-work">
-	<h2 id="gpu-work" class="mb-3 text-sm font-semibold">
+	<h2 id="gpu-work" class="type-section mb-3">
 		GPU work
 		{#if manager.running.length > 0}
 			<span class="ml-1 font-normal text-muted-foreground tabular-nums">
