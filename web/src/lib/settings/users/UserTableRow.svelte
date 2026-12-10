@@ -41,10 +41,9 @@
 	{/each}
 	<Table.Cell class="text-center">
 		<Switch
-			checked={!row.user.disabled}
+			bind:checked={() => !row.user.disabled, (value) => manager.requestEnabled(row, value)}
 			disabled={locked}
 			aria-label={`${row.user.displayName} enabled`}
-			onCheckedChange={(value) => manager.setEnabled(row, value)}
 		/>
 	</Table.Cell>
 </Table.Row>
