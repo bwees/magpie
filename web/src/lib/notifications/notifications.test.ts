@@ -1,13 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { LiveHandler, ResetListener } from '$lib/live/live-connection';
-import type { LiveMessage } from '$lib/live/protocol';
+import { FakeLive } from '$lib/live/fake-live';
 import { LoadStatus } from '$lib/load-status';
 import type {
 	NotificationKindResponse,
 	NotificationResponse,
 	NotificationUrlResponse
 } from '$lib/sdk';
-import type { LiveEvents } from '$lib/activity/activity-source';
 import { NotificationInbox } from './notification-inbox.svelte';
 import {
 	BELL_PAGE_SIZE,
@@ -30,28 +28,6 @@ const NTFY = 'ntfy://ntfy.sh/topic';
 const IMPORT_FAILED = 'IMPORT_FAILED';
 const REQUEST_AVAILABLE = 'REQUEST_AVAILABLE';
 const GRABBED = 'GRABBED';
-
-class FakeLive implements LiveEvents {
-	readonly handlers = new Map<string, Set<LiveHandler>>();
-	readonly resets = new Set<ResetListener>();
-
-	on(type: string, handler: LiveHandler): () => void {
-		const handlers = this.handlers.get(type) ?? new Set<LiveHandler>();
-		handlers.add(handler);
-		this.handlers.set(type, handlers);
-		return () => handlers.delete(handler);
-	}
-
-	onReset(listener: ResetListener): () => void {
-		this.resets.add(listener);
-		return () => this.resets.delete(listener);
-	}
-
-	emit(type: string, data: unknown): void {
-		const message: LiveMessage = { seq: 1, epoch: 'E', type, topic: '', data };
-		this.handlers.get(type)?.forEach((handler) => handler(message));
-	}
-}
 
 function notification(id: string, read = false): NotificationResponse {
 	return {

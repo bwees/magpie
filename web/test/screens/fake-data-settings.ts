@@ -1,12 +1,10 @@
-// Fake data for the Settings and setup screens (stream W4). Kept apart from fake-data.ts to limit merge conflicts.
+// Fake data for the Settings and setup screens. Kept apart from fake-data.ts to limit merge conflicts.
 import type {
 	ConnectionsResponse,
 	DownloadOptionsResponse,
 	HardlinkCheckResponse,
 	LibraryScanResponse,
 	MeResponse,
-	NotificationKindResponse,
-	NotificationUrlResponse,
 	SearchOptionsResponse,
 	ServiceHealthResponse,
 	SetupProgressResponse,
@@ -130,58 +128,6 @@ export const STORAGE_THRESHOLDS: StorageThresholdsResponse = {
 	finishedSeasonDays: 180,
 	largeGbPerHour: 8
 };
-
-const KINDS: [string, string, string, boolean][] = [
-	['REQUEST_APPROVED', 'Request approved', 'REQUESTER', false],
-	['REQUEST_DECLINED', 'Request declined', 'REQUESTER', false],
-	['REQUEST_AVAILABLE', 'Request available', 'REQUESTER', false],
-	['ISSUE_REPLY', 'Issue reply', 'REQUESTER', false],
-	['ISSUE_RESOLVED', 'Issue resolved', 'REQUESTER', false],
-	['REQUEST_PENDING', 'Request waiting for approval', 'ADMIN', false],
-	['ISSUE_REPORTED', 'Issue reported', 'ADMIN', false],
-	['IMPORT_FAILED', 'Import failed', 'ADMIN', false],
-	['DOWNLOAD_FAILED', 'Download failed', 'ADMIN', false],
-	['TRANSCODE_FAILED', 'Transcode failed', 'ADMIN', false],
-	['SERVICE_UNREACHABLE', 'Service unreachable', 'ADMIN', false],
-	['AGENT_OFFLINE', 'Agent offline', 'ADMIN', false],
-	['GRABBED', 'Release grabbed', 'ADMIN', true],
-	['IMPORTED', 'File imported', 'ADMIN', true],
-	['TRANSCODED', 'File transcoded', 'ADMIN', true],
-	['BLOCKED_FILE_REJECTED', 'Release rejected for a blocked file', 'ADMIN', true]
-];
-
-const ADMIN_SCOPE = 'ADMIN';
-
-export const NOTIFICATION_KINDS: NotificationKindResponse[] = KINDS.map(
-	([kind, label, scope, optIn]) => ({
-		kind,
-		label,
-		scope,
-		optIn,
-		default: scope === ADMIN_SCOPE && !optIn
-	})
-);
-
-export const NOTIFICATION_URLS: NotificationUrlResponse[] = [
-	{
-		id: 'N1',
-		label: 'Phone',
-		maskedUrl: 'ntfy://ntfy.sh/magp…',
-		kinds: NOTIFICATION_KINDS.filter((kind) => kind.default).map((kind) => kind.kind),
-		createdAt: '2026-09-01T12:00:00Z',
-		lastSentAt: '2026-10-11T09:00:00Z',
-		lastError: ''
-	},
-	{
-		id: 'N2',
-		label: 'Discord',
-		maskedUrl: 'discord://…@1234',
-		kinds: [],
-		createdAt: '2026-10-11T11:00:00Z',
-		lastSentAt: null,
-		lastError: ''
-	}
-];
 
 /** The admin right after a reload in the middle of setup. */
 export const SETUP_ME: MeResponse = { ...ME, setupInProgress: true };

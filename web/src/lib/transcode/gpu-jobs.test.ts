@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { JobListResponse, JobProgressed, JobResponse } from '$lib/sdk';
-import type { LiveHandler, ResetListener } from '$lib/live/live-connection';
-import type { LiveMessage } from '$lib/live/protocol';
+import { FakeLive } from '$lib/live/fake-live';
 import { LoadStatus } from '$lib/load-status';
 import { GpuJobsManager, type GpuJobsApi } from './gpu-jobs-manager.svelte';
 import {
@@ -75,25 +74,6 @@ function fakeApi(jobs: JobResponse[], backlog = 0) {
 }
 
 const notify = () => ({ success: vi.fn(), error: vi.fn() });
-
-class FakeLive {
-	handlers = new Map<string, LiveHandler>();
-	reset: ResetListener | undefined;
-
-	on(type: string, handler: LiveHandler) {
-		this.handlers.set(type, handler);
-		return () => this.handlers.delete(type);
-	}
-
-	onReset(listener: ResetListener) {
-		this.reset = listener;
-		return () => (this.reset = undefined);
-	}
-
-	emit(type: string, data: unknown = {}) {
-		this.handlers.get(type)?.({ type, data } as LiveMessage);
-	}
-}
 
 describe('GpuJobsManager', () => {
 	it('counts skipped files and those waiting for a capable agent', async () => {
@@ -217,10 +197,10 @@ describe('GpuJobsManager', () => {
 		for (const event of [JobEvent.QUEUED, JobEvent.STARTED, JobEvent.FAILED, JobEvent.VERIFIED]) {
 			live.emit(event);
 		}
-		live.reset?.();
+		live.reset();
 		expect(api.list).toHaveBeenCalledTimes(6);
 		stop();
-		expect(live.handlers.size).toBe(0);
+		expect(live.listeners).toBe(0);
 	});
 
 	it('keeps a job running while the agent checks its output', async () => {

@@ -80,18 +80,12 @@ function ago(ms: number): string {
 	return new Date(Date.parse(NOW) - ms).toISOString();
 }
 
-// ---- W0 design system: detail popovers ----
-
 /** Why the basement GPU fails its encoder checks. */
 export const FAILED_CHECK_REASON = 'not supported';
 
 /** Longer than a phone row, so only a tap shows all of it. */
 export const LONG_REQUEST_REASON =
 	'No release met the 1080p profile after 3 searches. The best release was 720p WEB-DL from TorrentLeech.';
-
-// ---- end W0 design system ----
-
-// ---- W3 library, requests and storage ----
 
 /** The live percent of the Oppenheimer download, for the poster's bar and icon label. */
 export const W3_DOWNLOAD_PERCENT = 42;
@@ -201,8 +195,6 @@ export const STORAGE: StorageResponse = {
 		])
 	]
 };
-
-// ---- end W3 library, requests and storage ----
 
 const ADMIN_ROLE = 'ADMIN';
 const REQUEST_ORIGIN = 'REQUEST';
@@ -407,25 +399,6 @@ export const TITLES = [...MOVIES, ...SERIES];
 export const MOVIE_ID = 'M1';
 export const SERIES_ID = 'S1';
 
-// --- W0 shared data model: the wanted flag, live percent and per-episode steps of pipeline rows,
-// and the wanted count of coverage rows. Pages do not read these fields yet. ---
-
-function w0PipelineFields(): Pick<
-	PipelineRowResponse,
-	'wanted' | 'percent' | 'requestId' | 'steps'
-> {
-	return { wanted: true, percent: null, requestId: null, steps: stepsNotRun() };
-}
-
-function w0WantedEpisodes(titleId: string): number {
-	return SERIES.find((title) => title.id === titleId)?.wantedEpisodeCount ?? 0;
-}
-
-// --- End of the W0 block. ---
-
-// --- W1 Title page: the per-episode steps of Severance and two movies, Severance's episode files,
-// the seasons a requester can ask for, and a requester account. Only the Title page reads these. ---
-
 const W1_SEVERANCE_RELEASE = 'Severance.S01.2160p.ATVP.WEB-DL.DDP5.1.HDR.H.265-FLUX';
 const W1_SEVERANCE_S2_RELEASE = 'Severance.S02.2160p.ATVP.WEB-DL.DDP5.1.HDR.H.265-FLUX';
 const W1_DUNE_RELEASE = 'Dune.Part.Two.2024.2160p.WEB-DL.DDP5.1.Atmos.HDR.H.265-FLUX';
@@ -586,8 +559,6 @@ export const W1_REQUESTER: MeResponse = {
 
 export const W1_NO_FILE_ACCESS: TitleAccessResponse = { manageFiles: false };
 
-// --- End of the W1 block. ---
-
 function row(overrides: Partial<PipelineRowResponse>): PipelineRowResponse {
 	return {
 		titleId: MOVIE_ID,
@@ -599,7 +570,9 @@ function row(overrides: Partial<PipelineRowResponse>): PipelineRowResponse {
 		failed: false,
 		detail: '',
 		updatedAt: ago(HOUR_MS),
-		...w0PipelineFields(),
+		wanted: true,
+		percent: null,
+		requestId: null,
 		steps: w1Steps(overrides.titleId ?? MOVIE_ID, overrides.episodeId),
 		...overrides
 	};
@@ -660,11 +633,10 @@ export const PIPELINE: PipelineRowResponse[] = [
 ];
 
 /** Rows still moving through the pipeline: what "Live now" and the Activity badge show. */
-export const ACTIVE_PIPELINE = PIPELINE.filter(
+const ACTIVE_PIPELINE = PIPELINE.filter(
 	(entry) => entry.stage !== Stage.AVAILABLE && entry.stage !== Stage.REQUESTED && !entry.failed
 );
 
-/** See the "W2 shell and events" block at the end of this file. */
 export const ATTENTION: AttentionItemResponse[] = needsYouItems();
 
 function request(overrides: Partial<RequestResponse>): RequestResponse {
@@ -797,11 +769,16 @@ export function requestById(id: string): RequestResponse | undefined {
 	return [...REQUESTS, TITLE_REQUEST].find((r) => r.id === id);
 }
 
+const W5_SEVERANCE_TMDB = 205;
+const W5_DECLINED_TMDB = 206;
+
 const REQUESTED_MEDIA: Record<number, Pick<DiscoverDetailResponse, 'name' | 'year' | 'kind'>> = {
 	101: { name: 'The Zone of Interest', year: 2023, kind: MediaKind.MOVIE },
 	102: { name: 'Shōgun', year: 2024, kind: MediaKind.SERIES },
 	103: { name: 'Anatomy of a Fall', year: 2023, kind: MediaKind.MOVIE },
-	104: { name: 'Dune: Part Two', year: 2024, kind: MediaKind.MOVIE }
+	104: { name: 'Dune: Part Two', year: 2024, kind: MediaKind.MOVIE },
+	[W5_SEVERANCE_TMDB]: { name: 'Severance', year: 2022, kind: MediaKind.SERIES },
+	[W5_DECLINED_TMDB]: { name: 'Perfect Days', year: 2023, kind: MediaKind.MOVIE }
 };
 
 export const TRENDING: DiscoverResponse = {
@@ -1055,26 +1032,6 @@ export const TRANSCODE_BACKLOG: BacklogResponse = {
 	skipped: { [SkipReason.ALREADY_TARGET]: 120, [SkipReason.NO_CAPABLE_AGENT]: 4 }
 };
 
-export const JOBS: JobListResponse = {
-	backlog: TRANSCODE_BACKLOG.backlog,
-	skipped: TRANSCODE_BACKLOG.skipped,
-	counts: {},
-	total: 2,
-	jobs: [
-		job({}),
-		job({
-			id: 'J2',
-			state: JobState.QUEUED,
-			title: 'M6',
-			titleName: 'The Holdovers',
-			fileName: 'The Holdovers (2023).mkv',
-			agent: null,
-			agentName: '',
-			progress: 0
-		})
-	]
-};
-
 const PROFILE_1080 = 'P1';
 
 export const PROFILES: ProfileSummaryResponse[] = [
@@ -1175,7 +1132,10 @@ export const COVERAGE: TitleCoverageResponse[] = [
 	{ title: 'S2', episodesWithFile: 6, episodesAvailable: 6, sizeBytes: 24 * GIB },
 	{ title: 'S3', episodesWithFile: 2, episodesAvailable: 2, sizeBytes: 9 * GIB },
 	{ title: 'S4', episodesWithFile: 9, episodesAvailable: 9, sizeBytes: 31 * GIB }
-].map((coverage) => ({ ...coverage, episodesWanted: w0WantedEpisodes(coverage.title) }));
+].map((coverage) => ({
+	...coverage,
+	episodesWanted: SERIES.find((title) => title.id === coverage.title)?.wantedEpisodeCount ?? 0
+}));
 
 export function mediaFile(titleId: string): MediaFileResponse {
 	return {
@@ -1348,10 +1308,6 @@ export const SERIES_SEARCH: SearchResponse = {
 		})
 	]
 };
-
-// ---------------------------------------------------------------------------------------------
-// W2 shell and events: "Needs you", the resolved line, the bell, the run log and the History page.
-// ---------------------------------------------------------------------------------------------
 
 function attention(
 	overrides: Partial<AttentionItemResponse> & Pick<AttentionItemResponse, 'id' | 'kind' | 'ref'>
@@ -1595,9 +1551,6 @@ export const HISTORY: HistoryEntryResponse[] = [
 	})
 ];
 
-// ---- W5 Home and Activity: the GPU board with named phases and a waiting job, and a queue that
-// pages on the server. ----
-
 const W5_QUEUED_JOBS = 12;
 const W5_CHECKING_PROGRESS = 0.12;
 const W5_FETCHED = 1;
@@ -1642,8 +1595,9 @@ const W5_QUEUE: JobResponse[] = Array.from({ length: W5_QUEUED_JOBS }, (_, index
 );
 
 /** The board without the queue, as the server lists it. */
-export const W5_JOBS: JobListResponse = {
-	...JOBS,
+export const JOBS: JobListResponse = {
+	backlog: TRANSCODE_BACKLOG.backlog,
+	skipped: TRANSCODE_BACKLOG.skipped,
 	counts: {
 		[JobState.ENCODING]: 1,
 		[JobState.CHECKING]: 1,
@@ -1658,7 +1612,7 @@ export const W5_JOBS: JobListResponse = {
 export function w5QueuePage(params: URLSearchParams): JobListResponse {
 	const offset = Number(params.get('offset') ?? 0);
 	const limit = Number(params.get('limit') ?? W5_QUEUED_JOBS);
-	return { ...W5_JOBS, jobs: W5_QUEUE.slice(offset, offset + limit), total: W5_QUEUE.length };
+	return { ...JOBS, jobs: W5_QUEUE.slice(offset, offset + limit), total: W5_QUEUE.length };
 }
 
 // Live now: Severance's season 2 pack downloads two episodes under one Download, and Dune encodes.
@@ -1692,8 +1646,6 @@ export const W5_ACTIVE_PIPELINE: PipelineRowResponse[] = [
 
 // Requester Home: Maya asked for Severance season 2, which downloads while season 1 waits for a
 // missing episode, and a movie request that an admin declined with a reason.
-const W5_SEVERANCE_TMDB = 205;
-const W5_DECLINED_TMDB = 206;
 export const W5_DECLINE_REASON = 'Already in the library as a 4K remux.';
 
 const W5_SEASON_REQUEST = request({
@@ -1717,21 +1669,11 @@ const W5_DECLINED_REQUEST = request({
 	decidedAt: ago(HOUR_MS)
 });
 
-const W5_REQUESTED_MEDIA: Record<number, Pick<DiscoverDetailResponse, 'name' | 'year' | 'kind'>> = {
-	[W5_SEVERANCE_TMDB]: { name: 'Severance', year: 2022, kind: MediaKind.SERIES },
-	[W5_DECLINED_TMDB]: { name: 'Perfect Days', year: 2023, kind: MediaKind.MOVIE }
-};
-
-/** The requester's list: their two W5 requests around the shared ones. */
+/** The requester's list: their two requests around the shared ones. */
 export function w5RequesterRequests(params: URLSearchParams): RequestListResponse {
 	if (params.has('titleId')) return requestList(params);
 	const items = [W5_SEASON_REQUEST, ...REQUESTS, W5_DECLINED_REQUEST];
 	return { items, total: items.length, counts: REQUEST_COUNTS };
-}
-
-export function w5DiscoverDetail(tmdbId: number): DiscoverDetailResponse {
-	const media = W5_REQUESTED_MEDIA[tmdbId];
-	return media ? { ...discoverDetail(tmdbId), ...media } : discoverDetail(tmdbId);
 }
 
 /** The stage of each request's own seasons: season 2 downloads, whatever season 1 does. */
@@ -1813,5 +1755,3 @@ export const W5_NOTIFICATION_URLS: NotificationUrlResponse[] = [
 	}),
 	w5Destination({ id: 'N3', label: 'Email', maskedUrl: 'smtp://…@mail.example.com' })
 ];
-
-// ---- end W5 ----

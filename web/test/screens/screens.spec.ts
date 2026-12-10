@@ -109,16 +109,7 @@ async function openSeasonRequest(page: Page): Promise<void> {
 	await settleAnimations(dialog);
 }
 
-const DESIGN_SYSTEM_PATH = '/proposal-styles';
-
-async function openConfirmDialog(page: Page): Promise<void> {
-	await page.getByRole('button', { name: 'Delete files…' }).click();
-	const dialog = page.getByRole('alertdialog');
-	await expect(dialog).toBeVisible();
-	await settleAnimations(dialog);
-}
-
-/** Settings and setup screens (stream W4). */
+/** Settings and setup screens. */
 const DOWNLOADS_PATH = '/settings/downloads';
 const UNSAVED_SEED_RATIO = '0';
 
@@ -161,11 +152,10 @@ const SETTINGS_SCREENS: Screen[] = [
 		open: openRemoveFolder,
 		viewportOnly: true
 	},
-	{ name: 'settings-notifications', path: '/settings/notifications' },
 	{ name: 'setup-resume', path: '/setup', prepare: resumeSetup, open: failQbittorrent }
 ];
 
-/** W5: opens the form of the destination whose last send failed. */
+/** Opens the form of the destination whose last send failed. */
 async function openDestination(page: Page): Promise<void> {
 	await page.getByRole('button', { name: 'Edit Discord' }).click();
 	await expect(page.getByRole('button', { name: 'Send test' })).toBeVisible();
@@ -219,13 +209,6 @@ const SCREENS: Screen[] = [
 		name: 'notification-destination-edit',
 		path: '/settings/notifications',
 		open: openDestination
-	},
-	{ name: 'design-system', path: DESIGN_SYSTEM_PATH },
-	{
-		name: 'confirm-dialog',
-		path: DESIGN_SYSTEM_PATH,
-		open: openConfirmDialog,
-		viewportOnly: true
 	}
 ];
 
@@ -362,41 +345,46 @@ test('the phone search opens full screen with the input focused', async ({ page 
 	await expect(page.getByRole('button', { name: 'Close search' })).toBeVisible();
 });
 
-test('a tap on a status icon shows its label and detail', async ({ page }) => {
-	await visit(page, DESIGN_SYSTEM_PATH);
-	await page.getByRole('button', { name: 'Import failed' }).tap();
-	const details = page.locator('[data-slot=detail-popover]');
-	await expect(details).toContainText('Import failed');
-	await expect(details).toContainText('No video file in the download folder.');
-});
-
 test('the processing icon stops turning under reduced motion', async ({ page }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
-	await visit(page, DESIGN_SYSTEM_PATH);
-	const spinner = page.getByRole('button', { name: 'Processing' }).locator('svg');
+	await visit(page, '/movies');
+	const spinner = page.getByRole('button', { name: 'Processing' }).first().locator('svg');
 	expect(await spinner.evaluate((icon) => getComputedStyle(icon).animationName)).toBe('none');
 
 	await page.emulateMedia({ reducedMotion: 'no-preference' });
 	expect(await spinner.evaluate((icon) => getComputedStyle(icon).animationName)).toBe('spin');
 });
 
-test('Undo appears in the toast after an action that can be undone', async ({ page }) => {
-	await visit(page, DESIGN_SYSTEM_PATH);
-	await page.getByRole('button', { name: 'Dismiss with Undo' }).click();
-	await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
-});
+const DOWNLOAD_LABEL = `Downloading ${W3_DOWNLOAD_PERCENT}%`;
 
-test('a tap on a failed agent check shows the reason', async ({ page }) => {
-	await visit(page, '/activity/agents');
-	await page.getByRole('button', { name: 'HEVC 10: failed' }).first().tap();
-	await expect(page.locator('[data-slot=detail-popover]')).toContainText(FAILED_CHECK_REASON);
-});
+const DETAIL_TAPS = [
+	{
+		what: 'a failed agent check shows the reason',
+		path: '/activity/agents',
+		button: 'HEVC 10: failed',
+		shows: FAILED_CHECK_REASON
+	},
+	{
+		what: 'a request reason shows the full text',
+		path: '/requests',
+		button: LONG_REQUEST_REASON,
+		shows: LONG_REQUEST_REASON
+	},
+	{
+		what: 'a poster status icon shows the stage and the download percent',
+		path: '/movies',
+		button: DOWNLOAD_LABEL,
+		shows: DOWNLOAD_LABEL
+	}
+];
 
-test('a tap on a request reason shows the full text', async ({ page }) => {
-	await visit(page, '/requests');
-	await page.getByRole('button', { name: LONG_REQUEST_REASON }).first().tap();
-	await expect(page.locator('[data-slot=detail-popover]')).toContainText(LONG_REQUEST_REASON);
-});
+for (const { what, path, button, shows } of DETAIL_TAPS) {
+	test(`a tap on ${what}`, async ({ page }) => {
+		await visit(page, path);
+		await page.getByRole('button', { name: button }).first().tap();
+		await expect(page.locator('[data-slot=detail-popover]')).toContainText(shows);
+	});
+}
 
 test('the phone avatar menu has Storage, Settings and Sign out', async ({ page }, info) => {
 	test.skip(!isPhone(info), 'phone layout only');
@@ -405,15 +393,6 @@ test('the phone avatar menu has Storage, Settings and Sign out', async ({ page }
 	await expect(page.getByRole('menuitem', { name: 'Storage' })).toBeVisible();
 	await expect(page.getByRole('menuitem', { name: 'Settings' })).toBeVisible();
 	await expect(page.getByRole('menuitem', { name: 'Sign out' })).toBeVisible();
-});
-
-// ---- W3 library, requests and storage ----
-
-test('a tap on a poster status icon shows the stage and the download percent', async ({ page }) => {
-	const label = `Downloading ${W3_DOWNLOAD_PERCENT}%`;
-	await visit(page, '/movies');
-	await page.getByRole('button', { name: label }).tap();
-	await expect(page.locator('[data-slot=detail-popover]')).toContainText(label);
 });
 
 test('a series poster names its missing episodes', async ({ page }) => {
@@ -437,10 +416,6 @@ test('approve acts at once and offers Undo', async ({ page }) => {
 	await page.getByRole('button', { name: 'Approve', exact: true }).first().click();
 	await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
 });
-
-// ---- end W3 ----
-
-// --- W1 Title page ---
 
 const REQUESTS_PATH = '/api/requests';
 const SEASON_REQUEST_MONITORED = 1;
@@ -525,8 +500,6 @@ test('Delete title asks first, and Cancel keeps the title', async ({ page }) => 
 	await expect(confirm).toHaveCount(0);
 });
 
-// --- End of the W1 block. ---
-
 test('Home has no Clear, and a request row has no Dismiss', async ({ page }) => {
 	await visit(page, '/');
 	await expect(page.getByRole('button', { name: 'Clear' })).toHaveCount(0);
@@ -574,8 +547,6 @@ test('"/" moves the focus to the search', async ({ page }, info) => {
 	await expect(page.getByRole('searchbox', { name: 'Search titles' })).toBeFocused();
 });
 
-// ---- W5 Home and Activity ----
-
 const W5_LAST_QUEUED_JOB = 'Severance S01E12';
 
 test('the GPU queue pages on the server and reaches the last queued job (HA06)', async ({
@@ -621,5 +592,3 @@ test('requester Home shows the requested season’s stage and why a request was 
 	await expect(requests.getByText(W5_DECLINE_REASON)).toBeVisible();
 	await expect(page.getByRole('link', { name: 'See all' })).toHaveAttribute('href', '/requests');
 });
-
-// ---- end W5 ----

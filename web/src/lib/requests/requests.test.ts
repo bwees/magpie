@@ -7,8 +7,7 @@ import type {
 	RequestResponse
 } from '$lib/sdk';
 import { LoadStatus } from '$lib/load-status';
-import type { LiveHandler, ResetListener } from '$lib/live/live-connection';
-import type { LiveMessage } from '$lib/live/protocol';
+import { FakeLive } from '$lib/live/fake-live';
 import type { RequestsApi } from './requests-api';
 import { PendingRequests } from './pending-requests.svelte';
 import { RequestsPage } from './requests-page.svelte';
@@ -135,30 +134,6 @@ class FakeApi implements RequestsApi {
 
 	#set(id: string, status: RequestStatus): void {
 		this.rows = this.rows.map((r) => (r.id === id ? { ...r, status } : r));
-	}
-}
-
-class FakeLive {
-	readonly handlers = new Map<string, LiveHandler[]>();
-	readonly resets: ResetListener[] = [];
-
-	on(type: string, handler: LiveHandler): () => void {
-		this.handlers.set(type, [...(this.handlers.get(type) ?? []), handler]);
-		return () =>
-			this.handlers.set(
-				type,
-				(this.handlers.get(type) ?? []).filter((h) => h !== handler)
-			);
-	}
-
-	onReset(listener: ResetListener): () => void {
-		this.resets.push(listener);
-		return () => undefined;
-	}
-
-	emit(type: string): void {
-		const message: LiveMessage = { seq: 1, epoch: 'e', type, topic: '', data: {} };
-		for (const handler of this.handlers.get(type) ?? []) handler(message);
 	}
 }
 
