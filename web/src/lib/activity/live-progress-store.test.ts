@@ -5,7 +5,7 @@ import type { DownloadProgressed, JobProgressed, PipelineRowResponse } from '$li
 import { pipelineRow } from '$lib/testing/fixtures';
 import { JobState } from '$lib/transcode/gpu-jobs';
 import { LiveEventType, type LiveEvents } from './activity-source';
-import { LIVE_SAMPLE_COUNT, LiveProgressStore, WorkKind } from './live-progress-store.svelte';
+import { LiveProgressStore, WorkKind } from './live-progress-store.svelte';
 import { DownloadPhase, StepName, StepState, stepsNotRun } from './steps';
 import { Stage } from './pipeline';
 
@@ -14,7 +14,6 @@ const OTHER_TITLE = 'T2';
 const DOWNLOAD = 'D1';
 const JOB = 'J1';
 const SPEED = 12_000_000;
-const OTHER_SPEED = 3_000_000;
 const NANOS_PER_SECOND = 1e9;
 const SECONDS_LEFT = 240;
 const HALF = 0.5;
@@ -168,59 +167,20 @@ describe('LiveProgressStore', () => {
 		expect(store.byTitle(TITLE)).toEqual([]);
 	});
 
-	it('samples the total speed of the fresh Downloads', () => {
-		const { store, live } = setup();
-		store.track([downloadingRow(TITLE, 'E1'), downloadingRow(OTHER_TITLE, 'E9', 'D2')]);
-		live.emit(LiveEventType.DOWNLOAD_PROGRESSED, downloadProgress(DOWNLOAD, SPEED));
-		live.emit(LiveEventType.DOWNLOAD_PROGRESSED, downloadProgress('D2', OTHER_SPEED));
-
-		store.sample();
-
-		expect(store.samples).toEqual([{ at: START, downBps: SPEED + OTHER_SPEED }]);
-	});
-
-	it('takes no samples while offline: it marks one gap and the work as stale (HA07)', () => {
+	it('marks the work stale while offline and fresh again on the next report (HA07)', () => {
 		const { clock, store, live } = setup();
 		store.track([downloadingRow(TITLE, 'E1')]);
 		live.emit(LiveEventType.DOWNLOAD_PROGRESSED, downloadProgress(DOWNLOAD, SPEED));
-		store.sample();
-
-		clock.online = false;
-		for (const tick of [1, 2, 3]) {
-			clock.now = START + tick * STEP_MS;
-			store.sample();
-		}
-
-		expect(store.samples).toEqual([
-			{ at: START, downBps: SPEED },
-			{ at: START + STEP_MS, downBps: null }
-		]);
-		expect(store.get(WorkKind.DOWNLOAD, DOWNLOAD)).toMatchObject({ stale: true, sampledAt: START });
-	});
-
-	it('keeps the gap open after a reconnect until a Download reports again', () => {
-		const { clock, store, live } = setup();
-		store.track([downloadingRow(TITLE, 'E1')]);
-		clock.online = false;
-		store.sample();
-		clock.online = true;
-		clock.now = START + STEP_MS;
-		store.sample();
-		expect(store.samples).toEqual([{ at: START, downBps: null }]);
-
-		live.emit(LiveEventType.DOWNLOAD_PROGRESSED, downloadProgress(DOWNLOAD, SPEED));
-		store.sample();
-		expect(store.samples.at(-1)).toEqual({ at: START + STEP_MS, downBps: SPEED });
+		store.checkConnection();
 		expect(store.get(WorkKind.DOWNLOAD, DOWNLOAD)?.stale).toBe(false);
-	});
 
-	it('keeps only the newest samples', () => {
-		const { clock, store } = setup();
-		for (let tick = 0; tick <= LIVE_SAMPLE_COUNT; tick++) {
-			clock.now = START + tick * STEP_MS;
-			store.sample();
-		}
-		expect(store.samples).toHaveLength(LIVE_SAMPLE_COUNT);
-		expect(store.samples[0].at).toBe(START + STEP_MS);
+		clock.online = false;
+		clock.now = START + STEP_MS;
+		store.checkConnection();
+		expect(store.get(WorkKind.DOWNLOAD, DOWNLOAD)).toMatchObject({ stale: true, sampledAt: START });
+
+		clock.online = true;
+		live.emit(LiveEventType.DOWNLOAD_PROGRESSED, downloadProgress(DOWNLOAD, SPEED));
+		expect(store.get(WorkKind.DOWNLOAD, DOWNLOAD)?.stale).toBe(false);
 	});
 });
