@@ -21,9 +21,13 @@ const (
 	ExternalIDSourceTMDB   = "TMDB"
 	ExternalIDSourceImport = "IMPORT"
 
-	orderByName    = "name COLLATE NOCASE, year, id"
-	orderByAdded   = "added_at DESC, id"
-	orderByYear    = "year DESC, name COLLATE NOCASE, id"
+	orderByName  = "name COLLATE NOCASE, year, id"
+	orderByAdded = "added_at DESC, id"
+	orderByYear  = "year DESC, name COLLATE NOCASE, id"
+	// orderByNextAiring puts the title with the soonest announced, unreleased episode first; titles
+	// without one follow by name.
+	orderByNextAiring = "(SELECT MIN(e.air_date) FROM catalog_episodes e WHERE e.title_id = catalog_titles.id " +
+		"AND NOT e.released AND e.air_date IS NOT NULL) ASC NULLS LAST, " + orderByName
 	orderEpisodes  = "season_number, episode_number"
 	likeWildcard   = "%"
 	likeEscape     = `\`
@@ -303,6 +307,8 @@ const (
 	TitleSortName  TitleSort = "NAME"
 	TitleSortAdded TitleSort = "ADDED"
 	TitleSortYear  TitleSort = "YEAR"
+	// TitleSortNextAiring: the soonest next episode first; titles without one follow by name.
+	TitleSortNextAiring TitleSort = "NEXT_AIRING"
 )
 
 // SeriesSummary is what a series row on the TV page shows besides the Title itself.
@@ -406,6 +412,8 @@ func (r *Repository) titleRows(conn *gorm.DB, q TitleQuery) ([]titleRow, error) 
 		order = orderByAdded
 	case TitleSortYear:
 		order = orderByYear
+	case TitleSortNextAiring:
+		order = orderByNextAiring
 	}
 	var rows []titleRow
 	err := query.Order(order).Find(&rows).Error

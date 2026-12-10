@@ -134,6 +134,20 @@ func TestCoverageCountsOnlyFilesOfWantedEpisodes(t *testing.T) {
 	}
 }
 
+func TestCoverageSortsByMissingEpisodes(t *testing.T) {
+	catalog := catalogtest.NewFake(catalogtest.Fixture{})
+	complete, refs := coverageSeries(catalog, 1)
+	missing, _ := coverageSeries(catalog, 3)
+	h := serveLibraryWith(t, catalog, true, batchFile(complete, false, refs[0]))
+	query := fmt.Sprintf("/api/library/coverage?titles=%s&titles=%s", complete, missing)
+
+	coverage := getJSON[[]library.TitleCoverageResponse](t, h, query+"&sort=MISSING", http.StatusOK)
+	if len(coverage) != 2 || coverage[0].Title != missing || coverage[1].Title != complete {
+		t.Errorf("coverage = %+v, want the series with the most missing episodes first", coverage)
+	}
+	getJSON[any](t, h, query+"&sort=SIZE", http.StatusBadRequest)
+}
+
 func TestCoverageCountsEpisodesPerTitleForAdminsOnly(t *testing.T) {
 	catalog := catalogtest.NewFake(catalogtest.Fixture{})
 	series, refs := coverageSeries(catalog, 1)

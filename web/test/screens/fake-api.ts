@@ -131,7 +131,10 @@ const ENDPOINTS: Endpoint[] = [
 	{ path: /^\/api\/transcode\/jobs$/, respond: () => data.JOBS },
 	{ path: /^\/api\/transcode\/settings$/, respond: () => data.TRANSCODE_SETTINGS },
 	{ path: /^\/api\/transcode\/backlog$/, respond: () => data.TRANSCODE_BACKLOG },
-	{ path: /^\/api\/transcode\/exclusions$/, respond: () => [] }
+	{ path: /^\/api\/transcode\/exclusions$/, respond: () => [] },
+	// ---- W3 library, requests and storage ----
+	{ path: /^\/api\/library\/storage$/, respond: () => data.STORAGE }
+	// ---- end W3 ----
 ];
 
 function posterSvg(id: string): string {

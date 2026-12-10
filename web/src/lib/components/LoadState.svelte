@@ -1,14 +1,8 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { LoadStatus } from '$lib/load-status';
+	import { LoadStatus, type BlockView } from '$lib/load-status';
 	import EmptyState from './EmptyState.svelte';
 	import LoadError from './LoadError.svelte';
-
-	interface BlockLike {
-		status: LoadStatus;
-		error: string;
-		empty: boolean;
-	}
 
 	/** The one loading, error and empty state for a block of data. */
 	let {
@@ -20,7 +14,7 @@
 		children,
 		class: className
 	}: {
-		block: BlockLike;
+		block: BlockView;
 		/** Names the data, such as "downloads", for "Could not load downloads." and screen readers. */
 		what: string;
 		/** The one-sentence empty state. */

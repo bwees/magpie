@@ -28,6 +28,9 @@ import type {
 	RequestResponse,
 	SearchResponse,
 	SeasonResponse,
+	StorageGroupResponse,
+	StorageResponse,
+	StorageTitleResponse,
 	TimelineEntryResponse,
 	TitleAccessResponse,
 	TitleCoverageResponse,
@@ -77,6 +80,119 @@ export const LONG_REQUEST_REASON =
 	'No release met the 1080p profile after 3 searches. The best release was 720p WEB-DL from TorrentLeech.';
 
 // ---- end W0 design system ----
+
+// ---- W3 library, requests and storage ----
+
+/** The live percent of the Oppenheimer download, for the poster's bar and icon label. */
+export const W3_DOWNLOAD_PERCENT = 42;
+
+const W3_KIND_MOVIE = 'MOVIE';
+const W3_KIND_SERIES = 'SERIES';
+const W3_NEVER_WATCHED = 'NEVER_WATCHED';
+const W3_STALE = 'STALE';
+const W3_FINISHED_SEASON = 'FINISHED_SEASON';
+const W3_LARGE = 'LARGE';
+const W3_EPISODE_SECONDS = 3_000;
+const W3_MOVIE_SECONDS = 9_000;
+
+function w3Group(overrides: Partial<StorageGroupResponse>): StorageGroupResponse {
+	return {
+		season: null,
+		episodes: 0,
+		episodesWatched: 0,
+		durationSeconds: W3_MOVIE_SECONDS,
+		files: ['F-storage'],
+		importedAt: ago(400 * DAY_MS),
+		kept: false,
+		monitored: true,
+		reasons: [],
+		sizeBytes: 0,
+		watch: { lastPlayedAt: null, plays: 0, started: false, viewers: 0 },
+		...overrides
+	};
+}
+
+function w3Movie(
+	title: string,
+	name: string,
+	year: number,
+	group: Partial<StorageGroupResponse>
+): StorageTitleResponse {
+	const totals = w3Group(group);
+	return { title, name, year, kind: W3_KIND_MOVIE, seasons: [totals], totals };
+}
+
+function w3Series(
+	title: string,
+	name: string,
+	year: number,
+	seasons: Partial<StorageGroupResponse>[]
+): StorageTitleResponse {
+	const groups = seasons.map((season, index) =>
+		w3Group({ season: index + 1, durationSeconds: W3_EPISODE_SECONDS, ...season })
+	);
+	const totals = w3Group({
+		sizeBytes: groups.reduce((sum, group) => sum + group.sizeBytes, 0),
+		kept: groups.every((group) => group.kept)
+	});
+	return { title, name, year, kind: W3_KIND_SERIES, seasons: groups, totals };
+}
+
+export const STORAGE: StorageResponse = {
+	disks: [
+		{
+			paths: ['/media/movies', '/media/tv'],
+			totalBytes: 8 * 1024 * GIB,
+			freeBytes: 2.1 * 1024 * GIB,
+			magpieBytes: 4.6 * 1024 * GIB,
+			error: ''
+		}
+	],
+	sync: {
+		running: false,
+		syncedAt: ago(52 * MINUTE_MS),
+		startedAt: ago(53 * MINUTE_MS),
+		trusted: true,
+		playedPaths: 412,
+		matchedPaths: 410,
+		error: ''
+	},
+	thresholds: { neverWatchedDays: 90, staleDays: 180, finishedSeasonDays: 60, largeGbPerHour: 10 },
+	titles: [
+		w3Movie('M6', 'The Holdovers', 2023, {
+			sizeBytes: 62 * GIB,
+			reasons: [W3_NEVER_WATCHED, W3_LARGE]
+		}),
+		w3Movie('M3', 'Past Lives', 2023, { sizeBytes: 28 * GIB, reasons: [W3_NEVER_WATCHED] }),
+		w3Movie('M1', 'Dune: Part Two', 2024, {
+			sizeBytes: 68 * GIB,
+			reasons: [W3_STALE, W3_LARGE],
+			watch: { lastPlayedAt: ago(240 * DAY_MS), plays: 3, started: true, viewers: 2 }
+		}),
+		w3Series('S3', 'Chernobyl', 2019, [
+			{
+				sizeBytes: 21 * GIB,
+				episodes: 5,
+				episodesWatched: 5,
+				reasons: [W3_FINISHED_SEASON],
+				watch: { lastPlayedAt: ago(120 * DAY_MS), plays: 12, started: true, viewers: 1 }
+			}
+		]),
+		w3Series('S2', 'Slow Horses', 2022, [
+			{
+				sizeBytes: 24 * GIB,
+				episodes: 6,
+				episodesWatched: 2,
+				watch: { lastPlayedAt: ago(3 * DAY_MS), plays: 4, started: true, viewers: 1 }
+			}
+		]),
+		w3Series('S4', 'Station Eleven', 2021, [
+			{ sizeBytes: 17 * GIB, episodes: 9, episodesWatched: 9, kept: true }
+		])
+	]
+};
+
+// ---- end W3 library, requests and storage ----
 
 const ADMIN_ROLE = 'ADMIN';
 const REQUEST_ORIGIN = 'REQUEST';
@@ -342,6 +458,7 @@ export const PIPELINE: PipelineRowResponse[] = [
 		stage: Stage.DOWNLOADING,
 		downloadId: 'D1',
 		detail: '18.2 MB/s · 4 min left',
+		percent: W3_DOWNLOAD_PERCENT,
 		updatedAt: ago(2 * MINUTE_MS)
 	}),
 	row({

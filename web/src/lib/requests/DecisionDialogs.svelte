@@ -3,44 +3,12 @@
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
-	import ProfileSelect from '$lib/settings/quality/ProfileSelect.svelte';
 	import type { RequestsPage } from './requests-page.svelte';
 
 	let { page }: { page: RequestsPage } = $props();
 
-	const approveBusy = $derived(page.approving ? page.busy.has(page.approving.id) : false);
 	const declineBusy = $derived(page.declining ? page.busy.has(page.declining.id) : false);
 </script>
-
-<Dialog.Root
-	open={page.approving !== undefined}
-	onOpenChange={(open) => {
-		if (!open) page.approving = undefined;
-	}}
->
-	<Dialog.Content class="sm:max-w-md">
-		{#if page.approving}
-			<Dialog.Header>
-				<Dialog.Title>Approve {page.titleOf(page.approving)}?</Dialog.Title>
-				<Dialog.Description>
-					Magpie adds it to the library and starts searching with this quality profile.
-				</Dialog.Description>
-			</Dialog.Header>
-			<div class="grid gap-2">
-				<Label for="approve-profile">Quality profile</Label>
-				<ProfileSelect
-					id="approve-profile"
-					value={page.approveProfile}
-					onChange={(profileId) => (page.approveProfile = profileId)}
-				/>
-			</div>
-			<Dialog.Footer>
-				<Button variant="outline" onclick={() => (page.approving = undefined)}>Cancel</Button>
-				<Button disabled={approveBusy} onclick={() => page.approve()}>Approve</Button>
-			</Dialog.Footer>
-		{/if}
-	</Dialog.Content>
-</Dialog.Root>
 
 <Dialog.Root
 	open={page.declining !== undefined}

@@ -7,6 +7,7 @@ import {
 	type StatusCountResponse
 } from '$lib/sdk';
 import { LoadStatus } from '$lib/load-status';
+import { UNDO_TOAST_MS, showUndoToast, type UndoNotifier } from '$lib/components/undo-toast';
 import type { LiveEvents } from '$lib/activity/activity-source';
 import { SDK_REQUESTS_API, type RequestsApi } from './requests-api';
 import {
@@ -40,18 +41,26 @@ export class RequestsPage {
 	/** Requests with an action in flight. */
 	readonly busy = new SvelteSet<string>();
 
-	approving = $state<RequestResponse>();
-	approveProfile = $state<string>();
+	/** Approvals that wait for their Undo time to end, keyed by request ID, each with its send. */
+	readonly waiting = new SvelteMap<string, () => Promise<boolean>>();
+	defaultProfileId = $state<string>();
 	declining = $state<RequestResponse>();
 	declineReason = $state('');
 
 	readonly viewer: Viewer;
 	readonly #api: RequestsApi;
+	readonly #undo: UndoNotifier;
 	#latest: Promise<unknown> | undefined;
+	#defaultProfile: Promise<string | undefined> | undefined;
 
-	constructor(viewer: Viewer, api: RequestsApi = SDK_REQUESTS_API) {
+	constructor(
+		viewer: Viewer,
+		api: RequestsApi = SDK_REQUESTS_API,
+		undo: UndoNotifier = showUndoToast
+	) {
 		this.viewer = viewer;
 		this.#api = api;
+		this.#undo = undo;
 		this.filter = viewer.admin ? StatusFilter.PENDING : StatusFilter.ALL;
 	}
 
@@ -132,31 +141,54 @@ export class RequestsPage {
 		return request.requester.id === this.viewer.id && request.status === RequestStatus.PENDING;
 	}
 
-	/** Opens the approve dialog with the default profile picked. */
-	async askToApprove(request: RequestResponse): Promise<void> {
-		this.approving = request;
-		this.approveProfile = request.profileId;
-		try {
-			this.approveProfile = await this.#api.defaultProfile();
-		} catch {
-			// Keep the profile the request was created with.
-		}
+	/**
+	 * Approves at once with no dialog: with the picked profile, or else with the default profile. The
+	 * approval goes to the server when the Undo time ends, or when the page closes.
+	 */
+	async approveWith(request: RequestResponse, profileId?: string): Promise<void> {
+		if (this.busy.has(request.id)) return;
+		this.busy.add(request.id);
+		const profile = profileId ?? (await this.#defaultProfileFor(request));
+		const send = () => {
+			this.waiting.delete(request.id);
+			clearTimeout(timer);
+			return this.#act(request, () => this.#api.approve(request.id, profile), 'Approved');
+		};
+		const timer = setTimeout(() => void send(), UNDO_TOAST_MS);
+		this.waiting.set(request.id, send);
+		this.#undo(`Approved ${this.titleOf(request)}`, () => {
+			clearTimeout(timer);
+			this.waiting.delete(request.id);
+			this.busy.delete(request.id);
+		});
+	}
+
+	/** An approval waits for its Undo time to end. */
+	isApproving(request: RequestResponse): boolean {
+		return this.waiting.has(request.id);
+	}
+
+	/** Loads the default profile once per page; the request's own profile when it cannot load. */
+	async #defaultProfileFor(request: RequestResponse): Promise<string> {
+		return (await this.loadDefaultProfile()) ?? request.profileId;
+	}
+
+	/** The profile the main Approve button uses; the menu marks it. */
+	loadDefaultProfile(): Promise<string | undefined> {
+		this.#defaultProfile ??= this.#api.defaultProfile().then(
+			(id) => (this.defaultProfileId = id),
+			() => undefined
+		);
+		return this.#defaultProfile;
+	}
+
+	#sendWaiting(): void {
+		for (const send of [...this.waiting.values()]) void send();
 	}
 
 	askToDecline(request: RequestResponse): void {
 		this.declining = request;
 		this.declineReason = '';
-	}
-
-	async approve(): Promise<void> {
-		const request = this.approving;
-		if (!request) return;
-		const done = await this.#act(
-			request,
-			() => this.#api.approve(request.id, this.approveProfile),
-			'Approved'
-		);
-		if (done) this.approving = undefined;
 	}
 
 	async decline(): Promise<void> {
@@ -212,7 +244,10 @@ export class RequestsPage {
 			}),
 			() => clearTimeout(settle)
 		);
-		stops.push(live.onReset(() => void this.refresh()));
+		stops.push(
+			live.onReset(() => void this.refresh()),
+			() => this.#sendWaiting()
+		);
 		return () => stops.forEach((stop) => stop());
 	}
 }

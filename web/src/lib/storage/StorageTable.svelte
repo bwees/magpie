@@ -1,12 +1,14 @@
 <script lang="ts">
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
-	import Eye from '@lucide/svelte/icons/eye';
 	import ShieldCheck from '@lucide/svelte/icons/shield-check';
+	import Undo2 from '@lucide/svelte/icons/undo-2';
+	import { StatusTone, TONE_SOFT } from '$lib/components/status';
 	import { Button } from '$lib/components/ui/button';
 	import { Checkbox } from '$lib/components/ui/checkbox';
 	import * as Table from '$lib/components/ui/table';
 	import { titlePath } from '$lib/catalog/images';
+	import { formatSize } from '$lib/format';
 	import { cn } from '$lib/utils';
 	import type { StorageThresholdsResponse } from '$lib/sdk';
 	import { Selection, type StorageManager } from './storage-manager.svelte';
@@ -15,10 +17,9 @@
 		SECTION_LABELS,
 		StorageSection,
 		SuggestionReason,
-		combinedReasons,
+		alsoReasons,
 		combinedWatch,
 		formatLastWatched,
-		formatStorageSize,
 		isSeries,
 		sectionHint,
 		seasonLabel,
@@ -34,14 +35,14 @@
 		now
 	}: { manager: StorageManager; thresholds: StorageThresholdsResponse; now: number } = $props();
 
-	const COLUMN_COUNT = 7;
+	const BASE_COLUMNS = 6;
 
-	const REASON_CLASSES: Record<SuggestionReason, string> = {
-		[SuggestionReason.NEVER_WATCHED]: 'bg-destructive/15 text-destructive',
-		[SuggestionReason.STALE]: 'bg-amber-500/15 text-amber-400',
-		[SuggestionReason.FINISHED_SEASON]: 'bg-primary/15 text-primary',
-		[SuggestionReason.LARGE]: 'bg-muted text-muted-foreground'
-	};
+	const showAlso = $derived(
+		manager.sections.some((view) =>
+			view.rows.some((row) => alsoReasons(view.section, row.units).length > 0)
+		)
+	);
+	const columnCount = $derived(showAlso ? BASE_COLUMNS + 1 : BASE_COLUMNS);
 
 	function rowSubtitle(row: StorageRow): string {
 		if (!isSeries(row.title)) return row.title.year ? `Movie · ${row.title.year}` : 'Movie';
@@ -68,41 +69,36 @@
 {#snippet reasons(list: SuggestionReason[])}
 	<div class="flex flex-wrap gap-1">
 		{#each list as reason (reason)}
-			<span class={cn('rounded px-1.5 py-0.5 text-xs whitespace-nowrap', REASON_CLASSES[reason])}>
+			<span
+				class={cn('rounded px-1.5 py-0.5 text-xs whitespace-nowrap', TONE_SOFT[StatusTone.INFO])}
+			>
 				{REASON_LABELS[reason]}
 			</span>
 		{/each}
 	</div>
 {/snippet}
 
-{#snippet keepAction(
-	section: StorageSection,
-	units: StorageUnit[],
-	wholeTitle: boolean,
-	name: string
-)}
+{#snippet keepAction(section: StorageSection, units: StorageUnit[], name: string)}
 	{@const busy = units.some((unit) => manager.keeping.has(unit.key))}
 	{#if section === StorageSection.KEPT}
 		<Button
-			size="icon-sm"
+			size="sm"
 			variant="ghost"
-			title="Show in suggestions again"
 			aria-label={`Show ${name} in suggestions again`}
 			disabled={busy}
 			onclick={() => manager.showAgain(units)}
 		>
-			<Eye />
+			<Undo2 />Show again
 		</Button>
 	{:else if section !== StorageSection.OTHER}
 		<Button
-			size="icon-sm"
+			size="sm"
 			variant="ghost"
-			title="Keep: hide from suggestions"
-			aria-label={`Keep ${name}`}
+			aria-label={`Keep ${name}: hide it from suggestions`}
 			disabled={busy}
-			onclick={() => manager.keep(units, wholeTitle)}
+			onclick={() => manager.keep(units)}
 		>
-			<ShieldCheck />
+			<ShieldCheck />Keep
 		</Button>
 	{/if}
 {/snippet}
@@ -113,7 +109,7 @@
 		<Table.Cell class="w-10">
 			{@render check(view.units, `Select all in ${SECTION_LABELS[view.section]}`)}
 		</Table.Cell>
-		<Table.Cell colspan={COLUMN_COUNT - 1}>
+		<Table.Cell colspan={columnCount - 1}>
 			<button
 				type="button"
 				class="flex w-full items-center gap-2 text-left"
@@ -126,7 +122,7 @@
 					>{sectionHint(view.section, thresholds)}</span
 				>
 				<span class="ml-auto text-sm text-muted-foreground tabular-nums">
-					{view.units.length} · {formatStorageSize(view.sizeBytes)}
+					{view.units.length} · {formatSize(view.sizeBytes)}
 				</span>
 			</button>
 		</Table.Cell>
@@ -139,7 +135,7 @@
 	{@const watch = combinedWatch(row.units)}
 	<Table.Row>
 		<Table.Cell>{@render check(row.units, `Select ${row.title.name}`)}</Table.Cell>
-		<Table.Cell class="max-w-72">
+		<Table.Cell class="max-w-44 sm:max-w-72">
 			<div class="flex items-center gap-1.5">
 				{#if series}
 					<button
@@ -147,6 +143,7 @@
 						class="-ml-1 rounded p-0.5 hover:bg-muted"
 						aria-expanded={expanded}
 						aria-label={`${expanded ? 'Hide' : 'Show'} seasons of ${row.title.name}`}
+						title={`${expanded ? 'Hide' : 'Show'} seasons`}
 						onclick={() => manager.toggleRow(row)}
 					>
 						{#if expanded}<ChevronDown class="size-4" />{:else}<ChevronRight class="size-4" />{/if}
@@ -156,24 +153,26 @@
 					<a class="block truncate font-medium hover:underline" href={titlePath(row.title.title)}
 						>{row.title.name}</a
 					>
-					<div class="truncate text-xs text-muted-foreground">{rowSubtitle(row)}</div>
+					<div class="truncate text-xs text-muted-foreground">
+						{rowSubtitle(row)}<span class="md:hidden"> · {formatLastWatched(watch, now)}</span>
+					</div>
 				</div>
 			</div>
 		</Table.Cell>
-		<Table.Cell class="whitespace-nowrap tabular-nums"
-			>{formatStorageSize(row.sizeBytes)}</Table.Cell
-		>
-		<Table.Cell class="whitespace-nowrap text-muted-foreground">
+		<Table.Cell class="whitespace-nowrap tabular-nums">{formatSize(row.sizeBytes)}</Table.Cell>
+		<Table.Cell class="hidden whitespace-nowrap text-muted-foreground md:table-cell">
 			{formatLastWatched(watch, now)}
 		</Table.Cell>
 		<Table.Cell class="hidden text-muted-foreground tabular-nums md:table-cell">
 			{watch.plays}
 		</Table.Cell>
-		<Table.Cell class="hidden md:table-cell"
-			>{@render reasons(combinedReasons(row.units))}</Table.Cell
-		>
+		{#if showAlso}
+			<Table.Cell class="hidden md:table-cell">
+				{@render reasons(alsoReasons(view.section, row.units))}
+			</Table.Cell>
+		{/if}
 		<Table.Cell class="text-right">
-			{@render keepAction(view.section, row.units, true, row.title.name)}
+			{@render keepAction(view.section, row.units, row.title.name)}
 		</Table.Cell>
 	</Table.Row>
 	{#if series && expanded}
@@ -186,19 +185,21 @@
 					<span class="ml-1 text-xs text-muted-foreground">{episodesLabel(unit)}</span>
 				</Table.Cell>
 				<Table.Cell class="whitespace-nowrap tabular-nums"
-					>{formatStorageSize(unit.group.sizeBytes)}</Table.Cell
+					>{formatSize(unit.group.sizeBytes)}</Table.Cell
 				>
-				<Table.Cell class="whitespace-nowrap text-muted-foreground">
+				<Table.Cell class="hidden whitespace-nowrap text-muted-foreground md:table-cell">
 					{formatLastWatched(unit.group.watch, now)}
 				</Table.Cell>
 				<Table.Cell class="hidden text-muted-foreground tabular-nums md:table-cell">
 					{unit.group.watch.plays}
 				</Table.Cell>
-				<Table.Cell class="hidden md:table-cell">
-					{@render reasons(combinedReasons([unit]))}
-				</Table.Cell>
+				{#if showAlso}
+					<Table.Cell class="hidden md:table-cell">
+						{@render reasons(alsoReasons(view.section, [unit]))}
+					</Table.Cell>
+				{/if}
 				<Table.Cell class="text-right">
-					{@render keepAction(view.section, [unit], false, name)}
+					{@render keepAction(view.section, [unit], name)}
 				</Table.Cell>
 			</Table.Row>
 		{/each}
@@ -212,9 +213,9 @@
 				<Table.Head class="w-10"><span class="sr-only">Select</span></Table.Head>
 				<Table.Head>Title</Table.Head>
 				<Table.Head>Size</Table.Head>
-				<Table.Head class="whitespace-nowrap">Last watched</Table.Head>
+				<Table.Head class="hidden whitespace-nowrap md:table-cell">Last watched</Table.Head>
 				<Table.Head class="hidden md:table-cell">Plays</Table.Head>
-				<Table.Head class="hidden md:table-cell">Why</Table.Head>
+				{#if showAlso}<Table.Head class="hidden md:table-cell">Also</Table.Head>{/if}
 				<Table.Head><span class="sr-only">Actions</span></Table.Head>
 			</Table.Row>
 		</Table.Header>

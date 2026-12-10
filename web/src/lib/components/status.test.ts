@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import ArrowDownToLine from '@lucide/svelte/icons/arrow-down-to-line';
+import CircleAlert from '@lucide/svelte/icons/circle-alert';
 import CircleCheck from '@lucide/svelte/icons/circle-check';
 import CircleDashed from '@lucide/svelte/icons/circle-dashed';
 import Clock from '@lucide/svelte/icons/clock';
@@ -27,7 +28,8 @@ describe('status stages', () => {
 		[StatusStage.PROCESSING, LoaderCircle, StatusTone.PROCESSING],
 		[StatusStage.AVAILABLE, CircleCheck, StatusTone.DONE],
 		[StatusStage.FAILED, TriangleAlert, StatusTone.ACTION],
-		[StatusStage.MISSING, CircleDashed, StatusTone.INFO]
+		[StatusStage.MISSING, CircleDashed, StatusTone.INFO],
+		[StatusStage.INCOMPLETE, CircleAlert, StatusTone.WAITING]
 	])('%s uses its icon and tone', (stage, icon, tone) => {
 		expect(STAGE_STYLES[stage].icon).toBe(icon);
 		expect(STAGE_STYLES[stage].tone).toBe(tone);

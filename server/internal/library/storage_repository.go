@@ -14,6 +14,7 @@ const (
 	allRows         = "1 = 1"
 	watchBatchSize  = 500
 	keepTitleSeason = "title_id = ? AND season = ?"
+	keepTitle       = "title_id = ?"
 )
 
 type watchRow struct {
@@ -85,6 +86,17 @@ func replaceWatchHistory(tx *gorm.DB, rows []watchRow) error {
 		return nil
 	}
 	return tx.CreateInBatches(rows, watchBatchSize).Error
+}
+
+func isKept(tx *gorm.DB, key keepKey) (bool, error) {
+	var count int64
+	err := tx.Model(&keepRow{}).Where(keepTitleSeason, key.Title, key.Season).Count(&count).Error
+	return count > 0, err
+}
+
+// clearKeeps shows every season of a title in the suggestions again.
+func clearKeeps(tx *gorm.DB, title domain.TitleID) error {
+	return tx.Where(keepTitle, title).Delete(&keepRow{}).Error
 }
 
 func setKeep(tx *gorm.DB, key keepKey, kept bool, at time.Time) error {

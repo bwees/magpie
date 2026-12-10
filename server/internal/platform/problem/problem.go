@@ -26,6 +26,8 @@ const (
 	TypeNotFound     Type = "urn:magpie:problem:not-found"
 	TypeConflict     Type = "urn:magpie:problem:conflict"
 	TypeInternal     Type = "urn:magpie:problem:internal"
+	// TypeInvalidScope: a storage scope names no seasons and does not choose the whole series.
+	TypeInvalidScope Type = "urn:magpie:problem:invalid-scope"
 )
 
 var typesByStatus = map[int]Type{

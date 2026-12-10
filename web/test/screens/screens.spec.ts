@@ -1,6 +1,13 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { FakeApi } from './fake-api';
-import { FAILED_CHECK_REASON, LONG_REQUEST_REASON, MOVIE_ID, NOW, SERIES_ID } from './fake-data';
+import {
+	FAILED_CHECK_REASON,
+	LONG_REQUEST_REASON,
+	MOVIE_ID,
+	NOW,
+	SERIES_ID,
+	W3_DOWNLOAD_PERCENT
+} from './fake-data';
 
 const PHONE_PROJECT = 'phone';
 const NARROWEST_PHONE_PX = 360;
@@ -78,6 +85,7 @@ const SCREENS: Screen[] = [
 	{ name: 'movies', path: '/movies' },
 	{ name: 'tv', path: '/tv' },
 	{ name: 'requests', path: '/requests' },
+	{ name: 'storage', path: '/storage' },
 	{ name: 'requests-issues', path: '/requests?tab=issues' },
 	{ name: 'issue-thread', path: '/requests?issue=I1', viewportOnly: true },
 	{ name: 'activity', path: '/activity', open: waitForSpeedGraphs },
@@ -222,8 +230,8 @@ test('nav tabs, primary actions and grab buttons are touch sized', async ({ page
 	for (const tab of await page.getByRole('navigation', { name: 'Main' }).getByRole('link').all()) {
 		await expectTouchSized(tab);
 	}
-	await expectTouchSized(page.getByRole('button', { name: 'Approve' }).first());
-	await expectTouchSized(page.getByRole('button', { name: 'Decline' }).first());
+	await expectTouchSized(page.getByRole('button', { name: 'Approve', exact: true }).first());
+	await expectTouchSized(page.getByRole('button', { name: 'Decline', exact: true }).first());
 
 	await visit(page, `/titles/${MOVIE_ID}`);
 	await expectTouchSized(page.getByRole('button', { name: 'Search', exact: true }).last());
@@ -283,3 +291,36 @@ test('the phone avatar menu has Settings and Sign out', async ({ page }, info) =
 	await expect(page.getByRole('menuitem', { name: 'Settings' })).toBeVisible();
 	await expect(page.getByRole('menuitem', { name: 'Sign out' })).toBeVisible();
 });
+
+// ---- W3 library, requests and storage ----
+
+test('a tap on a poster status icon shows the stage and the download percent', async ({ page }) => {
+	const label = `Downloading ${W3_DOWNLOAD_PERCENT}%`;
+	await visit(page, '/movies');
+	await page.getByRole('button', { name: label }).tap();
+	await expect(page.locator('[data-slot=detail-popover]')).toContainText(label);
+});
+
+test('a series poster names its missing episodes', async ({ page }) => {
+	await visit(page, '/tv');
+	await expect(page.getByRole('button', { name: /episodes? missing/ }).first()).toBeVisible();
+});
+
+test('Keep in Storage acts at once and offers Undo', async ({ page }) => {
+	await page.route(/\/api\/library\/storage\/keep$/, (route) => route.fulfill({ status: 204 }));
+	await visit(page, '/storage');
+	await page.getByRole('button', { name: /^Keep The Holdovers/ }).click();
+	await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
+});
+
+test('approve acts at once and offers Undo', async ({ page }) => {
+	await page.route(/\/api\/acquisition\/settings$/, (route) =>
+		route.fulfill({ json: { defaultProfileId: 'P1' } })
+	);
+	await page.route(/\/api\/requests\/[^/]+\/approve$/, (route) => route.fulfill({ json: {} }));
+	await visit(page, '/requests');
+	await page.getByRole('button', { name: 'Approve', exact: true }).first().click();
+	await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
+});
+
+// ---- end W3 ----
