@@ -268,6 +268,8 @@ test('the tracker pill opens a list of trackers on tap', async ({ page }, info) 
 
 test('no screen scrolls sideways at 360 px', async ({ page }, info) => {
 	test.skip(!isPhone(info), 'phone layout only');
+	// One test visits every screen, so it needs more than the default time.
+	test.slow();
 	await page.setViewportSize({
 		width: NARROWEST_PHONE_PX,
 		height: page.viewportSize()?.height ?? 0
