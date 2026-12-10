@@ -161,7 +161,6 @@ const SETTINGS_SCREENS: Screen[] = [
 		open: openRemoveFolder,
 		viewportOnly: true
 	},
-	{ name: 'settings-notifications', path: '/settings/notifications' },
 	{ name: 'setup-resume', path: '/setup', prepare: resumeSetup, open: failQbittorrent }
 ];
 

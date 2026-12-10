@@ -71,8 +71,6 @@ const SETTINGS_ENDPOINTS: Endpoint[] = [
 	{ path: /^\/api\/library\/scan$/, respond: () => settings.LIBRARY_SCAN },
 	{ path: /^\/api\/catalog\/scan-review$/, respond: () => [] },
 	{ path: /^\/api\/library\/storage\/thresholds$/, respond: () => settings.STORAGE_THRESHOLDS },
-	{ path: /^\/api\/activity\/notification-kinds$/, respond: () => settings.NOTIFICATION_KINDS },
-	{ path: /^\/api\/activity\/notification-urls$/, respond: () => settings.NOTIFICATION_URLS },
 	{ path: /^\/api\/identity\/setup\/progress$/, respond: () => settings.SETUP_PROGRESS }
 ];
 
