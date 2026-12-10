@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
@@ -16,10 +17,6 @@
 	} from './backups-state.svelte';
 
 	const SKELETON_ROWS = 3;
-	const dateFormat = new Intl.DateTimeFormat(undefined, {
-		dateStyle: 'medium',
-		timeStyle: 'short'
-	});
 
 	const backups = new BackupsState();
 
@@ -68,7 +65,7 @@
 				{#each backups.backups as backup (backup.name)}
 					<li class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
 						<span class="min-w-0 flex-1 basis-full sm:basis-auto">
-							<span class="block truncate">{dateFormat.format(new Date(backup.createdAt))}</span>
+							<RelativeTime at={backup.createdAt} class="block truncate" />
 							<span class="block truncate font-mono text-xs text-muted-foreground">
 								{backup.name} · {formatSize(backup.size)}
 							</span>
