@@ -4,9 +4,14 @@
 	import { Button } from '$lib/components/ui/button';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
 	import * as Tooltip from '$lib/components/ui/tooltip';
+	import { cn } from '$lib/utils';
 
 	/** The "…" actions of a season or episode row. label names the row: "Actions for S04E02". */
-	let { label, children }: { label: string; children: Snippet } = $props();
+	let {
+		label,
+		class: className,
+		children
+	}: { label: string; class?: string; children: Snippet } = $props();
 </script>
 
 <DropdownMenu.Root>
@@ -19,7 +24,7 @@
 							{...props}
 							size="icon-sm"
 							variant="ghost"
-							class="text-muted-foreground"
+							class={cn('text-muted-foreground', className)}
 							aria-label={label}
 						>
 							<Ellipsis />

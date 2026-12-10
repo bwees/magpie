@@ -32,14 +32,15 @@ import type {
 	TitleAccessResponse,
 	TitleCoverageResponse,
 	TitleResponse,
+	TitleSeasonsResponse,
 	TranscodeSettingsResponse,
 	WantedLanguagesResponse
 } from '../../src/lib/sdk';
 import { AttentionAction, AttentionKind } from '../../src/lib/activity/attention';
 import { Severity, Stage, SubsState, TranscodeState } from '../../src/lib/activity/pipeline';
-import { stepsNotRun } from '../../src/lib/activity/steps';
+import { StepState, stepsNotRun } from '../../src/lib/activity/steps';
 import { DownloadState, SeedingMode } from '../../src/lib/downloads/downloads';
-import { MediaKind } from '../../src/lib/library/library';
+import { MediaKind, StreamKind } from '../../src/lib/library/library';
 import {
 	IndexerPrivacy,
 	IndexerStatus,
@@ -296,6 +297,170 @@ function w0WantedEpisodes(titleId: string): number {
 
 // --- End of the W0 block. ---
 
+// --- W1 Title page: the per-episode steps of Severance and two movies, Severance's episode files,
+// the seasons a requester can ask for, and a requester account. Only the Title page reads these. ---
+
+const W1_SEVERANCE_RELEASE = 'Severance.S01.2160p.ATVP.WEB-DL.DDP5.1.HDR.H.265-FLUX';
+const W1_SEVERANCE_S2_RELEASE = 'Severance.S02.2160p.ATVP.WEB-DL.DDP5.1.HDR.H.265-FLUX';
+const W1_DUNE_RELEASE = 'Dune.Part.Two.2024.2160p.WEB-DL.DDP5.1.Atmos.HDR.H.265-FLUX';
+const W1_SUBTITLE_REASON = 'No Spanish subtitle met the score limit.';
+const W1_SKIP_REASON = 'The file already uses AV1.';
+const W1_DOWNLOAD_PHASE = 'DOWNLOADING';
+const W1_SEVERANCE_SPEED_BPS = 12.4 * MIB;
+const W1_OPPENHEIMER_SPEED_BPS = 18.2 * MIB;
+export const W1_OPPENHEIMER_ID = 'M2';
+const W1_EPISODE_SIZE = 4.2 * GIB;
+const W1_SURROUND_CHANNELS = 6;
+const W1_REQUESTER_ROLE = 'REQUESTER';
+
+type W1Steps = PipelineRowResponse['steps'];
+type W1Step = W1Steps['download'];
+
+function w1Step(state: StepState, overrides: Partial<W1Step> = {}): W1Step {
+	return { ...stepsNotRun().download, state, ...overrides };
+}
+
+/** Downloaded and imported from release, with subtitles found. */
+function w1Imported(release: string, at: string): W1Steps {
+	return {
+		download: w1Step(StepState.DONE, { at, release }),
+		import: w1Step(StepState.DONE, { at, release }),
+		subtitles: w1Step(StepState.DONE, { at }),
+		transcode: w1Step(StepState.SKIPPED, { at, reason: W1_SKIP_REASON })
+	};
+}
+
+/** The steps of the rows the Title page screens show. Other rows keep steps that never ran. */
+function w1Steps(titleId: string | undefined, episodeId: string | null | undefined): W1Steps {
+	const imported = ago(DAY_MS);
+	switch (episodeId ?? titleId) {
+		case 'M1':
+			return {
+				...w1Imported(W1_DUNE_RELEASE, imported),
+				transcode: w1Step(StepState.RUNNING, {
+					at: ago(10 * MINUTE_MS),
+					jobId: 'J1',
+					agentId: 'gpu-box',
+					phase: JobState.ENCODING,
+					percent: 41,
+					secondsLeft: 540
+				})
+			};
+		case W1_OPPENHEIMER_ID:
+			return {
+				...stepsNotRun(),
+				download: w1Step(StepState.RUNNING, {
+					at: ago(20 * MINUTE_MS),
+					release: 'Oppenheimer.2023.1080p.BluRay.DDP5.1.x264-ZQ',
+					phase: W1_DOWNLOAD_PHASE,
+					percent: 42,
+					speedBps: W1_OPPENHEIMER_SPEED_BPS,
+					secondsLeft: 240
+				})
+			};
+		case 'S1-S2E1':
+			return {
+				...w1Imported(W1_SEVERANCE_S2_RELEASE, imported),
+				subtitles: w1Step(StepState.FAILED, { at: ago(HOUR_MS), reason: W1_SUBTITLE_REASON })
+			};
+		case 'S1-S2E2':
+			return {
+				...w1Imported(W1_SEVERANCE_S2_RELEASE, imported),
+				transcode: w1Step(StepState.RUNNING, {
+					at: ago(5 * MINUTE_MS),
+					phase: JobState.ENCODING,
+					percent: 41
+				})
+			};
+		case 'S1-S2E3':
+			return {
+				...stepsNotRun(),
+				download: w1Step(StepState.RUNNING, {
+					at: ago(30 * MINUTE_MS),
+					release: W1_SEVERANCE_S2_RELEASE,
+					phase: W1_DOWNLOAD_PHASE,
+					percent: 64,
+					speedBps: W1_SEVERANCE_SPEED_BPS,
+					secondsLeft: 360
+				})
+			};
+	}
+	if (episodeId?.startsWith('S1-S1E')) return w1Imported(W1_SEVERANCE_RELEASE, ago(30 * DAY_MS));
+	return stepsNotRun();
+}
+
+function w1Episodes(season: number, numbers: number[]): MediaFileResponse[] {
+	return numbers.map((number) => ({
+		id: `F-S1-S${season}E${number}`,
+		title: SERIES_ID,
+		available: true,
+		episodes: [{ episode: `S1-S${season}E${number}`, season, number }],
+		importedAt: ago(DAY_MS),
+		mediaInfo: {
+			bitrateKbps: 16_000,
+			container: 'mkv',
+			durationSeconds: 3_300,
+			hdr: 'HDR10',
+			height: 2160,
+			width: 3840,
+			streams: [
+				{
+					bitDepth: 0,
+					bitrateKbps: 640,
+					channels: W1_SURROUND_CHANNELS,
+					codec: 'eac3',
+					default: true,
+					forced: false,
+					image: false,
+					index: 1,
+					kind: StreamKind.AUDIO,
+					language: 'eng'
+				}
+			]
+		},
+		origin: REQUEST_ORIGIN,
+		path: `/media/tv/Severance/Season ${season}/Severance S0${season}E0${number}.mkv`,
+		quality: WEB_DL_2160,
+		releaseName: season === 1 ? W1_SEVERANCE_RELEASE : W1_SEVERANCE_S2_RELEASE,
+		rootFolder: '/media/tv',
+		size: W1_EPISODE_SIZE,
+		transcoded: false
+	}));
+}
+
+/** Severance's files: all of season 1, and the first two episodes of season 2. */
+export function w1SeriesFiles(): MediaFileResponse[] {
+	return [...w1Episodes(1, [1, 2, 3, 4, 5, 6, 7, 8, 9]), ...w1Episodes(2, [1, 2])];
+}
+
+/** Season 1 is monitored, and another user asked for season 3. */
+export const W1_REQUEST_SEASONS: TitleSeasonsResponse = {
+	seasons: [
+		{ number: 1, monitored: true, requested: false },
+		{ number: 2, monitored: false, requested: false },
+		{ number: 3, monitored: false, requested: true }
+	]
+};
+
+export const W1_REQUESTER: MeResponse = {
+	id: 'U2',
+	displayName: 'Maya Lin',
+	username: 'maya',
+	localAdmin: false,
+	role: W1_REQUESTER_ROLE,
+	permissions: {
+		autoApproveMovies: false,
+		autoApproveTv: false,
+		reportIssues: true,
+		viewOthersRequests: false,
+		manageFiles: false
+	}
+};
+
+export const W1_NO_FILE_ACCESS: TitleAccessResponse = { manageFiles: false };
+
+// --- End of the W1 block. ---
+
 function row(overrides: Partial<PipelineRowResponse>): PipelineRowResponse {
 	return {
 		titleId: MOVIE_ID,
@@ -308,6 +473,7 @@ function row(overrides: Partial<PipelineRowResponse>): PipelineRowResponse {
 		detail: '',
 		updatedAt: ago(HOUR_MS),
 		...w0PipelineFields(),
+		steps: w1Steps(overrides.titleId ?? MOVIE_ID, overrides.episodeId),
 		...overrides
 	};
 }
