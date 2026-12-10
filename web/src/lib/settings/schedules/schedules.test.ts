@@ -55,4 +55,20 @@ describe('SchedulesManager', () => {
 		expect(manager.saved?.rssIntervalMinutes).toBe(30);
 		expect(notify.success).toHaveBeenCalledOnce();
 	});
+
+	it('counts changed schedules for the save bar and discards them', async () => {
+		const notify = { success: vi.fn(), error: vi.fn() };
+		const manager = new SchedulesManager(
+			{ get: vi.fn(async () => STORED), set: vi.fn(async () => STORED) },
+			notify
+		);
+		await manager.load();
+		manager.draft.rssIntervalMinutes = 30;
+		expect(manager.dirtyCount).toBe(1);
+
+		manager.discard();
+		expect(manager.dirtyCount).toBe(0);
+		manager.draft.missingSweepDays = 8;
+		expect(await manager.save()).toBe(false);
+	});
 });

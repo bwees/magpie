@@ -18,6 +18,7 @@ import {
 	type IndexerDraft,
 	type OptionsDraft
 } from './indexer-settings';
+import { countChanges, type UnsavedSection } from '$lib/settings/form/settings-form.svelte';
 
 export enum LoadState {
 	LOADING = 'LOADING',
@@ -45,7 +46,7 @@ export class IndexerRow {
 }
 
 /** State for Settings → Indexers: the list from Prowlarr, sync, per-indexer edits and shared options. */
-export class IndexersManager {
+export class IndexersManager implements UnsavedSection {
 	loadState = $state(LoadState.LOADING);
 	loadError = $state<string>();
 	rows = $state<IndexerRow[]>([]);
@@ -55,6 +56,7 @@ export class IndexersManager {
 	syncing = $state(false);
 
 	options = $state<OptionsDraft>();
+	savedOptions = $state<OptionsDraft>();
 	optionsError = $state<string>();
 	savingOptions = $state(false);
 
@@ -78,7 +80,7 @@ export class IndexersManager {
 		try {
 			const [list, options] = await Promise.all([listIndexers(), getIndexerOptions()]);
 			this.#apply(list);
-			this.options = optionsDraft(options);
+			this.#applyOptions(optionsDraft(options));
 			this.loadError = undefined;
 			this.loadState = LoadState.READY;
 		} catch (error) {
@@ -100,7 +102,8 @@ export class IndexersManager {
 		}
 	}
 
-	async save(row: IndexerRow) {
+	/** A row saves at once when one of its controls changes. */
+	async saveRow(row: IndexerRow) {
 		row.error = indexerDraftError(row.draft);
 		if (row.error) {
 			return;
@@ -115,22 +118,41 @@ export class IndexersManager {
 		}
 	}
 
-	async saveOptions() {
+	/** The "All indexers" fields that differ from the stored options. */
+	get dirtyCount(): number {
+		if (!this.options || !this.savedOptions) return 0;
+		return countChanges(this.options, this.savedOptions);
+	}
+
+	discard(): void {
+		if (this.savedOptions) this.options = { ...this.savedOptions };
+		this.optionsError = undefined;
+	}
+
+	/** Saves the "All indexers" options. Returns false and keeps the edits on a range or server error. */
+	async save(): Promise<boolean> {
 		if (!this.options) {
-			return;
+			return false;
 		}
 		this.optionsError = optionsDraftError(this.options);
 		if (this.optionsError) {
-			return;
+			return false;
 		}
 		this.savingOptions = true;
 		try {
-			this.options = optionsDraft(await setIndexerOptions(optionsRequest(this.options)));
+			this.#applyOptions(optionsDraft(await setIndexerOptions(optionsRequest(this.options))));
+			return true;
 		} catch (error) {
 			this.optionsError = apiErrorMessage(error, 'Could not save.');
+			return false;
 		} finally {
 			this.savingOptions = false;
 		}
+	}
+
+	#applyOptions(options: OptionsDraft) {
+		this.savedOptions = { ...options };
+		this.options = { ...options };
 	}
 
 	#apply(list: IndexerListResponse) {

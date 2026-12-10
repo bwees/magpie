@@ -5,9 +5,11 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { LoadStatus } from '$lib/load-status';
+	import { trackUnsaved } from '$lib/settings/form/settings-form.svelte';
 	import { StorageThresholdsManager, THRESHOLD_FIELDS } from './storage-thresholds.svelte';
 
 	const manager = new StorageThresholdsManager();
+	trackUnsaved(manager);
 
 	onMount(() => {
 		void manager.load();
@@ -56,9 +58,6 @@
 				{#if manager.draftError}
 					<span class="text-sm text-destructive" role="alert">{manager.draftError}</span>
 				{/if}
-				<div>
-					<Button type="submit" variant="outline" disabled={manager.saving}>Save</Button>
-				</div>
 			</form>
 		{/if}
 	</Card.Content>

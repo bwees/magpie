@@ -12,6 +12,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import * as Table from '$lib/components/ui/table';
+	import { trackUnsaved } from '$lib/settings/form/settings-form.svelte';
 	import IndexerTableRow from './IndexerTableRow.svelte';
 	import { formatSince, LIMITS } from './indexer-settings';
 	import { IndexersManager, LoadState } from './indexers-manager.svelte';
@@ -33,6 +34,7 @@
 			description: `${count} ${count === 1 ? 'indexer' : 'indexers'} from Prowlarr`
 		})
 	);
+	trackUnsaved(manager);
 	const now = new Date();
 
 	onMount(() => {
@@ -134,7 +136,7 @@
 			class="grid gap-4"
 			onsubmit={(event) => {
 				event.preventDefault();
-				manager.saveOptions();
+				void manager.save();
 			}}
 		>
 			<h3 class="text-sm font-semibold">All indexers</h3>
@@ -182,12 +184,9 @@
 					</div>
 				</div>
 			</div>
-			<div class="flex items-center gap-3">
-				<Button type="submit" size="sm" disabled={manager.savingOptions}>Save</Button>
-				{#if manager.optionsError}
-					<span class="text-sm text-destructive" role="alert">{manager.optionsError}</span>
-				{/if}
-			</div>
+			{#if manager.optionsError}
+				<span class="text-sm text-destructive" role="alert">{manager.optionsError}</span>
+			{/if}
 		</form>
 	{/if}
 </div>

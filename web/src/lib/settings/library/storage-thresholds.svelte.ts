@@ -7,6 +7,7 @@ import {
 	type StorageThresholdsResponse
 } from '$lib/sdk';
 import { LoadStatus } from '$lib/load-status';
+import { countChanges, type UnsavedSection } from '$lib/settings/form/settings-form.svelte';
 
 export interface StorageThresholdsApi {
 	get: () => Promise<StorageThresholdsResponse>;
@@ -50,10 +51,11 @@ export function thresholdsError(draft: ThresholdsDraft): string | undefined {
 	return undefined;
 }
 
-/** State behind the storage suggestions card in Settings → Library. */
-export class StorageThresholdsManager {
+/** State behind the storage suggestions card in Settings → Library. The edits wait for the save bar. */
+export class StorageThresholdsManager implements UnsavedSection {
 	status = $state(LoadStatus.LOADING);
 	error = $state('');
+	saved = $state<ThresholdsDraft>({ ...EMPTY_DRAFT });
 	draft = $state<ThresholdsDraft>({ ...EMPTY_DRAFT });
 	draftError = $state<string>();
 	saving = $state(false);
@@ -68,7 +70,7 @@ export class StorageThresholdsManager {
 
 	async load(): Promise<void> {
 		try {
-			this.draft = { ...(await this.#api.get()) };
+			this.#apply(await this.#api.get());
 			this.status = LoadStatus.READY;
 			this.error = '';
 		} catch (error) {
@@ -77,17 +79,34 @@ export class StorageThresholdsManager {
 		}
 	}
 
-	async save(): Promise<void> {
+	get dirtyCount(): number {
+		return this.status === LoadStatus.READY ? countChanges(this.draft, this.saved) : 0;
+	}
+
+	discard(): void {
+		this.draft = { ...this.saved };
+		this.draftError = undefined;
+	}
+
+	/** Returns false and keeps the edits when a value is out of range or the server rejects it. */
+	async save(): Promise<boolean> {
 		this.draftError = thresholdsError(this.draft);
-		if (this.draftError) return;
+		if (this.draftError) return false;
 		this.saving = true;
 		try {
-			this.draft = { ...(await this.#api.set(this.draft as StorageThresholdsRequest)) };
+			this.#apply(await this.#api.set(this.draft as StorageThresholdsRequest));
 			this.#notify.success('Storage thresholds saved');
+			return true;
 		} catch (error) {
 			this.#notify.error(apiErrorMessage(error, 'Could not save the storage thresholds.'));
+			return false;
 		} finally {
 			this.saving = false;
 		}
+	}
+
+	#apply(stored: StorageThresholdsResponse): void {
+		this.saved = { ...stored };
+		this.draft = { ...stored };
 	}
 }

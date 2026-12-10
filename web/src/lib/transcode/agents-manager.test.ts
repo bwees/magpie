@@ -164,6 +164,22 @@ describe('AgentSettingsManager', () => {
 		expect(manager.canSave).toBe(false);
 	});
 
+	it('counts changed limits for the save bar and discards them', async () => {
+		const manager = new AgentSettingsManager(SERVER, settingsApi(), notify(), () => ({
+			writeText: vi.fn()
+		}));
+		await manager.load();
+		manager.transferCap = 4;
+		manager.defaultSlotsPerGpu = 2;
+		expect(manager.dirtyCount).toBe(2);
+
+		manager.discard();
+		expect(manager.dirtyCount).toBe(0);
+
+		manager.transferCap = 17;
+		expect(await manager.save()).toBe(false);
+	});
+
 	it('copies the real secret, not the mask', async () => {
 		const writeText = vi.fn(async () => {});
 		const manager = new AgentSettingsManager(SERVER, settingsApi(), notify(), () => ({

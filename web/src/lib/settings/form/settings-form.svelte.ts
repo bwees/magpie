@@ -12,12 +12,8 @@ export interface UnsavedSection {
 
 /** Counts the keys whose values differ. Arrays and objects compare by content. */
 export function countChanges<T extends object>(draft: T, saved: T): number {
-	const keys = new Set([...Object.keys(draft), ...Object.keys(saved)]) as Set<keyof T>;
-	let changed = 0;
-	for (const key of keys) {
-		if (JSON.stringify(draft[key]) !== JSON.stringify(saved[key])) changed += 1;
-	}
-	return changed;
+	const keys = Object.keys({ ...saved, ...draft }) as (keyof T)[];
+	return keys.filter((key) => JSON.stringify(draft[key]) !== JSON.stringify(saved[key])).length;
 }
 
 /**

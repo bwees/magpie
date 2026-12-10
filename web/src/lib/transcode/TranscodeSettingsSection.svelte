@@ -265,7 +265,6 @@
 					</Collapsible.Content>
 				</Collapsible.Root>
 			</Card.Root>
-
 		</form>
 
 		<Card.Root>

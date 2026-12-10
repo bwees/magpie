@@ -8,6 +8,7 @@ import {
 	type SubtitleSettingsBody
 } from '$lib/sdk';
 import { LoadStatus } from '$lib/load-status';
+import { countChanges, type UnsavedSection } from '$lib/settings/form/settings-form.svelte';
 import { settingsDraft, settingsError, settingsRequest, type SettingsDraft } from './subtitles';
 
 export interface SubtitleSettingsApi {
@@ -28,7 +29,7 @@ const sdkApi: SubtitleSettingsApi = {
 };
 
 /** State behind Settings → Subtitles: the Subtitles-owned settings and the OpenSubtitles quota badge. */
-export class SubtitleSettings {
+export class SubtitleSettings implements UnsavedSection {
 	status = $state(LoadStatus.LOADING);
 	error = $state('');
 	saved = $state<SubtitleSettingsBody>();
@@ -45,12 +46,13 @@ export class SubtitleSettings {
 		this.#notify = notify;
 	}
 
+	get dirtyCount(): number {
+		if (this.saved === undefined || this.draft === undefined) return 0;
+		return countChanges(this.draft, settingsDraft(this.saved));
+	}
+
 	get dirty(): boolean {
-		return (
-			this.saved !== undefined &&
-			this.draft !== undefined &&
-			JSON.stringify(settingsDraft(this.saved)) !== JSON.stringify(this.draft)
-		);
+		return this.dirtyCount > 0;
 	}
 
 	async load(): Promise<void> {
@@ -70,20 +72,23 @@ export class SubtitleSettings {
 		if (this.saved) this.#apply(this.saved);
 	}
 
-	async save(): Promise<void> {
+	/** Returns false and keeps the edits when a value is out of range or the server rejects it. */
+	async save(): Promise<boolean> {
 		if (!this.draft) {
-			return;
+			return false;
 		}
 		this.draftError = settingsError(this.draft);
 		if (this.draftError) {
-			return;
+			return false;
 		}
 		this.saving = true;
 		try {
 			this.#apply(await this.#api.set(settingsRequest(this.draft)));
 			this.#notify.success('Subtitle settings saved');
+			return true;
 		} catch (error) {
 			this.#notify.error(apiErrorMessage(error, 'Could not save the subtitle settings.'));
+			return false;
 		} finally {
 			this.saving = false;
 		}

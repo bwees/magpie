@@ -10,11 +10,13 @@
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { Switch } from '$lib/components/ui/switch';
 	import { LoadStatus } from '$lib/load-status';
+	import { trackUnsaved } from '$lib/settings/form/settings-form.svelte';
 	import QuotaBadge from './QuotaBadge.svelte';
 	import { SubtitleSettings } from './subtitle-settings.svelte';
 	import { LIMITS, WHISPER_MODELS } from './subtitles';
 
 	const settings = new SubtitleSettings();
+	trackUnsaved(settings);
 
 	onMount(() => {
 		void settings.load();
@@ -164,23 +166,9 @@
 					week, then daily.
 				</p>
 
-				<div class="flex flex-wrap items-center gap-3">
-					<Button type="submit" size="sm" disabled={settings.saving || !settings.dirty}>
-						{settings.saving ? 'Saving…' : 'Save'}
-					</Button>
-					{#if settings.dirty}
-						<Button
-							type="button"
-							size="sm"
-							variant="ghost"
-							disabled={settings.saving}
-							onclick={() => settings.discard()}>Discard</Button
-						>
-					{/if}
-					{#if settings.draftError}
-						<span class="text-sm text-destructive" role="alert">{settings.draftError}</span>
-					{/if}
-				</div>
+				{#if settings.draftError}
+					<span class="text-sm text-destructive" role="alert">{settings.draftError}</span>
+				{/if}
 			</form>
 		{/if}
 	</Card.Content>

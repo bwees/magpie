@@ -7,10 +7,12 @@
 	import { Label } from '$lib/components/ui/label';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { LoadStatus } from '$lib/load-status';
+	import { trackUnsaved } from '$lib/settings/form/settings-form.svelte';
 	import { LIMITS } from './schedules';
 	import { SchedulesManager } from './schedules-manager.svelte';
 
 	const manager = new SchedulesManager();
+	trackUnsaved(manager);
 
 	$effect(() => {
 		if (manager.open && manager.status === LoadStatus.LOADING) {
@@ -105,12 +107,9 @@
 						<p class="text-xs text-muted-foreground">
 							Sweep searches are spaced so each indexer gets at most one query every 2 seconds.
 						</p>
-						<div class="flex items-center gap-3">
-							<Button type="submit" size="sm" disabled={manager.saving}>Save</Button>
-							{#if manager.draftError}
-								<span class="text-sm text-destructive" role="alert">{manager.draftError}</span>
-							{/if}
-						</div>
+						{#if manager.draftError}
+							<span class="text-sm text-destructive" role="alert">{manager.draftError}</span>
+						{/if}
 					</form>
 				{/if}
 			</Card.Content>
