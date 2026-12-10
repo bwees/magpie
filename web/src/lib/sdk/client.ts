@@ -456,12 +456,6 @@ export type SubsChipResponse = {
     satisfied: string[];
     state: string;
 };
-export type TranscodeChipResponse = {
-    jobId: string | null;
-    reason: string;
-    savedPercent: number | null;
-    state: string;
-};
 export type PipelineRowResponse = {
     detail: string;
     downloadId: string | null;
@@ -475,7 +469,6 @@ export type PipelineRowResponse = {
     steps: PipelineStepsResponse;
     subs?: SubsChipResponse;
     titleId: string;
-    transcode?: TranscodeChipResponse;
     updatedAt: string;
     wanted: boolean;
 };
