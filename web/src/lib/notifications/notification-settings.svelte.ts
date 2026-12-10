@@ -12,6 +12,14 @@ export enum TestOutcome {
 	FAILED = 'FAILED'
 }
 
+/** No kinds in the add request: the server starts the URL with the role's default events. */
+const DEFAULT_KINDS = null;
+
+export interface EventCount {
+	chosen: number;
+	total: number;
+}
+
 export interface KindGroup {
 	label: string;
 	kinds: NotificationKindResponse[];
@@ -42,10 +50,17 @@ export class NotificationUrlCard {
 	error = $state<string>();
 	testOutcome = $state<TestOutcome>();
 	testMessage = $state('');
+	/** Added on this visit with the default events, so the card asks for a test send. */
+	readonly added: boolean;
 
-	constructor(url: NotificationUrlResponse) {
+	constructor(url: NotificationUrlResponse, added = false) {
 		this.url = url;
 		this.label = url.label;
+		this.added = added;
+	}
+
+	chosenIn(group: KindGroup): number {
+		return group.kinds.filter((kind) => this.subscribes(kind.kind)).length;
 	}
 
 	get busy(): boolean {
@@ -71,6 +86,8 @@ export class NotificationSettings {
 	newUrl = $state('');
 	adding = $state(false);
 	addError = $state<string>();
+	/** The URL in the delete dialog. */
+	pendingRemove = $state<NotificationUrlCard>();
 
 	readonly #source: NotificationSource;
 	readonly #admin: boolean;
@@ -112,8 +129,12 @@ export class NotificationSettings {
 		this.adding = true;
 		this.addError = undefined;
 		try {
-			const added = await this.#source.addUrl({ label: this.newLabel.trim(), url, kinds: [] });
-			this.cards.push(new NotificationUrlCard(added));
+			const added = await this.#source.addUrl({
+				label: this.newLabel.trim(),
+				url,
+				kinds: DEFAULT_KINDS
+			});
+			this.cards.push(new NotificationUrlCard(added, true));
 			this.newLabel = '';
 			this.newUrl = '';
 		} catch (error) {
@@ -135,7 +156,26 @@ export class NotificationSettings {
 		return this.#update(card, { label: card.label.trim(), kinds: null });
 	}
 
-	async remove(card: NotificationUrlCard): Promise<void> {
+	/** How many of the events this account may pick the URL sends. */
+	eventCount(card: NotificationUrlCard): EventCount {
+		return {
+			chosen: this.kinds.filter((kind) => card.subscribes(kind.kind)).length,
+			total: this.kinds.length
+		};
+	}
+
+	askRemove(card: NotificationUrlCard): void {
+		this.pendingRemove = card;
+	}
+
+	cancelRemove(): void {
+		this.pendingRemove = undefined;
+	}
+
+	/** Deletes the URL in the confirm dialog. A failure shows on the URL's card. */
+	async confirmRemove(): Promise<void> {
+		const card = this.pendingRemove;
+		if (!card) return;
 		card.saving = true;
 		card.error = undefined;
 		try {
@@ -145,6 +185,7 @@ export class NotificationSettings {
 			card.error = apiErrorMessage(error, 'Could not delete this URL.');
 		} finally {
 			card.saving = false;
+			this.pendingRemove = undefined;
 		}
 	}
 

@@ -1,7 +1,8 @@
 <script lang="ts">
 	import Send from '@lucide/svelte/icons/send';
-	import Trash2 from '@lucide/svelte/icons/trash-2';
-	import { formatWhen } from '$lib/activity/format';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
+	import { StatusTone, TONE_SOFT } from '$lib/components/status';
+	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
 	import { Checkbox } from '$lib/components/ui/checkbox';
@@ -18,11 +19,13 @@
 
 	const ENTER = 'Enter';
 	const labelId = $derived(`notification-label-${card.url.id}`);
+	const count = $derived(settings.eventCount(card));
+	const noEvents = $derived(count.chosen === 0);
 </script>
 
 <Card.Root>
 	<Card.Header>
-		<Card.Title class="min-w-0">
+		<Card.Title class="flex min-w-0 flex-wrap items-center gap-2">
 			<Label for={labelId} class="sr-only">Label</Label>
 			<Input
 				id={labelId}
@@ -34,6 +37,15 @@
 					if (event.key === ENTER) settings.saveLabel(card);
 				}}
 			/>
+			<Badge
+				variant="outline"
+				class={cn(
+					'border-transparent',
+					TONE_SOFT[noEvents ? StatusTone.WAITING : StatusTone.INFO]
+				)}
+			>
+				{noEvents ? 'No events' : `${count.chosen} of ${count.total} events`}
+			</Badge>
 		</Card.Title>
 		<Card.Description class="grid gap-1">
 			<code class="truncate font-mono text-xs">{card.url.maskedUrl}</code>
@@ -42,7 +54,7 @@
 					>Last send failed: {card.url.lastError}</span
 				>
 			{:else if card.url.lastSentAt}
-				<span class="text-xs">Last sent {formatWhen(card.url.lastSentAt)}</span>
+				<span class="text-xs">Last sent <RelativeTime at={card.url.lastSentAt} /></span>
 			{/if}
 		</Card.Description>
 		<Card.Action class="flex gap-1">
@@ -51,18 +63,26 @@
 				{card.testing ? 'Sending…' : 'Send test'}
 			</Button>
 			<Button
-				size="icon"
+				size="sm"
 				variant="ghost"
-				class="size-8"
-				aria-label="Delete {card.url.label}"
+				class="text-destructive hover:text-destructive"
 				disabled={card.busy}
-				onclick={() => settings.remove(card)}
+				onclick={() => settings.askRemove(card)}
 			>
-				<Trash2 />
+				Delete
 			</Button>
 		</Card.Action>
 	</Card.Header>
 	<Card.Content class="grid gap-4">
+		{#if noEvents}
+			<p class={cn('rounded-lg px-3 py-2 text-sm', TONE_SOFT[StatusTone.WAITING])} role="status">
+				This URL gets no events. Tick the events it should get.
+			</p>
+		{:else if card.added}
+			<p class={cn('rounded-lg px-3 py-2 text-sm', TONE_SOFT[StatusTone.PROCESSING])}>
+				This URL starts with the {count.chosen} events below. Send a test to check that it works.
+			</p>
+		{/if}
 		{#if card.testOutcome}
 			<p
 				role="status"
@@ -76,7 +96,9 @@
 		{/if}
 		{#each settings.groups as group (group.label)}
 			<fieldset class="grid gap-2">
-				<legend class="mb-2 text-xs font-medium text-muted-foreground">{group.label}</legend>
+				<legend class="mb-2 text-xs font-medium text-muted-foreground">
+					{group.label} · {card.chosenIn(group)} of {group.kinds.length}
+				</legend>
 				<div class="grid gap-2 sm:grid-cols-2">
 					{#each group.kinds as kind (kind.kind)}
 						{@const id = `${card.url.id}-${kind.kind}`}
