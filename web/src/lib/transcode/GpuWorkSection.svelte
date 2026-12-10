@@ -1,5 +1,6 @@
 <script lang="ts">
 	import EmptyState from '$lib/components/EmptyState.svelte';
+	import LoadError from '$lib/components/LoadError.svelte';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import SkipForward from '@lucide/svelte/icons/skip-forward';
 	import X from '@lucide/svelte/icons/x';
@@ -38,13 +39,7 @@
 			{/each}
 		</div>
 	{:else if manager.status === LoadStatus.ERROR}
-		<div
-			class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm"
-			role="alert"
-		>
-			<span class="text-destructive">{manager.error}</span>
-			<Button variant="outline" size="sm" onclick={() => manager.load()}>Retry</Button>
-		</div>
+		<LoadError what="GPU jobs" detail={manager.error} onRetry={() => manager.load()} />
 	{:else}
 		{#if manager.running.length === 0}
 			<EmptyState>

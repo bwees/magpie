@@ -1,7 +1,9 @@
 <script lang="ts">
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { Badge } from '$lib/components/ui/badge';
-	import { Button } from '$lib/components/ui/button';
+	import LoadError from '$lib/components/LoadError.svelte';
+	import { TONE_DOT } from '$lib/components/status';
+	import { agentStatus } from './agent-status';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import type { ActivityBoard } from '$lib/activity/activity-board.svelte';
 	import { formatWhen } from '$lib/activity/format';
@@ -29,10 +31,7 @@
 			{/each}
 		</div>
 	{:else if agents.loadState === LoadState.ERROR}
-		<div class="flex flex-wrap items-center gap-3 text-sm" role="alert">
-			<span class="text-destructive">{agents.error}</span>
-			<Button variant="outline" size="sm" onclick={() => agents.load()}>Retry</Button>
-		</div>
+		<LoadError what="agents" detail={agents.error} onRetry={() => agents.load()} />
 	{:else if agents.agents.length === 0}
 		<a href={AGENTS_PATH} class="type-meta flex items-center gap-1 hover:text-foreground">
 			No agents yet. Set one up
@@ -41,6 +40,7 @@
 	{:else}
 		<ul class="divide-y rounded-xl border">
 			{#each agents.agents as agent (agent.id)}
+				{@const status = agentStatus(agent)}
 				<li>
 					<a
 						href={AGENTS_PATH}
@@ -51,11 +51,8 @@
 					>
 						<span class="flex items-center gap-2">
 							<span
-								class={cn(
-									'size-2 shrink-0 rounded-full',
-									agent.online ? 'bg-emerald-500' : 'bg-muted-foreground/50'
-								)}
-								aria-label={agent.online ? 'Online' : 'Offline'}
+								class={cn('size-2 shrink-0 rounded-full', TONE_DOT[status.tone])}
+								aria-label={status.label}
 								role="img"
 							></span>
 							<span class="truncate font-medium">{agent.hostname}</span>
