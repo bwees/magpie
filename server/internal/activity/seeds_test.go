@@ -198,7 +198,7 @@ func TestNothingAcceptedIsAFailedSearch(t *testing.T) {
 	h.deliver(acquisitionapi.SearchCompleted{Search: search, Title: title, Outcome: acquisitionapi.OutcomeNothingAccepted})
 
 	assertStage(t, h.row(title), api.StageSearching, true, detailNoAcceptedRelease)
-	stages, err := h.repo.TitleStages(context.Background(), []domain.TitleID{title})
+	stages, err := h.service.TitleStages(context.Background(), admin, []domain.TitleID{title})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,7 +322,7 @@ func TestImportFailedFindsTheDownloadsTitle(t *testing.T) {
 
 func TestMonitoringChangesWantedRows(t *testing.T) {
 	h := newHarness(t)
-	title, episodes := h.series([2]int{1, 1}, [2]int{1, 2})
+	title, episodes := h.wantedSeries([2]int{1, 1}, [2]int{1, 2})
 	h.deliver(titleAdded(title, domain.MediaKindSeries, episodes[0]))
 	h.deliver(catalogapi.MonitoringChanged{Title: title, Added: episodes[1:]})
 	if got := h.pipeline(title); len(got) != 2 {
@@ -331,17 +331,18 @@ func TestMonitoringChangesWantedRows(t *testing.T) {
 
 	h.deliver(libraryapi.FileImported{MediaFile: domain.NewID[domain.MediaFileID](), Title: title, Episodes: []domain.EpisodeRef{{Episode: episodes[1], Season: 1, Number: 2}}})
 	h.deliver(libraryapi.ItemAvailable{Title: title, Episodes: episodes[1:]})
+	h.setEpisode(title, episodes[0], [2]int{1, 1}, false, true)
 	h.deliver(catalogapi.MonitoringChanged{Title: title, Removed: episodes[:1]})
 
-	stages, err := h.repo.TitleStages(context.Background(), []domain.TitleID{title})
+	stages, err := h.service.TitleStages(context.Background(), admin, []domain.TitleID{title})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := stages[title]; got.Stage != api.StageAvailable {
 		t.Errorf("summary stage = %s, want AVAILABLE once the requested episode is unmonitored", got.Stage)
 	}
-	if got := h.pipeline(title); len(got) != 2 {
-		t.Errorf("pipeline has %d rows, want 2: unmonitored rows are kept", len(got))
+	if got := h.pipeline(title); len(got) != 2 || got[0].Wanted {
+		t.Errorf("pipeline = %+v, want 2 rows with the first unwanted: unmonitored rows are kept", got)
 	}
 }
 

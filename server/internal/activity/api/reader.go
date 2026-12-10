@@ -239,9 +239,6 @@ type Reader interface {
 	// Pipeline returns one row per movie or per episode of the title, episodes in season/number order.
 	// A title with no events yet returns rows at REQUESTED once catalog.TitleAdded is processed; unknown → empty.
 	Pipeline(ctx context.Context, title domain.TitleID) ([]PipelineRow, error)
-	// TitleStages returns the summary stage per title: the least-advanced row (first in season/number
-	// order on ties), for library grids. Unknown titles are absent from the map.
-	TitleStages(ctx context.Context, titles []domain.TitleID) (map[domain.TitleID]PipelineRow, error)
 	// Notifications returns a user's in-app notifications, newest first.
 	Notifications(ctx context.Context, user domain.UserID, unreadOnly bool, p Page) ([]Notification, error)
 	// UnreadCount returns how many of the user's in-app notifications are unread.

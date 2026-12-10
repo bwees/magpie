@@ -16,7 +16,6 @@ const (
 	ReaderTimeline      scripted.Method = "activity.Reader.Timeline"
 	ReaderHistory       scripted.Method = "activity.Reader.History"
 	ReaderPipeline      scripted.Method = "activity.Reader.Pipeline"
-	ReaderTitleStages   scripted.Method = "activity.Reader.TitleStages"
 	ReaderNotifications scripted.Method = "activity.Reader.Notifications"
 	ReaderUnreadCount   scripted.Method = "activity.Reader.UnreadCount"
 	ReaderAttention     scripted.Method = "activity.Reader.Attention"
@@ -95,26 +94,6 @@ func (f *Fake) Pipeline(ctx context.Context, title domain.TitleID) ([]api.Pipeli
 		rows = append(rows, r.numbered())
 	}
 	return rows, nil
-}
-
-func (f *Fake) TitleStages(ctx context.Context, titles []domain.TitleID) (map[domain.TitleID]api.PipelineRow, error) {
-	if err := f.Enter(ctx, ReaderTitleStages); err != nil {
-		return nil, err
-	}
-	f.mu.RLock()
-	defer f.mu.RUnlock()
-	stages := map[domain.TitleID]api.PipelineRow{}
-	for _, title := range titles {
-		rows := f.orderedRows(title)
-		if len(rows) == 0 {
-			continue
-		}
-		least := slices.MinFunc(rows, func(a, b PipelineRow) int {
-			return cmp.Compare(slices.Index(api.Stages(), a.Row.Stage), slices.Index(api.Stages(), b.Row.Stage))
-		})
-		stages[title] = least.numbered()
-	}
-	return stages, nil
 }
 
 func (f *Fake) Notifications(ctx context.Context, user domain.UserID, unreadOnly bool, p api.Page) ([]api.Notification, error) {

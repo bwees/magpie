@@ -1,12 +1,10 @@
 package activity
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"magpie/internal/activity/api"
@@ -358,37 +356,6 @@ func (r *Repository) Pipeline(ctx context.Context, title domain.TitleID) ([]api.
 		return nil, err
 	}
 	return convert(rows, pipelineRow.row)
-}
-
-// TitleStages picks each title's least-advanced row. Rows the user stopped monitoring count only when
-// no row of the title is monitored.
-func (r *Repository) TitleStages(ctx context.Context, titles []domain.TitleID) (map[domain.TitleID]api.PipelineRow, error) {
-	stages := map[domain.TitleID]api.PipelineRow{}
-	if len(titles) == 0 {
-		return stages, nil
-	}
-	var rows []pipelineRow
-	if err := r.db.Read(ctx).Where("title_id IN ?", titles).Order("title_id, season, number, episode_id").Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	byTitle := map[string][]pipelineRow{}
-	for _, row := range rows {
-		byTitle[row.TitleID] = append(byTitle[row.TitleID], row)
-	}
-	for title, rows := range byTitle {
-		if wanted := slices.DeleteFunc(slices.Clone(rows), func(r pipelineRow) bool { return !r.Wanted }); len(wanted) > 0 {
-			rows = wanted
-		}
-		least := slices.MinFunc(rows, func(a, b pipelineRow) int {
-			return cmp.Compare(slices.Index(api.Stages(), a.Stage), slices.Index(api.Stages(), b.Stage))
-		})
-		row, err := least.row()
-		if err != nil {
-			return nil, err
-		}
-		stages[domain.TitleID(title)] = row
-	}
-	return stages, nil
 }
 
 // PipelineOf returns the rows of each listed title in season/number order. Titles without rows are absent.

@@ -175,23 +175,6 @@ func Run(t *testing.T, newReader Factory) {
 		}
 	})
 
-	t.Run("TitleStages returns the least-advanced row per known title", func(t *testing.T) {
-		unknown := domain.NewID[domain.TitleID]()
-		got, err := newReader(t, fixture).TitleStages(ctx, []domain.TitleID{series, movie, unknown})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(got) != 2 {
-			t.Fatalf("TitleStages has %d titles, want 2", len(got))
-		}
-		if row := got[series]; row.Stage != api.StageSearching || !sameEpisode(row.Episode, s1e2.Row.Episode) {
-			t.Errorf("series stage row = %+v, want S01E02 at SEARCHING", row)
-		}
-		if row := got[movie]; row.Stage != api.StageDownloading {
-			t.Errorf("movie stage = %s, want DOWNLOADING", row.Stage)
-		}
-	})
-
 	t.Run("Notifications are a user's own, newest first, optionally unread only", func(t *testing.T) {
 		r := newReader(t, fixture)
 		all, err := r.Notifications(ctx, alice, false, api.Page{})
