@@ -60,7 +60,6 @@ function row(overrides: Partial<PipelineRowResponse> = {}): PipelineRowResponse 
 		failed: false,
 		detail: '',
 		wanted: true,
-		percent: null,
 		requestId: null,
 		steps: stepsNotRun(),
 		updatedAt: AT,
@@ -124,7 +123,7 @@ describe('TitlePipeline', () => {
 		await settle();
 
 		expect(pipeline).toHaveBeenCalledTimes(2);
-		expect(manager.titleStatus.label).toBe('Waiting');
+		expect(manager.titleStatus.label).toBe('Requested');
 	});
 
 	it('puts live download and transcode progress into the steps', async () => {

@@ -8,8 +8,7 @@ import type {
 import { DataBlock } from '$lib/data-block.svelte';
 import { LiveEventType, Projection, type LiveEvents } from '$lib/activity/activity-source';
 import { SDK_FEEDS, type ActivityFeeds } from '$lib/activity/feeds';
-import { STAGE_LABELS, Stage } from '$lib/activity/pipeline';
-import { STAGE_TONES } from '$lib/activity/live-now';
+import { stageLabel, stageTone } from '$lib/activity/pipeline';
 import { StatusTone } from '$lib/components/status';
 import { SDK_REQUESTS_API, type RequestsApi } from '$lib/requests/requests-api';
 import {
@@ -134,7 +133,7 @@ export class MyRequests {
 		const row = this.stages.get(request.id);
 		if (row && IN_FLIGHT.includes(request.status)) {
 			return {
-				label: STAGE_LABELS[row.stage as Stage] ?? row.stage,
+				label: stageLabel(row.stage),
 				failed: row.failed,
 				detail: row.detail
 			};
@@ -152,7 +151,7 @@ export class MyRequests {
 		const row = this.stages.get(request.id);
 		if (row && IN_FLIGHT.includes(request.status)) {
 			if (row.failed) return StatusTone.ACTION;
-			return STAGE_TONES[row.stage as Stage] ?? StatusTone.INFO;
+			return stageTone(row.stage);
 		}
 		return REQUEST_STATUS_TONES[request.status as RequestStatus] ?? StatusTone.INFO;
 	}

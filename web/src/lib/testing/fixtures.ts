@@ -63,7 +63,6 @@ export function pipelineRow(overrides: Partial<PipelineRowResponse> = {}): Pipel
 		failed: false,
 		detail: '',
 		wanted: true,
-		percent: null,
 		requestId: null,
 		steps: stepsNotRun(),
 		updatedAt: AT,

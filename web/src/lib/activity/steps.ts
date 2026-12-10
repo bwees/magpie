@@ -1,4 +1,6 @@
 import type { PipelineStepsResponse } from '$lib/sdk';
+import { formatEta } from '$lib/downloads/downloads';
+import { formatSpeed } from '$lib/format';
 import { JobState } from '$lib/transcode/gpu-jobs';
 
 /** Where one pipeline step of a movie or episode is. Mirrors api.StepState on the server. */
@@ -20,6 +22,18 @@ export enum StepName {
 }
 
 export const STEP_NAMES: StepName[] = Object.values(StepName);
+
+/** The steps after the import: the movie or episode plays while they run. */
+export const PROCESSING_STEPS = [StepName.SUBTITLES, StepName.TRANSCODE];
+
+const DETAIL_SEPARATOR = ' · ';
+
+/** "18.2 MB/s · 4m left", with each part left out when it is unknown. */
+export function speedAndTimeLeft(speedBps: number | null, secondsLeft: number | null): string {
+	const speed = speedBps === null ? '' : formatSpeed(speedBps);
+	const left = secondsLeft !== null && secondsLeft > 0 ? `${formatEta(secondsLeft)} left` : '';
+	return [speed, left].filter(Boolean).join(DETAIL_SEPARATOR);
+}
 
 /** qBittorrent states that a running download reports. Mirrors acquisition.DownloadState. */
 export enum DownloadPhase {

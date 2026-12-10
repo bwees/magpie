@@ -1,6 +1,6 @@
 import type { PipelineRowResponse, TitleCoverageResponse } from '$lib/sdk';
-import { STAGE_LABELS, Stage } from '$lib/activity/pipeline';
-import { StepName, StepState } from '$lib/activity/steps';
+import { STAGE_STATUS, Stage, stageLabel } from '$lib/activity/pipeline';
+import { PROCESSING_STEPS, StepState } from '$lib/activity/steps';
 import { STAGE_STYLES, StatusStage } from '$lib/components/status';
 import { missingOf } from '$lib/library/library-feeds';
 
@@ -12,17 +12,6 @@ export interface PosterStatus {
 	/** Download progress, 0–100, for the bar on the poster. */
 	percent?: number;
 }
-
-const STATUS_STAGES: Record<Stage, StatusStage> = {
-	[Stage.REQUESTED]: StatusStage.REQUESTED,
-	[Stage.SEARCHING]: StatusStage.SEARCHING,
-	[Stage.DOWNLOADING]: StatusStage.DOWNLOADING,
-	[Stage.IMPORTING]: StatusStage.IMPORTING,
-	[Stage.AVAILABLE]: StatusStage.AVAILABLE
-};
-
-/** Steps that run after the import, while the title is already watchable. */
-const PROCESSING_STEPS = [StepName.SUBTITLES, StepName.TRANSCODE];
 
 function style(stage: StatusStage): PosterStatus {
 	return { stage, label: STAGE_STYLES[stage].label };
@@ -42,8 +31,8 @@ export function movieStatus(row: PipelineRowResponse | undefined, hasFile: boole
 	) {
 		return style(StatusStage.PROCESSING);
 	}
-	const label = STAGE_LABELS[stage] ?? row.stage;
-	const status = STATUS_STAGES[stage] ?? StatusStage.REQUESTED;
+	const label = stageLabel(row.stage);
+	const status = STAGE_STATUS[stage] ?? StatusStage.REQUESTED;
 	const percent = row.steps.download.percent;
 	if (stage === Stage.DOWNLOADING && percent !== null) {
 		return { stage: status, label: `${label} ${percent}%`, percent };

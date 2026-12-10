@@ -462,7 +462,6 @@ export type PipelineRowResponse = {
     episodeId: string | null;
     failed: boolean;
     "number": number;
-    percent: number | null;
     requestId: string | null;
     season: number;
     stage: string;
