@@ -131,8 +131,9 @@
 				<SettingRow id="seed-days" label="Time goal">
 					{#snippet help()}
 						Stop seeding after this many days. 0 stops at once. Magpie stops at the first goal it
-						meets. An indexer
-						can set its own goal in <a class="underline" href={INDEXERS_PATH}>Indexers</a>.
+						meets. An indexer can set its own goal in <a class="underline" href={INDEXERS_PATH}
+							>Indexers</a
+						>.
 					{/snippet}
 					<NumberField
 						id="seed-days"

@@ -65,7 +65,10 @@
 						<div class="grid min-w-0 flex-1 gap-1">
 							<div class="flex flex-wrap items-center gap-2">
 								<code class="font-mono text-sm break-all">{folder.path}</code>
-								<Badge variant="outline" class={cn('border-transparent', TONE_SOFT[StatusTone.INFO])}>
+								<Badge
+									variant="outline"
+									class={cn('border-transparent', TONE_SOFT[StatusTone.INFO])}
+								>
 									{KIND_LABELS[folder.kind] ?? folder.kind}
 								</Badge>
 								<Badge

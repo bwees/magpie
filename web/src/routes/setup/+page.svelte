@@ -103,8 +103,9 @@
 			<Card.Root class="min-w-0">
 				<Card.Header>
 					<p class="type-meta">
-						<span class="hidden md:inline">Step {wizard.index + 1} of {WIZARD_STEPS.length} · </span
-						>{step.required ? 'Required' : 'Optional'}
+						<span class="hidden md:inline"
+							>Step {wizard.index + 1} of {WIZARD_STEPS.length} ·
+						</span>{step.required ? 'Required' : 'Optional'}
 					</p>
 					<Card.Title class="flex flex-wrap items-center gap-2">
 						{step.label}

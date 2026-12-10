@@ -198,7 +198,6 @@ export class ConnectionsState implements UnsavedSection {
 			this.health[health.service as Service] = health;
 		}
 	}
-
 }
 
 const NOT_SET_UP = 'Fill in every field first.';

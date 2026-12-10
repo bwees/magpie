@@ -39,10 +39,7 @@
 			/>
 			<Badge
 				variant="outline"
-				class={cn(
-					'border-transparent',
-					TONE_SOFT[noEvents ? StatusTone.WAITING : StatusTone.INFO]
-				)}
+				class={cn('border-transparent', TONE_SOFT[noEvents ? StatusTone.WAITING : StatusTone.INFO])}
 			>
 				{noEvents ? 'No events' : `${count.chosen} of ${count.total} events`}
 			</Badge>

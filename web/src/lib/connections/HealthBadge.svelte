@@ -23,7 +23,9 @@
 	};
 
 	const status = $derived(
-		(health.status as HealthStatus) in LABELS ? (health.status as HealthStatus) : HealthStatus.UNKNOWN
+		(health.status as HealthStatus) in LABELS
+			? (health.status as HealthStatus)
+			: HealthStatus.UNKNOWN
 	);
 	const tone = $derived(TONES[status]);
 </script>
