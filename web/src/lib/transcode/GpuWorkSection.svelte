@@ -1,15 +1,13 @@
 <script lang="ts">
 	import EmptyState from '$lib/components/EmptyState.svelte';
-	import LoadError from '$lib/components/LoadError.svelte';
+	import LoadState from '$lib/components/LoadState.svelte';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import SkipForward from '@lucide/svelte/icons/skip-forward';
 	import X from '@lucide/svelte/icons/x';
 	import DetailPopover from '$lib/components/DetailPopover.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
-	import { Skeleton } from '$lib/components/ui/skeleton';
 	import ProgressBar from '$lib/downloads/ProgressBar.svelte';
-	import { LoadStatus } from '$lib/load-status';
 	import { SettingsSection, settingsPath } from '$lib/settings/sections';
 	import { SKIP_LABELS } from './transcode-settings';
 	import type { GpuJobsManager } from './gpu-jobs-manager.svelte';
@@ -32,15 +30,14 @@
 		{/if}
 	</h2>
 
-	{#if manager.status === LoadStatus.LOADING}
-		<div class="flex flex-col gap-2" aria-busy="true" aria-label="Loading GPU jobs">
-			{#each { length: SKELETON_ROWS }, i (i)}
-				<Skeleton class="h-14 w-full rounded-lg" />
-			{/each}
-		</div>
-	{:else if manager.status === LoadStatus.ERROR}
-		<LoadError what="GPU jobs" detail={manager.error} onRetry={() => manager.load()} />
-	{:else}
+	<LoadState
+		block={{ status: manager.status, error: manager.error, empty: false }}
+		what="GPU jobs"
+		empty=""
+		onRetry={() => manager.load()}
+		rows={SKELETON_ROWS}
+		rowClass="h-14"
+	>
 		{#if manager.running.length === 0}
 			<EmptyState>
 				Nothing is running. Files queue here once they meet their quality cutoff.
@@ -141,5 +138,5 @@
 				{/if}
 			</div>
 		{/if}
-	{/if}
+	</LoadState>
 </section>

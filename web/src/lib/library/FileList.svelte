@@ -1,9 +1,6 @@
 <script lang="ts">
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import EmptyState from '$lib/components/EmptyState.svelte';
-	import LoadError from '$lib/components/LoadError.svelte';
-	import { Skeleton } from '$lib/components/ui/skeleton';
-	import { LoadStatus } from '$lib/load-status';
+	import LoadState from '$lib/components/LoadState.svelte';
 	import type { MediaFileResponse } from '$lib/sdk';
 	import FileCard from './FileCard.svelte';
 	import type { TitleFiles } from './title-files.svelte';
@@ -22,23 +19,20 @@
 	const SKELETON_CARDS = 2;
 </script>
 
-{#if files.status === LoadStatus.LOADING}
-	<div class="grid gap-2" aria-busy="true" aria-label="Loading files">
-		{#each { length: SKELETON_CARDS }, i (i)}
-			<Skeleton class="h-16 w-full rounded-xl" />
-		{/each}
-	</div>
-{:else if files.status === LoadStatus.ERROR}
-	<LoadError what="the files" detail={files.error} onRetry={() => files.load()} />
-{:else if list.length === 0}
-	<EmptyState>No file yet. The file shows here after the import.</EmptyState>
-{:else}
+<LoadState
+	block={{ status: files.status, error: files.error, empty: list.length === 0 }}
+	what="the files"
+	empty="No file yet. The file shows here after the import."
+	onRetry={() => files.load()}
+	rows={SKELETON_CARDS}
+	rowClass="h-16 rounded-xl"
+>
 	<div class="grid gap-2">
 		{#each list as file (file.id)}
 			<FileCard {file} {files} {manageFiles} />
 		{/each}
 	</div>
-{/if}
+</LoadState>
 
 {#if files.confirmingDelete && list.some((file) => file.id === files.confirmingDelete?.id)}
 	<ConfirmDialog

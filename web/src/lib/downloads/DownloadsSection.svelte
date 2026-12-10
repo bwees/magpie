@@ -1,18 +1,14 @@
 <script lang="ts">
-	import EmptyState from '$lib/components/EmptyState.svelte';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
-	import LoadError from '$lib/components/LoadError.svelte';
+	import LoadState from '$lib/components/LoadState.svelte';
 	import ThroughputStats from './ThroughputStats.svelte';
 	import type { Throughput } from './throughput.svelte';
 	import { Button } from '$lib/components/ui/button';
-	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { Switch } from '$lib/components/ui/switch';
 	import * as Table from '$lib/components/ui/table';
-	import { LoadStatus } from '$lib/load-status';
 	import type { DownloadResponse } from '$lib/sdk';
-	import { formatSpeed } from '$lib/format';
-	import { formatSize } from '$lib/format';
+	import { formatSize, formatSpeed } from '$lib/format';
 	import DownloadState from './DownloadState.svelte';
 	import ProgressBar from './ProgressBar.svelte';
 	import type { DownloadsManager } from './downloads-manager.svelte';
@@ -73,17 +69,17 @@
 		{/if}
 	</h2>
 
-	{#if manager.status === LoadStatus.LOADING}
-		<div class="flex flex-col gap-2" aria-busy="true" aria-label="Loading downloads">
-			{#each { length: SKELETON_ROWS }, i (i)}
-				<Skeleton class="h-12 w-full rounded-lg" />
-			{/each}
-		</div>
-	{:else if manager.status === LoadStatus.ERROR}
-		<LoadError what="downloads" detail={manager.error} onRetry={() => manager.load()} />
-	{:else if manager.downloads.length === 0}
-		<EmptyState>Nothing is downloading right now.</EmptyState>
-	{:else}
+	<LoadState
+		block={{
+			status: manager.status,
+			error: manager.error,
+			empty: manager.downloads.length === 0
+		}}
+		what="downloads"
+		empty="Nothing is downloading right now."
+		onRetry={() => manager.load()}
+		rows={SKELETON_ROWS}
+	>
 		<div class="overflow-hidden rounded-xl border bg-card">
 			<ThroughputStats {throughput} />
 			<div class="hidden border-t @xl:block">
@@ -139,7 +135,7 @@
 				{/each}
 			</ul>
 		</div>
-	{/if}
+	</LoadState>
 </section>
 
 <ConfirmDialog

@@ -5,12 +5,10 @@
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import RelativeTime from '$lib/components/RelativeTime.svelte';
-	import LoadError from '$lib/components/LoadError.svelte';
+	import LoadState from '$lib/components/LoadState.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
-	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { getLive } from '$lib/live/live-client.svelte';
-	import { LoadStatus } from '$lib/load-status';
 	import { cn } from '$lib/utils';
 	import DeleteStorageDialog from './DeleteStorageDialog.svelte';
 	import StorageSummary from './StorageSummary.svelte';
@@ -51,17 +49,14 @@
 	{/if}
 </div>
 
-{#if manager.status === LoadStatus.LOADING}
-	<div class="flex flex-col gap-3" aria-busy="true" aria-label="Loading storage">
-		<Skeleton class="h-24 w-full rounded-xl" />
-		{#each { length: SKELETON_ROWS }, i (i)}
-			<Skeleton class="h-12 w-full rounded-lg" />
-		{/each}
-	</div>
-{:else if manager.status === LoadStatus.ERROR || !manager.overview}
-	<LoadError what="storage" detail={manager.error} onRetry={() => manager.load()} />
-{:else}
-	{@const overview = manager.overview}
+<LoadState
+	block={{ status: manager.status, error: manager.error, empty: false }}
+	what="storage"
+	empty=""
+	onRetry={() => manager.load()}
+	rows={SKELETON_ROWS}
+>
+	{@const overview = manager.overview!}
 	<div class="flex flex-col gap-5 pb-20">
 		{#if manager.syncError || overview.sync.error}
 			<p
@@ -125,4 +120,4 @@
 	{/if}
 
 	<DeleteStorageDialog {manager} />
-{/if}
+</LoadState>
