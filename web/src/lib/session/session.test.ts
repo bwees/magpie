@@ -125,6 +125,7 @@ describe('title capabilities', () => {
 			displayName: 'User',
 			localAdmin: false,
 			role,
+			setupInProgress: false,
 			permissions: NO_PERMISSIONS
 		});
 		return session;

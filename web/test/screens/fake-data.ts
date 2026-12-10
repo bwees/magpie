@@ -572,6 +572,7 @@ export const W1_REQUESTER: MeResponse = {
 	username: 'maya',
 	localAdmin: false,
 	role: W1_REQUESTER_ROLE,
+	setupInProgress: false,
 	permissions: {
 		autoApproveMovies: false,
 		autoApproveTv: false,
