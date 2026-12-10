@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import BlockState from '$lib/components/BlockState.svelte';
+	import LoadState from '$lib/components/LoadState.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Skeleton } from '$lib/components/ui/skeleton';
@@ -38,9 +38,9 @@
 <div class="flex flex-col gap-8">
 	<section aria-labelledby="my-requests">
 		<h2 id="my-requests" class="mb-3 text-sm font-semibold">Your requests</h2>
-		<BlockState
+		<LoadState
 			block={mine.block}
-			label="your requests"
+			what="your requests"
 			empty="You haven't requested anything yet; pick a title below or search for one."
 			onRetry={() => mine.load()}
 		>
@@ -80,14 +80,14 @@
 					</li>
 				{/each}
 			</ul>
-		</BlockState>
+		</LoadState>
 	</section>
 
 	<section aria-labelledby="trending">
 		<h2 id="trending" class="mb-3 text-sm font-semibold">Trending this week</h2>
-		<BlockState
+		<LoadState
 			block={trending.block}
-			label="trending titles"
+			what="trending titles"
 			empty="TMDB lists nothing trending right now."
 			onRetry={() => trending.load()}
 		>
@@ -124,6 +124,6 @@
 					</li>
 				{/each}
 			</ul>
-		</BlockState>
+		</LoadState>
 	</section>
 </div>

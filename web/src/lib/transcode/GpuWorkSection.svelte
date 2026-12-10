@@ -2,7 +2,7 @@
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import SkipForward from '@lucide/svelte/icons/skip-forward';
 	import X from '@lucide/svelte/icons/x';
-	import HoverPopover from '$lib/components/HoverPopover.svelte';
+	import DetailPopover from '$lib/components/DetailPopover.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Skeleton } from '$lib/components/ui/skeleton';
@@ -100,7 +100,7 @@
 					</Button>
 				{/if}
 				{#if manager.skipReasons.length > 0}
-					<HoverPopover class="w-64" align="start">
+					<DetailPopover class="w-64" align="start">
 						{#snippet trigger(props)}
 							<Button
 								{...props}
@@ -125,7 +125,7 @@
 								class="text-primary underline-offset-4 hover:underline">Transcode settings</a
 							>
 						</div>
-					</HoverPopover>
+					</DetailPopover>
 				{/if}
 			</div>
 		{/if}

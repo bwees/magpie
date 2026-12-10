@@ -2,7 +2,7 @@
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import type { Component } from 'svelte';
-	import { formatSpeed } from './downloads';
+	import { formatSpeed } from '$lib/format';
 	import Sparkline from './Sparkline.svelte';
 	import type { Throughput } from './throughput.svelte';
 
@@ -42,7 +42,7 @@
 				<dt class="sr-only">{stat.label}</dt>
 				<dd class="flex w-28 shrink-0 items-center gap-1.5 text-sm font-semibold tabular-nums">
 					<stat.icon class="size-3.5 {stat.color}" aria-hidden="true" />
-					{stat.bps === undefined ? '—' : formatSpeed(stat.bps)}
+					{formatSpeed(stat.bps)}
 				</dd>
 				<Sparkline values={stat.values} class="h-6 min-w-0 flex-1 {stat.color}" />
 			</div>

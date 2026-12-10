@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import BlockState from '$lib/components/BlockState.svelte';
+	import LoadState from '$lib/components/LoadState.svelte';
 	import FilterChips from '$lib/components/FilterChips.svelte';
-	import InlineError from '$lib/components/InlineError.svelte';
+	import LoadError from '$lib/components/LoadError.svelte';
+	import EmptyState from '$lib/components/EmptyState.svelte';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { getLive } from '$lib/live/live-client.svelte';
 	import { LoadStatus } from '$lib/load-status';
@@ -45,17 +46,17 @@
 
 {#if page.series.ready && page.coverage.error}
 	<div class="mb-4">
-		<InlineError
-			label="Episode coverage"
-			message={page.coverage.error}
+		<LoadError
+			what="episode coverage"
+			detail={page.coverage.error}
 			onRetry={() => page.coverage.load()}
 		/>
 	</div>
 {/if}
 
-<BlockState
+<LoadState
 	block={page.series}
-	label="series"
+	what="series"
 	empty="No series yet. Search above to add one."
 	onRetry={() => page.load()}
 >
@@ -67,9 +68,7 @@
 		</div>
 	{/snippet}
 	{#if page.shown.length === 0}
-		<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
-			No series match this filter.
-		</p>
+		<EmptyState>No series match this filter.</EmptyState>
 	{:else}
 		<ul class="divide-y overflow-hidden rounded-xl border">
 			{#each page.shown as row (row.title.id)}
@@ -83,4 +82,4 @@
 			{/each}
 		</ul>
 	{/if}
-</BlockState>
+</LoadState>

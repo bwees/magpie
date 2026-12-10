@@ -16,10 +16,10 @@ import {
 	etaOrGoal,
 	formatEta,
 	formatPercent,
-	formatSpeed,
 	nanosecondsToSeconds,
 	STATE_LABELS
 } from './downloads';
+import { formatSpeed } from '$lib/format';
 
 const SERVER_ERROR = 500;
 const NANOS_PER_SECOND = 1e9;
@@ -189,7 +189,7 @@ describe('BlocklistManager', () => {
 
 describe('download formatting', () => {
 	it('formats speed, ETA and progress', () => {
-		expect(formatSpeed(0)).toBe('—');
+		expect(formatSpeed(0)).toBe('0 B/s');
 		expect(formatSpeed(2048)).toBe('2 KB/s');
 		expect(formatSpeed(5 * 1024 ** 2)).toBe('5.0 MB/s');
 		expect(formatEta(0)).toBe('—');
