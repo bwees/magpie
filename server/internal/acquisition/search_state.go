@@ -10,6 +10,7 @@ import (
 
 	"magpie/internal/acquisition/api"
 	"magpie/internal/domain"
+	"magpie/internal/platform/parse"
 )
 
 // IndexerPending is an indexer that hasn't answered yet. Events carry only the three final statuses.
@@ -387,6 +388,14 @@ func releaseGUID(item TorznabItem) string {
 	return cmp.Or(item.GUID, item.DownloadURL, item.MagnetURI, item.Title)
 }
 
+func releaseFeatures(features []parse.Feature) []api.ReleaseFeature {
+	out := make([]api.ReleaseFeature, 0, len(features))
+	for _, f := range features {
+		out = append(out, api.ReleaseFeature(f))
+	}
+	return out
+}
+
 func (d decidedRelease) decision(rank int) api.ReleaseDecision {
 	c := d.Candidate
 	return api.ReleaseDecision{
@@ -396,6 +405,7 @@ func (d decidedRelease) decision(rank int) api.ReleaseDecision {
 		InfoHash:    c.Item.InfoHash,
 		Quality:     c.Eval.Quality,
 		Formats:     nonNil(c.Eval.Formats),
+		Features:    releaseFeatures(c.Release.Features),
 		CFScore:     c.Eval.Score,
 		SizeBytes:   c.Item.SizeBytes,
 		Seeders:     c.Item.Seeders,

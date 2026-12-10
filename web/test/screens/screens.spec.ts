@@ -212,6 +212,7 @@ test('nav tabs, primary actions and grab buttons are touch sized', async ({ page
 	await visit(page, `/titles/${MOVIE_ID}`);
 	await expectTouchSized(page.getByRole('button', { name: 'Search', exact: true }).last());
 	await openInteractiveSearch(page);
+	await page.getByRole('dialog').getByRole('listitem').first().getByRole('button').first().tap();
 	await expectTouchSized(page.getByRole('button', { name: 'Grab' }).first());
 });
 

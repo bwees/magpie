@@ -20,7 +20,7 @@ import {
 } from '$lib/sdk';
 import type { LiveConnection } from '$lib/live/live-connection';
 import { searchTopic, type LiveMessage } from '$lib/live/protocol';
-import { bestFirst, mergeRanked, rankedOrder, unseen } from './release-order';
+import { mergeRanked, rankedOrder, unseen } from './release-order';
 import type { SearchTarget } from './search-target';
 
 export enum IndexerStatus {
@@ -105,15 +105,6 @@ export const ACQUISITION_SEARCH_API: SearchApi = {
 /** The parts of the live socket a search uses. */
 export type SearchLive = Pick<LiveConnection, 'on' | 'onReset' | 'subscribe' | 'unsubscribe'>;
 
-export interface QualityBucket {
-	name: string;
-	meetsCutoff: boolean;
-	/** Arrival order; rows never move once shown. */
-	releases: ReleaseDecision[];
-	/** The highest ranked release in the bucket. */
-	best?: string;
-}
-
 export function isAccepted(release: ReleaseDecision): boolean {
 	return (release.rejections ?? []).length === 0;
 }
@@ -149,7 +140,6 @@ export class InteractiveSearch {
 			this.indexers.every((i) => i.status === IndexerStatus.FAILED)
 	);
 	readonly noIndexers = $derived(this.completed && this.indexers.length === 0);
-	readonly buckets = $derived.by(() => this.#buckets());
 
 	readonly #live: SearchLive;
 	readonly #api: SearchApi;
@@ -380,13 +370,5 @@ export class InteractiveSearch {
 
 	#add(releases: ReleaseDecision[]): void {
 		this.releases.push(...unseen(this.releases, releases));
-	}
-
-	#buckets(): QualityBucket[] {
-		return (this.profile?.buckets ?? []).map((bucket) => {
-			const releases = this.accepted.filter((r) => bucket.qualityIds.includes(r.quality.id));
-			const best = bestFirst(this.order, releases)[0]?.release;
-			return { name: bucket.name, meetsCutoff: bucket.meetsCutoff, releases, best };
-		});
 	}
 }

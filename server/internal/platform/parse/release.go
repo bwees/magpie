@@ -50,6 +50,8 @@ type Release struct {
 	OriginalLanguage bool
 	// Edition is a movie edition such as "Director's Cut" or "IMAX".
 	Edition string
+	// Features are the picture and sound features the name tags, such as Dolby Vision or Atmos.
+	Features []Feature
 }
 
 // UnableToParse is returned when a name matches none of the parser's patterns.
@@ -121,6 +123,7 @@ func episodeRelease(name string, kind domain.MediaKind, info *episodeInfo) (Rele
 		Group:            info.releaseGroup,
 		Languages:        info.languages.list,
 		OriginalLanguage: info.languages.original,
+		Features:         features(name),
 	}, nil
 }
 
@@ -141,5 +144,6 @@ func movieRelease(name string, kind domain.MediaKind, info *movieInfo) (Release,
 		Languages:        info.languages.list,
 		OriginalLanguage: info.languages.original,
 		Edition:          info.edition,
+		Features:         features(name),
 	}, nil
 }
