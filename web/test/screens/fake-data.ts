@@ -29,6 +29,7 @@ import type {
 	SearchResponse,
 	SeasonResponse,
 	TimelineEntryResponse,
+	TitleAccessResponse,
 	TitleCoverageResponse,
 	TitleResponse,
 	TranscodeSettingsResponse,
@@ -87,6 +88,8 @@ const SEARCH_INDEXER = { DONE: 'DONE', PENDING: 'PENDING', FAILED: 'FAILED' } as
 const SEARCH_TRIGGER_INTERACTIVE = 'INTERACTIVE';
 const GRAB_TRIGGER = 'AUTOMATIC';
 const NOTIFICATION_KIND = 'TITLE_AVAILABLE';
+
+export const TITLE_ACCESS: TitleAccessResponse = { manageFiles: true };
 
 export const ME: MeResponse = {
 	id: 'U1',

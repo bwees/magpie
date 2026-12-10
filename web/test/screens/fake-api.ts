@@ -37,6 +37,7 @@ function byIds<T>(items: T[], params: URLSearchParams, key: keyof T, param: stri
 
 const ENDPOINTS: Endpoint[] = [
 	{ path: /^\/api\/identity\/me$/, respond: () => data.ME },
+	{ path: /^\/api\/access\/titles\/[^/]+$/, respond: () => data.TITLE_ACCESS },
 	{ path: /^\/api\/activity\/attention$/, respond: () => data.ATTENTION },
 	{
 		path: /^\/api\/activity\/notifications$/,
