@@ -121,17 +121,14 @@
 									<ChevronRight class={cn(CHEVRON, open && 'rotate-90')} />
 									<span class="type-section">{label}</span>
 								</span>
-								<span class="type-meta w-full pl-6 sm:ml-auto sm:w-auto sm:pl-0">{seasonFacts}</span>
+								<span class="type-meta w-full pl-6 sm:ml-auto sm:w-auto sm:pl-0">{seasonFacts}</span
+								>
 							</button>
 							{#if loading}
 								<Skeleton class="h-5 w-24" />
 							{:else if season.episodes.length > 0}
 								<span class="flex items-center gap-1.5">
-									<PipelineStatusIcon
-										stage={summary.stage}
-										label={summary.label}
-										name={label}
-									/>
+									<PipelineStatusIcon stage={summary.stage} label={summary.label} name={label} />
 									<span class="type-meta hidden tabular-nums sm:inline">{summary.label}</span>
 								</span>
 							{/if}
@@ -143,8 +140,7 @@
 									{#if canManageTitle}
 										<DropdownMenu.CheckboxItem
 											checked={season.monitored}
-											onCheckedChange={(checked) =>
-												page.setSeasonMonitored(season.number, checked)}
+											onCheckedChange={(checked) => page.setSeasonMonitored(season.number, checked)}
 										>
 											Monitored
 										</DropdownMenu.CheckboxItem>
@@ -173,7 +169,8 @@
 												>
 													<ChevronRight class={cn(CHEVRON, expanded && 'rotate-90')} />
 													<span class="flex min-w-0 items-baseline gap-2 sm:flex-1">
-														<span class="type-meta w-5 shrink-0 tabular-nums">{episode.number}</span>
+														<span class="type-meta w-5 shrink-0 tabular-nums">{episode.number}</span
+														>
 														<span class="type-row truncate">{episode.name || 'TBA'}</span>
 													</span>
 													<span class="type-meta col-start-2 pl-7 sm:pl-0">
@@ -214,7 +211,7 @@
 											</div>
 											{#if expanded}
 												<div class="grid gap-3 bg-muted/20 px-4 py-3 sm:pl-14">
-													<FileList {files} list={episodeFiles} />
+													<FileList {files} list={episodeFiles} {manageFiles} />
 													{#if canReportIssues}
 														<div>
 															<Button

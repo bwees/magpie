@@ -42,7 +42,8 @@
 	const files = new TitleFiles(id);
 	// svelte-ignore state_referenced_locally
 	const access = new TitleAccess(id, session.isAdmin);
-	const actions = $derived(title.title ? new TitleActions(title.title) : undefined);
+	// svelte-ignore state_referenced_locally
+	const actions = new TitleActions(id, () => title.title);
 	/** The tab the user picked; until then the page opens on its default tab. */
 	let picked = $state<TitleTab | undefined>();
 	const defaultTab = $derived(title.isSeries ? TitleTab.EPISODES : TitleTab.OVERVIEW);
@@ -88,7 +89,7 @@
 		<p class="type-meta">It may have been removed from Magpie.</p>
 		<Button href={Route.HOME} variant="secondary">Go home</Button>
 	</section>
-{:else if title.status === PageStatus.FAILED || !title.title || !actions}
+{:else if title.status === PageStatus.FAILED || !title.title}
 	<LoadError what="this title" detail={title.error} onRetry={() => title.load()} />
 {:else}
 	<div class="flex flex-col gap-6">
@@ -159,12 +160,19 @@
 	</div>
 
 	{#if session.canReportIssues}
-		<ReportIssueDialog report={actions.report} titleName={title.title.name} seasons={title.title.seasons} />
+		<ReportIssueDialog
+			report={actions.report}
+			titleName={title.title.name}
+			seasons={title.title.seasons}
+		/>
 	{/if}
 	{#if session.canRequestSeasons && title.isSeries}
 		<SeasonRequestDialog picker={actions.seasonRequest} titleName={title.title.name} />
 	{/if}
 	{#if access.manageFiles && actions.interactiveTarget}
-		<InteractiveSearchDialog bind:open={actions.interactiveOpen} target={actions.interactiveTarget} />
+		<InteractiveSearchDialog
+			bind:open={actions.interactiveOpen}
+			target={actions.interactiveTarget}
+		/>
 	{/if}
 {/if}

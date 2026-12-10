@@ -64,7 +64,12 @@ describe('episodeStatus', () => {
 		const row = available({
 			steps: {
 				...available().steps,
-				transcode: { ...stepsNotRun().transcode, state: StepState.RUNNING, phase: 'ENCODING', percent: 41 }
+				transcode: {
+					...stepsNotRun().transcode,
+					state: StepState.RUNNING,
+					phase: 'ENCODING',
+					percent: 41
+				}
 			}
 		});
 		expect(episodeStatus(row, AIRED)).toMatchObject({
@@ -78,7 +83,11 @@ describe('episodeStatus', () => {
 		const row = available({
 			steps: {
 				...available().steps,
-				subtitles: { ...stepsNotRun().subtitles, state: StepState.FAILED, reason: 'No subtitles for es' }
+				subtitles: {
+					...stepsNotRun().subtitles,
+					state: StepState.FAILED,
+					reason: 'No subtitles for es'
+				}
 			}
 		});
 		expect(episodeStatus(row, AIRED)).toMatchObject({
@@ -89,13 +98,20 @@ describe('episodeStatus', () => {
 
 	it('shows a failed transcode on an available episode (LB08)', () => {
 		const row = available({
-			steps: { ...available().steps, transcode: { ...stepsNotRun().transcode, state: StepState.FAILED } }
+			steps: {
+				...available().steps,
+				transcode: { ...stepsNotRun().transcode, state: StepState.FAILED }
+			}
 		});
 		expect(episodeStatus(row, AIRED).label).toBe('Transcode failed');
 	});
 
 	it('shows a failed search from the row when no step failed', () => {
-		const row = pipelineRow({ stage: Stage.SEARCHING, failed: true, detail: 'No release met the profile' });
+		const row = pipelineRow({
+			stage: Stage.SEARCHING,
+			failed: true,
+			detail: 'No release met the profile'
+		});
 		expect(episodeStatus(row, AIRED)).toMatchObject({
 			stage: StatusStage.FAILED,
 			label: 'No release met the profile'
@@ -104,7 +120,10 @@ describe('episodeStatus', () => {
 
 	it('shows queued work after the import as waiting', () => {
 		const row = available({
-			steps: { ...available().steps, transcode: { ...stepsNotRun().transcode, state: StepState.QUEUED } }
+			steps: {
+				...available().steps,
+				transcode: { ...stepsNotRun().transcode, state: StepState.QUEUED }
+			}
 		});
 		expect(episodeStatus(row, AIRED)).toMatchObject({
 			stage: StatusStage.MISSING,
@@ -154,7 +173,9 @@ describe('seasonStatus', () => {
 		const statuses = [
 			episodeStatus(withSteps({ import: RUNNING }, { stage: Stage.IMPORTING }), AIRED),
 			episodeStatus(
-				available({ steps: { ...available().steps, transcode: { ...stepsNotRun().transcode, ...RUNNING } } }),
+				available({
+					steps: { ...available().steps, transcode: { ...stepsNotRun().transcode, ...RUNNING } }
+				}),
 				AIRED
 			)
 		];
@@ -181,7 +202,14 @@ describe('titleStatus', () => {
 				steps: { ...available().steps, transcode: { ...stepsNotRun().transcode, ...RUNNING } }
 			}),
 			withSteps(
-				{ download: { state: StepState.RUNNING, percent: 64, speedBps: 13_002_342, secondsLeft: 360 } },
+				{
+					download: {
+						state: StepState.RUNNING,
+						percent: 64,
+						speedBps: 13_002_342,
+						secondsLeft: 360
+					}
+				},
 				{ episodeId: 'E2', stage: Stage.DOWNLOADING }
 			)
 		];
@@ -198,7 +226,12 @@ describe('titleStatus', () => {
 			available({
 				steps: {
 					...available().steps,
-					transcode: { ...stepsNotRun().transcode, state: StepState.RUNNING, phase: 'UPLOADING', percent: 8 }
+					transcode: {
+						...stepsNotRun().transcode,
+						state: StepState.RUNNING,
+						phase: 'UPLOADING',
+						percent: 8
+					}
 				}
 			})
 		];

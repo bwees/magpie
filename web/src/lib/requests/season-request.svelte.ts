@@ -49,12 +49,12 @@ export class SeasonRequest {
 	readonly chosen = new SvelteSet<number>();
 
 	/** Reads the Title at each use, so a refetch of the page changes nothing here. */
-	readonly #title: () => RequestableTitle | undefined;
+	readonly #title: () => RequestableTitle;
 	readonly #api: SeasonRequestApi;
 	readonly #notify: SeasonRequestNotifier;
 
 	constructor(
-		title: () => RequestableTitle | undefined,
+		title: () => RequestableTitle,
 		api: SeasonRequestApi = SDK_SEASON_REQUEST_API,
 		notify: SeasonRequestNotifier = toast
 	) {

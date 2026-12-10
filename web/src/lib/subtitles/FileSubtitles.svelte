@@ -53,7 +53,7 @@
 		[CoverageStatus.PENDING]: 'text-muted-foreground',
 		[CoverageStatus.MISSING]: TONE_TEXT[StatusTone.WAITING]
 	};
-	const BLOCK_ID = `block-provider-file-${fileId}`;
+	const blockId = $derived(`block-provider-file-${fileId}`);
 	const removing = $derived(subs.confirmingRemove);
 </script>
 
@@ -98,25 +98,25 @@
 						>{coverageLabel(c)}</span
 					>
 					{#if manageFiles}
-					<Tooltip.Provider>
-						<Tooltip.Root>
-							<Tooltip.Trigger>
-								{#snippet child({ props })}
-									<Button
-										{...props}
-										size="icon-sm"
-										variant="ghost"
-										class="text-muted-foreground"
-										aria-label="Choose a {trackLabel(c)} subtitle"
-										onclick={() => subs.openPicker(c.language, c.forced)}
-									>
-										<Captions />
-									</Button>
-								{/snippet}
-							</Tooltip.Trigger>
-							<Tooltip.Content>Choose a {trackLabel(c)} subtitle</Tooltip.Content>
-						</Tooltip.Root>
-					</Tooltip.Provider>
+						<Tooltip.Provider>
+							<Tooltip.Root>
+								<Tooltip.Trigger>
+									{#snippet child({ props })}
+										<Button
+											{...props}
+											size="icon-sm"
+											variant="ghost"
+											class="text-muted-foreground"
+											aria-label="Choose a {trackLabel(c)} subtitle"
+											onclick={() => subs.openPicker(c.language, c.forced)}
+										>
+											<Captions />
+										</Button>
+									{/snippet}
+								</Tooltip.Trigger>
+								<Tooltip.Content>Choose a {trackLabel(c)} subtitle</Tooltip.Content>
+							</Tooltip.Root>
+						</Tooltip.Provider>
 					{/if}
 				</li>
 			{/each}
@@ -203,11 +203,11 @@
 		{#if removing.source === SubtitleSource.PROVIDER}
 			<div class="flex items-start gap-3">
 				<Checkbox
-					id={BLOCK_ID}
+					id={blockId}
 					checked={subs.blockProviderFile}
 					onCheckedChange={(on) => (subs.blockProviderFile = on === true)}
 				/>
-				<Label for={BLOCK_ID} class="grid gap-1 font-normal">
+				<Label for={blockId} class="grid gap-1 font-normal">
 					<span>Block this file at OpenSubtitles</span>
 					<span class="type-meta">The new search will not pick this file again.</span>
 				</Label>

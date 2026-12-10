@@ -56,10 +56,7 @@
 				</p>
 			{:else}
 				<p class={cn('type-row flex items-center gap-1.5', TONE_TEXT[style.tone])}>
-					<style.icon
-						class={cn('size-3.5', style.running && 'motion-safe:animate-spin')}
-						aria-hidden="true"
-					/>
+					<style.icon class={cn('size-3.5', style.running && 'motion-safe:animate-spin')} />
 					{status.label}
 				</p>
 				{#if status.percent !== null}
@@ -71,7 +68,10 @@
 						aria-valuemax={PERCENT_MAX}
 						aria-valuenow={status.percent}
 					>
-						<div class={cn('h-full rounded-full', TONE_DOT[style.tone])} style:width="{status.percent}%"></div>
+						<div
+							class={cn('h-full rounded-full', TONE_DOT[style.tone])}
+							style:width="{status.percent}%"
+						></div>
 					</div>
 				{/if}
 				{#if status.detail}
