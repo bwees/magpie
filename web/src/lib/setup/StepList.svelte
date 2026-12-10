@@ -15,7 +15,7 @@
 		{@const outcome = wizard.outcomes[spec.step]}
 		{@const active = index === wizard.index}
 		{@const failed = active && wizard.blocked}
-		<li>
+		<li class="min-w-0">
 			<button
 				type="button"
 				class={cn(

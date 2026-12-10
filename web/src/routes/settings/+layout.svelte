@@ -106,7 +106,7 @@
 	<div class="max-w-3xl min-w-0 flex-1">
 		{#if current}
 			<header class="mb-6 grid gap-1">
-				<h1 class="type-page">{current.label}</h1>
+				<h1 class="type-page-title">{current.label}</h1>
 				<p class="type-meta">{current.intro}</p>
 			</header>
 		{/if}

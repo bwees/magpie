@@ -27,8 +27,6 @@
 </script>
 
 <div class="grid gap-8">
-	<p class="type-meta">What Magpie checks before a download, and what it does after.</p>
-
 	<LoadState
 		block={{ status: manager.status, error: manager.error, empty: false }}
 		what="the download settings"
