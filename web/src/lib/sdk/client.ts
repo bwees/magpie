@@ -676,6 +676,7 @@ export type MeResponse = {
     localAdmin: boolean;
     permissions: Permissions;
     role: string;
+    setupInProgress: boolean;
     username: string;
 };
 export type SignInMethodsResponse = {
@@ -694,6 +695,18 @@ export type QuickConnectPollResponse = {
 };
 export type SignedOutResponse = {
     signedOut: boolean;
+};
+export type SetupStepResponse = {
+    outcome: string;
+    required: boolean;
+    step: string;
+};
+export type SetupProgressResponse = {
+    active: boolean;
+    steps: SetupStepResponse[];
+};
+export type SetupStepRequest = {
+    outcome: string;
 };
 export type SignInSettings = {
     allowJellyfin: boolean;
@@ -3908,6 +3921,75 @@ export function setupAdmin(credentialsRequest: CredentialsRequest, { accept }: {
         ...opts,
         method: "POST",
         body: credentialsRequest,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    })));
+}
+/**
+ * The first-run wizard steps and what the admin did with each (admin)
+ */
+export function getSetupProgress({ accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: SetupProgressResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>("/api/identity/setup/progress", {
+        ...opts,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
+ * End the first-run wizard once every required step is done (admin)
+ */
+export function finishSetup({ accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: SetupProgressResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>("/api/identity/setup/progress/finish", {
+        ...opts,
+        method: "POST",
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
+ * Mark a wizard step done or skipped; a connection step must pass a check of the saved values (admin)
+ */
+export function setSetupStep(step: string, setupStepRequest: SetupStepRequest, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: SetupProgressResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>(`/api/identity/setup/progress/steps/${encodeURIComponent(step)}`, oazapfts.json({
+        ...opts,
+        method: "PUT",
+        body: setupStepRequest,
         headers: oazapfts.mergeHeaders(opts?.headers, {
             Accept: accept
         })

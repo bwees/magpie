@@ -3185,6 +3185,9 @@
 					"role": {
 						"type": "string"
 					},
+					"setupInProgress": {
+						"type": "boolean"
+					},
 					"username": {
 						"type": "string"
 					}
@@ -3195,6 +3198,7 @@
 					"localAdmin",
 					"permissions",
 					"role",
+					"setupInProgress",
 					"username"
 				],
 				"type": "object"
@@ -6274,6 +6278,56 @@
 					"service",
 					"status",
 					"version"
+				],
+				"type": "object"
+			},
+			"SetupProgressResponse": {
+				"description": "SetupProgressResponse schema",
+				"properties": {
+					"active": {
+						"type": "boolean"
+					},
+					"steps": {
+						"items": {
+							"$ref": "#/components/schemas/SetupStepResponse"
+						},
+						"type": "array"
+					}
+				},
+				"required": [
+					"active",
+					"steps"
+				],
+				"type": "object"
+			},
+			"SetupStepRequest": {
+				"description": "SetupStepRequest schema",
+				"properties": {
+					"outcome": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"outcome"
+				],
+				"type": "object"
+			},
+			"SetupStepResponse": {
+				"properties": {
+					"outcome": {
+						"type": "string"
+					},
+					"required": {
+						"type": "boolean"
+					},
+					"step": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"outcome",
+					"required",
+					"step"
 				],
 				"type": "object"
 			},
@@ -14184,6 +14238,212 @@
 					}
 				},
 				"summary": "Create the local admin while no admin exists, and sign them in",
+				"tags": [
+					"api",
+					"identity"
+				]
+			}
+		},
+		"/api/identity/setup/progress": {
+			"get": {
+				"description": "#### Controller: \n\n`magpie/internal/identity.(*Controller).setupProgress`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "getSetupProgress",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SetupProgressResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "The first-run wizard steps and what the admin did with each (admin)",
+				"tags": [
+					"api",
+					"identity"
+				]
+			}
+		},
+		"/api/identity/setup/progress/finish": {
+			"post": {
+				"description": "#### Controller: \n\n`magpie/internal/identity.(*Controller).finishSetup`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "finishSetup",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SetupProgressResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "End the first-run wizard once every required step is done (admin)",
+				"tags": [
+					"api",
+					"identity"
+				]
+			}
+		},
+		"/api/identity/setup/progress/steps/{step}": {
+			"put": {
+				"description": "#### Controller: \n\n`magpie/internal/identity.(*Controller).setSetupStep`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "setSetupStep",
+				"parameters": [
+					{
+						"description": "Wizard step, for example TMDB",
+						"in": "path",
+						"name": "step",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/SetupStepRequest"
+							}
+						}
+					},
+					"description": "Request body for identity.SetupStepRequest",
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SetupProgressResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Mark a wizard step done or skipped; a connection step must pass a check of the saved values (admin)",
 				"tags": [
 					"api",
 					"identity"
