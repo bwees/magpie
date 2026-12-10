@@ -1,5 +1,6 @@
 import type { JobResponse } from '$lib/sdk';
-import { formatEta, formatSpeed } from '$lib/downloads/downloads';
+import { formatEta } from '$lib/downloads/downloads';
+import { formatSpeed } from '$lib/format';
 import { languageName } from '$lib/subtitles/subtitles';
 
 /** Mirrors the Go `api.JobState` values. */
