@@ -15,7 +15,6 @@ import {
 	alsoReasons,
 	diskShares,
 	formatLastWatched,
-	formatStorageSize,
 	scopeOf,
 	sectionsFor,
 	seasonsSummary,
@@ -199,11 +198,6 @@ describe('formatting', () => {
 		expect(
 			formatLastWatched({ ...unwatched, started: true, lastPlayedAt: '2026-08-29T12:00:00Z' }, NOW)
 		).toBe('3 months ago');
-	});
-
-	it('shows terabytes from a terabyte up', () => {
-		expect(formatStorageSize(1.5 * 1024 * GIB)).toBe('1.5 TB');
-		expect(formatStorageSize(2 * GIB)).toBe('2.0 GB');
 	});
 
 	it('splits a disk into Magpie, other and free', () => {

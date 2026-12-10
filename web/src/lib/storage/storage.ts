@@ -7,7 +7,6 @@ import type {
 	WatchResponse
 } from '$lib/sdk';
 import { MediaKind } from '$lib/library/library';
-import { formatSize } from '$lib/search/format';
 
 /** Mirrors the Go `library.SuggestionReason` values. */
 export enum SuggestionReason {
@@ -180,9 +179,8 @@ export function suggestionSummary(titles: StorageTitleResponse[]): SuggestionSum
 	};
 }
 
-const SECTION_REASON: Partial<Record<StorageSection, SuggestionReason>> = Object.fromEntries(
-	SECTION_REASONS
-);
+const SECTION_REASON: Partial<Record<StorageSection, SuggestionReason>> =
+	Object.fromEntries(SECTION_REASONS);
 
 /** The units' reasons, less the one that their section already names. */
 export function alsoReasons(section: StorageSection, units: StorageUnit[]): SuggestionReason[] {
@@ -253,18 +251,6 @@ export function formatLastWatched(watch: WatchResponse, now: number): string {
 	if (!watch.started) return NEVER_WATCHED_LABEL;
 	if (!watch.lastPlayedAt) return WATCHED_UNDATED_LABEL;
 	return formatAge(watch.lastPlayedAt, now);
-}
-
-const BYTES_PER_TB = 1024 ** 4;
-const TERABYTES = new Intl.NumberFormat('en', {
-	maximumFractionDigits: 2,
-	minimumFractionDigits: 1
-});
-
-/** Like formatSize, with TB from a terabyte up. */
-export function formatStorageSize(bytes: number): string {
-	if (bytes >= BYTES_PER_TB) return `${TERABYTES.format(bytes / BYTES_PER_TB)} TB`;
-	return formatSize(bytes);
 }
 
 /** A disk's bar: Magpie's files, everything else and what's free, as fractions of its size. */

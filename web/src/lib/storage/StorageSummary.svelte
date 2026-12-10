@@ -1,13 +1,8 @@
 <script lang="ts">
 	import type { StorageDiskResponse } from '$lib/sdk';
+	import { formatSize } from '$lib/format';
 	import { cn } from '$lib/utils';
-	import {
-		SECTION_LABELS,
-		StorageSection,
-		diskShares,
-		formatStorageSize,
-		type SuggestionSummary
-	} from './storage';
+	import { SECTION_LABELS, StorageSection, diskShares, type SuggestionSummary } from './storage';
 
 	let { summary, disks }: { summary: SuggestionSummary; disks: StorageDiskResponse[] } = $props();
 
@@ -26,7 +21,7 @@
 	<div class="flex flex-col gap-4 p-5">
 		<div>
 			<p class="text-4xl font-semibold tracking-tight text-primary tabular-nums">
-				{formatStorageSize(summary.sizeBytes)}
+				{formatSize(summary.sizeBytes)}
 			</p>
 			<p class="type-meta mt-1">
 				{#if summary.sizeBytes > 0}
@@ -51,7 +46,7 @@
 					<li class="flex items-center gap-1.5">
 						<span class={cn('size-2 rounded-full', SEGMENT_CLASSES[view.section])}></span>
 						{SECTION_LABELS[view.section]}
-						<span class="font-medium text-foreground">{formatStorageSize(view.sizeBytes)}</span>
+						<span class="font-medium text-foreground">{formatSize(view.sizeBytes)}</span>
 					</li>
 				{/each}
 			</ul>
@@ -67,9 +62,9 @@
 						<p class="text-sm text-status-action">{disk.error}</p>
 					{:else}
 						<p class="type-row tabular-nums">
-							{formatStorageSize(disk.freeBytes)} free
+							{formatSize(disk.freeBytes)} free
 							<span class="font-normal text-muted-foreground">
-								of {formatStorageSize(disk.totalBytes)}
+								of {formatSize(disk.totalBytes)}
 							</span>
 						</p>
 						<div class="flex h-2 overflow-hidden rounded-full bg-muted" aria-hidden="true">
@@ -79,15 +74,18 @@
 						<div class="type-meta flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
 							<span class="flex items-center gap-1.5">
 								<span class="size-2 rounded-full bg-primary"></span>Magpie
-								{formatStorageSize(disk.magpieBytes)}
+								{formatSize(disk.magpieBytes)}
 							</span>
 							<span class="flex items-center gap-1.5">
 								<span class="size-2 rounded-full bg-foreground/30"></span>Other
-								{formatStorageSize(shares.otherBytes)}
+								{formatSize(shares.otherBytes)}
 							</span>
 						</div>
 					{/if}
-					<p class="truncate font-mono text-xs text-muted-foreground" title={disk.paths.join(' · ')}>
+					<p
+						class="truncate font-mono text-xs text-muted-foreground"
+						title={disk.paths.join(' · ')}
+					>
 						{disk.paths.join(' · ')}
 					</p>
 				</div>

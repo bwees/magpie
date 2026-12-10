@@ -20,7 +20,7 @@ import type { Notifier } from '$lib/library/imports-manager.svelte';
 import { coalesce } from '$lib/live/coalesce';
 import type { LiveConnection } from '$lib/live/live-connection';
 import { LoadStatus } from '$lib/load-status';
-import { formatSize } from '$lib/search/format';
+import { formatSize } from '$lib/format';
 import {
 	COLLAPSED_SECTIONS,
 	DeleteMode,
@@ -54,7 +54,6 @@ const sdkApi: StorageApi = {
 	unmonitor: (scope) => setScopeMonitored({ scope, monitored: false }),
 	removeTitle: (title) => removeTitle(title, { deleteFiles: true })
 };
-
 
 export type StorageLive = Pick<LiveConnection, 'on' | 'onReset'>;
 

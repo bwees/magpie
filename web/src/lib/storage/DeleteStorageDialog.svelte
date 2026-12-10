@@ -2,7 +2,8 @@
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import { cn } from '$lib/utils';
 	import type { StorageManager } from './storage-manager.svelte';
-	import { DeleteMode, formatStorageSize, isSeries, seasonsSummary } from './storage';
+	import { formatSize } from '$lib/format';
+	import { DeleteMode, isSeries, seasonsSummary } from './storage';
 
 	let { manager }: { manager: StorageManager } = $props();
 
@@ -42,7 +43,7 @@
 >
 	<AlertDialog.Content>
 		<AlertDialog.Header>
-			<AlertDialog.Title>Delete {formatStorageSize(manager.selectedBytes)}?</AlertDialog.Title>
+			<AlertDialog.Title>Delete {formatSize(manager.selectedBytes)}?</AlertDialog.Title>
 			<AlertDialog.Description>
 				{fileCount}
 				{fileCount === 1 ? 'file' : 'files'} from {summary}. This can’t be undone.
@@ -97,7 +98,7 @@
 				disabled={manager.deleting}
 				onclick={() => manager.confirmDelete()}
 			>
-				Delete {formatStorageSize(manager.selectedBytes)}
+				Delete {formatSize(manager.selectedBytes)}
 			</AlertDialog.Action>
 		</AlertDialog.Footer>
 	</AlertDialog.Content>

@@ -15,7 +15,7 @@
 	import StorageSummary from './StorageSummary.svelte';
 	import StorageTable from './StorageTable.svelte';
 	import { StorageManager } from './storage-manager.svelte';
-	import { formatStorageSize } from './storage';
+	import { formatSize } from '$lib/format';
 
 	const SKELETON_ROWS = 4;
 
@@ -115,7 +115,7 @@
 		>
 			<span>
 				{manager.selectedUnits.length} selected ·
-				<span class="font-medium tabular-nums">{formatStorageSize(manager.selectedBytes)}</span>
+				<span class="font-medium tabular-nums">{formatSize(manager.selectedBytes)}</span>
 			</span>
 			<div class="flex items-center gap-2">
 				<Button size="sm" variant="ghost" onclick={() => manager.clearSelection()}>Clear</Button>

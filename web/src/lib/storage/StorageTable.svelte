@@ -8,6 +8,7 @@
 	import { Checkbox } from '$lib/components/ui/checkbox';
 	import * as Table from '$lib/components/ui/table';
 	import { titlePath } from '$lib/catalog/images';
+	import { formatSize } from '$lib/format';
 	import { cn } from '$lib/utils';
 	import type { StorageThresholdsResponse } from '$lib/sdk';
 	import { Selection, type StorageManager } from './storage-manager.svelte';
@@ -19,7 +20,6 @@
 		alsoReasons,
 		combinedWatch,
 		formatLastWatched,
-		formatStorageSize,
 		isSeries,
 		sectionHint,
 		seasonLabel,
@@ -70,10 +70,7 @@
 	<div class="flex flex-wrap gap-1">
 		{#each list as reason (reason)}
 			<span
-				class={cn(
-					'rounded px-1.5 py-0.5 text-xs whitespace-nowrap',
-					TONE_SOFT[StatusTone.INFO]
-				)}
+				class={cn('rounded px-1.5 py-0.5 text-xs whitespace-nowrap', TONE_SOFT[StatusTone.INFO])}
 			>
 				{REASON_LABELS[reason]}
 			</span>
@@ -125,7 +122,7 @@
 					>{sectionHint(view.section, thresholds)}</span
 				>
 				<span class="ml-auto text-sm text-muted-foreground tabular-nums">
-					{view.units.length} · {formatStorageSize(view.sizeBytes)}
+					{view.units.length} · {formatSize(view.sizeBytes)}
 				</span>
 			</button>
 		</Table.Cell>
@@ -162,9 +159,7 @@
 				</div>
 			</div>
 		</Table.Cell>
-		<Table.Cell class="whitespace-nowrap tabular-nums"
-			>{formatStorageSize(row.sizeBytes)}</Table.Cell
-		>
+		<Table.Cell class="whitespace-nowrap tabular-nums">{formatSize(row.sizeBytes)}</Table.Cell>
 		<Table.Cell class="hidden whitespace-nowrap text-muted-foreground md:table-cell">
 			{formatLastWatched(watch, now)}
 		</Table.Cell>
@@ -190,7 +185,7 @@
 					<span class="ml-1 text-xs text-muted-foreground">{episodesLabel(unit)}</span>
 				</Table.Cell>
 				<Table.Cell class="whitespace-nowrap tabular-nums"
-					>{formatStorageSize(unit.group.sizeBytes)}</Table.Cell
+					>{formatSize(unit.group.sizeBytes)}</Table.Cell
 				>
 				<Table.Cell class="hidden whitespace-nowrap text-muted-foreground md:table-cell">
 					{formatLastWatched(unit.group.watch, now)}
