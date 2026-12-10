@@ -797,11 +797,16 @@ export function requestById(id: string): RequestResponse | undefined {
 	return [...REQUESTS, TITLE_REQUEST].find((r) => r.id === id);
 }
 
+const W5_SEVERANCE_TMDB = 205;
+const W5_DECLINED_TMDB = 206;
+
 const REQUESTED_MEDIA: Record<number, Pick<DiscoverDetailResponse, 'name' | 'year' | 'kind'>> = {
 	101: { name: 'The Zone of Interest', year: 2023, kind: MediaKind.MOVIE },
 	102: { name: 'Shōgun', year: 2024, kind: MediaKind.SERIES },
 	103: { name: 'Anatomy of a Fall', year: 2023, kind: MediaKind.MOVIE },
-	104: { name: 'Dune: Part Two', year: 2024, kind: MediaKind.MOVIE }
+	104: { name: 'Dune: Part Two', year: 2024, kind: MediaKind.MOVIE },
+	[W5_SEVERANCE_TMDB]: { name: 'Severance', year: 2022, kind: MediaKind.SERIES },
+	[W5_DECLINED_TMDB]: { name: 'Perfect Days', year: 2023, kind: MediaKind.MOVIE }
 };
 
 export const TRENDING: DiscoverResponse = {
@@ -1673,8 +1678,6 @@ export const W5_ACTIVE_PIPELINE: PipelineRowResponse[] = [
 
 // Requester Home: Maya asked for Severance season 2, which downloads while season 1 waits for a
 // missing episode, and a movie request that an admin declined with a reason.
-const W5_SEVERANCE_TMDB = 205;
-const W5_DECLINED_TMDB = 206;
 export const W5_DECLINE_REASON = 'Already in the library as a 4K remux.';
 
 const W5_SEASON_REQUEST = request({
@@ -1698,21 +1701,11 @@ const W5_DECLINED_REQUEST = request({
 	decidedAt: ago(HOUR_MS)
 });
 
-const W5_REQUESTED_MEDIA: Record<number, Pick<DiscoverDetailResponse, 'name' | 'year' | 'kind'>> = {
-	[W5_SEVERANCE_TMDB]: { name: 'Severance', year: 2022, kind: MediaKind.SERIES },
-	[W5_DECLINED_TMDB]: { name: 'Perfect Days', year: 2023, kind: MediaKind.MOVIE }
-};
-
 /** The requester's list: their two W5 requests around the shared ones. */
 export function w5RequesterRequests(params: URLSearchParams): RequestListResponse {
 	if (params.has('titleId')) return requestList(params);
 	const items = [W5_SEASON_REQUEST, ...REQUESTS, W5_DECLINED_REQUEST];
 	return { items, total: items.length, counts: REQUEST_COUNTS };
-}
-
-export function w5DiscoverDetail(tmdbId: number): DiscoverDetailResponse {
-	const media = W5_REQUESTED_MEDIA[tmdbId];
-	return media ? { ...discoverDetail(tmdbId), ...media } : discoverDetail(tmdbId);
 }
 
 /** The stage of each request's own seasons: season 2 downloads, whatever season 1 does. */

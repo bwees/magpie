@@ -355,17 +355,36 @@ test('the processing icon stops turning under reduced motion', async ({ page }) 
 	expect(await spinner.evaluate((icon) => getComputedStyle(icon).animationName)).toBe('spin');
 });
 
-test('a tap on a failed agent check shows the reason', async ({ page }) => {
-	await visit(page, '/activity/agents');
-	await page.getByRole('button', { name: 'HEVC 10: failed' }).first().tap();
-	await expect(page.locator('[data-slot=detail-popover]')).toContainText(FAILED_CHECK_REASON);
-});
+const DOWNLOAD_LABEL = `Downloading ${W3_DOWNLOAD_PERCENT}%`;
 
-test('a tap on a request reason shows the full text', async ({ page }) => {
-	await visit(page, '/requests');
-	await page.getByRole('button', { name: LONG_REQUEST_REASON }).first().tap();
-	await expect(page.locator('[data-slot=detail-popover]')).toContainText(LONG_REQUEST_REASON);
-});
+const DETAIL_TAPS = [
+	{
+		what: 'a failed agent check shows the reason',
+		path: '/activity/agents',
+		button: 'HEVC 10: failed',
+		shows: FAILED_CHECK_REASON
+	},
+	{
+		what: 'a request reason shows the full text',
+		path: '/requests',
+		button: LONG_REQUEST_REASON,
+		shows: LONG_REQUEST_REASON
+	},
+	{
+		what: 'a poster status icon shows the stage and the download percent',
+		path: '/movies',
+		button: DOWNLOAD_LABEL,
+		shows: DOWNLOAD_LABEL
+	}
+];
+
+for (const { what, path, button, shows } of DETAIL_TAPS) {
+	test(`a tap on ${what}`, async ({ page }) => {
+		await visit(page, path);
+		await page.getByRole('button', { name: button }).first().tap();
+		await expect(page.locator('[data-slot=detail-popover]')).toContainText(shows);
+	});
+}
 
 test('the phone avatar menu has Storage, Settings and Sign out', async ({ page }, info) => {
 	test.skip(!isPhone(info), 'phone layout only');
@@ -377,13 +396,6 @@ test('the phone avatar menu has Storage, Settings and Sign out', async ({ page }
 });
 
 // ---- W3 library, requests and storage ----
-
-test('a tap on a poster status icon shows the stage and the download percent', async ({ page }) => {
-	const label = `Downloading ${W3_DOWNLOAD_PERCENT}%`;
-	await visit(page, '/movies');
-	await page.getByRole('button', { name: label }).tap();
-	await expect(page.locator('[data-slot=detail-popover]')).toContainText(label);
-});
 
 test('a series poster names its missing episodes', async ({ page }) => {
 	await visit(page, '/tv');

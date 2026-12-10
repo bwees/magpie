@@ -80,11 +80,7 @@ const SETTINGS_ENDPOINTS: Endpoint[] = [
 const W5_QUEUED = 'QUEUED';
 
 const W5_REQUESTER_ENDPOINTS: Endpoint[] = [
-	{ path: /^\/api\/requests$/, respond: (url) => data.w5RequesterRequests(url.searchParams) },
-	{
-		path: /^\/api\/catalog\/discover\/[^/]+\/(\d+)$/,
-		respond: (_, match) => data.w5DiscoverDetail(Number(match[1]))
-	}
+	{ path: /^\/api\/requests$/, respond: (url) => data.w5RequesterRequests(url.searchParams) }
 ];
 
 const W5_ENDPOINTS: Endpoint[] = [
