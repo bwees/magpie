@@ -109,7 +109,7 @@ func (r *recordedAuthServer) reply(w http.ResponseWriter, fixture string) {
 
 func newAuth(t *testing.T, url string) *Auth {
 	t.Helper()
-	return NewAuth(newProbe(t, settings.JellyfinConnection{URL: url, APIKey: testAPIKey}).store)
+	return NewAuth(newStore(t, settings.JellyfinConnection{URL: url, APIKey: testAPIKey}))
 }
 
 func TestAuthenticateByNameReturnsTheJellyfinUser(t *testing.T) {

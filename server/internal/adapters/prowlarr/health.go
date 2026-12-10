@@ -26,23 +26,19 @@ type indexer struct {
 
 // HealthProbe checks the API key and lists the indexers Prowlarr has.
 type HealthProbe struct {
-	store  *settings.Store
 	client *http.Client
 }
 
 var _ health.Probe = (*HealthProbe)(nil)
 
-func NewHealthProbe(store *settings.Store) *HealthProbe {
-	return &HealthProbe{store: store, client: &http.Client{}}
+func NewHealthProbe() *HealthProbe {
+	return &HealthProbe{client: &http.Client{}}
 }
 
 func (p *HealthProbe) Service() platformapi.Service { return platformapi.ServiceProwlarr }
 
-func (p *HealthProbe) Probe(ctx context.Context) (health.Result, error) {
-	conn, err := settings.Prowlarr.Get(ctx, p.store)
-	if err != nil {
-		return health.Result{}, err
-	}
+func (p *HealthProbe) Probe(ctx context.Context, conns settings.Connections) (health.Result, error) {
+	conn := conns.Prowlarr
 	if conn.URL == "" || conn.APIKey == "" {
 		return health.Result{}, health.ErrNotConfigured
 	}

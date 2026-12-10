@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"magpie/internal/platform/db/dbtest"
 	"magpie/internal/platform/health"
 	"magpie/internal/platform/settings"
 )
@@ -45,15 +44,20 @@ func recordedTMDB(t *testing.T) *httptest.Server {
 	return server
 }
 
-func newProbe(t *testing.T, key, baseURL string) *HealthProbe {
+type boundProbe struct {
+	probe *HealthProbe
+	conns settings.Connections
+}
+
+func (b boundProbe) Probe(ctx context.Context) (health.Result, error) {
+	return b.probe.Probe(ctx, b.conns)
+}
+
+func newProbe(t *testing.T, key, baseURL string) boundProbe {
 	t.Helper()
-	store := settings.NewStore(dbtest.Open(t))
-	if err := settings.TMDB.Set(context.Background(), store, settings.TMDBConnection{APIKey: key}); err != nil {
-		t.Fatal(err)
-	}
-	probe := NewHealthProbe(store)
+	probe := NewHealthProbe()
 	probe.baseURL = baseURL
-	return probe
+	return boundProbe{probe: probe, conns: settings.Connections{TMDB: settings.TMDBConnection{APIKey: key}}}
 }
 
 func TestProbeAcceptsAValidKey(t *testing.T) {

@@ -11,7 +11,6 @@ import (
 	"sync"
 	"testing"
 
-	"magpie/internal/platform/db/dbtest"
 	"magpie/internal/platform/health"
 	"magpie/internal/platform/settings"
 )
@@ -66,13 +65,18 @@ func (q *recordedQBittorrent) serve(w http.ResponseWriter, fixture string) {
 	_, _ = w.Write(body)
 }
 
-func newProbe(t *testing.T, conn settings.QBittorrentConnection) *HealthProbe {
+type boundProbe struct {
+	probe *HealthProbe
+	conns settings.Connections
+}
+
+func (b boundProbe) Probe(ctx context.Context) (health.Result, error) {
+	return b.probe.Probe(ctx, b.conns)
+}
+
+func newProbe(t *testing.T, conn settings.QBittorrentConnection) boundProbe {
 	t.Helper()
-	store := settings.NewStore(dbtest.Open(t))
-	if err := settings.QBittorrent.Set(context.Background(), store, conn); err != nil {
-		t.Fatal(err)
-	}
-	return NewHealthProbe(store)
+	return boundProbe{probe: NewHealthProbe(), conns: settings.Connections{QBittorrent: conn}}
 }
 
 func TestProbeReportsTheVersionAndCreatesTheCategory(t *testing.T) {

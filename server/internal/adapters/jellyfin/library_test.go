@@ -67,7 +67,7 @@ func (r *recordedLibraryServer) recordedUpdates() []mediaUpdate {
 
 func newLibrary(t *testing.T, url string) *Library {
 	t.Helper()
-	return NewLibrary(newProbe(t, settings.JellyfinConnection{URL: url, APIKey: testAPIKey}).store)
+	return NewLibrary(newStore(t, settings.JellyfinConnection{URL: url, APIKey: testAPIKey}))
 }
 
 func TestRefreshPathReportsTheFolderToJellyfin(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -48,7 +49,12 @@ type stubProbe struct{ service platformapi.Service }
 
 func (p stubProbe) Service() platformapi.Service { return p.service }
 
-func (p stubProbe) Probe(context.Context) (health.Result, error) {
+var errWrongKey = errors.New("the qBittorrent API key was rejected")
+
+func (p stubProbe) Probe(_ context.Context, conns settings.Connections) (health.Result, error) {
+	if conns.QBittorrent.APIKey != qbKey {
+		return health.Result{}, errWrongKey
+	}
 	return health.Result{Version: probedVersion}, nil
 }
 
@@ -177,6 +183,9 @@ func TestInvalidConnectionsAreRejected(t *testing.T) {
 
 func TestTestProbesTheServiceAndReportsItsVersion(t *testing.T) {
 	f := newFixture(t, admin())
+	decode[ConnectionsResponse](t, f.do(t, http.MethodPut, pathConnections, UpdateConnectionsRequest{
+		QBittorrent: &settings.QBittorrentConnection{URL: qbURL, APIKey: qbKey},
+	}))
 
 	got := decode[ServiceHealthResponse](t, f.do(t, http.MethodPost, pathConnections+"/qbittorrent/test", nil))
 	if got.Status != health.StatusHealthy || got.Version != probedVersion || got.CheckedAt == nil {
@@ -201,9 +210,60 @@ func TestConnectionsAreAdminOnly(t *testing.T) {
 		{http.MethodGet, pathConnections},
 		{http.MethodPut, pathConnections},
 		{http.MethodPost, pathConnections + "/tmdb/test"},
+		{http.MethodPost, pathConnections + "/tmdb/probe"},
 	} {
 		if rec := f.do(t, route.method, route.path, UpdateConnectionsRequest{}); rec.Code != http.StatusForbidden {
 			t.Errorf("%s %s = %d, want 403", route.method, route.path, rec.Code)
 		}
+	}
+}
+
+func TestProbeChecksDraftValuesWithoutSavingThem(t *testing.T) {
+	f := newFixture(t, admin())
+	ctx := context.Background()
+	decode[ConnectionsResponse](t, f.do(t, http.MethodPut, pathConnections, UpdateConnectionsRequest{
+		QBittorrent: &settings.QBittorrentConnection{URL: qbURL, APIKey: qbKey},
+	}))
+	f.queue.tasks = nil
+
+	failed := decode[ServiceHealthResponse](t, f.do(t, http.MethodPost, pathConnections+"/qbittorrent/probe", UpdateConnectionsRequest{
+		QBittorrent: &settings.QBittorrentConnection{URL: qbURL, APIKey: "wrong-key"},
+	}))
+	if failed.Status != health.StatusUnhealthy || failed.Error == "" || failed.CheckedAt == nil {
+		t.Errorf("probe with a wrong draft key = %+v, want UNHEALTHY with an error", failed)
+	}
+	stored, err := settings.QBittorrent.Get(ctx, f.store)
+	if err != nil || stored.APIKey != qbKey {
+		t.Errorf("stored key = %q, %v after a probe; a probe must not save", stored.APIKey, err)
+	}
+	if len(f.queue.tasks) != 0 {
+		t.Errorf("a probe queued %d checks", len(f.queue.tasks))
+	}
+	listed := decode[ConnectionsResponse](t, f.do(t, http.MethodGet, pathConnections, nil))
+	for _, h := range listed.Health {
+		if h.Service == platformapi.ServiceQBittorrent && h.Status != health.StatusUnknown {
+			t.Errorf("listed qBittorrent health = %s after a draft probe, want it unchanged", h.Status)
+		}
+	}
+
+	masked := decode[ServiceHealthResponse](t, f.do(t, http.MethodPost, pathConnections+"/qbittorrent/probe", UpdateConnectionsRequest{
+		QBittorrent: &settings.QBittorrentConnection{URL: qbURL, APIKey: SecretMask},
+	}))
+	if masked.Status != health.StatusHealthy || masked.Version != probedVersion {
+		t.Errorf("probe with the mask = %+v, want the stored key to pass", masked)
+	}
+}
+
+func TestProbeRejectsAnInvalidOrMissingDraft(t *testing.T) {
+	f := newFixture(t, admin())
+	if rec := f.do(t, http.MethodPost, pathConnections+"/qbittorrent/probe", UpdateConnectionsRequest{
+		QBittorrent: &settings.QBittorrentConnection{URL: "qbittorrent:8080"},
+	}); rec.Code != http.StatusBadRequest {
+		t.Errorf("relative URL = %d, want 400", rec.Code)
+	}
+	if rec := f.do(t, http.MethodPost, pathConnections+"/qbittorrent/probe", UpdateConnectionsRequest{
+		TMDB: &settings.TMDBConnection{APIKey: tmdbKey},
+	}); rec.Code != http.StatusBadRequest {
+		t.Errorf("draft for another service = %d, want 400", rec.Code)
 	}
 }

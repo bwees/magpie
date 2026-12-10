@@ -12,7 +12,6 @@ import (
 	"sync"
 	"testing"
 
-	"magpie/internal/platform/db/dbtest"
 	"magpie/internal/platform/health"
 	"magpie/internal/platform/settings"
 )
@@ -73,16 +72,21 @@ func (o *recordedOpenSubtitles) serve(w http.ResponseWriter, fixture string) {
 	_, _ = w.Write(body)
 }
 
-func newProbe(t *testing.T, conn settings.OpenSubtitlesConnection, baseURL string) *HealthProbe {
+type boundProbe struct {
+	probe *HealthProbe
+	conns settings.Connections
+}
+
+func (b boundProbe) Probe(ctx context.Context) (health.Result, error) {
+	return b.probe.Probe(ctx, b.conns)
+}
+
+func newProbe(t *testing.T, conn settings.OpenSubtitlesConnection, baseURL string) boundProbe {
 	t.Helper()
-	store := settings.NewStore(dbtest.Open(t))
-	if err := settings.OpenSubtitles.Set(context.Background(), store, conn); err != nil {
-		t.Fatal(err)
-	}
-	probe := NewHealthProbe(store)
+	probe := NewHealthProbe()
 	probe.baseURL = baseURL
 	probe.appKey = testAppKey
-	return probe
+	return boundProbe{probe: probe, conns: settings.Connections{OpenSubtitles: conn}}
 }
 
 func TestProbeLogsInOnceThenReusesTheToken(t *testing.T) {
@@ -129,7 +133,7 @@ func TestProbeWithoutALoginIsNotConfigured(t *testing.T) {
 
 func TestProbeNeedsTheBuiltInAppKey(t *testing.T) {
 	probe := newProbe(t, settings.OpenSubtitlesConnection{Username: testUsername, Password: testPassword}, defaultBaseURL)
-	probe.appKey = ""
+	probe.probe.appKey = ""
 	if _, err := probe.Probe(context.Background()); err == nil || err.Error() != missingAppKey {
 		t.Errorf("err = %v, want %q", err, missingAppKey)
 	}

@@ -4609,6 +4609,30 @@ export function updateConnections(updateConnectionsRequest: UpdateConnectionsReq
     })));
 }
 /**
+ * Probe unsaved values for one connection without saving them (admin)
+ */
+export function probeConnection(service: string, updateConnectionsRequest: UpdateConnectionsRequest, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: ServiceHealthResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>(`/api/platform/connections/${encodeURIComponent(service)}/probe`, oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: updateConnectionsRequest,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    })));
+}
+/**
  * Probe one stored connection now (admin)
  */
 export function testConnection(service: string, { accept }: {
