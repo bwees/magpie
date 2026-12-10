@@ -45,6 +45,8 @@ export class LibraryScanManager {
 	status = $state(LoadStatus.LOADING);
 	error = $state('');
 	starting = $state(false);
+	/** The file moves confirm dialog is open. */
+	confirmingRename = $state(false);
 
 	readonly #api: LibraryScanApi;
 	readonly #notify: Notifier;
@@ -105,6 +107,21 @@ export class LibraryScanManager {
 		} finally {
 			this.starting = false;
 		}
+	}
+
+	/** Turning on file moves waits for the confirm. Turning them off saves at once. */
+	requestRenameMatched(renameMatched: boolean): void {
+		if (renameMatched) this.confirmingRename = true;
+		else void this.setRenameMatched(false);
+	}
+
+	cancelRename(): void {
+		this.confirmingRename = false;
+	}
+
+	async confirmRename(): Promise<void> {
+		this.confirmingRename = false;
+		await this.setRenameMatched(true);
 	}
 
 	async setRenameMatched(renameMatched: boolean): Promise<void> {

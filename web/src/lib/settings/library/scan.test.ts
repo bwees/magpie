@@ -113,6 +113,28 @@ describe('LibraryScanManager', () => {
 		expect(manager.scan?.renameMatched).toBe(false);
 		expect(notify.error).toHaveBeenCalled();
 	});
+
+	it('asks before it turns on file moves, and turns them off at once', async () => {
+		const api = scanApi([IDLE]);
+		const manager = new LibraryScanManager(api, notifier(), () => NOW);
+		await manager.load();
+
+		manager.requestRenameMatched(true);
+		expect(manager.confirmingRename).toBe(true);
+		expect(api.setOptions).not.toHaveBeenCalled();
+		manager.cancelRename();
+		expect(manager.confirmingRename).toBe(false);
+		expect(api.setOptions).not.toHaveBeenCalled();
+
+		manager.requestRenameMatched(true);
+		await manager.confirmRename();
+		expect(api.setOptions).toHaveBeenCalledWith({ renameMatched: true });
+		expect(manager.confirmingRename).toBe(false);
+
+		manager.requestRenameMatched(false);
+		expect(manager.confirmingRename).toBe(false);
+		expect(api.setOptions).toHaveBeenLastCalledWith({ renameMatched: false });
+	});
 });
 
 const ROW: ScanReviewResponse = {
