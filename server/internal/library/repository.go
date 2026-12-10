@@ -290,10 +290,18 @@ func (r *Repository) AvailableEpisodes(ctx context.Context, title domain.TitleID
 	return episodes, nil
 }
 
-func (r *Repository) Coverage(ctx context.Context, titles []domain.TitleID) ([]api.TitleCoverage, error) {
-	coverage := make([]api.TitleCoverage, 0, len(titles))
+// TitleFiles is what one title's files cover.
+type TitleFiles struct {
+	SizeBytes int64
+	// Episodes maps each episode with a file to whether one of its files is available.
+	Episodes map[domain.EpisodeID]bool
+}
+
+// FilesOfTitles returns what each listed title's files cover. Titles without files are absent.
+func (r *Repository) FilesOfTitles(ctx context.Context, titles []domain.TitleID) (map[domain.TitleID]TitleFiles, error) {
+	covered := map[domain.TitleID]TitleFiles{}
 	if len(titles) == 0 {
-		return coverage, nil
+		return covered, nil
 	}
 	var sizes []struct {
 		TitleID domain.TitleID
@@ -304,36 +312,30 @@ func (r *Repository) Coverage(ctx context.Context, titles []domain.TitleID) ([]a
 	if err != nil {
 		return nil, err
 	}
+	for _, s := range sizes {
+		covered[s.TitleID] = TitleFiles{SizeBytes: s.Size, Episodes: map[domain.EpisodeID]bool{}}
+	}
 	var episodes []struct {
 		TitleID   domain.TitleID
-		WithFile  int
-		Available int
+		EpisodeID domain.EpisodeID
+		Available bool
 	}
 	err = r.db.Read(ctx).Table("library_media_file_episodes AS e").
 		Joins("JOIN library_media_files AS f ON f.id = e.media_file_id").
-		Select("f.title_id AS title_id, COUNT(DISTINCT e.episode_id) AS with_file, "+
-			"COUNT(DISTINCT CASE WHEN f.available_at IS NOT NULL THEN e.episode_id END) AS available").
-		Where("f.title_id IN ?", titles).Group("f.title_id").Scan(&episodes).Error
+		Select("f.title_id AS title_id, e.episode_id AS episode_id, MAX(f.available_at IS NOT NULL) AS available").
+		Where("f.title_id IN ?", titles).Group("f.title_id, e.episode_id").Scan(&episodes).Error
 	if err != nil {
 		return nil, err
 	}
-	byTitle := make(map[domain.TitleID]api.TitleCoverage, len(titles))
-	for _, s := range sizes {
-		c := byTitle[s.TitleID]
-		c.SizeBytes = s.Size
-		byTitle[s.TitleID] = c
-	}
 	for _, e := range episodes {
-		c := byTitle[e.TitleID]
-		c.EpisodesWithFile, c.EpisodesAvailable = e.WithFile, e.Available
-		byTitle[e.TitleID] = c
+		files, ok := covered[e.TitleID]
+		if !ok {
+			files = TitleFiles{Episodes: map[domain.EpisodeID]bool{}}
+			covered[e.TitleID] = files
+		}
+		files.Episodes[e.EpisodeID] = e.Available
 	}
-	for _, title := range titles {
-		c := byTitle[title]
-		c.Title = title
-		coverage = append(coverage, c)
-	}
-	return coverage, nil
+	return covered, nil
 }
 
 // RootFolder is a library folder Library imports into.

@@ -54,9 +54,45 @@ func (s *Service) FilesForTitles(ctx context.Context, titles []domain.TitleID, f
 	return s.deps.Repo.FilesForTitles(ctx, titles, f)
 }
 
-// Coverage counts each title's episodes with a file and those available.
-func (s *Service) Coverage(ctx context.Context, titles []domain.TitleID) ([]api.TitleCoverage, error) {
-	return s.deps.Repo.Coverage(ctx, titles)
+// TitleCoverage is one series row's coverage on the TV page.
+type TitleCoverage struct {
+	Title             domain.TitleID
+	EpisodesWanted    int
+	EpisodesWithFile  int
+	EpisodesAvailable int
+	SizeBytes         int64
+}
+
+// Coverage counts each title's wanted episodes, and those of them with a file and available, in input order.
+// Files of episodes Catalog does not want never count, so they cannot hide a missing wanted episode.
+func (s *Service) Coverage(ctx context.Context, titles []domain.TitleID) ([]TitleCoverage, error) {
+	scopes := make([]catalogapi.WantedScope, 0, len(titles))
+	for _, title := range titles {
+		scopes = append(scopes, catalogapi.WantedScope{Title: title})
+	}
+	wanted, err := s.deps.Catalog.WantedEpisodeIDs(ctx, scopes)
+	if err != nil {
+		return nil, err
+	}
+	files, err := s.deps.Repo.FilesOfTitles(ctx, titles)
+	if err != nil {
+		return nil, err
+	}
+	coverage := make([]TitleCoverage, 0, len(titles))
+	for _, title := range titles {
+		c := TitleCoverage{Title: title, EpisodesWanted: len(wanted[title]), SizeBytes: files[title].SizeBytes}
+		for _, episode := range wanted[title] {
+			available, withFile := files[title].Episodes[episode]
+			if withFile {
+				c.EpisodesWithFile++
+			}
+			if available {
+				c.EpisodesAvailable++
+			}
+		}
+		coverage = append(coverage, c)
+	}
+	return coverage, nil
 }
 
 // File returns one media file, or api.ErrNotFound.

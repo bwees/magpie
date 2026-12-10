@@ -19,7 +19,6 @@ const (
 	ReaderFile                scripted.Method = "library.Reader.File"
 	ReaderSourceForProcessing scripted.Method = "library.Reader.SourceForProcessing"
 	ReaderAvailableEpisodes   scripted.Method = "library.Reader.AvailableEpisodes"
-	ReaderCoverage            scripted.Method = "library.Reader.Coverage"
 
 	// stagingDirName is the folder under each root that holds transcoded files until Library swaps them.
 	stagingDirName = ".magpie-staging"
@@ -140,31 +139,6 @@ func (f *Fake) AvailableEpisodes(ctx context.Context, title domain.TitleID) ([]d
 		}
 	}
 	return episodes, nil
-}
-
-func (f *Fake) Coverage(ctx context.Context, titles []domain.TitleID) ([]api.TitleCoverage, error) {
-	if err := f.Enter(ctx, ReaderCoverage); err != nil {
-		return nil, err
-	}
-	coverage := make([]api.TitleCoverage, 0, len(titles))
-	for _, title := range titles {
-		withFile := map[domain.EpisodeID]bool{}
-		available := map[domain.EpisodeID]bool{}
-		c := api.TitleCoverage{Title: title}
-		for _, m := range f.newestFirst(func(m api.MediaFile) bool { return m.Title == title }) {
-			c.SizeBytes += m.Size
-			for _, ref := range m.Episodes {
-				withFile[ref.Episode] = true
-				if m.Available {
-					available[ref.Episode] = true
-				}
-			}
-		}
-		c.EpisodesWithFile = len(withFile)
-		c.EpisodesAvailable = len(available)
-		coverage = append(coverage, c)
-	}
-	return coverage, nil
 }
 
 func (f *Fake) newestFirst(keep func(api.MediaFile) bool) []api.MediaFile {
