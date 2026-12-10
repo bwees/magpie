@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { LiveHandler } from '$lib/live/live-connection';
-import type { LiveMessage } from '$lib/live/protocol';
+import { FakeLive } from '$lib/live/fake-live';
 import type { DownloadProgressed, JobProgressed, PipelineRowResponse } from '$lib/sdk';
 import { pipelineRow } from '$lib/testing/fixtures';
 import { JobState } from '$lib/transcode/gpu-jobs';
-import { LiveEventType, type LiveEvents } from './activity-source';
+import { LiveEventType } from './activity-source';
 import { LIVE_SAMPLE_COUNT, LiveProgressStore, WorkKind } from './live-progress-store.svelte';
 import { DownloadPhase, StepName, StepState, stepsNotRun } from './steps';
 import { Stage } from './pipeline';
@@ -25,26 +24,6 @@ const ALMOST_NOTHING = 0.08;
 const ALMOST_NOTHING_PERCENT = 8;
 const START = 1_000;
 const STEP_MS = 2_000;
-
-class FakeLive implements LiveEvents {
-	readonly handlers = new Map<string, Set<LiveHandler>>();
-
-	on(type: string, handler: LiveHandler): () => void {
-		const handlers = this.handlers.get(type) ?? new Set<LiveHandler>();
-		handlers.add(handler);
-		this.handlers.set(type, handlers);
-		return () => handlers.delete(handler);
-	}
-
-	onReset(): () => void {
-		return () => {};
-	}
-
-	emit(type: string, data: unknown): void {
-		const message: LiveMessage = { seq: 1, epoch: 'E', type, topic: '', data };
-		this.handlers.get(type)?.forEach((handler) => handler(message));
-	}
-}
 
 function downloadingRow(
 	titleId: string,

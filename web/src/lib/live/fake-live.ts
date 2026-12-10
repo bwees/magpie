@@ -19,7 +19,7 @@ export class FakeLive implements LiveEvents {
 		return () => this.resets.delete(listener);
 	}
 
-	emit(type: string, data: unknown): void {
+	emit(type: string, data: unknown = {}): void {
 		const message: LiveMessage = { seq: 1, epoch: 'E', type, topic: '', data };
 		this.handlers.get(type)?.forEach((handler) => handler(message));
 	}

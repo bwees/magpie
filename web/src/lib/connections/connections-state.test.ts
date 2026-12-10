@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HttpError } from '@oazapfts/runtime';
-import type { LiveConnection, LiveHandler } from '$lib/live/live-connection';
-import type { LiveMessage } from '$lib/live/protocol';
+import type { LiveConnection } from '$lib/live/live-connection';
+import { FakeLive } from '$lib/live/fake-live';
 import { ConnectionsState } from './connections-state.svelte';
 import { HealthStatus, SERVICE_HEALTH_CHANGED, SERVICES, Service, updateFor } from './services';
 
@@ -9,23 +9,6 @@ const REFUSED = 'connection refused';
 const BAD_REQUEST = 400;
 
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
-
-class FakeLive {
-	readonly handlers = new Map<string, LiveHandler>();
-
-	on(type: string, handler: LiveHandler) {
-		this.handlers.set(type, handler);
-		return () => this.handlers.delete(type);
-	}
-
-	onReset() {
-		return () => {};
-	}
-
-	emit(type: string, data: unknown) {
-		this.handlers.get(type)?.({ seq: 1, epoch: 'E', type, topic: '', data } as LiveMessage);
-	}
-}
 
 describe('ConnectionsState', () => {
 	it('follows ServiceHealthChanged on the live socket', () => {
@@ -44,7 +27,7 @@ describe('ConnectionsState', () => {
 		expect(state.health[Service.JELLYFIN].status).toBe(HealthStatus.HEALTHY);
 
 		state.destroy();
-		expect(live.handlers.size).toBe(0);
+		expect(live.listeners).toBe(0);
 	});
 
 	it('tracks unsaved edits per service', () => {

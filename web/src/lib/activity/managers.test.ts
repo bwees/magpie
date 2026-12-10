@@ -1,15 +1,13 @@
 import { RUN_GAP_MS } from './run-log';
 import { describe, expect, it, vi } from 'vitest';
-import type { LiveHandler, ResetListener } from '$lib/live/live-connection';
-import type { LiveMessage } from '$lib/live/protocol';
+import { FakeLive } from '$lib/live/fake-live';
 import type { HistoryEntryResponse, PipelineRowResponse, TimelineEntryResponse } from '$lib/sdk';
 import {
 	LiveEventType,
 	LoadStatus,
 	PAGE_SIZE,
 	Projection,
-	type ActivitySource,
-	type LiveEvents
+	type ActivitySource
 } from './activity-source';
 import { ActivityHistory, HistoryFilter } from './activity-history.svelte';
 import { StatusStage } from '$lib/components/status';
@@ -26,28 +24,6 @@ const JOB = '01JOB';
 const AT = '2026-10-11T12:00:00Z';
 const HALF = 0.5;
 const HALF_PERCENT = 50;
-
-class FakeLive implements LiveEvents {
-	readonly handlers = new Map<string, Set<LiveHandler>>();
-	readonly resets = new Set<ResetListener>();
-
-	on(type: string, handler: LiveHandler): () => void {
-		const handlers = this.handlers.get(type) ?? new Set<LiveHandler>();
-		handlers.add(handler);
-		this.handlers.set(type, handlers);
-		return () => handlers.delete(handler);
-	}
-
-	onReset(listener: ResetListener): () => void {
-		this.resets.add(listener);
-		return () => this.resets.delete(listener);
-	}
-
-	emit(type: string, data: unknown): void {
-		const message: LiveMessage = { seq: 1, epoch: 'E', type, topic: '', data };
-		this.handlers.get(type)?.forEach((handler) => handler(message));
-	}
-}
 
 function row(overrides: Partial<PipelineRowResponse> = {}): PipelineRowResponse {
 	return {

@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentResponse, UpdateAgentRequest, UpdateTranscodeSettingsRequest } from '$lib/sdk';
 import { transcodeSettings } from '$lib/testing/fixtures';
 import { toUpdate } from './transcode-settings';
-import type { LiveHandler, LiveConnection, ResetListener } from '$lib/live/live-connection';
-import type { LiveMessage } from '$lib/live/protocol';
+import type { LiveConnection } from '$lib/live/live-connection';
+import { FakeLive } from '$lib/live/fake-live';
 import { AgentEvent, TransferMode } from './agents';
 import {
 	AgentsManager,
@@ -49,25 +49,6 @@ function fakeApi(agents: AgentResponse[]) {
 }
 
 const notify = () => ({ success: vi.fn(), error: vi.fn() });
-
-class FakeLive {
-	handlers = new Map<string, LiveHandler>();
-	reset: ResetListener | undefined;
-
-	on(type: string, handler: LiveHandler) {
-		this.handlers.set(type, handler);
-		return () => this.handlers.delete(type);
-	}
-
-	onReset(listener: ResetListener) {
-		this.reset = listener;
-		return () => (this.reset = undefined);
-	}
-
-	emit(type: string) {
-		this.handlers.get(type)?.({ type } as LiveMessage);
-	}
-}
 
 describe('AgentsManager', () => {
 	beforeEach(() => vi.useFakeTimers());
@@ -126,7 +107,7 @@ describe('AgentsManager', () => {
 
 		live.emit(AgentEvent.ONLINE);
 		live.emit(AgentEvent.OFFLINE);
-		live.reset?.();
+		live.reset();
 		await vi.advanceTimersByTimeAsync(REFRESH_INTERVAL_MS);
 		expect(api.list).toHaveBeenCalledTimes(4);
 
