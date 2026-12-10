@@ -98,19 +98,19 @@ describe('SignInPage', () => {
 	});
 
 	it.each([
-		['invalid-credentials', SignInErrorKind.INVALID_CREDENTIALS],
-		['jellyfin-unavailable', SignInErrorKind.JELLYFIN_UNAVAILABLE],
-		['user-disabled', SignInErrorKind.DISABLED],
-		['jellyfin-user-disabled', SignInErrorKind.DISABLED],
-		['too-many-sign-ins', SignInErrorKind.OTHER]
-	])('shows %s as %s and clears the password', async (type, kind) => {
+		['invalid-credentials', SignInErrorKind.INVALID_CREDENTIALS, ''],
+		['jellyfin-unavailable', SignInErrorKind.JELLYFIN_UNAVAILABLE, 'pw'],
+		['user-disabled', SignInErrorKind.DISABLED, 'pw'],
+		['jellyfin-user-disabled', SignInErrorKind.DISABLED, 'pw'],
+		['too-many-sign-ins', SignInErrorKind.OTHER, 'pw']
+	])('shows %s as %s and clears the password only when it was wrong', async (type, kind, kept) => {
 		await page.load();
 		sdk.signInJellyfin.mockRejectedValue(problem(type));
 		page.username = 'alice';
 		page.password = 'pw';
 		await page.submit();
 		expect(page.error?.kind).toBe(kind);
-		expect(page.password).toBe('');
+		expect(page.password).toBe(kept);
 		expect(signedIn).not.toHaveBeenCalled();
 	});
 
