@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { formatSize } from './format';
+	import { formatSize } from '$lib/format';
 	import { SIZE_BINS, type ReleaseFilter } from './release-filter.svelte';
 
 	let { filter }: { filter: ReleaseFilter } = $props();

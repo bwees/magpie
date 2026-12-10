@@ -2,7 +2,7 @@
 	import * as Sheet from '$lib/components/ui/sheet';
 	import { IsMobile } from '$lib/hooks/is-mobile.svelte';
 	import { formatSince } from '$lib/settings/indexers/indexer-settings';
-	import { formatSize } from './format';
+	import { formatSize } from '$lib/format';
 	import GrabButton from './GrabButton.svelte';
 	import type { InteractiveSearch } from './interactive-search.svelte';
 	import {

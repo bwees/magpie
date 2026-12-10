@@ -6,7 +6,7 @@
 	import { Label } from '$lib/components/ui/label';
 	import * as Select from '$lib/components/ui/select';
 	import type { ImportEpisodeResponse } from '$lib/sdk';
-	import { formatSize } from '$lib/search/format';
+	import { formatSize } from '$lib/format';
 	import { baseName, episodeLabel } from './library';
 	import type { ImportsManager } from './imports-manager.svelte';
 

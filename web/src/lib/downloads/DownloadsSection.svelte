@@ -12,7 +12,7 @@
 	import { LoadStatus } from '$lib/load-status';
 	import type { DownloadResponse } from '$lib/sdk';
 	import { formatSpeed } from '$lib/format';
-	import { formatSize } from '$lib/search/format';
+	import { formatSize } from '$lib/format';
 	import DownloadState from './DownloadState.svelte';
 	import ProgressBar from './ProgressBar.svelte';
 	import type { DownloadsManager } from './downloads-manager.svelte';
