@@ -51,13 +51,7 @@ func (s *Service) ActivePipeline(ctx context.Context, viewer domain.Principal) (
 		return nil, err
 	}
 	if !viewer.Admin {
-		var titles []domain.TitleID
-		for _, row := range rows {
-			if !slices.Contains(titles, row.Title) {
-				titles = append(titles, row.Title)
-			}
-		}
-		visible, err := s.visible(ctx, viewer, titles)
+		visible, err := s.visible(ctx, viewer, titlesOf(rows))
 		if err != nil {
 			return nil, err
 		}
@@ -169,13 +163,7 @@ func (s *Service) scopedSummary(ctx context.Context, viewer domain.Principal, sc
 
 // present marks the rows wanted as Catalog says and adds what the viewer may see of the live progress.
 func (s *Service) present(ctx context.Context, viewer domain.Principal, rows []api.PipelineRow) error {
-	var titles []domain.TitleID
-	for _, row := range rows {
-		if !slices.Contains(titles, row.Title) {
-			titles = append(titles, row.Title)
-		}
-	}
-	wanted, err := s.wantedOf(ctx, scopesOf(titles))
+	wanted, err := s.wantedOf(ctx, scopesOf(titlesOf(rows)))
 	if err != nil {
 		return err
 	}
@@ -202,6 +190,17 @@ func (s *Service) wantedOf(ctx context.Context, scopes []catalogapi.WantedScope)
 		return map[domain.TitleID][]domain.EpisodeID{}, nil
 	}
 	return s.catalog.WantedEpisodeIDs(ctx, scopes)
+}
+
+// titlesOf lists the rows' titles, each once, in row order.
+func titlesOf(rows []api.PipelineRow) []domain.TitleID {
+	var titles []domain.TitleID
+	for _, row := range rows {
+		if !slices.Contains(titles, row.Title) {
+			titles = append(titles, row.Title)
+		}
+	}
+	return titles
 }
 
 func scopesOf(titles []domain.TitleID) []catalogapi.WantedScope {
