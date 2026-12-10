@@ -66,6 +66,17 @@ function ago(ms: number): string {
 	return new Date(Date.parse(NOW) - ms).toISOString();
 }
 
+// ---- W0 design system: detail popovers ----
+
+/** Why the basement GPU fails its encoder checks. */
+export const FAILED_CHECK_REASON = 'not supported';
+
+/** Longer than a phone row, so only a tap shows all of it. */
+export const LONG_REQUEST_REASON =
+	'No release met the 1080p profile after 3 searches. The best release was 720p WEB-DL from TorrentLeech.';
+
+// ---- end W0 design system ----
+
 const ADMIN_ROLE = 'ADMIN';
 const REQUEST_ORIGIN = 'REQUEST';
 const ENGLISH = 'en';
@@ -75,7 +86,8 @@ enum RequestStatus {
 	PENDING = 'PENDING',
 	APPROVED = 'APPROVED',
 	AVAILABLE = 'AVAILABLE',
-	DECLINED = 'DECLINED'
+	DECLINED = 'DECLINED',
+	FAILED = 'FAILED'
 }
 
 enum RequestScope {
@@ -417,7 +429,9 @@ export const REQUESTS: RequestResponse[] = [
 		id: 'R3',
 		tmdbId: 103,
 		requester: REQUESTERS[1],
-		createdAt: ago(DAY_MS)
+		createdAt: ago(DAY_MS),
+		status: RequestStatus.FAILED,
+		failureReason: LONG_REQUEST_REASON
 	})
 ];
 
@@ -646,7 +660,12 @@ function device(name: string, ok: boolean): AgentResponse['devices'][number] {
 		maxSessions: 3,
 		slots: 2,
 		capabilities: [Capability.ENC_HEVC_10, Capability.ENC_AV1_10, Capability.WHISPER_VULKAN].map(
-			(capability) => ({ capability, ok, error: ok ? '' : 'not supported', testedAt: ago(DAY_MS) })
+			(capability) => ({
+				capability,
+				ok,
+				error: ok ? '' : FAILED_CHECK_REASON,
+				testedAt: ago(DAY_MS)
+			})
 		)
 	};
 }
