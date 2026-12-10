@@ -45,6 +45,8 @@ type NotificationKindResponse struct {
 	Label string `json:"label" validate:"required"`
 	Scope string `json:"scope" validate:"required"`
 	OptIn bool   `json:"optIn" validate:"required"`
+	// Default is true when a new URL starts subscribed to this kind.
+	Default bool `json:"default" validate:"required"`
 }
 
 type NotificationURLResponse struct {
@@ -58,8 +60,9 @@ type NotificationURLResponse struct {
 }
 
 type NotificationURLRequest struct {
-	Label string   `json:"label"`
-	URL   string   `json:"url" validate:"required"`
+	Label string `json:"label"`
+	URL   string `json:"url" validate:"required"`
+	// Kinds left out or null starts the URL with the kinds marked default. An empty list subscribes to none.
 	Kinds []string `json:"kinds"`
 }
 
@@ -167,7 +170,9 @@ func (c *Controller) notificationKinds(ctx fuego.ContextNoBody) ([]NotificationK
 		return nil, err
 	}
 	return mapAll(KindsFor(principal.Admin), func(k KindSpec) NotificationKindResponse {
-		return NotificationKindResponse{Kind: k.Kind, Label: k.Label, Scope: string(k.Scope), OptIn: k.OptIn}
+		return NotificationKindResponse{
+			Kind: k.Kind, Label: k.Label, Scope: string(k.Scope), OptIn: k.OptIn, Default: k.Default(principal.Admin),
+		}
 	}), nil
 }
 

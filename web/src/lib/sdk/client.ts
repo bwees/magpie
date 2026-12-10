@@ -381,6 +381,7 @@ export type HistoryEntryResponse = {
     "type": string;
 };
 export type NotificationKindResponse = {
+    "default": boolean;
     kind: string;
     label: string;
     optIn: boolean;

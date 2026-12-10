@@ -4268,6 +4268,9 @@
 			"NotificationKindResponse": {
 				"description": "NotificationKindResponse schema",
 				"properties": {
+					"default": {
+						"type": "boolean"
+					},
 					"kind": {
 						"type": "string"
 					},
@@ -4282,6 +4285,7 @@
 					}
 				},
 				"required": [
+					"default",
 					"kind",
 					"label",
 					"optIn",

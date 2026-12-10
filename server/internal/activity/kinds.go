@@ -49,6 +49,26 @@ func KindsFor(admin bool) []KindSpec {
 	return slices.DeleteFunc(slices.Clone(kindSpecs), func(k KindSpec) bool { return k.Scope != ScopeRequester })
 }
 
+// Default reports whether a new URL of this role subscribes to the kind when its request names no kinds.
+// An admin gets the kinds that need attention. A requester gets all of their own request kinds.
+func (k KindSpec) Default(admin bool) bool {
+	if admin {
+		return k.Scope == ScopeAdmin && !k.OptIn
+	}
+	return k.Scope == ScopeRequester
+}
+
+// defaultKinds lists the kinds a new URL of this role starts with.
+func defaultKinds(admin bool) []string {
+	var kinds []string
+	for _, spec := range KindsFor(admin) {
+		if spec.Default(admin) {
+			kinds = append(kinds, spec.Kind)
+		}
+	}
+	return kinds
+}
+
 func kindSpecOf(kind string) (KindSpec, bool) {
 	i := slices.IndexFunc(kindSpecs, func(k KindSpec) bool { return k.Kind == kind })
 	if i < 0 {
