@@ -27,12 +27,14 @@ const SERIES = [COMPLETE, BEHIND];
 const COVERAGE = [
 	coverage({
 		title: 'S1',
+		episodesWanted: 10,
 		episodesWithFile: 10,
 		episodesAvailable: 10,
 		sizeBytes: 10 * EPISODE_SIZE
 	}),
 	coverage({
 		title: 'S2',
+		episodesWanted: 19,
 		episodesWithFile: 14,
 		episodesAvailable: 12,
 		sizeBytes: 14 * EPISODE_SIZE

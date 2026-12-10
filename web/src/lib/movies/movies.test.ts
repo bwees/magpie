@@ -69,6 +69,36 @@ describe('Movies page', () => {
 		expect(stages).toHaveBeenCalledTimes(1);
 	});
 
+	// LB09: Missing must not list every movie while the files load.
+	it('shows a loading state for a filter until its data arrives', async () => {
+		const { page } = setup({ files: () => new Promise(() => {}) });
+		void page.load();
+		await settle();
+
+		page.select(MovieFilter.MISSING);
+		expect(page.results.status).toBe(LoadStatus.LOADING);
+		page.select(MovieFilter.ALL);
+		expect(page.results.status).toBe(LoadStatus.READY);
+	});
+
+	it('shows the error of the data a filter needs in place of its results', async () => {
+		const { page } = setup({ files: async () => Promise.reject(new Error('down')) });
+		await page.load();
+
+		page.select(MovieFilter.MISSING);
+		expect(page.results.status).toBe(LoadStatus.ERROR);
+		expect(page.results.error).toBe('down');
+		page.select(MovieFilter.IN_PROGRESS);
+		expect(page.results.status).toBe(LoadStatus.READY);
+	});
+
+	it('says no movie matches a filter once its data is in', async () => {
+		const { page } = setup({ files: async () => [] });
+		await page.load();
+		page.select(MovieFilter.NOT_TRANSCODED);
+		expect(page.results.empty).toBe(true);
+	});
+
 	it('shows the empty state when there are no movies', async () => {
 		const { page } = setup({ lister: async () => [] });
 		await page.load();
