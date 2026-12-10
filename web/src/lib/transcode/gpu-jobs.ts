@@ -66,14 +66,16 @@ export const SLOT_STATES: string[] = [
 	JobState.UPLOADING
 ];
 
-/** What the GPU jobs tab asks the server for. Not-worth-it files show among the skips. */
-export const LISTED_STATES: string[] = [JobState.QUEUED, ...RUNNING_STATES, JobState.FAILED];
+/** What the GPU work section asks the server for. The queue pages on its own; not-worth-it files show among the skips. */
+export const LISTED_STATES: string[] = [...RUNNING_STATES, JobState.FAILED];
+
+export const QUEUE_STATES: string[] = [JobState.QUEUED];
 
 export const QUEUED_PAGE_SIZE = 10;
 
 export const STATE_LABELS: Record<string, string> = {
 	[JobState.QUEUED]: 'Queued',
-	[JobState.OFFERED]: 'Offered',
+	[JobState.OFFERED]: 'Offered to an agent',
 	[JobState.LEASED]: 'Starting',
 	[JobState.FETCHING]: 'Fetching source',
 	[JobState.ENCODING]: 'Encoding',
@@ -122,8 +124,9 @@ export interface JobDetail {
 
 const TRANSFER_STATES: string[] = [JobState.FETCHING, JobState.UPLOADING];
 
-const PREFETCHED_LABEL = 'Prefetched';
-const WAITING_FOR_SLOT = 'Fetched ahead; encodes when a slot frees';
+const READY_TO_ENCODE = 'Ready to encode';
+const WAITS_FOR_SLOT = 'Waits for a slot';
+const WAITS_FOR_ACCEPT = 'Waits for the agent to accept';
 const FETCHED = 1;
 
 type JobProgress = Pick<JobResponse, 'state' | 'prefetched' | 'progress'>;
@@ -133,15 +136,19 @@ function waitingForSlot(job: JobProgress): boolean {
 	return job.prefetched && job.state === JobState.FETCHING && job.progress >= FETCHED;
 }
 
+/** A job that holds no slot yet. Its row says why it waits, in place of a progress bar. */
+export function isWaiting(job: JobProgress): boolean {
+	return waitingForSlot(job) || job.state === JobState.OFFERED;
+}
+
 export function stateLabel(job: JobProgress): string {
-	return waitingForSlot(job) ? PREFETCHED_LABEL : (STATE_LABELS[job.state] ?? job.state);
+	return waitingForSlot(job) ? READY_TO_ENCODE : (STATE_LABELS[job.state] ?? job.state);
 }
 
 export function detailLabel(job: JobProgress, detail: JobDetail | undefined): string {
 	const state = job.state;
-	if (waitingForSlot(job)) {
-		return WAITING_FOR_SLOT;
-	}
+	if (waitingForSlot(job)) return WAITS_FOR_SLOT;
+	if (state === JobState.OFFERED) return WAITS_FOR_ACCEPT;
 	if (!detail || detail.speed <= 0) {
 		return '—';
 	}

@@ -504,3 +504,24 @@ test('"/" moves the focus to the search', async ({ page }, info) => {
 	await page.keyboard.press('/');
 	await expect(page.getByRole('searchbox', { name: 'Search titles' })).toBeFocused();
 });
+
+// ---- W5 Home and Activity ----
+
+const W5_LAST_QUEUED_JOB = 'Severance S01E12';
+
+test('the GPU queue pages on the server and reaches the last queued job (HA06)', async ({
+	page
+}) => {
+	await visit(page, '/activity');
+	await page.getByRole('button', { name: /queued/ }).click();
+	const sheet = page.getByRole('dialog');
+	await expect(sheet.getByText('Page 1 of 2')).toBeVisible();
+	const nextPage = page.waitForRequest((request) =>
+		new URL(request.url()).search.includes('offset=10')
+	);
+	await sheet.getByRole('button', { name: 'Next page' }).click();
+	await nextPage;
+	await expect(sheet.getByText(W5_LAST_QUEUED_JOB)).toBeVisible();
+});
+
+// ---- end W5 ----

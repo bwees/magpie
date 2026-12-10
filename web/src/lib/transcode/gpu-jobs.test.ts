@@ -9,6 +9,7 @@ import {
 	JobState,
 	QUEUED_PAGE_SIZE,
 	detailLabel,
+	isWaiting,
 	jobName,
 	kindLabel,
 	stateLabel
@@ -48,12 +49,25 @@ function job(id: string, change: Partial<JobResponse> = {}): JobResponse {
 function list(jobs: JobResponse[], backlog = 0): JobListResponse {
 	const counts: Record<string, number> = {};
 	for (const j of jobs) counts[j.state] = (counts[j.state] ?? 0) + 1;
-	return { jobs, counts, backlog, skipped: {} };
+	return { jobs, counts, backlog, skipped: {}, total: jobs.length };
 }
 
+const isQueued = (j: JobResponse) => j.state === JobState.QUEUED;
+
+/** The server lists the board without the queue, and gives the queue one page at a time. */
 function fakeApi(jobs: JobResponse[], backlog = 0) {
+	const queued = jobs.filter(isQueued);
 	return {
-		list: vi.fn(async () => list(jobs, backlog)),
+		list: vi.fn(async () => ({
+			...list(jobs, backlog),
+			jobs: jobs.filter((j) => !isQueued(j)),
+			total: jobs.length - queued.length
+		})),
+		queue: vi.fn(async (offset: number, limit: number) => ({
+			...list(jobs, backlog),
+			jobs: queued.slice(offset, offset + limit),
+			total: queued.length
+		})),
 		cancel: vi.fn(async (id: string) => job(id, { state: JobState.CANCELLED })),
 		retry: vi.fn(async (id: string) => job(id, { state: JobState.QUEUED })),
 		dismiss: vi.fn(async () => undefined)
@@ -130,22 +144,42 @@ describe('GpuJobsManager', () => {
 		expect(manager.failed).toEqual([]);
 	});
 
-	it('pages the queue and stays in range as it shrinks', async () => {
-		const queued = Array.from({ length: QUEUED_PAGE_SIZE + 1 }, (_, i) => job(`q${i}`));
-		const manager = new GpuJobsManager(fakeApi(queued), notify());
+	it('pages the queue on the server and reaches every queued job', async () => {
+		const pages = 3;
+		const lastPage = pages - 1;
+		const queuedJobs = QUEUED_PAGE_SIZE * lastPage + 1;
+		const queued = Array.from({ length: queuedJobs }, (_, i) => job(`q${i}`));
+		const api = fakeApi(queued);
+		const manager = new GpuJobsManager(api, notify());
 		await manager.load();
 
-		expect(manager.queuedPages).toBe(2);
+		expect(manager.queuedPages).toBe(pages);
 		expect(manager.queuedOnPage).toHaveLength(QUEUED_PAGE_SIZE);
-		manager.nextQueuedPage();
-		manager.nextQueuedPage();
-		expect(manager.queuedPage).toBe(1);
-		expect(manager.queuedOnPage.map((j) => j.id)).toEqual([`q${QUEUED_PAGE_SIZE}`]);
+		for (let page = 0; page < pages; page++) await manager.nextQueuedPage();
+		expect(manager.queuedPage).toBe(lastPage);
+		expect(api.queue).toHaveBeenLastCalledWith(QUEUED_PAGE_SIZE * lastPage, QUEUED_PAGE_SIZE);
+		expect(manager.queuedOnPage.map((j) => j.id)).toEqual([`q${queuedJobs - 1}`]);
 
-		manager.jobs = manager.jobs.slice(0, QUEUED_PAGE_SIZE);
+		await manager.previousQueuedPage();
+		expect(manager.queuedPage).toBe(lastPage - 1);
+	});
+
+	it('goes back a page when the last queue page empties', async () => {
+		const queued = Array.from({ length: QUEUED_PAGE_SIZE + 1 }, (_, i) => job(`q${i}`));
+		const api = fakeApi(queued);
+		const manager = new GpuJobsManager(api, notify());
+		await manager.load();
+		await manager.nextQueuedPage();
+
+		api.queue.mockImplementation(async (offset: number, limit: number) => ({
+			...list([]),
+			jobs: queued.slice(0, QUEUED_PAGE_SIZE).slice(offset, offset + limit),
+			total: QUEUED_PAGE_SIZE
+		}));
+		await manager.loadQueue();
+
 		expect(manager.queuedPage).toBe(0);
-		manager.previousQueuedPage();
-		expect(manager.queuedPage).toBe(0);
+		expect(manager.queuedOnPage).toHaveLength(QUEUED_PAGE_SIZE);
 	});
 
 	it('shows an error when the first load fails', async () => {
@@ -244,7 +278,8 @@ describe('GpuJobsManager', () => {
 
 		await manager.retry(manager.jobs[0]);
 		expect(api.retry).toHaveBeenCalledWith('b');
-		expect(manager.queued.map((j) => j.id)).toEqual(['b']);
+		expect(manager.failed).toEqual([]);
+		expect(api.queue).toHaveBeenCalledTimes(2);
 		expect(toasts.success).toHaveBeenCalledTimes(2);
 	});
 
@@ -289,10 +324,19 @@ describe('gpu job labels', () => {
 		expect(detailLabel(encoding, undefined)).toBe('—');
 	});
 
-	it('shows a fetched prefetch as waiting for its slot', () => {
+	it('shows a fetched prefetch as ready to encode and says why it waits', () => {
 		const prefetched = { state: JobState.FETCHING, prefetched: true, progress: 1 };
-		expect(stateLabel(prefetched)).toBe('Prefetched');
-		expect(detailLabel(prefetched, undefined)).toBe('Fetched ahead; encodes when a slot frees');
+		expect(stateLabel(prefetched)).toBe('Ready to encode');
+		expect(detailLabel(prefetched, undefined)).toBe('Waits for a slot');
+		expect(isWaiting(prefetched)).toBe(true);
 		expect(stateLabel({ ...prefetched, progress: 0.5 })).toBe('Fetching source');
+		expect(isWaiting({ ...prefetched, progress: 0.5 })).toBe(false);
+	});
+
+	it('says an offered job waits for its agent to accept', () => {
+		const offered = { state: JobState.OFFERED, prefetched: false, progress: 0 };
+		expect(stateLabel(offered)).toBe('Offered to an agent');
+		expect(detailLabel(offered, undefined)).toBe('Waits for the agent to accept');
+		expect(isWaiting(offered)).toBe(true);
 	});
 });

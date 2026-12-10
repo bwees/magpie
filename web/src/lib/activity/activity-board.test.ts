@@ -61,7 +61,8 @@ function job(id: string, change: Partial<JobResponse> = {}): JobResponse {
 	};
 }
 
-function agent(slots: number[]): AgentResponse {
+/** An agent whose GPUs allow these slots. usableSlots is what the server counts on the healthy GPUs. */
+function agent(slots: number[], usableSlots = 0): AgentResponse {
 	return {
 		id: AGENT,
 		hostname: 'gpu-box',
@@ -75,6 +76,7 @@ function agent(slots: number[]): AgentResponse {
 		scratchFreeBytes: 0,
 		throughputBps: 0,
 		lifetimeSavedBytes: 0,
+		usableSlots,
 		devices: slots.map((count, i) => ({
 			id: `cuda:${i}`,
 			name: 'RTX 3090',
@@ -90,7 +92,7 @@ function agent(slots: number[]): AgentResponse {
 
 function parts(
 	imports: ImportResponse[] = [],
-	jobs: JobListResponse = { jobs: [], counts: {}, backlog: 0, skipped: {} }
+	jobs: JobListResponse = { jobs: [], counts: {}, backlog: 0, skipped: {}, total: 0 }
 ) {
 	const source: ActivitySource = {
 		pipeline: vi.fn(async () => []),
@@ -102,6 +104,7 @@ function parts(
 		imports: { list: vi.fn(async () => imports), retry: vi.fn(), remove: vi.fn(), map: vi.fn() },
 		jobs: {
 			list: vi.fn(async () => jobs),
+			queue: vi.fn(async () => ({ ...jobs, jobs: [], total: 0 })),
 			cancel: vi.fn(),
 			retry: vi.fn(),
 			dismiss: vi.fn()
@@ -172,14 +175,17 @@ describe('ActivityBoard', () => {
 			],
 			counts: {},
 			backlog: 0,
-			skipped: {}
+			skipped: {},
+			total: 0
 		});
 		const activity = new ActivityBoard(true, board);
 		await board.jobs.load();
-		const box = agent([2, 1]);
+		const unhealthyGpuSlots = 2;
+		const healthyGpuSlots = 1;
+		const box = agent([unhealthyGpuSlots, healthyGpuSlots], healthyGpuSlots);
 
 		expect(activity.busySlots(box)).toBe(1);
-		expect(activity.totalSlots(box)).toBe(3);
+		expect(activity.usableSlots(box)).toBe(healthyGpuSlots);
 	});
 
 	it('shows recent activity as one row per title run, and opens a run’s steps', async () => {

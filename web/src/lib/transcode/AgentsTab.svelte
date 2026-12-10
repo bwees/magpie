@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import Cpu from '@lucide/svelte/icons/cpu';
-	import { Button } from '$lib/components/ui/button';
+	import Terminal from '@lucide/svelte/icons/terminal';
+	import EmptyState from '$lib/components/EmptyState.svelte';
+	import LoadError from '$lib/components/LoadError.svelte';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { getLive } from '$lib/live/live-client.svelte';
 	import { SettingsSection, settingsPath } from '$lib/settings/sections';
@@ -27,36 +28,44 @@
 		{/each}
 	</div>
 {:else if manager.loadState === LoadState.ERROR}
-	<section
-		class="flex flex-col items-center gap-3 rounded-xl border border-dashed p-8 text-center"
-		role="alert"
-	>
-		<p class="text-sm text-muted-foreground">{manager.error}</p>
-		<Button variant="outline" size="sm" onclick={() => manager.load()}>Retry</Button>
-	</section>
-{:else if manager.agents.length === 0}
-	<section class="flex flex-col items-center gap-3 rounded-xl border border-dashed p-8 text-center">
-		<Cpu class="size-8 text-muted-foreground" />
-		<h2 class="text-lg font-semibold">No agents yet</h2>
-		<p class="max-w-prose text-sm text-muted-foreground">
-			Start an agent on a machine with a GPU. It shows up here once it connects. The shared secret
-			is in
-			<a
-				class="text-primary underline-offset-4 hover:underline"
-				href={settingsPath(SettingsSection.AGENTS)}
-			>
-				Settings → Agents</a
-			>.
-		</p>
-		<pre
-			class="max-w-full overflow-x-auto rounded-md bg-muted p-3 text-left font-mono text-xs">{dockerRunCommand(
-				location.origin
-			)}</pre>
-	</section>
+	<LoadError what="agents" detail={manager.error} onRetry={() => manager.load()} />
 {:else}
-	<div class="grid gap-4 xl:grid-cols-2">
-		{#each manager.agents as agent (agent.id)}
-			<AgentCard {agent} {manager} />
-		{/each}
-	</div>
+	{#if manager.agents.length === 0}
+		<EmptyState>No agents have connected. An agent shows here once it connects.</EmptyState>
+	{:else}
+		<ul aria-label="Agents" class="grid items-start gap-4 xl:grid-cols-2">
+			{#each manager.agents as agent (agent.id)}
+				<AgentCard {agent} {manager} />
+			{/each}
+		</ul>
+	{/if}
+
+	<section
+		aria-labelledby="agent-setup"
+		class="mt-8 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-3 border-t pt-6"
+	>
+		<div
+			class="grid size-9 place-items-center rounded-lg border bg-muted/50 text-muted-foreground"
+			aria-hidden="true"
+		>
+			<Terminal class="size-4" />
+		</div>
+		<div class="min-w-0">
+			<h2 id="agent-setup" class="type-section">Set up an agent</h2>
+			<p class="type-meta mt-1">
+				Start an agent on a machine with a GPU. Use the shared secret from
+				<a
+					class="text-primary underline-offset-4 hover:underline"
+					href={settingsPath(SettingsSection.AGENTS)}>Agent settings</a
+				>.
+			</p>
+		</div>
+		<details class="col-start-2 min-w-0" open={manager.agents.length === 0}>
+			<summary class="cursor-pointer text-sm text-primary">Show Docker command</summary>
+			<pre
+				class="mt-2 max-w-full overflow-x-auto rounded-md border bg-muted p-3 font-mono text-xs">{dockerRunCommand(
+					location.origin
+				)}</pre>
+		</details>
+	</section>
 {/if}

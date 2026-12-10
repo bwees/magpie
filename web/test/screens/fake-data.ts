@@ -952,6 +952,7 @@ export const AGENTS: AgentResponse[] = [
 		draining: false,
 		lastSeenAt: NOW,
 		lifetimeSavedBytes: 812 * GIB,
+		usableSlots: 2,
 		mode: TransferMode.DOWNLOAD_FIRST,
 		scratchFreeBytes: 420 * GIB,
 		slotsOverride: null,
@@ -967,6 +968,7 @@ export const AGENTS: AgentResponse[] = [
 		draining: false,
 		lastSeenAt: ago(2 * HOUR_MS),
 		lifetimeSavedBytes: 96 * GIB,
+		usableSlots: 1,
 		mode: TransferMode.DIRECT_READ,
 		scratchFreeBytes: 80 * GIB,
 		slotsOverride: 1,
@@ -1053,6 +1055,7 @@ export const JOBS: JobListResponse = {
 	backlog: TRANSCODE_BACKLOG.backlog,
 	skipped: TRANSCODE_BACKLOG.skipped,
 	counts: {},
+	total: 2,
 	jobs: [
 		job({}),
 		job({
@@ -1587,3 +1590,71 @@ export const HISTORY: HistoryEntryResponse[] = [
 		at: ago(DAY_MS + 4 * HOUR_MS)
 	})
 ];
+
+// ---- W5 Home and Activity: the GPU board with named phases and a waiting job, and a queue that
+// pages on the server. ----
+
+const W5_QUEUED_JOBS = 12;
+const W5_CHECKING_PROGRESS = 0.12;
+const W5_FETCHED = 1;
+
+const W5_BOARD_JOBS: JobResponse[] = [
+	job({}),
+	job({
+		id: 'J3',
+		state: JobState.CHECKING,
+		title: 'M6',
+		titleName: 'The Holdovers',
+		fileName: 'The Holdovers (2023).mkv',
+		mediaFile: 'F6',
+		progress: W5_CHECKING_PROGRESS
+	}),
+	job({
+		id: 'J4',
+		state: JobState.FETCHING,
+		title: 'M4',
+		titleName: 'Aftersun',
+		fileName: 'Aftersun (2022).mkv',
+		mediaFile: 'F4',
+		prefetched: true,
+		progress: W5_FETCHED
+	})
+];
+
+const W5_QUEUE: JobResponse[] = Array.from({ length: W5_QUEUED_JOBS }, (_, index) =>
+	job({
+		id: `Q${index + 1}`,
+		state: JobState.QUEUED,
+		title: 'S1',
+		titleName: 'Severance',
+		episodes: `S01E${String(index + 1).padStart(2, '0')}`,
+		fileName: `Severance S01E${index + 1}.mkv`,
+		mediaFile: `FQ${index + 1}`,
+		agent: null,
+		agentName: '',
+		origin: JobOrigin.LIBRARY_SCAN,
+		progress: 0
+	})
+);
+
+/** The board without the queue, as the server lists it. */
+export const W5_JOBS: JobListResponse = {
+	...JOBS,
+	counts: {
+		[JobState.ENCODING]: 1,
+		[JobState.CHECKING]: 1,
+		[JobState.FETCHING]: 1,
+		[JobState.QUEUED]: W5_QUEUED_JOBS
+	},
+	jobs: W5_BOARD_JOBS,
+	total: W5_BOARD_JOBS.length
+};
+
+/** One page of the queue, from the offset and limit the client asks for. */
+export function w5QueuePage(params: URLSearchParams): JobListResponse {
+	const offset = Number(params.get('offset') ?? 0);
+	const limit = Number(params.get('limit') ?? W5_QUEUED_JOBS);
+	return { ...W5_JOBS, jobs: W5_QUEUE.slice(offset, offset + limit), total: W5_QUEUE.length };
+}
+
+// ---- end W5 ----

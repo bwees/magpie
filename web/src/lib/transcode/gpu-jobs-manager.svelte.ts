@@ -17,6 +17,7 @@ import {
 	JobEvent,
 	JobState,
 	LISTED_STATES,
+	QUEUE_STATES,
 	QUEUED_PAGE_SIZE,
 	RUNNING_STATES,
 	jobName,
@@ -26,6 +27,8 @@ import { SkipReason } from './transcode-settings';
 
 export interface GpuJobsApi {
 	list: () => Promise<JobListResponse>;
+	/** One page of the queue, in the server's stable offer order. */
+	queue: (offset: number, limit: number) => Promise<JobListResponse>;
 	cancel: (id: string) => Promise<JobResponse>;
 	retry: (id: string) => Promise<JobResponse>;
 	dismiss: (id: string) => Promise<unknown>;
@@ -38,6 +41,7 @@ export interface Notifier {
 
 const sdkApi: GpuJobsApi = {
 	list: () => listTranscodeJobs({ state: LISTED_STATES }),
+	queue: (offset, limit) => listTranscodeJobs({ state: QUEUE_STATES, offset, limit }),
 	cancel: (id) => cancelTranscodeJob(id),
 	retry: (id) => retryTranscodeJob(id),
 	dismiss: (id) => dismissTranscodeJob(id)
@@ -65,6 +69,9 @@ export class GpuJobsManager {
 	skipped = $state<Record<string, number>>({});
 	status = $state(LoadStatus.LOADING);
 	error = $state('');
+	/** The queue page the server sent, and how many jobs the whole queue holds. */
+	#queuePage = $state<JobResponse[]>([]);
+	#queueTotal = $state(0);
 	#queuedPage = $state(0);
 	/** Speed and ETA of running jobs, from their last progress event. */
 	readonly details = new SvelteMap<string, JobDetail>();
@@ -83,8 +90,9 @@ export class GpuJobsManager {
 		return this.jobs.filter((j) => RUNNING_STATES.includes(j.state));
 	}
 
+	/** The queued jobs on the open page. */
 	get queued(): JobResponse[] {
-		return this.jobs.filter((j) => j.state === JobState.QUEUED);
+		return this.#queuePage;
 	}
 
 	get failed(): JobResponse[] {
@@ -92,25 +100,47 @@ export class GpuJobsManager {
 	}
 
 	get queuedPages(): number {
-		return Math.max(1, Math.ceil(this.queued.length / QUEUED_PAGE_SIZE));
+		return Math.max(1, Math.ceil(this.#queueTotal / QUEUED_PAGE_SIZE));
 	}
 
-	/** Zero-based, and kept in range as the queue shrinks. */
+	/** Zero-based. */
 	get queuedPage(): number {
-		return Math.min(this.#queuedPage, this.queuedPages - 1);
+		return this.#queuedPage;
 	}
 
 	get queuedOnPage(): JobResponse[] {
-		const start = this.queuedPage * QUEUED_PAGE_SIZE;
-		return this.queued.slice(start, start + QUEUED_PAGE_SIZE);
+		return this.#queuePage;
 	}
 
-	nextQueuedPage(): void {
-		this.#queuedPage = Math.min(this.queuedPage + 1, this.queuedPages - 1);
+	nextQueuedPage(): Promise<void> {
+		return this.#openQueuePage(Math.min(this.#queuedPage + 1, this.queuedPages - 1));
 	}
 
-	previousQueuedPage(): void {
-		this.#queuedPage = Math.max(this.queuedPage - 1, 0);
+	previousQueuedPage(): Promise<void> {
+		return this.#openQueuePage(Math.max(this.#queuedPage - 1, 0));
+	}
+
+	async #openQueuePage(page: number): Promise<void> {
+		if (page === this.#queuedPage) return;
+		this.#queuedPage = page;
+		await this.loadQueue();
+	}
+
+	/** Fetches the open queue page. When the queue shrank past it, goes to the new last page. */
+	async loadQueue(): Promise<void> {
+		try {
+			const page = await this.#api.queue(this.#queuedPage * QUEUED_PAGE_SIZE, QUEUED_PAGE_SIZE);
+			this.#queueTotal = page.total;
+			const lastPage = this.queuedPages - 1;
+			if (page.jobs.length === 0 && this.#queuedPage > lastPage) {
+				this.#queuedPage = lastPage;
+				await this.loadQueue();
+				return;
+			}
+			this.#queuePage = page.jobs;
+		} catch (error) {
+			this.#notify.error(apiErrorMessage(error, 'Could not load the GPU queue.'));
+		}
 	}
 
 	/** Files that queue once an agent passes a test encode for the target. */
@@ -133,6 +163,10 @@ export class GpuJobsManager {
 	}
 
 	async load(): Promise<void> {
+		await Promise.all([this.#loadBoard(), this.loadQueue()]);
+	}
+
+	async #loadBoard(): Promise<void> {
 		try {
 			const list = await this.#api.list();
 			this.jobs = list.jobs;
@@ -162,14 +196,16 @@ export class GpuJobsManager {
 		return this.#act(job, async () => {
 			await this.#api.cancel(job.id);
 			this.jobs = this.jobs.filter((j) => j.id !== job.id);
+			if (job.state === JobState.QUEUED) await this.loadQueue();
 			this.#notify.success(`Cancelled ${jobName(job)}.`);
 		});
 	}
 
 	retry(job: JobResponse): Promise<void> {
 		return this.#act(job, async () => {
-			const updated = await this.#api.retry(job.id);
-			this.jobs = this.jobs.map((j) => (j.id === updated.id ? updated : j));
+			await this.#api.retry(job.id);
+			this.jobs = this.jobs.filter((j) => j.id !== job.id);
+			await this.loadQueue();
 			this.#notify.success(`Queued ${jobName(job)} again.`);
 		});
 	}

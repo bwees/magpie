@@ -55,8 +55,24 @@ const W1_REQUESTER_ENDPOINTS: Endpoint[] = [
 
 // --- End of the W1 block. ---
 
+// ---- W5 Home and Activity: the GPU board, and the queue that pages on the server. ----
+
+const W5_QUEUED = 'QUEUED';
+
+const W5_ENDPOINTS: Endpoint[] = [
+	{
+		path: /^\/api\/transcode\/jobs$/,
+		when: (params) => params.getAll('state').join(',').split(',').includes(W5_QUEUED),
+		respond: (url) => data.w5QueuePage(url.searchParams)
+	},
+	{ path: /^\/api\/transcode\/jobs$/, respond: () => data.W5_JOBS }
+];
+
+// ---- end W5 ----
+
 const ENDPOINTS: Endpoint[] = [
 	...W1_ENDPOINTS,
+	...W5_ENDPOINTS,
 	{ path: /^\/api\/identity\/me$/, respond: () => data.ME },
 	{ path: /^\/api\/access\/titles\/[^/]+$/, respond: () => data.TITLE_ACCESS },
 	{ path: /^\/api\/activity\/attention$/, respond: () => data.ATTENTION },

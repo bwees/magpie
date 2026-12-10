@@ -121,8 +121,9 @@ export class ActivityBoard {
 		else this.openRuns.add(key);
 	}
 
-	totalSlots(agent: AgentResponse): number {
-		return agent.devices.reduce((total, device) => total + device.slots, 0);
+	/** The server counts only healthy GPUs, each at its own limit, as the scheduler does. */
+	usableSlots(agent: AgentResponse): number {
+		return agent.usableSlots;
 	}
 
 	/** Prefetched jobs download ahead without a slot, as the scheduler counts them. */

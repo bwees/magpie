@@ -60,6 +60,16 @@ export function summarizeCapability(
 	return { status: CapabilityStatus.FAILED, errors: results.map((r) => r.error).filter(Boolean) };
 }
 
+const NO_GPU = '—';
+
+/** "2 per GPU" when every GPU has the same limit, else each GPU with its own: "GTX 1660: 1 · RTX 4080: 2". */
+export function gpuSlotsLabel(agent: AgentResponse): string {
+	const limits = agent.devices.map((device) => device.slots);
+	if (limits.length === 0) return NO_GPU;
+	if (limits.every((limit) => limit === limits[0])) return `${limits[0]} per GPU`;
+	return agent.devices.map((device) => `${device.name}: ${device.slots}`).join(' · ');
+}
+
 export function slotRange(): number[] {
 	return Array.from(
 		{ length: SLOTS_OVERRIDE.MAX - SLOTS_OVERRIDE.MIN + 1 },

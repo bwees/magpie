@@ -64,7 +64,7 @@
 							{/if}
 							<span class="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
 								{#if agent.online}
-									{board.busySlots(agent)} / {board.totalSlots(agent)} slots
+									{board.busySlots(agent)} / {board.usableSlots(agent)} slots
 								{:else}
 									Offline
 								{/if}

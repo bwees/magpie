@@ -12,7 +12,9 @@
 	import { SettingsSection, settingsPath } from '$lib/settings/sections';
 	import { SKIP_LABELS } from './transcode-settings';
 	import type { GpuJobsManager } from './gpu-jobs-manager.svelte';
-	import { detailLabel, jobName, kindLabel, stateLabel } from './gpu-jobs';
+	import { StatusTone, TONE_TEXT } from '$lib/components/status';
+	import { cn } from '$lib/utils';
+	import { detailLabel, isWaiting, jobName, kindLabel, stateLabel } from './gpu-jobs';
 
 	let { manager, onShowQueue }: { manager: GpuJobsManager; onShowQueue: () => void } = $props();
 
@@ -60,14 +62,26 @@
 									{kindLabel(job)}{job.agentName ? ` · ${job.agentName}` : ''}
 								</span>
 							</div>
-							<div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-								<div class="min-w-40 flex-1">
-									<ProgressBar progress={job.progress} label={`Job progress for ${jobName(job)}`} />
-								</div>
-								<span class="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+							{#if isWaiting(job)}
+								<p class={cn('mt-1 text-xs', TONE_TEXT[StatusTone.WAITING])}>
 									{stateLabel(job)} · {detailLabel(job, manager.details.get(job.id))}
-								</span>
-							</div>
+								</p>
+							{:else}
+								<div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+									<div class="min-w-40 flex-1">
+										<ProgressBar
+											progress={job.progress}
+											label={`${stateLabel(job)} progress for ${jobName(job)}`}
+										/>
+									</div>
+									<span class="text-xs whitespace-nowrap tabular-nums">
+										<span class={TONE_TEXT[StatusTone.PROCESSING]}>{stateLabel(job)}</span>
+										<span class="text-muted-foreground">
+											· {detailLabel(job, manager.details.get(job.id))}</span
+										>
+									</span>
+								</div>
+							{/if}
 						</div>
 						<Button
 							size="icon-sm"

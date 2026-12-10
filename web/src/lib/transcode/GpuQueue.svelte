@@ -3,14 +3,15 @@
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import X from '@lucide/svelte/icons/x';
 	import { Button } from '$lib/components/ui/button';
+	import EmptyState from '$lib/components/EmptyState.svelte';
 	import type { GpuJobsManager } from './gpu-jobs-manager.svelte';
 	import { attemptLabel, jobName, kindLabel, originLabel } from './gpu-jobs';
 
 	let { manager }: { manager: GpuJobsManager } = $props();
 </script>
 
-{#if manager.queued.length === 0}
-	<p class="py-8 text-center text-sm text-muted-foreground">Nothing is waiting.</p>
+{#if manager.queuedOnPage.length === 0}
+	<EmptyState>Nothing is waiting.</EmptyState>
 {:else}
 	<ul class="divide-y rounded-xl border">
 		{#each manager.queuedOnPage as job (job.id)}
@@ -45,6 +46,7 @@
 			<Button
 				size="icon-sm"
 				variant="outline"
+				title="Previous page"
 				aria-label="Previous page"
 				disabled={manager.queuedPage === 0}
 				onclick={() => manager.previousQueuedPage()}
@@ -54,6 +56,7 @@
 			<Button
 				size="icon-sm"
 				variant="outline"
+				title="Next page"
 				aria-label="Next page"
 				disabled={manager.queuedPage === manager.queuedPages - 1}
 				onclick={() => manager.nextQueuedPage()}
