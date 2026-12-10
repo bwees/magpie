@@ -1,5 +1,6 @@
 import type { Component } from 'svelte';
 import ArrowDownToLine from '@lucide/svelte/icons/arrow-down-to-line';
+import CircleAlert from '@lucide/svelte/icons/circle-alert';
 import CircleCheck from '@lucide/svelte/icons/circle-check';
 import CircleDashed from '@lucide/svelte/icons/circle-dashed';
 import Clock from '@lucide/svelte/icons/clock';
@@ -63,7 +64,9 @@ export enum StatusStage {
 	AVAILABLE = 'AVAILABLE',
 	FAILED = 'FAILED',
 	/** Missing, or waiting for a slot. */
-	MISSING = 'MISSING'
+	MISSING = 'MISSING',
+	/** Some of the wanted items are missing, such as episodes of a series. */
+	INCOMPLETE = 'INCOMPLETE'
 }
 
 export interface StageStyle {
@@ -121,6 +124,12 @@ export const STAGE_STYLES: Record<StatusStage, StageStyle> = {
 		icon: CircleDashed,
 		tone: StatusTone.INFO,
 		label: 'Missing',
+		running: false
+	},
+	[StatusStage.INCOMPLETE]: {
+		icon: CircleAlert,
+		tone: StatusTone.WAITING,
+		label: 'Incomplete',
 		running: false
 	}
 };

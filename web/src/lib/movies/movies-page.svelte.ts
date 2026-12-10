@@ -5,17 +5,20 @@ import type {
 	ProjectionUpdated,
 	TitleResponse
 } from '$lib/sdk';
-import { DataBlock } from '$lib/data-block.svelte';
+import { DataBlock, type DataBlockState } from '$lib/data-block.svelte';
+import { filterResults, type BlockView } from '$lib/load-status';
 import { LiveEventType, Projection, type LiveEvents } from '$lib/activity/activity-source';
 import { SDK_FEEDS, type ActivityFeeds } from '$lib/activity/feeds';
 import { Stage } from '$lib/activity/pipeline';
 import {
 	CATALOG_EVENTS,
+	LibraryLayout,
 	SDK_TITLE_LISTER,
 	TitleSort,
 	type TitleLister
 } from '$lib/catalog/library-titles';
 import { MediaKind } from '$lib/catalog/title-page.svelte';
+import { movieStatus, type PosterStatus } from '$lib/catalog/library-status';
 import { LibraryEvent } from '$lib/library/library';
 import { SDK_LIBRARY_FEEDS, byTitle, type LibraryFeeds } from '$lib/library/library-feeds';
 
@@ -37,18 +40,16 @@ export const FILTER_LABELS: Record<MovieFilter, string> = {
 	[MovieFilter.NOT_TRANSCODED]: 'Not transcoded'
 };
 
-export const MOVIE_SORTS: TitleSort[] = [TitleSort.ADDED, TitleSort.NAME, TitleSort.YEAR];
+/** The Catalog sorts that apply to movies. */
+export type MovieSort = TitleSort.ADDED | TitleSort.NAME | TitleSort.YEAR;
 
-export const SORT_LABELS: Record<TitleSort, string> = {
+export const MOVIE_SORTS: MovieSort[] = [TitleSort.ADDED, TitleSort.NAME, TitleSort.YEAR];
+
+export const SORT_LABELS: Record<MovieSort, string> = {
 	[TitleSort.ADDED]: 'Recently added',
 	[TitleSort.NAME]: 'Title',
 	[TitleSort.YEAR]: 'Year'
 };
-
-export enum MoviesLayout {
-	GRID = 'GRID',
-	TABLE = 'TABLE'
-}
 
 /** Stages a movie passes through between being wanted and being watchable. */
 const MOVING_STAGES: string[] = [Stage.SEARCHING, Stage.DOWNLOADING, Stage.IMPORTING];
@@ -85,8 +86,8 @@ type ByTitle<T> = Record<string, T>;
  */
 export class MoviesPage {
 	filter = $state(MovieFilter.ALL);
-	sort = $state(TitleSort.ADDED);
-	layout = $state(MoviesLayout.GRID);
+	sort = $state<MovieSort>(TitleSort.ADDED);
+	layout = $state(LibraryLayout.GRID);
 
 	readonly titles: DataBlock<TitleResponse[]>;
 	readonly stages: DataBlock<ByTitle<PipelineRowResponse>>;
@@ -151,7 +152,18 @@ export class MoviesPage {
 		return this.rows.filter((row) => matchesFilter(row, filter)).length;
 	}
 
-	#sourceOf(filter: MovieFilter): { ready: boolean } {
+	/** The poster's status icon; none while a movie with no stage waits for its files. */
+	statusOf(row: MovieRow): PosterStatus | undefined {
+		if (!row.stage && !this.files.ready) return undefined;
+		return movieStatus(row.stage, row.files.length > 0);
+	}
+
+	/** The state of the chosen filter's results: its data's loading or error state until it is in. */
+	get results(): BlockView {
+		return filterResults(this.#sourceOf(this.filter), this.shown.length === 0);
+	}
+
+	#sourceOf(filter: MovieFilter): DataBlockState {
 		switch (filter) {
 			case MovieFilter.MISSING:
 			case MovieFilter.NOT_TRANSCODED:
@@ -180,7 +192,7 @@ export class MoviesPage {
 	}
 
 	/** Re-sorts on the server; the stages and files stay. */
-	sortBy(sort: TitleSort): Promise<void> {
+	sortBy(sort: MovieSort): Promise<void> {
 		this.sort = sort;
 		return this.titles.refresh();
 	}

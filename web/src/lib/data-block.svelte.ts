@@ -10,6 +10,13 @@ export interface DataBlockOptions<T> {
 	failure: string;
 }
 
+/** What a filter reads from the block it depends on. */
+export interface DataBlockState {
+	status: LoadStatus;
+	error: string;
+	ready: boolean;
+}
+
 /**
  * One data block's fetch: a skeleton until the first answer, then content or an empty state, or an
  * inline error with Retry. A failed refetch keeps what is shown; refetches during one run once more.
