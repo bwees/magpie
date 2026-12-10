@@ -35,9 +35,11 @@ type subject struct {
 // description is how one event reads on a timeline and in the history.
 type description struct {
 	subject
-	Severity string
-	Text     string
-	Detail   string
+	// Topic groups events about no title, e.g. one agent or one service; TopicName names it.
+	Topic, TopicName string
+	Severity         string
+	Text             string
+	Detail           string
 }
 
 const (
@@ -168,9 +170,9 @@ func init() {
 	})
 	on(func(e platformapi.ServiceHealthChanged) description {
 		if e.Healthy {
-			return description{Text: serviceName(e.Service) + " reachable again"}
+			return description{Topic: serviceTopic(e.Service), TopicName: serviceName(e.Service), Text: "Reachable again"}
 		}
-		return description{Severity: api.SeverityError, Text: serviceName(e.Service) + " unreachable", Detail: e.Error}
+		return description{Topic: serviceTopic(e.Service), TopicName: serviceName(e.Service), Severity: api.SeverityError, Text: "Unreachable", Detail: e.Error}
 	})
 
 	on(func(e catalogapi.TitleAdded) description {
@@ -233,16 +235,16 @@ func init() {
 	})
 
 	on(func(e requestsapi.RequestCreated) description {
-		return description{Text: fmt.Sprintf("New %s request for TMDB %d", humanize(e.Kind), e.Tmdb)}
+		return description{Topic: requestTopic(e.Request), Text: "New " + humanize(e.Kind) + " request"}
 	})
 	on(func(e requestsapi.RequestApproved) description {
-		return description{Text: fmt.Sprintf("Request approved for TMDB %d", e.Tmdb)}
+		return description{Topic: requestTopic(e.Request), Text: "Request approved"}
 	})
 	on(func(e requestsapi.RequestDeclined) description {
-		return description{Text: "Request declined", Detail: e.Reason}
+		return description{Topic: requestTopic(e.Request), Text: "Request declined", Detail: e.Reason}
 	})
-	on(func(requestsapi.RequestCancelled) description {
-		return description{Text: "Request cancelled"}
+	on(func(e requestsapi.RequestCancelled) description {
+		return description{Topic: requestTopic(e.Request), Text: "Request cancelled"}
 	})
 	on(func(e requestsapi.RequestAvailable) description {
 		return description{subject: titled(e.Title), Text: "Request available"}
@@ -310,7 +312,7 @@ func init() {
 		return d
 	})
 	on(func(e acquisitionapi.DownloadFailed) description {
-		d := description{subject: titled(e.Title), Severity: api.SeverityError, Text: "Download failed", Detail: e.Reason}
+		d := description{subject: titled(e.Title), Severity: api.SeverityWarn, Text: "Download failed, looking for another release", Detail: e.Reason}
 		d.Download = &e.Download
 		return d
 	})
@@ -409,12 +411,28 @@ func init() {
 		return description{subject: ofFile(e.MediaFile), Text: "Whisper subtitle ready: " + string(e.Language)}
 	})
 	on(func(e transcodeapi.AgentOnline) description {
-		return description{Text: "Agent online", Detail: e.Hostname}
+		return description{Topic: agentTopic(e.Agent), TopicName: e.Hostname, Text: "Agent online"}
 	})
-	on(func(transcodeapi.AgentOffline) description {
-		return description{Severity: api.SeverityWarn, Text: "Agent offline"}
+	on(func(e transcodeapi.AgentOffline) description {
+		return description{Topic: agentTopic(e.Agent), Severity: api.SeverityWarn, Text: "Agent offline"}
+	})
+	on(func(e acquisitionapi.DownloadRemoved) description {
+		d := description{subject: titled(e.Title), Text: "Download removed from qBittorrent"}
+		d.Download = &e.Download
+		return d
 	})
 }
+
+// Topic prefixes group the history of one agent, service or request.
+const (
+	topicAgent   = "AGENT:"
+	topicService = "SERVICE:"
+	topicRequest = "REQUEST:"
+)
+
+func agentTopic(agent domain.AgentID) string          { return topicAgent + string(agent) }
+func serviceTopic(service platformapi.Service) string { return topicService + string(service) }
+func requestTopic(request domain.RequestID) string    { return topicRequest + string(request) }
 
 func rejectedNote(reason acquisitionapi.RejectionReason) string {
 	return "Rejected: " + humanize(reason)

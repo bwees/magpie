@@ -30,6 +30,24 @@ export function formatRelative(at: string, now = Date.now()): string {
 	return (sameYear ? THIS_YEAR : OTHER_YEAR).format(then);
 }
 
+/** The start of the local day of now, as an ISO time: "since" for what happened today. */
+export function startOfDay(now = Date.now()): string {
+	const day = new Date(now);
+	day.setHours(0, 0, 0, 0);
+	return day.toISOString();
+}
+
+const AGE_NOW = 'now';
+
+/** "now", "12 min", "12 h", "9 d": how long a problem has been open, for a narrow row. */
+export function formatAge(at: string, now = Date.now()): string {
+	const age = now - new Date(at).getTime();
+	if (age < MINUTE_MS) return AGE_NOW;
+	if (age < HOUR_MS) return `${Math.floor(age / MINUTE_MS)} min`;
+	if (age < DAY_MS) return `${Math.floor(age / HOUR_MS)} h`;
+	return `${Math.floor(age / DAY_MS)} d`;
+}
+
 /** "Sunday, October 11, 2026 at 11:57 AM", for the title attribute of a relative time. */
 export function formatFullDate(at: string, timeZone?: string): string {
 	return new Intl.DateTimeFormat(LOCALE, {

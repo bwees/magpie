@@ -27,6 +27,7 @@
 		labels={FILTER_LABELS}
 		count={(filter) => page.count(filter)}
 		onSelect={(filter) => page.select(filter)}
+		label="Request status"
 	/>
 
 	<LoadState

@@ -120,6 +120,14 @@ export function attentionItem(
 		text: 'No accepted release',
 		action: 'SEARCH_AGAIN',
 		openedAt: AT,
+		tier: 'NEEDS_YOU',
+		cause: 'NO_ACCEPTED_RELEASE',
+		scope: '',
+		subject: '',
+		jobId: null,
+		dismissible: true,
+		mutable: true,
+		resolvedAt: null,
 		...overrides
 	};
 }

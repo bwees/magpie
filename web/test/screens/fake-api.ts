@@ -60,9 +60,16 @@ const ENDPOINTS: Endpoint[] = [
 	{ path: /^\/api\/identity\/me$/, respond: () => data.ME },
 	{ path: /^\/api\/access\/titles\/[^/]+$/, respond: () => data.TITLE_ACCESS },
 	{ path: /^\/api\/activity\/attention$/, respond: () => data.ATTENTION },
+	// W2 shell and events.
+	{ path: /^\/api\/activity\/attention\/resolved$/, respond: () => data.RESOLVED_ATTENTION },
+	{
+		method: Method.POST,
+		path: /^\/api\/activity\/attention\/[^/]+\/(snooze|mute|dismiss|restore)$/,
+		respond: () => ({})
+	},
 	{
 		path: /^\/api\/activity\/notifications$/,
-		respond: () => data.NOTIFICATIONS
+		respond: (url) => data.bellPage(url.searchParams)
 	},
 	{
 		path: /^\/api\/activity\/pipeline$/,
@@ -84,7 +91,7 @@ const ENDPOINTS: Endpoint[] = [
 		respond: (url) => byIds(data.PIPELINE, url.searchParams, 'titleId', 'titles')
 	},
 	{ path: /^\/api\/activity\/timeline$/, respond: () => data.TIMELINE },
-	{ path: /^\/api\/activity\/history$/, respond: () => data.TIMELINE },
+	{ path: /^\/api\/activity\/history$/, respond: () => data.HISTORY },
 	{
 		path: /^\/api\/catalog\/titles\/([^/]+)$/,
 		respond: (_, match) => data.TITLES.find((title) => title.id === match[1])

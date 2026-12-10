@@ -1,4 +1,7 @@
-import type { AgentResponse, HistoryEntryResponse } from '$lib/sdk';
+import type { AgentResponse, HistoryEntryResponse, ImportResponse } from '$lib/sdk';
+import { SvelteSet } from 'svelte/reactivity';
+import type { ImportActions } from './problems-inbox.svelte';
+import { groupRuns, type Run } from './run-log';
 import { BlocklistManager } from '$lib/downloads/blocklist-manager.svelte';
 import { DownloadsManager } from '$lib/downloads/downloads-manager.svelte';
 import { Throughput } from '$lib/downloads/throughput.svelte';
@@ -11,12 +14,12 @@ import { ActivityHistory } from './activity-history.svelte';
 
 /** The panels that slide over the board. */
 export enum ActivitySheet {
-	HISTORY = 'HISTORY',
 	BLOCKLIST = 'BLOCKLIST',
 	QUEUE = 'QUEUE'
 }
 
-export const RECENT_ENTRIES = 5;
+/** Recent on the Activity page shows this many runs. The rest are on the History page. */
+export const RECENT_RUNS = 5;
 
 export interface BoardParts {
 	downloads: DownloadsManager;
@@ -90,14 +93,32 @@ export class ActivityBoard {
 		return () => stops.forEach((stop) => stop());
 	}
 
-	/** Stopped imports, failed jobs, and one row for files no agent can encode yet. */
-	get needsYouCount(): number {
-		const waiting = this.jobs.waitingForAgent > 0 ? 1 : 0;
-		return this.imports.count + this.jobs.failed.length + waiting;
+	/** "Needs you" runs Map files and Remove & blocklist here, because this page holds the imports. */
+	readonly importActions: ImportActions = {
+		mapFiles: (download) => {
+			const imp = this.#importOf(download);
+			if (imp) this.imports.openMapping(imp);
+		},
+		removeAndBlocklist: (download) => {
+			const imp = this.#importOf(download);
+			if (imp) this.imports.askRemove(imp);
+		}
+	};
+
+	#importOf(download: string): ImportResponse | undefined {
+		return this.imports.imports.find((imp) => imp.download === download);
 	}
 
-	get recent(): HistoryEntryResponse[] {
-		return this.history.feed.entries.slice(0, RECENT_ENTRIES);
+	/** Runs whose steps are open in Recent. */
+	readonly openRuns = new SvelteSet<string>();
+
+	get recent(): Run<HistoryEntryResponse>[] {
+		return groupRuns(this.history.feed.entries).slice(0, RECENT_RUNS);
+	}
+
+	toggleRun(key: string): void {
+		if (this.openRuns.has(key)) this.openRuns.delete(key);
+		else this.openRuns.add(key);
 	}
 
 	totalSlots(agent: AgentResponse): number {

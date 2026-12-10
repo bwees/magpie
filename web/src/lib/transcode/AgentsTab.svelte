@@ -11,7 +11,7 @@
 
 	const SKELETON_CARDS = 2;
 
-	const manager = new AgentsManager();
+	let { manager = new AgentsManager() }: { manager?: AgentsManager } = $props();
 	const live = getLive();
 
 	onMount(() => {

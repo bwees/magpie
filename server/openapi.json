@@ -302,11 +302,24 @@
 					"action": {
 						"type": "string"
 					},
+					"cause": {
+						"type": "string"
+					},
+					"dismissible": {
+						"type": "boolean"
+					},
 					"id": {
+						"type": "string"
+					},
+					"jobId": {
+						"nullable": true,
 						"type": "string"
 					},
 					"kind": {
 						"type": "string"
+					},
+					"mutable": {
+						"type": "boolean"
 					},
 					"openedAt": {
 						"format": "date-time",
@@ -315,7 +328,21 @@
 					"ref": {
 						"type": "string"
 					},
+					"resolvedAt": {
+						"format": "date-time",
+						"nullable": true,
+						"type": "string"
+					},
+					"scope": {
+						"type": "string"
+					},
+					"subject": {
+						"type": "string"
+					},
 					"text": {
+						"type": "string"
+					},
+					"tier": {
 						"type": "string"
 					},
 					"titleId": {
@@ -325,11 +352,19 @@
 				},
 				"required": [
 					"action",
+					"cause",
+					"dismissible",
 					"id",
+					"jobId",
 					"kind",
+					"mutable",
 					"openedAt",
 					"ref",
+					"resolvedAt",
+					"scope",
+					"subject",
 					"text",
+					"tier",
 					"titleId"
 				],
 				"type": "object"
@@ -2113,6 +2148,9 @@
 					"eventId": {
 						"type": "string"
 					},
+					"milestone": {
+						"type": "boolean"
+					},
 					"severity": {
 						"type": "string"
 					},
@@ -2126,6 +2164,12 @@
 					"titleName": {
 						"type": "string"
 					},
+					"topic": {
+						"type": "string"
+					},
+					"topicName": {
+						"type": "string"
+					},
 					"type": {
 						"type": "string"
 					}
@@ -2135,10 +2179,13 @@
 					"detail",
 					"episodes",
 					"eventId",
+					"milestone",
 					"severity",
 					"text",
 					"titleId",
 					"titleName",
+					"topic",
+					"topicName",
 					"type"
 				],
 				"type": "object"
@@ -4329,6 +4376,11 @@
 					"read": {
 						"type": "boolean"
 					},
+					"resolvedAt": {
+						"format": "date-time",
+						"nullable": true,
+						"type": "string"
+					},
 					"title": {
 						"type": "string"
 					}
@@ -4340,6 +4392,7 @@
 					"kind",
 					"link",
 					"read",
+					"resolvedAt",
 					"title"
 				],
 				"type": "object"
@@ -6382,6 +6435,22 @@
 				],
 				"type": "object"
 			},
+			"SnoozeAttentionRequest": {
+				"description": "SnoozeAttentionRequest schema",
+				"properties": {
+					"length": {
+						"enum": [
+							"DAY",
+							"WEEK"
+						],
+						"type": "string"
+					}
+				},
+				"required": [
+					"length"
+				],
+				"type": "object"
+			},
 			"StartSearchRequest": {
 				"description": "StartSearchRequest schema",
 				"properties": {
@@ -6989,6 +7058,9 @@
 					"eventId": {
 						"type": "string"
 					},
+					"milestone": {
+						"type": "boolean"
+					},
 					"severity": {
 						"type": "string"
 					},
@@ -7004,6 +7076,7 @@
 					"detail",
 					"episodes",
 					"eventId",
+					"milestone",
 					"severity",
 					"text",
 					"type"
@@ -10809,18 +10882,101 @@
 						"description": "Internal Server Error _(panics)_"
 					}
 				},
-				"summary": "Open attention items, oldest first (admin)",
+				"summary": "Open attention items, oldest first, without snoozed items or muted titles (admin)",
 				"tags": [
 					"api",
 					"activity"
 				]
 			}
 		},
-		"/api/activity/attention/clear": {
-			"post": {
-				"description": "#### Controller: \n\n`magpie/internal/activity.(*Controller).clearAttention`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
-				"operationId": "clearAttention",
+		"/api/activity/attention/resolved": {
+			"get": {
+				"description": "#### Controller: \n\n`magpie/internal/activity.(*Controller).resolvedAttention`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "getResolvedAttention",
 				"parameters": [
+					{
+						"description": "RFC 3339 time, e.g. the start of today",
+						"in": "query",
+						"name": "since",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"$ref": "#/components/schemas/AttentionItemResponse"
+									},
+									"type": "array"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Attention items that cleared on their own since a time, newest first (admin)",
+				"tags": [
+					"api",
+					"activity"
+				]
+			}
+		},
+		"/api/activity/attention/{id}/dismiss": {
+			"post": {
+				"description": "#### Controller: \n\n`magpie/internal/activity.(*Controller).dismissAttention`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "dismissAttention",
+				"parameters": [
+					{
+						"description": "Attention item ID",
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
 					{
 						"in": "header",
 						"name": "Accept",
@@ -10871,7 +11027,231 @@
 						"description": "Internal Server Error _(panics)_"
 					}
 				},
-				"summary": "Dismiss every open attention item (admin)",
+				"summary": "Dismiss one problem; requests and issues cannot be dismissed (admin)",
+				"tags": [
+					"api",
+					"activity"
+				]
+			}
+		},
+		"/api/activity/attention/{id}/mute": {
+			"post": {
+				"description": "#### Controller: \n\n`magpie/internal/activity.(*Controller).muteAttention`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "muteAttention",
+				"parameters": [
+					{
+						"description": "Attention item ID",
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/unknown-interface"
+								}
+							}
+						},
+						"description": "No Content"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Hide the problems of the item's title until restored; not for requests and issues (admin)",
+				"tags": [
+					"api",
+					"activity"
+				]
+			}
+		},
+		"/api/activity/attention/{id}/restore": {
+			"post": {
+				"description": "#### Controller: \n\n`magpie/internal/activity.(*Controller).restoreAttention`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "restoreAttention",
+				"parameters": [
+					{
+						"description": "Attention item ID",
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/unknown-interface"
+								}
+							}
+						},
+						"description": "No Content"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Undo a snooze, a dismissal or a mute (admin)",
+				"tags": [
+					"api",
+					"activity"
+				]
+			}
+		},
+		"/api/activity/attention/{id}/snooze": {
+			"post": {
+				"description": "#### Controller: \n\n`magpie/internal/activity.(*Controller).snoozeAttention`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "snoozeAttention",
+				"parameters": [
+					{
+						"description": "Attention item ID",
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/SnoozeAttentionRequest"
+							}
+						}
+					},
+					"description": "Request body for activity.SnoozeAttentionRequest",
+					"required": true
+				},
+				"responses": {
+					"204": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/unknown-interface"
+								}
+							}
+						},
+						"description": "No Content"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Hide an attention item for a day or a week (admin)",
 				"tags": [
 					"api",
 					"activity"
@@ -10887,6 +11267,22 @@
 						"description": "Only entries at this severity or above: INFO, WARN or ERROR",
 						"in": "query",
 						"name": "severity",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"description": "Only entries of this category: NEEDS_YOU, GRABS_IMPORTS, REQUESTS_ISSUES, SUBTITLES, SYSTEM, TRANSCODES",
+						"in": "query",
+						"name": "category",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"description": "Only entries whose title, agent or service name contains this text",
+						"in": "query",
+						"name": "q",
 						"schema": {
 							"type": "string"
 						}

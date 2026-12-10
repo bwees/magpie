@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { toast } from 'svelte-sonner';
 import type { AttentionItemResponse, PipelineRowResponse } from '$lib/sdk';
 import { LiveEventType, Projection } from '$lib/activity/activity-source';
-import { AttentionAction, AttentionKind } from '$lib/activity/attention';
+import { AttentionKind, AttentionTier } from '$lib/activity/attention';
 import { AttentionList } from '$lib/activity/attention-list.svelte';
 import type { ActivityFeeds } from '$lib/activity/feeds';
 import { LivePipeline } from '$lib/activity/live-pipeline.svelte';
@@ -14,11 +13,8 @@ import { coalesce } from '$lib/live/coalesce';
 import { FakeLive, settle } from '$lib/live/fake-live';
 import type { RequestsApi } from '$lib/requests/requests-api';
 import { RequestEvent, RequestStatus } from '$lib/requests/requests';
-import { attentionItem, issue, media, pipelineRow, request, title } from '$lib/testing/fixtures';
-import type { IssuesApi } from '$lib/requests/issues-api';
-import { IssueAction, IssueProblem } from '$lib/requests/issues';
+import { attentionItem, media, pipelineRow, request, title } from '$lib/testing/fixtures';
 import { MyRequests } from './my-requests.svelte';
-import { AGENTS_PATH, CONNECTIONS_PATH, NeedsYou, type NeedsYouApi } from './needs-you.svelte';
 import { RecentlyActive } from './recently-active.svelte';
 import { Trending } from './trending.svelte';
 
@@ -34,24 +30,6 @@ function feeds(overrides: Partial<ActivityFeeds> = {}): ActivityFeeds {
 		active: vi.fn(async () => []),
 		recent: vi.fn(async () => []),
 		stages: vi.fn(async () => []),
-		...overrides
-	};
-}
-
-function issuesApi(overrides: Partial<IssuesApi> = {}): IssuesApi {
-	return {
-		list: vi.fn(async () => ({ items: [], total: 0 })),
-		thread: vi.fn(async () => ({ issue: issue(), comments: [] })),
-		report: vi.fn(async () => issue()),
-		comment: vi.fn(async () => ({
-			id: 'C1',
-			author: { id: 'U1', displayName: 'Ana' },
-			body: '',
-			createdAt: ''
-		})),
-		act: vi.fn(async () => issue()),
-		resolve: vi.fn(async () => issue()),
-		removeWaitingImport: vi.fn(async () => undefined),
 		...overrides
 	};
 }
@@ -123,173 +101,18 @@ describe('Needs you', () => {
 		expect(live.listeners).toBe(0);
 	});
 
-	function needsYou(items: AttentionItemResponse[], api: Partial<NeedsYouApi> = {}) {
-		const attention = vi.fn<ActivityFeeds['attention']>().mockResolvedValue(items);
-		const list = new AttentionList(feeds({ attention }));
-		const directory = new TitleDirectory(async (ids) =>
-			ids.map((id) => title({ id, name: `Title ${id}` }))
-		);
-		const fullApi: NeedsYouApi = {
-			approve: vi.fn(async () => ({})),
-			searchAgain: vi.fn(async () => {}),
-			request: vi.fn(async () => request({ kind: 'MOVIE', tmdbId: 7 })),
-			media: vi.fn(async () => media({ name: 'Conclave' })),
-			clear: vi.fn(async () => undefined),
-			...api
-		};
-		return { list, attention, api: fullApi, block: new NeedsYou(list, directory, fullApi) };
-	}
-
-	it('names each row by its title, or by the pending request it is about', async () => {
-		const { list, block } = needsYou([
-			attentionItem(),
-			attentionItem({
-				id: 'A2',
-				kind: AttentionKind.REQUEST_PENDING,
-				ref: 'R1',
-				titleId: null,
-				action: AttentionAction.APPROVE
-			}),
-			attentionItem({
-				id: 'A3',
-				kind: AttentionKind.AGENT_OFFLINE,
-				ref: 'G1',
-				titleId: null,
-				action: AttentionAction.VIEW_AGENT
+	it('counts only the problems that need the user, not requests or Watching items', async () => {
+		const list = new AttentionList(
+			feeds({
+				attention: async () => [
+					attentionItem(),
+					attentionItem({ id: 'A2', kind: AttentionKind.REQUEST_PENDING }),
+					attentionItem({ id: 'A3', tier: AttentionTier.WATCHING })
+				]
 			})
-		]);
+		);
 		await list.load();
-		await block.resolve();
-		expect(block.items.map((item) => block.subject(item))).toEqual([
-			'Title T1',
-			'Conclave',
-			'Transcode agent'
-		]);
-	});
-
-	it('approves through Requests and refetches the list', async () => {
-		const item = attentionItem({
-			kind: AttentionKind.REQUEST_PENDING,
-			ref: 'R1',
-			titleId: null,
-			action: AttentionAction.APPROVE
-		});
-		const { list, block, api, attention } = needsYou([item]);
-		await list.load();
-		const button = block.button(item);
-		expect(button.label).toBe('Approve');
-		await button.run?.();
-		expect(api.approve).toHaveBeenCalledWith('R1');
-		expect(attention).toHaveBeenCalledTimes(2);
-		expect(block.busy.size).toBe(0);
-	});
-
-	it('offers Clear only once items are shown', async () => {
-		const { list, block } = needsYou([attentionItem()]);
-		expect(block.canClear).toBe(false);
-		await list.load();
-		expect(block.canClear).toBe(true);
-	});
-
-	it('clears every item through Activity and empties the list', async () => {
-		const { list, block, api, attention } = needsYou([attentionItem()]);
-		await list.load();
-		attention.mockResolvedValue([]);
-
-		await block.clear();
-
-		expect(api.clear).toHaveBeenCalledOnce();
-		expect(list.count).toBe(0);
-		expect(block.canClear).toBe(false);
-		expect(block.clearing).toBe(false);
-	});
-
-	it('keeps the items and shows an error when Clear fails', async () => {
-		const { list, block } = needsYou([attentionItem()], {
-			clear: vi.fn(async () => Promise.reject(new Error('down')))
-		});
-		await list.load();
-
-		await block.clear();
-
-		expect(toast.error).toHaveBeenCalled();
 		expect(list.count).toBe(1);
-		expect(block.clearing).toBe(false);
-	});
-
-	it('searches again through Acquisition for a title with no accepted release', async () => {
-		const item = attentionItem();
-		const { list, block, api } = needsYou([item]);
-		await list.load();
-		await block.resolve();
-		await block.button(item).run?.();
-		expect(api.searchAgain).toHaveBeenCalledWith('T1', 'Title T1');
-	});
-
-	it('links agent, connection and title items to where they are fixed', () => {
-		const { block } = needsYou([]);
-		expect(block.button(attentionItem({ action: AttentionAction.VIEW_AGENT })).href).toBe(
-			AGENTS_PATH
-		);
-		expect(block.button(attentionItem({ action: AttentionAction.OPEN_SETTINGS })).href).toBe(
-			CONNECTIONS_PATH
-		);
-		expect(block.button(attentionItem({ action: AttentionAction.OPEN_TITLE })).href).toBe(
-			'/titles/T1'
-		);
-	});
-
-	it("re-grabs an issue's file through Requests and refetches the list", async () => {
-		const item = attentionItem({
-			kind: AttentionKind.ISSUE_OPEN,
-			ref: 'I1',
-			action: AttentionAction.REGRAB
-		});
-		const act = vi.fn(async () => issue());
-		const { list, attention } = needsYou([item]);
-		const block = new NeedsYou(
-			list,
-			new TitleDirectory(async () => []),
-			undefined,
-			issuesApi({ act })
-		);
-		await list.load();
-
-		const button = block.button(item);
-		expect(button.label).toBe('Blocklist & re-grab');
-		await button.run?.();
-
-		expect(act).toHaveBeenCalledWith('I1', IssueAction.REGRAB);
-		expect(attention).toHaveBeenCalledTimes(2);
-		expect(block.busy.size).toBe(0);
-	});
-
-	it('holds a re-grab back while a download waits for mapping', async () => {
-		const item = attentionItem({
-			kind: AttentionKind.ISSUE_OPEN,
-			ref: 'I1',
-			action: AttentionAction.REGRAB
-		});
-		const waiting = Object.assign(new Error('conflict'), {
-			status: 409,
-			data: {
-				type: IssueProblem.IMPORT_WAITING,
-				detail: 'X is waiting',
-				instance: '/api/library/imports/D1'
-			}
-		});
-		const { list } = needsYou([item]);
-		const block = new NeedsYou(
-			list,
-			new TitleDirectory(async () => []),
-			undefined,
-			issuesApi({ act: vi.fn(async () => Promise.reject(waiting)) })
-		);
-		await list.load();
-
-		await block.button(item).run?.();
-
-		expect(block.fix.held?.download.downloadId).toBe('D1');
 	});
 });
 

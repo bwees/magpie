@@ -4,6 +4,7 @@ package api
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"magpie/internal/domain"
@@ -55,17 +56,46 @@ const (
 	AttentionAgentOffline    = "AGENT_OFFLINE"
 	AttentionServiceDown     = "SERVICE_DOWN"
 	AttentionTranscodeFailed = "TRANSCODE_FAILED"
+	AttentionImportStopped   = "IMPORT_STOPPED"
+	AttentionGPUJobFailed    = "GPU_JOB_FAILED"
 )
 
 // AttentionItem.Action values: the suggested action, which the UI turns into a button calling the item's owner.
 const (
-	ActionApprove      = "APPROVE"
-	ActionRegrab       = "REGRAB"
-	ActionSearchAgain  = "SEARCH_AGAIN"
-	ActionRetry        = "RETRY"
-	ActionViewAgent    = "VIEW_AGENT"
-	ActionOpenTitle    = "OPEN_TITLE"
-	ActionOpenSettings = "OPEN_SETTINGS"
+	ActionApprove        = "APPROVE"
+	ActionRegrab         = "REGRAB"
+	ActionRerunSubtitles = "RERUN_SUBTITLES"
+	ActionOpenIssue      = "OPEN_ISSUE"
+	ActionSearchAgain    = "SEARCH_AGAIN"
+	ActionRetry          = "RETRY"
+	ActionRetryImport    = "RETRY_IMPORT"
+	ActionMapFiles       = "MAP_FILES"
+	ActionViewAgent      = "VIEW_AGENT"
+	ActionOpenTitle      = "OPEN_TITLE"
+	ActionOpenSettings   = "OPEN_SETTINGS"
+)
+
+// AttentionItem.Tier values. NEEDS_YOU items alert; WATCHING items are problems Magpie still retries.
+const (
+	TierNeedsYou = "NEEDS_YOU"
+	TierWatching = "WATCHING"
+)
+
+// AttentionItem.Cause values: why the item is open. The cause picks the action and the tier rule.
+const (
+	CauseRequest          = "REQUEST"
+	CauseIssueVideo       = "ISSUE_VIDEO"
+	CauseIssueAudio       = "ISSUE_AUDIO"
+	CauseIssueSubtitle    = "ISSUE_SUBTITLE"
+	CauseIssueOther       = "ISSUE_OTHER"
+	CauseNoRelease        = "NO_ACCEPTED_RELEASE"
+	CausePipelineFailed   = "PIPELINE_FAILED"
+	CauseImportFailed     = "IMPORT_FAILED"
+	CauseImportNeedsFiles = "IMPORT_NEEDS_MAPPING"
+	CauseTranscodeFailed  = "TRANSCODE_FAILED"
+	CauseGPUJobFailed     = "GPU_JOB_FAILED"
+	CauseAgentOffline     = "AGENT_OFFLINE"
+	CauseServiceDown      = "SERVICE_DOWN"
 )
 
 // StepState is where one pipeline step of a movie or episode is.
@@ -145,6 +175,35 @@ type AttentionItem struct {
 	ID, Kind, Ref, Text, Action string
 	Title                       *domain.TitleID
 	OpenedAt                    time.Time
+	Cause                       string
+	// Tier is set by Activity's service from the cause and the item's age.
+	Tier string
+	// Scope names the part of the title the item is about, e.g. "S01E03" or "3 episodes"; "" for all of it.
+	Scope string
+	// Subject names what an item without a title is about, e.g. an agent's host name.
+	Subject string
+	// Job is the failed job of a TRANSCODE_FAILED or GPU_JOB_FAILED item.
+	Job *domain.JobID
+	// SnoozedUntil hides the item until that time.
+	SnoozedUntil *time.Time
+	// Muted is set when the user muted the item's title.
+	Muted bool
+	// ClearedAt is set on a resolved item.
+	ClearedAt *time.Time
+}
+
+// decisionKinds are the attention kinds that ask for a decision. Nobody can dismiss or mute them: the
+// request or issue stays open until someone decides.
+var decisionKinds = []string{AttentionRequestPending, AttentionIssueOpen}
+
+// Dismissible reports whether a user may dismiss the item.
+func (a AttentionItem) Dismissible() bool {
+	return !slices.Contains(decisionKinds, a.Kind)
+}
+
+// Mutable reports whether a user may mute the item's title.
+func (a AttentionItem) Mutable() bool {
+	return a.Dismissible() && a.Title != nil
 }
 
 type TimelineEntry struct {
@@ -155,16 +214,20 @@ type TimelineEntry struct {
 	Title *domain.TitleID
 	// TitleName is the title's name when the entry was recorded, so history keeps it after the title is removed.
 	TitleName string
-	Episodes  []domain.EpisodeID
-	Text      string
-	Detail    string
-	At        time.Time
+	// Topic groups history entries about no title, e.g. one agent or one service; TopicName names it.
+	Topic, TopicName string
+	Episodes         []domain.EpisodeID
+	Text             string
+	Detail           string
+	At               time.Time
 }
 
 type Notification struct {
 	ID, Kind, Title, Body, Link string
 	CreatedAt                   time.Time
 	Read                        bool
+	// ResolvedAt is set when the problem the notification reported cleared.
+	ResolvedAt *time.Time
 }
 
 const (

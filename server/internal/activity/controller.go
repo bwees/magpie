@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 
 	"magpie/internal/activity/api"
@@ -26,6 +27,8 @@ const (
 	queryBefore   = "before"
 	queryLimit    = "limit"
 	querySeverity = "severity"
+	queryCategory = "category"
+	querySearch   = "q"
 
 	queryRecent = "recent"
 
@@ -43,12 +46,17 @@ type TimelineEntryResponse struct {
 	Text     string    `json:"text" validate:"required"`
 	Detail   string    `json:"detail" validate:"required"`
 	At       time.Time `json:"at" validate:"required"`
+	// Milestone marks an entry that moves the title forward, or a final failure. Requesters see only these.
+	Milestone bool `json:"milestone" validate:"required"`
 }
 
 type HistoryEntryResponse struct {
 	TimelineEntryResponse
 	TitleID   *string `json:"titleId"`
 	TitleName string  `json:"titleName" validate:"required"`
+	// Topic groups entries about no title, e.g. one agent or one service; TopicName names it.
+	Topic     string `json:"topic" validate:"required"`
+	TopicName string `json:"topicName" validate:"required"`
 }
 
 type SubsChipResponse struct {
@@ -105,16 +113,6 @@ type PipelineRowResponse struct {
 	UpdatedAt  time.Time              `json:"updatedAt" validate:"required"`
 }
 
-type AttentionItemResponse struct {
-	ID       string    `json:"id" validate:"required"`
-	Kind     string    `json:"kind" validate:"required"`
-	Ref      string    `json:"ref" validate:"required"`
-	TitleID  *string   `json:"titleId"`
-	Text     string    `json:"text" validate:"required"`
-	Action   string    `json:"action" validate:"required"`
-	OpenedAt time.Time `json:"openedAt" validate:"required"`
-}
-
 type Controller struct {
 	service *Service
 }
@@ -151,18 +149,10 @@ func (c *Controller) Register(server *fuego.Server) {
 		fuego.OptionSummary("The global history, newest first (admin)"),
 		fuego.OptionTags(tagActivity),
 		fuego.OptionQuery(querySeverity, "Only entries at this severity or above: INFO, WARN or ERROR"),
+		fuego.OptionQuery(queryCategory, "Only entries of this category: "+strings.Join(HistoryCategories, ", ")),
+		fuego.OptionQuery(querySearch, "Only entries whose title, agent or service name contains this text"),
 	}, pageOptions...)...)
-	fuego.Get(server, "/activity/attention", c.attention,
-		fuego.OptionOperationID("getAttention"),
-		fuego.OptionSummary("Open attention items, oldest first (admin)"),
-		fuego.OptionTags(tagActivity),
-	)
-	fuego.Post(server, "/activity/attention/clear", c.clearAttention,
-		fuego.OptionOperationID("clearAttention"),
-		fuego.OptionSummary("Dismiss every open attention item (admin)"),
-		fuego.OptionTags(tagActivity),
-		fuego.OptionDefaultStatusCode(http.StatusNoContent),
-	)
+	c.registerAttention(server)
 	c.registerNotifications(server)
 }
 
@@ -311,33 +301,20 @@ func (c *Controller) history(ctx fuego.ContextNoBody) ([]HistoryEntryResponse, e
 	if severity != "" && !slices.Contains(severities, severity) {
 		return nil, badRequest("severity must be INFO, WARN or ERROR")
 	}
+	category := ctx.QueryParam(queryCategory)
+	if category != "" && !slices.Contains(HistoryCategories, category) {
+		return nil, badRequest("category must be one of " + strings.Join(HistoryCategories, ", "))
+	}
 	p, err := page(ctx)
 	if err != nil {
 		return nil, err
 	}
-	entries, err := c.service.History(ctx.Context(), severity, p)
+	filter := HistoryFilter{MinSeverity: severity, Category: category, Search: strings.TrimSpace(ctx.QueryParam(querySearch))}
+	entries, err := c.service.History(ctx.Context(), filter, p)
 	if err != nil {
 		return nil, err
 	}
 	return mapAll(entries, historyEntryResponse), nil
-}
-
-func (c *Controller) attention(ctx fuego.ContextNoBody) ([]AttentionItemResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
-	}
-	items, err := c.service.Attention(ctx.Context())
-	if err != nil {
-		return nil, err
-	}
-	return mapAll(items, attentionItemResponse), nil
-}
-
-func (c *Controller) clearAttention(ctx fuego.ContextNoBody) (any, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
-	}
-	return nil, c.service.ClearAttention(ctx.Context())
 }
 
 func mapAll[T, R any](items []T, fn func(T) R) []R {
@@ -361,12 +338,15 @@ func optional[T ~string](id *T) *string {
 func timelineEntryResponse(e api.TimelineEntry) TimelineEntryResponse {
 	return TimelineEntryResponse{
 		EventID: e.EventID, Type: e.Type, Severity: e.Severity, Episodes: mapAll(e.Episodes, stringOf[domain.EpisodeID]),
-		Text: e.Text, Detail: e.Detail, At: e.At,
+		Text: e.Text, Detail: e.Detail, At: e.At, Milestone: isMilestone(e),
 	}
 }
 
 func historyEntryResponse(e api.TimelineEntry) HistoryEntryResponse {
-	return HistoryEntryResponse{TimelineEntryResponse: timelineEntryResponse(e), TitleID: optional(e.Title), TitleName: e.TitleName}
+	return HistoryEntryResponse{
+		TimelineEntryResponse: timelineEntryResponse(e), TitleID: optional(e.Title), TitleName: e.TitleName,
+		Topic: e.Topic, TopicName: e.TopicName,
+	}
 }
 
 func pipelineRowResponse(r api.PipelineRow) PipelineRowResponse {
@@ -406,10 +386,4 @@ func pipelineStepResponse(s api.Step) PipelineStepResponse {
 		response.SecondsLeft = &seconds
 	}
 	return response
-}
-
-func attentionItemResponse(a api.AttentionItem) AttentionItemResponse {
-	return AttentionItemResponse{
-		ID: a.ID, Kind: a.Kind, Ref: a.Ref, TitleID: optional(a.Title), Text: a.Text, Action: a.Action, OpenedAt: a.OpenedAt,
-	}
 }

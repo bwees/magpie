@@ -33,6 +33,8 @@ type NotificationResponse struct {
 	Link      string    `json:"link" validate:"required"`
 	CreatedAt time.Time `json:"createdAt" validate:"required"`
 	Read      bool      `json:"read" validate:"required"`
+	// ResolvedAt is set once the problem the notification reported cleared; a resolved notification is not unread.
+	ResolvedAt *time.Time `json:"resolvedAt"`
 }
 
 type NotificationListResponse struct {

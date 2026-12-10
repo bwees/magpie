@@ -16,5 +16,5 @@
 				· {progress.done} of {progress.total}{/if}
 		</span>
 	</div>
-	<ThinProgress class="h-1.5" {percent} />
+	<ThinProgress class="h-1.5" {percent} label={`${label} progress`} />
 </div>

@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 	"testing"
-	"time"
 
 	acquisitionapi "magpie/internal/acquisition/api"
 	"magpie/internal/activity/api"
@@ -28,7 +27,6 @@ const (
 	historyDays  = 90
 	staleDays    = historyDays + 1
 	freshDays    = historyDays - 1
-	day          = 24 * time.Hour
 	english      = domain.Language("en")
 )
 
@@ -403,7 +401,7 @@ func TestSeverity(t *testing.T) {
 		event domain.Message
 		want  string
 	}{
-		{acquisitionapi.DownloadFailed{Title: title}, api.SeverityError},
+		{acquisitionapi.DownloadFailed{Title: title}, api.SeverityWarn},
 		{libraryapi.ImportFailed{}, api.SeverityError},
 		{transcodeapi.JobFailed{MediaFile: file, Final: true}, api.SeverityError},
 		{transcodeapi.JobFailed{MediaFile: file}, api.SeverityWarn},

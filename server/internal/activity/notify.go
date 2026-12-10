@@ -43,6 +43,8 @@ const (
 	someTitle        = "A title"
 	someRequest      = "Your request"
 	someIssueSubject = "a title"
+	// someKind starts "a movie" or "a series" for a request the catalog doesn't know yet.
+	someKind = "a "
 )
 
 // notice is one notification an event causes: its kind, who gets it in-app, and its text.
@@ -53,7 +55,13 @@ type notice struct {
 	Title string
 	Body  string
 	Link  string
+	// Attention names the attention item a problem notice reports, so the notice resolves when it clears.
+	Attention *attentionKey
+	// ExternalOnly keeps the notice out of the bell: Magpie handles the problem on its own.
+	ExternalOnly bool
 }
+
+type attentionKey struct{ Kind, Ref string }
 
 // lookup finds names and titles for notice text, inside the handler's transaction.
 type lookup struct {
@@ -163,12 +171,12 @@ func (l lookup) userName(ctx context.Context, user domain.UserID) (string, error
 }
 
 // failure is an admin notice about a title found through a ref, named "<what>: <title>" when known.
-func (l lookup) failure(ctx context.Context, kind string, what string, ref refKind, id string, reason string) ([]notice, error) {
+func (l lookup) failure(ctx context.Context, kind string, what string, ref refKind, id string, reason string, attention *attentionKey) ([]notice, error) {
 	name, title, err := l.refTitle(ctx, ref, id)
 	if err != nil {
 		return nil, err
 	}
-	n := notice{Kind: kind, To: toAdmins, Title: what, Body: reason, Link: linkActivity}
+	n := notice{Kind: kind, To: toAdmins, Title: what, Body: reason, Link: linkActivity, Attention: attention}
 	if title != nil {
 		n.Title, n.Link = what+": "+name, titleLink(*title)
 	}
@@ -177,14 +185,17 @@ func (l lookup) failure(ctx context.Context, kind string, what string, ref refKi
 
 func init() {
 	onNotice(func(ctx context.Context, l lookup, e requestsapi.RequestCreated) ([]notice, error) {
-		name, _, err := l.requestSubject(ctx, e.Request, e.Kind, e.Tmdb)
+		name, title, err := l.requestSubject(ctx, e.Request, e.Kind, e.Tmdb)
 		if err != nil {
 			return nil, err
+		}
+		if title == nil {
+			name = someKind + humanize(e.Kind)
 		}
 		user, err := l.userName(ctx, e.User)
 		return []notice{{
 			Kind: api.KindRequestPending, To: toAdmins, Title: user + " requested " + name,
-			Body: "Waiting for your approval.", Link: linkRequests,
+			Body: "Waiting for your approval.", Link: linkRequests, Attention: &attentionKey{api.AttentionRequestPending, string(e.Request)},
 		}}, err
 	})
 	onNotice(func(ctx context.Context, l lookup, e requestsapi.RequestApproved) ([]notice, error) {
@@ -217,6 +228,7 @@ func init() {
 		return []notice{{
 			Kind: api.KindIssueReported, To: toAdmins, Title: "Issue reported on " + name,
 			Body: fmt.Sprintf("%s reported a %s issue.", user, humanize(e.Kind)), Link: issueLink(e.Issue),
+			Attention: &attentionKey{api.AttentionIssueOpen, string(e.Issue)},
 		}}, err
 	})
 	onNotice(func(ctx context.Context, l lookup, e requestsapi.IssueCommented) ([]notice, error) {
@@ -239,19 +251,19 @@ func init() {
 	})
 
 	onNotice(func(ctx context.Context, l lookup, e libraryapi.ImportFailed) ([]notice, error) {
-		return l.failure(ctx, api.KindImportFailed, "Import failed", refDownload, string(e.Download), e.Reason)
+		return l.failure(ctx, api.KindImportFailed, "Import failed", refDownload, string(e.Download), e.Reason, &attentionKey{api.AttentionImportStopped, string(e.Download)})
 	})
 	onNotice(func(ctx context.Context, l lookup, e acquisitionapi.DownloadFailed) ([]notice, error) {
 		name, err := l.titleName(ctx, e.Title)
 		return []notice{{
-			Kind: api.KindDownloadFailed, To: toAdmins, Title: "Download failed: " + name, Body: e.Reason, Link: titleLink(e.Title),
+			Kind: api.KindDownloadFailed, To: toAdmins, Title: "Download failed: " + name, Body: e.Reason, Link: titleLink(e.Title), ExternalOnly: true,
 		}}, err
 	})
 	onNotice(func(ctx context.Context, l lookup, e transcodeapi.JobFailed) ([]notice, error) {
 		if e.Kind != transcodeapi.JobKindTranscode || !e.Final {
 			return nil, nil
 		}
-		return l.failure(ctx, api.KindTranscodeFailed, "Transcode failed", refMediaFile, string(e.MediaFile), e.Reason)
+		return l.failure(ctx, api.KindTranscodeFailed, "Transcode failed", refMediaFile, string(e.MediaFile), e.Reason, &attentionKey{api.AttentionTranscodeFailed, string(e.MediaFile)})
 	})
 	onNotice(func(_ context.Context, _ lookup, e platformapi.ServiceHealthChanged) ([]notice, error) {
 		if e.Healthy {
@@ -259,14 +271,20 @@ func init() {
 		}
 		return []notice{{
 			Kind: api.KindServiceUnreachable, To: toAdmins, Title: serviceName(e.Service) + " unreachable",
-			Body: e.Error, Link: linkConnections,
+			Body: e.Error, Link: linkConnections, Attention: &attentionKey{api.AttentionServiceDown, string(e.Service)},
 		}}, nil
 	})
-	onNotice(func(_ context.Context, _ lookup, _ transcodeapi.AgentOffline) ([]notice, error) {
-		return []notice{{
+	onNotice(func(ctx context.Context, l lookup, e transcodeapi.AgentOffline) ([]notice, error) {
+		name, err := l.s.agentName(ctx, e.Agent)
+		n := notice{
 			Kind: api.KindAgentOffline, To: toAdmins, Title: "Agent offline",
 			Body: "An agent stopped answering. Its jobs go to other agents.", Link: linkAgents,
-		}}, nil
+			Attention: &attentionKey{api.AttentionAgentOffline, string(e.Agent)},
+		}
+		if name != "" {
+			n.Title, n.Body = name+" offline", "It stopped answering. Its jobs go to other agents."
+		}
+		return []notice{n}, err
 	})
 
 	onNotice(func(ctx context.Context, l lookup, e acquisitionapi.ReleaseGrabbed) ([]notice, error) {

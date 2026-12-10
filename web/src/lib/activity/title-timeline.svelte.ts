@@ -1,30 +1,51 @@
 import type { ProjectionUpdated, TimelineEntryResponse } from '$lib/sdk';
 import { LiveEventType, Projection, type ActivitySource, type LiveEvents } from './activity-source';
 import { PagedFeed } from './paged-feed.svelte';
+import { foldSteps, groupRuns, type Run, type StepLine } from './run-log';
 
 export const COLLAPSED_ENTRIES = 4;
 
-/** A title's timeline, newest first, refetched when Activity records something for the title. */
+/**
+ * A title's timeline, newest first, refetched when Activity records something for the title. It groups
+ * the steps into runs and shows milestones only until the user asks for every step.
+ */
 export class TitleTimeline extends PagedFeed<TimelineEntryResponse> {
 	readonly titleId: string;
 	expanded = $state(false);
+	allSteps = $state(false);
 
 	constructor(titleId: string, source: ActivitySource) {
 		super((before) => source.timeline(titleId, before));
 		this.titleId = titleId;
 	}
 
-	get shown(): TimelineEntryResponse[] {
-		return this.expanded ? this.entries : this.entries.slice(0, COLLAPSED_ENTRIES);
+	/** The runs to show: every step, or milestones only. */
+	get runs(): Run<TimelineEntryResponse>[] {
+		const entries = this.allSteps ? this.entries : this.entries.filter((e) => e.milestone);
+		return groupRuns(entries.map((entry) => ({ ...entry, titleId: this.titleId })));
+	}
+
+	get shownRuns(): Run<TimelineEntryResponse>[] {
+		return this.expanded ? this.runs : this.runs.slice(0, COLLAPSED_ENTRIES);
 	}
 
 	get canExpand(): boolean {
-		return !this.expanded && this.entries.length > COLLAPSED_ENTRIES;
+		return !this.expanded && this.runs.length > COLLAPSED_ENTRIES;
 	}
 
 	/** Older pages load only once the timeline is expanded. */
 	get canLoadMore(): boolean {
-		return this.hasMore && (this.expanded || this.entries.length <= COLLAPSED_ENTRIES);
+		return this.hasMore && (this.expanded || this.runs.length <= COLLAPSED_ENTRIES);
+	}
+
+	/** A run's lines: milestones first, then the other steps, each folded and oldest first. */
+	lines(run: Run<TimelineEntryResponse>): StepLine[] {
+		const lines = foldSteps(run.entries);
+		return [...lines.filter((line) => line.milestone), ...lines.filter((line) => !line.milestone)];
+	}
+
+	showAllSteps(all: boolean): void {
+		this.allSteps = all;
 	}
 
 	expand(): void {

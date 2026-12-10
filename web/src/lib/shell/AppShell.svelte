@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, type Snippet } from 'svelte';
+	import { afterNavigate } from '$app/navigation';
 	import * as Sidebar from '$lib/components/ui/sidebar';
 	import { Toaster } from '$lib/components/ui/sonner';
 	import { LiveClient, setLive } from '$lib/live/live-client.svelte';
@@ -17,6 +18,9 @@
 	const live = setLive(new LiveClient({ url: liveUrl(apiBaseUrl, location.href) }));
 
 	const session = getSession();
+	shell.applyRole(session.navRole);
+
+	afterNavigate(({ from, to }) => shell.navigated(from?.url, to?.url));
 
 	onMount(() => {
 		live.connect();

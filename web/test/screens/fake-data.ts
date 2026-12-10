@@ -15,11 +15,13 @@ import type {
 	IssueListResponse,
 	IssueResponse,
 	IssueThreadResponse,
+	HistoryEntryResponse,
 	JobListResponse,
 	JobResponse,
 	MeResponse,
 	MediaFileResponse,
 	NotificationListResponse,
+	NotificationResponse,
 	PipelineRowResponse,
 	ProfileSummaryResponse,
 	Quality,
@@ -39,7 +41,12 @@ import type {
 	TranscodeSettingsResponse,
 	WantedLanguagesResponse
 } from '../../src/lib/sdk';
-import { AttentionAction, AttentionKind } from '../../src/lib/activity/attention';
+import {
+	AttentionAction,
+	AttentionCause,
+	AttentionKind,
+	AttentionTier
+} from '../../src/lib/activity/attention';
 import { Severity, Stage, SubsState, TranscodeState } from '../../src/lib/activity/pipeline';
 import { StepState, stepsNotRun } from '../../src/lib/activity/steps';
 import { DownloadState, SeedingMode } from '../../src/lib/downloads/downloads';
@@ -653,44 +660,8 @@ export const ACTIVE_PIPELINE = PIPELINE.filter(
 	(entry) => entry.stage !== Stage.AVAILABLE && entry.stage !== Stage.REQUESTED && !entry.failed
 );
 
-export const ATTENTION: AttentionItemResponse[] = [
-	{
-		id: 'A1',
-		kind: AttentionKind.REQUEST_PENDING,
-		action: AttentionAction.APPROVE,
-		ref: 'R1',
-		text: 'Maya Lin requested it',
-		titleId: null,
-		openedAt: ago(30 * MINUTE_MS)
-	},
-	{
-		id: 'A2',
-		kind: AttentionKind.PIPELINE_FAILED,
-		action: AttentionAction.SEARCH_AGAIN,
-		ref: 'M4',
-		text: 'No release met the profile',
-		titleId: 'M4',
-		openedAt: ago(3 * HOUR_MS)
-	},
-	{
-		id: 'A4',
-		kind: AttentionKind.ISSUE_OPEN,
-		action: AttentionAction.REGRAB,
-		ref: 'I1',
-		text: 'Audio issue reported',
-		titleId: 'S1',
-		openedAt: ago(2 * HOUR_MS)
-	},
-	{
-		id: 'A3',
-		kind: AttentionKind.AGENT_OFFLINE,
-		action: AttentionAction.VIEW_AGENT,
-		ref: 'G2',
-		text: 'basement-gpu has been offline for 2 hours',
-		titleId: null,
-		openedAt: ago(2 * HOUR_MS)
-	}
-];
+/** See the "W2 shell and events" block at the end of this file. */
+export const ATTENTION: AttentionItemResponse[] = needsYouItems();
 
 function request(overrides: Partial<RequestResponse>): RequestResponse {
 	return {
@@ -1153,7 +1124,8 @@ export const NOTIFICATIONS: NotificationListResponse = {
 			body: '',
 			link: '/titles/M6',
 			read: false,
-			createdAt: ago(2 * DAY_MS)
+			createdAt: ago(2 * DAY_MS),
+			resolvedAt: null
 		}
 	]
 };
@@ -1166,7 +1138,8 @@ export const TIMELINE: TimelineEntryResponse[] = [
 		text: 'Available in Jellyfin',
 		detail: '',
 		episodes: [],
-		severity: Severity.INFO
+		severity: Severity.INFO,
+		milestone: true
 	},
 	{
 		eventId: 'E2',
@@ -1175,7 +1148,8 @@ export const TIMELINE: TimelineEntryResponse[] = [
 		text: 'Rejected: blocked file inside the release',
 		detail: 'Dune.Part.Two.2024.2160p.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-FLUX.rar',
 		episodes: [],
-		severity: Severity.WARN
+		severity: Severity.WARN,
+		milestone: false
 	},
 	{
 		eventId: 'E1',
@@ -1184,7 +1158,8 @@ export const TIMELINE: TimelineEntryResponse[] = [
 		text: 'Requested by Maya Lin',
 		detail: '',
 		episodes: [],
-		severity: Severity.INFO
+		severity: Severity.INFO,
+		milestone: true
 	}
 ];
 
@@ -1366,3 +1341,249 @@ export const SERIES_SEARCH: SearchResponse = {
 		})
 	]
 };
+
+// ---------------------------------------------------------------------------------------------
+// W2 shell and events: "Needs you", the resolved line, the bell, the run log and the History page.
+// ---------------------------------------------------------------------------------------------
+
+function attention(
+	overrides: Partial<AttentionItemResponse> & Pick<AttentionItemResponse, 'id' | 'kind' | 'ref'>
+): AttentionItemResponse {
+	return {
+		action: AttentionAction.OPEN_TITLE,
+		text: '',
+		titleId: null,
+		openedAt: ago(HOUR_MS),
+		tier: AttentionTier.NEEDS_YOU,
+		cause: AttentionCause.PIPELINE_FAILED,
+		scope: '',
+		subject: '',
+		jobId: null,
+		dismissible: true,
+		mutable: false,
+		resolvedAt: null,
+		...overrides
+	};
+}
+
+function needsYouItems(): AttentionItemResponse[] {
+	return [
+		attention({
+			id: 'A4',
+			kind: AttentionKind.ISSUE_OPEN,
+			ref: 'I1',
+			titleId: 'S1',
+			scope: 'S01E02',
+			cause: AttentionCause.ISSUE_AUDIO,
+			action: AttentionAction.REGRAB,
+			text: 'Audio issue reported: the audio drifts out of sync about twenty minutes in',
+			openedAt: ago(2 * HOUR_MS),
+			dismissible: false
+		}),
+		attention({
+			id: 'A3',
+			kind: AttentionKind.AGENT_OFFLINE,
+			ref: 'G2',
+			subject: 'basement-gpu',
+			cause: AttentionCause.AGENT_OFFLINE,
+			action: AttentionAction.VIEW_AGENT,
+			text: 'Offline. Its jobs wait for another agent.',
+			openedAt: ago(2 * HOUR_MS)
+		}),
+		attention({
+			id: 'A5',
+			kind: AttentionKind.IMPORT_STOPPED,
+			ref: 'D9',
+			titleId: 'S3',
+			scope: 'S01E03',
+			cause: AttentionCause.IMPORT_NEEDS_MAPPING,
+			action: AttentionAction.MAP_FILES,
+			text: 'Import stopped: no video file matches an episode',
+			openedAt: ago(12 * HOUR_MS),
+			mutable: true
+		}),
+		attention({
+			id: 'A1',
+			kind: AttentionKind.REQUEST_PENDING,
+			ref: 'R1',
+			cause: AttentionCause.REQUEST,
+			action: AttentionAction.APPROVE,
+			text: 'Movie request waiting for approval',
+			openedAt: ago(30 * MINUTE_MS),
+			dismissible: false
+		}),
+		attention({
+			id: 'A2',
+			kind: AttentionKind.PIPELINE_FAILED,
+			ref: 'M4',
+			titleId: 'M4',
+			tier: AttentionTier.WATCHING,
+			cause: AttentionCause.NO_ACCEPTED_RELEASE,
+			action: AttentionAction.SEARCH_AGAIN,
+			text: 'No release met the profile. Magpie searches again every day.',
+			openedAt: ago(6 * DAY_MS),
+			mutable: true
+		})
+	];
+}
+
+const BELL: NotificationResponse[] = [
+	{
+		id: 'N2',
+		kind: 'AGENT_OFFLINE',
+		title: 'basement-gpu offline',
+		body: 'It stopped answering. Its jobs go to other agents.',
+		link: '/activity/agents',
+		read: false,
+		createdAt: ago(2 * HOUR_MS),
+		resolvedAt: null
+	},
+	{
+		id: 'N3',
+		kind: 'SERVICE_UNREACHABLE',
+		title: 'qBittorrent unreachable',
+		body: 'connection refused',
+		link: '/settings/connections',
+		read: false,
+		createdAt: ago(5 * HOUR_MS),
+		resolvedAt: ago(4 * HOUR_MS)
+	},
+	...NOTIFICATIONS.notifications
+];
+
+/** The bell asks for its unread notices and for its newest page. */
+export function bellPage(params: URLSearchParams): NotificationListResponse {
+	const unread = BELL.filter((item) => !item.read && !item.resolvedAt);
+	return {
+		notifications: params.get('unread') === 'true' ? unread : BELL,
+		unreadCount: unread.length
+	};
+}
+
+export const RESOLVED_ATTENTION: AttentionItemResponse[] = [
+	attention({
+		id: 'X1',
+		kind: AttentionKind.SERVICE_DOWN,
+		ref: 'QBITTORRENT',
+		subject: 'qBittorrent',
+		cause: AttentionCause.SERVICE_DOWN,
+		action: AttentionAction.OPEN_SETTINGS,
+		text: 'qBittorrent unreachable',
+		openedAt: ago(5 * HOUR_MS),
+		resolvedAt: ago(4 * HOUR_MS)
+	})
+];
+
+let historyEvent = 0;
+
+function step(
+	overrides: Partial<HistoryEntryResponse> & Pick<HistoryEntryResponse, 'type' | 'text' | 'at'>
+): HistoryEntryResponse {
+	historyEvent += 1;
+	return {
+		eventId: `H${String(historyEvent).padStart(3, '0')}`,
+		severity: Severity.INFO,
+		episodes: [],
+		detail: '',
+		milestone: false,
+		titleId: null,
+		titleName: '',
+		topic: '',
+		topicName: '',
+		...overrides
+	};
+}
+
+const STATION_ELEVEN = { titleId: 'S4', titleName: 'Station Eleven' };
+const station = (n: number) => `S4-S1E${n}`;
+const SEASON_ONE = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(station);
+const QBITTORRENT = { topic: 'SERVICE:QBITTORRENT', topicName: 'qBittorrent' };
+const BASEMENT_GPU = { topic: 'AGENT:G2', topicName: 'basement-gpu' };
+
+/** Newest first, the way the server pages it: three runs today and two yesterday. */
+export const HISTORY: HistoryEntryResponse[] = [
+	step({
+		...STATION_ELEVEN,
+		type: 'library.FileTranscoded',
+		text: 'Transcoded, saved 41%',
+		episodes: SEASON_ONE,
+		at: ago(40 * MINUTE_MS)
+	}),
+	step({
+		...STATION_ELEVEN,
+		type: 'library.ItemAvailable',
+		text: 'Available in Jellyfin',
+		episodes: SEASON_ONE,
+		milestone: true,
+		at: ago(55 * MINUTE_MS)
+	}),
+	step({
+		...STATION_ELEVEN,
+		type: 'subtitles.SubtitleAdded',
+		text: 'Subtitle added: en',
+		episodes: SEASON_ONE,
+		at: ago(60 * MINUTE_MS)
+	}),
+	step({
+		...STATION_ELEVEN,
+		type: 'library.FileImported',
+		text: 'Imported',
+		episodes: SEASON_ONE,
+		milestone: true,
+		at: ago(70 * MINUTE_MS)
+	}),
+	step({
+		...STATION_ELEVEN,
+		type: 'acquisition.DownloadFailed',
+		text: 'Download failed, looking for another release',
+		severity: Severity.WARN,
+		at: ago(100 * MINUTE_MS)
+	}),
+	step({
+		...STATION_ELEVEN,
+		type: 'acquisition.ReleaseGrabbed',
+		text: 'Grabbed from BeyondHD',
+		milestone: true,
+		at: ago(110 * MINUTE_MS)
+	}),
+	step({
+		...QBITTORRENT,
+		type: 'platform.ServiceHealthChanged',
+		text: 'Reachable again',
+		at: ago(4 * HOUR_MS)
+	}),
+	step({
+		...QBITTORRENT,
+		type: 'platform.ServiceHealthChanged',
+		text: 'Unreachable',
+		detail: 'connection refused',
+		severity: Severity.ERROR,
+		at: ago(4 * HOUR_MS + 4 * MINUTE_MS)
+	}),
+	step({
+		type: 'requests.RequestCreated',
+		text: 'Maya Lin requested a movie',
+		topic: 'REQUEST:R1',
+		topicName: 'Movie request',
+		milestone: true,
+		at: ago(5 * HOUR_MS)
+	}),
+	step({
+		...BASEMENT_GPU,
+		type: 'transcode.AgentOffline',
+		text: 'Agent offline',
+		severity: Severity.WARN,
+		at: ago(DAY_MS + 2 * HOUR_MS)
+	}),
+	step({
+		titleId: 'S3',
+		titleName: 'Chernobyl',
+		type: 'library.ImportFailed',
+		text: 'Import stopped',
+		detail: 'no video file matches an episode',
+		severity: Severity.ERROR,
+		episodes: ['S3-S1E3'],
+		milestone: true,
+		at: ago(DAY_MS + 4 * HOUR_MS)
+	})
+];

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	formatAge,
 	formatClockTime,
 	formatFullDate,
 	formatRelative,
@@ -20,6 +21,17 @@ const TIB = KIB ** 4;
 function ago(ms: number): string {
 	return new Date(NOW - ms).toISOString();
 }
+
+describe('formatAge', () => {
+	it.each([
+		[30_000, 'now'],
+		[12 * MINUTE_MS, '12 min'],
+		[12 * HOUR_MS, '12 h'],
+		[9 * DAY_MS, '9 d']
+	])('shows an age of %i ms as %s', (age, text) => {
+		expect(formatAge(ago(age), NOW)).toBe(text);
+	});
+});
 
 describe('formatRelative', () => {
 	it.each([

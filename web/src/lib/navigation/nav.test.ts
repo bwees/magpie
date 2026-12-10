@@ -1,13 +1,20 @@
 import { describe, expect, it } from 'vitest';
+import { StatusTone } from '$lib/components/status';
 import {
+	BADGE_STYLES,
 	BOTTOM_TABS,
+	BadgeSource,
 	NAV_ITEMS,
 	NavRole,
 	NOTIFICATION_SETTINGS_PATH,
+	Route,
 	SEARCH_TAB,
 	SIDEBAR_GROUPS,
+	backTarget,
 	bottomTabsFor,
+	initials,
 	isActionTab,
+	phoneMenuItemsFor,
 	isAdminOnly,
 	navItemFor,
 	sidebarGroupsFor
@@ -97,5 +104,51 @@ describe('navigation layout', () => {
 			'Requests',
 			'Activity'
 		]);
+	});
+});
+
+describe('backTarget', () => {
+	it('names the previous in-app page and links to it with its query', () => {
+		expect(backTarget('/tv?sort=NAME', Route.MOVIES)).toEqual({
+			href: '/tv?sort=NAME',
+			label: 'Back to TV'
+		});
+		expect(backTarget('/activity/history', Route.MOVIES)).toEqual({
+			href: '/activity/history',
+			label: 'Back to Activity'
+		});
+	});
+
+	it('uses the fallback on a direct visit', () => {
+		expect(backTarget(undefined, Route.TV)).toEqual({ href: Route.TV, label: 'Back to TV' });
+	});
+
+	it('says Back for a previous page outside the nav, such as another title', () => {
+		expect(backTarget('/titles/T2', Route.MOVIES)).toEqual({ href: '/titles/T2', label: 'Back' });
+	});
+});
+
+describe('phoneMenuItemsFor', () => {
+	it('gives an admin on a phone Storage and Settings, which the bottom tabs leave out', () => {
+		expect(phoneMenuItemsFor(NavRole.ADMIN)).toEqual([NAV_ITEMS.STORAGE, NAV_ITEMS.SETTINGS]);
+		expect(phoneMenuItemsFor(NavRole.REQUESTER)).toEqual([]);
+	});
+});
+
+describe('initials', () => {
+	it('takes the first letter of the first two words', () => {
+		expect(initials('Maya Lin')).toBe('ML');
+		expect(initials('brandon')).toBe('B');
+		expect(initials('  Ana  María  Ruiz ')).toBe('AM');
+		expect(initials('')).toBe('');
+	});
+});
+
+describe('badges', () => {
+	it('shows a red count on Home, an amber count on Requests and a teal dot on Activity', () => {
+		expect(NAV_ITEMS.HOME.badge).toBe(BadgeSource.ATTENTION);
+		expect(BADGE_STYLES[BadgeSource.ATTENTION].dot).toBe(false);
+		expect(BADGE_STYLES[BadgeSource.LIVE_JOBS].dot).toBe(true);
+		expect(BADGE_STYLES[BadgeSource.PENDING_REQUESTS].tone).toBe(StatusTone.WAITING);
 	});
 });

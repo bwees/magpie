@@ -20,6 +20,8 @@ import (
 const (
 	movieEpisode  = ""
 	emptyJSONList = "[]"
+	// unreadCondition selects unread notifications. A notice whose problem cleared is not unread.
+	unreadCondition = "read_at IS NULL AND resolved_at IS NULL"
 )
 
 type refKind string
@@ -53,9 +55,11 @@ type historyRow struct {
 	Severity   string  `gorm:"column:severity"`
 	TitleID    *string `gorm:"column:title_id"`
 	TitleName  string  `gorm:"column:title_name"`
-	EpisodeIDs string  `gorm:"column:episode_ids"`
-	Summary    string  `gorm:"column:summary"`
-	Detail     string  `gorm:"column:detail"`
+	Topic      string
+	TopicName  string `gorm:"column:topic_name"`
+	EpisodeIDs string `gorm:"column:episode_ids"`
+	Summary    string `gorm:"column:summary"`
+	Detail     string `gorm:"column:detail"`
 	At         time.Time
 }
 
@@ -86,21 +90,6 @@ type pipelineRow struct {
 
 func (pipelineRow) TableName() string { return "activity_pipeline" }
 
-type attentionRow struct {
-	ID             string `gorm:"primaryKey"`
-	Kind           string
-	Ref            string
-	TitleID        *string `gorm:"column:title_id"`
-	Text           string
-	Action         string
-	OpenedAt       time.Time
-	OpenedEventID  string `gorm:"column:opened_event_id"`
-	ClearedAt      *time.Time
-	ClearedEventID *string `gorm:"column:cleared_event_id"`
-}
-
-func (attentionRow) TableName() string { return "activity_attention" }
-
 type notificationRow struct {
 	ID        string `gorm:"primaryKey"`
 	UserID    string `gorm:"column:user_id"`
@@ -111,6 +100,10 @@ type notificationRow struct {
 	Link      string
 	CreatedAt time.Time
 	ReadAt    *time.Time
+	// AttentionKind and AttentionRef name the attention item a problem notice reports; "" for other notices.
+	AttentionKind string `gorm:"column:attention_kind"`
+	AttentionRef  string `gorm:"column:attention_ref"`
+	ResolvedAt    *time.Time
 }
 
 func (notificationRow) TableName() string { return "activity_notifications" }
@@ -197,6 +190,8 @@ func newHistoryRow(e api.TimelineEntry) (historyRow, error) {
 		Type:       e.Type,
 		Severity:   e.Severity,
 		TitleName:  e.TitleName,
+		Topic:      e.Topic,
+		TopicName:  e.TopicName,
 		EpisodeIDs: episodes,
 		Summary:    e.Text,
 		Detail:     e.Detail,
@@ -212,7 +207,7 @@ func newHistoryRow(e api.TimelineEntry) (historyRow, error) {
 func (r historyRow) entry() (api.TimelineEntry, error) {
 	episodes, err := decodeEpisodes(r.EpisodeIDs)
 	e := api.TimelineEntry{
-		EventID: r.EventID, Type: r.Type, Severity: r.Severity, TitleName: r.TitleName,
+		EventID: r.EventID, Type: r.Type, Severity: r.Severity, TitleName: r.TitleName, Topic: r.Topic, TopicName: r.TopicName,
 		Episodes: episodes, Text: r.Summary, Detail: r.Detail, At: r.At,
 	}
 	if r.TitleID != nil {
@@ -292,19 +287,10 @@ func (r pipelineRow) row() (api.PipelineRow, error) {
 	return row, err
 }
 
-func (r attentionRow) item() api.AttentionItem {
-	item := api.AttentionItem{ID: r.ID, Kind: r.Kind, Ref: r.Ref, Text: r.Text, Action: r.Action, OpenedAt: r.OpenedAt}
-	if r.TitleID != nil {
-		title := domain.TitleID(*r.TitleID)
-		item.Title = &title
-	}
-	return item
-}
-
 func (r notificationRow) notification() api.Notification {
 	return api.Notification{
 		ID: r.ID, Kind: r.Kind, Title: r.Title, Body: r.Body, Link: r.Link,
-		CreatedAt: r.CreatedAt, Read: r.ReadAt != nil,
+		CreatedAt: r.CreatedAt, Read: r.ReadAt != nil, ResolvedAt: r.ResolvedAt,
 	}
 }
 
@@ -332,17 +318,42 @@ func paged(q *gorm.DB, column string, p api.Page) *gorm.DB {
 }
 
 func (r *Repository) Timeline(ctx context.Context, title domain.TitleID, p api.Page) ([]api.TimelineEntry, error) {
+	return r.timeline(ctx, title, false, p)
+}
+
+// timeline returns a title's entries, newest first; milestonesOnly leaves out the steps between milestones.
+func (r *Repository) timeline(ctx context.Context, title domain.TitleID, milestonesOnly bool, p api.Page) ([]api.TimelineEntry, error) {
+	q := r.db.Read(ctx).Where("title_id = ?", title)
+	if milestonesOnly {
+		q = q.Where("(type IN ? OR severity = ?)", milestoneTypes, api.SeverityError)
+	}
 	var rows []timelineRow
-	if err := paged(r.db.Read(ctx).Where("title_id = ?", title), "at", p).Find(&rows).Error; err != nil {
+	if err := paged(q, "at", p).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	return convert(rows, timelineRow.entry)
 }
 
 func (r *Repository) History(ctx context.Context, minSeverity string, p api.Page) ([]api.TimelineEntry, error) {
-	q := r.db.Read(ctx)
-	if least := slices.Index(severities, minSeverity); least > 0 {
-		q = q.Where("severity IN ?", severities[least:])
+	return r.filteredHistory(ctx, HistoryFilter{MinSeverity: minSeverity}, p)
+}
+
+// filteredHistory returns the history rows that match f, newest first, without hidden event types.
+func (r *Repository) filteredHistory(ctx context.Context, f HistoryFilter, p api.Page) ([]api.TimelineEntry, error) {
+	q := r.db.Read(ctx).Where("type NOT IN ?", hiddenHistoryTypes)
+	if least := severityAtLeast(f.MinSeverity); least != nil {
+		q = q.Where("severity IN ?", least)
+	}
+	switch f.Category {
+	case "":
+	case CategoryNeedsYou:
+		q = q.Where("severity IN ?", severityAtLeast(needsYouSeverity))
+	default:
+		q = q.Where("type IN ?", categoryTypes[f.Category])
+	}
+	if f.Search != "" {
+		pattern := likePattern(f.Search)
+		q = q.Where(`(LOWER(title_name) LIKE ? ESCAPE '\' OR LOWER(topic_name) LIKE ? ESCAPE '\')`, pattern, pattern)
 	}
 	var rows []historyRow
 	if err := paged(q, "at", p).Find(&rows).Error; err != nil {
@@ -434,7 +445,7 @@ func (r *Repository) RecentTitles(ctx context.Context, limit int) ([]domain.Titl
 func (r *Repository) Notifications(ctx context.Context, user domain.UserID, unreadOnly bool, p api.Page) ([]api.Notification, error) {
 	q := r.db.Read(ctx).Where("user_id = ?", user)
 	if unreadOnly {
-		q = q.Where("read_at IS NULL")
+		q = q.Where(unreadCondition)
 	}
 	var rows []notificationRow
 	if err := paged(q, "created_at", p).Find(&rows).Error; err != nil {
@@ -445,16 +456,8 @@ func (r *Repository) Notifications(ctx context.Context, user domain.UserID, unre
 
 func (r *Repository) UnreadCount(ctx context.Context, user domain.UserID) (int, error) {
 	var count int64
-	err := r.db.Read(ctx).Model(&notificationRow{}).Where("user_id = ? AND read_at IS NULL", user).Count(&count).Error
+	err := r.db.Read(ctx).Model(&notificationRow{}).Where("user_id = ? AND "+unreadCondition, user).Count(&count).Error
 	return int(count), err
-}
-
-func (r *Repository) Attention(ctx context.Context) ([]api.AttentionItem, error) {
-	var rows []attentionRow
-	if err := r.db.Read(ctx).Where("cleared_at IS NULL").Order("opened_at, id").Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	return convert(rows, func(a attentionRow) (api.AttentionItem, error) { return a.item(), nil })
 }
 
 func insertOnce(tx *gorm.DB, row any) error {
@@ -506,15 +509,6 @@ func (r *Repository) savePipelineRow(tx *gorm.DB, row *pipelineRow) error {
 	return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(row).Error
 }
 
-func (r *Repository) titleFailed(tx *gorm.DB, title domain.TitleID) (*pipelineRow, error) {
-	var rows []pipelineRow
-	err := tx.Where("title_id = ? AND failed = ?", title, true).Order("season, number, episode_id").Limit(1).Find(&rows).Error
-	if err != nil || len(rows) == 0 {
-		return nil, err
-	}
-	return &rows[0], nil
-}
-
 func (r *Repository) remember(tx *gorm.DB, kind refKind, ref string, title domain.TitleID, episodes []domain.EpisodeID) error {
 	encoded, err := encodeEpisodes(episodes)
 	if err != nil {
@@ -546,54 +540,6 @@ func (r *Repository) removed(tx *gorm.DB, title domain.TitleID) (bool, error) {
 	var count int64
 	err := tx.Model(&removedTitleRow{}).Where("title_id = ?", title).Count(&count).Error
 	return count > 0, err
-}
-
-func (r *Repository) openAttention(tx *gorm.DB, kind, ref string) (*attentionRow, error) {
-	var rows []attentionRow
-	err := tx.Where("kind = ? AND ref = ? AND cleared_at IS NULL", kind, ref).Limit(1).Find(&rows).Error
-	if err != nil || len(rows) == 0 {
-		return nil, err
-	}
-	return &rows[0], nil
-}
-
-// attentionSeen reports whether ev already opened or cleared an item of this kind.
-func (r *Repository) attentionSeen(tx *gorm.DB, kind, eventID string) (bool, error) {
-	var count int64
-	err := tx.Model(&attentionRow{}).
-		Where("kind = ? AND (opened_event_id = ? OR cleared_event_id = ?)", kind, eventID, eventID).
-		Count(&count).Error
-	return count > 0, err
-}
-
-func (r *Repository) addAttention(tx *gorm.DB, row *attentionRow) error {
-	return tx.Create(row).Error
-}
-
-func (r *Repository) clearAttention(tx *gorm.DB, row *attentionRow, eventID string, at time.Time) error {
-	at = at.UTC()
-	row.ClearedAt, row.ClearedEventID = &at, &eventID
-	return tx.Save(row).Error
-}
-
-// dismissAttention clears every open item without a clearing event and returns them.
-func (r *Repository) dismissAttention(tx *gorm.DB, at time.Time) ([]attentionRow, error) {
-	var rows []attentionRow
-	if err := tx.Where("cleared_at IS NULL").Order("opened_at, id").Find(&rows).Error; err != nil || len(rows) == 0 {
-		return nil, err
-	}
-	ids := make([]string, 0, len(rows))
-	for _, row := range rows {
-		ids = append(ids, row.ID)
-	}
-	err := tx.Model(&attentionRow{}).Where("id IN ?", ids).Update("cleared_at", at.UTC()).Error
-	return rows, err
-}
-
-func (r *Repository) openAttentionCount(tx *gorm.DB) (int, error) {
-	var count int64
-	err := tx.Model(&attentionRow{}).Where("cleared_at IS NULL").Count(&count).Error
-	return int(count), err
 }
 
 // pruneHistory deletes history rows recorded before cutoff.

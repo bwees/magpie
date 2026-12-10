@@ -7,7 +7,6 @@ import { ImportsManager } from '$lib/library/imports-manager.svelte';
 import { AgentsManager } from '$lib/transcode/agents-manager.svelte';
 import { GpuJobsManager } from '$lib/transcode/gpu-jobs-manager.svelte';
 import { JobState } from '$lib/transcode/gpu-jobs';
-import { SkipReason } from '$lib/transcode/transcode-settings';
 import { ActivityHistory } from './activity-history.svelte';
 import type { ActivitySource, LiveEvents } from './activity-source';
 import { ActivityBoard, ActivitySheet, type BoardParts } from './activity-board.svelte';
@@ -148,17 +147,18 @@ describe('ActivityBoard', () => {
 		expect(api.blocklist.list).toHaveBeenCalled();
 	});
 
-	it('counts stopped imports, failed jobs and one row for files waiting on an agent', async () => {
-		const { board } = parts([importRow('d1', ImportStatus.MANUAL)], {
-			jobs: [job('j1', { state: JobState.FAILED }), job('j2')],
-			counts: {},
-			backlog: 0,
-			skipped: { [SkipReason.NO_CAPABLE_AGENT]: 4 }
-		});
+	it('opens the mapping and the Remove & blocklist confirm for a stopped import by its download', async () => {
+		const stopped = importRow('d1', ImportStatus.MANUAL);
+		const { board } = parts([stopped]);
 		const activity = new ActivityBoard(true, board);
-		await Promise.all([board.imports.load(), board.jobs.load()]);
+		await board.imports.load();
 
-		expect(activity.needsYouCount).toBe(3);
+		activity.importActions.mapFiles('d1');
+		activity.importActions.removeAndBlocklist('d1');
+		activity.importActions.mapFiles('unknown');
+
+		expect(board.imports.mapping).toEqual(stopped);
+		expect(board.imports.confirmingRemove).toEqual(stopped);
 	});
 
 	it('counts an agent’s busy slots the way the scheduler does', async () => {
@@ -180,6 +180,34 @@ describe('ActivityBoard', () => {
 
 		expect(activity.busySlots(box)).toBe(1);
 		expect(activity.totalSlots(box)).toBe(3);
+	});
+
+	it('shows recent activity as one row per title run, and opens a run’s steps', async () => {
+		const { board, api } = parts();
+		const step = (eventId: string, at: string) => ({
+			eventId,
+			at,
+			type: 'library.FileImported',
+			severity: 'INFO',
+			episodes: [],
+			text: 'Imported',
+			detail: '',
+			milestone: true,
+			titleId: 't1',
+			titleName: 'Dune',
+			topic: '',
+			topicName: ''
+		});
+		vi.mocked(api.source.history).mockResolvedValue([
+			step('E2', '2026-10-11T12:00:00Z'),
+			step('E1', '2026-10-11T11:30:00Z')
+		]);
+		const activity = new ActivityBoard(true, board);
+		await board.history.feed.load();
+
+		expect(activity.recent).toHaveLength(1);
+		activity.toggleRun(activity.recent[0].key);
+		expect(activity.openRuns.has(activity.recent[0].key)).toBe(true);
 	});
 
 	it('keeps the closed sheet so it slides out with its content', () => {

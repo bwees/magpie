@@ -1,20 +1,34 @@
 import { apiErrorMessage, type NotificationCreated, type NotificationResponse } from '$lib/sdk';
 import type { LiveEvents } from '$lib/activity/activity-source';
 import { LoadStatus } from '$lib/load-status';
-import { NotificationEvent, type NotificationSource } from './notification-source';
+import { BELL_PAGE_SIZE, NotificationEvent, type NotificationSource } from './notification-source';
 
-/** The bell: the user's latest notifications and unread count, refetched when a new one arrives. */
+/**
+ * The bell: unread notices first, however old, then the newest ones, with older pages on demand.
+ * A notice whose problem cleared is resolved: it shows dimmed and does not count as unread.
+ */
 export class NotificationInbox {
-	items = $state<NotificationResponse[]>([]);
+	/** Unread notices, newest first. */
+	unread = $state<NotificationResponse[]>([]);
+	/** The newest notices, then each older page the user asked for. */
+	recent = $state<NotificationResponse[]>([]);
 	unreadCount = $state(0);
 	status = $state(LoadStatus.LOADING);
 	error = $state('');
+	hasMore = $state(false);
+	loadingMore = $state(false);
 
 	readonly #source: NotificationSource;
 	#latest: Promise<unknown> | undefined;
 
 	constructor(source: NotificationSource) {
 		this.#source = source;
+	}
+
+	/** Every notice once: the unread ones first, then the rest newest first. */
+	get items(): NotificationResponse[] {
+		const unread = this.unread.map((item) => item.id);
+		return [...this.unread, ...this.recent.filter((item) => !unread.includes(item.id))];
 	}
 
 	get hasUnread(): boolean {
@@ -25,19 +39,27 @@ export class NotificationInbox {
 		return this.status === LoadStatus.READY && this.items.length === 0;
 	}
 
+	isUnread(item: NotificationResponse): boolean {
+		return !item.read && !item.resolvedAt;
+	}
+
 	async load(): Promise<void> {
 		this.status = LoadStatus.LOADING;
 		await this.refresh();
 	}
 
 	async refresh(): Promise<void> {
-		const request = this.#source.list();
+		const request = Promise.all([this.#source.list({ unread: true }), this.#source.list({})]);
 		this.#latest = request;
 		try {
-			const list = await request;
+			const [unread, recent] = await request;
 			if (this.#latest !== request) return;
-			this.items = list.notifications;
-			this.unreadCount = list.unreadCount;
+			this.unread = unread.notifications;
+			const older = this.recent.slice(BELL_PAGE_SIZE);
+			const fresh = recent.notifications.map((item) => item.id);
+			this.recent = [...recent.notifications, ...older.filter((item) => !fresh.includes(item.id))];
+			if (older.length === 0) this.hasMore = recent.notifications.length === BELL_PAGE_SIZE;
+			this.unreadCount = recent.unreadCount;
 			this.error = '';
 			this.status = LoadStatus.READY;
 		} catch (error) {
@@ -49,10 +71,27 @@ export class NotificationInbox {
 		}
 	}
 
+	/** Loads the page of notices older than the oldest one shown. */
+	async loadMore(): Promise<void> {
+		const oldest = this.recent.at(-1);
+		if (!oldest || this.loadingMore) return;
+		this.loadingMore = true;
+		try {
+			const page = await this.#source.list({ before: oldest.createdAt });
+			this.recent = [...this.recent, ...page.notifications];
+			this.hasMore = page.notifications.length === BELL_PAGE_SIZE;
+		} catch (error) {
+			this.error = apiErrorMessage(error, 'Could not load older notifications.');
+		} finally {
+			this.loadingMore = false;
+		}
+	}
+
 	async markRead(item: NotificationResponse): Promise<void> {
 		if (item.read) return;
-		item.read = true;
-		this.unreadCount = Math.max(0, this.unreadCount - 1);
+		const counted = this.isUnread(item);
+		this.#setRead(item.id);
+		if (counted) this.unreadCount = Math.max(0, this.unreadCount - 1);
 		try {
 			await this.#source.markRead(item.id);
 		} catch {
@@ -62,12 +101,18 @@ export class NotificationInbox {
 
 	async markAllRead(): Promise<void> {
 		if (!this.hasUnread) return;
-		for (const item of this.items) item.read = true;
+		for (const item of this.items) this.#setRead(item.id);
 		this.unreadCount = 0;
 		try {
 			await this.#source.markAllRead();
 		} catch {
 			await this.refresh();
+		}
+	}
+
+	#setRead(id: string): void {
+		for (const item of [...this.unread, ...this.recent]) {
+			if (item.id === id) item.read = true;
 		}
 	}
 

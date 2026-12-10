@@ -25,6 +25,11 @@
 	import SeasonRequestDialog from '$lib/requests/SeasonRequestDialog.svelte';
 	import InteractiveSearchDialog from '$lib/search/InteractiveSearchDialog.svelte';
 	import { getSession } from '$lib/session/session.svelte';
+	import { getShell } from '$lib/shell/shell-state.svelte';
+	import { ProblemsInbox } from '$lib/activity/problems-inbox.svelte';
+	import type { EpisodeCode } from '$lib/activity/run-log';
+	import TitleProblems from '$lib/activity/TitleProblems.svelte';
+	import { TitleDirectory } from '$lib/catalog/title-directory.svelte';
 
 	/** The parent keys this view on the id, so one view shows one title for its whole life. */
 	let { id }: { id: string } = $props();
@@ -48,6 +53,16 @@
 	let picked = $state<TitleTab | undefined>();
 	const defaultTab = $derived(title.isSeries ? TitleTab.EPISODES : TitleTab.OVERVIEW);
 	const tab = $derived(picked ?? defaultTab);
+
+	const shell = getShell();
+	/** The bell links problems here, so the page opens on the fix. */
+	const problems = new ProblemsInbox({ list: shell.attention, directory: new TitleDirectory() });
+	/** The timeline names episodes by their season and number. */
+	const codeOf = (episodeId: string): EpisodeCode | undefined => pipeline.row(episodeId);
+
+	$effect(() => {
+		if (title.title) shell.backFallback = title.isSeries ? Route.TV : Route.MOVIES;
+	});
 
 	onMount(() => {
 		void title.load();
@@ -105,6 +120,10 @@
 			canRequestSeasons={session.canRequestSeasons}
 		/>
 
+		{#if session.isAdmin}
+			<TitleProblems inbox={problems} titleId={title.id} />
+		{/if}
+
 		<div class="grid grid-cols-1 gap-8 lg:grid-cols-[1fr_340px]">
 			<Tabs.Root
 				value={tab}
@@ -140,7 +159,7 @@
 					</Tabs.Content>
 				{/if}
 				<Tabs.Content value={TitleTab.TIMELINE} class="pt-4 lg:hidden">
-					<Timeline titleId={title.id} />
+					<Timeline titleId={title.id} {codeOf} canShowSteps={session.isAdmin} />
 				</Tabs.Content>
 				{#if session.canManageTitle}
 					<Tabs.Content value={TitleTab.SETTINGS} class="pt-4">
@@ -154,7 +173,7 @@
 			</Tabs.Root>
 			<aside class="hidden w-[340px] lg:block">
 				<h2 class="type-section mb-3">Timeline</h2>
-				<Timeline titleId={title.id} />
+				<Timeline titleId={title.id} {codeOf} canShowSteps={session.isAdmin} />
 			</aside>
 		</div>
 	</div>

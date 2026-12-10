@@ -1,4 +1,5 @@
 <script lang="ts">
+	import EmptyState from '$lib/components/EmptyState.svelte';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import SkipForward from '@lucide/svelte/icons/skip-forward';
 	import X from '@lucide/svelte/icons/x';
@@ -44,9 +45,9 @@
 		</div>
 	{:else}
 		{#if manager.running.length === 0}
-			<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+			<EmptyState>
 				Nothing is running. Files queue here once they meet their quality cutoff.
-			</p>
+			</EmptyState>
 		{:else}
 			<ul class="divide-y rounded-xl border">
 				{#each manager.running as job (job.id)}
@@ -60,7 +61,9 @@
 								</span>
 							</div>
 							<div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-								<div class="min-w-40 flex-1"><ProgressBar progress={job.progress} /></div>
+								<div class="min-w-40 flex-1">
+									<ProgressBar progress={job.progress} label={`Job progress for ${jobName(job)}`} />
+								</div>
 								<span class="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
 									{stateLabel(job)} · {detailLabel(job, manager.details.get(job.id))}
 								</span>

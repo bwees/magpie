@@ -2,7 +2,16 @@
 	import { cn } from '$lib/utils';
 
 	/** percent is 0–100; undefined shows work with no known progress. */
-	let { percent, class: className }: { percent?: number; class?: string } = $props();
+	let {
+		percent,
+		label,
+		class: className
+	}: {
+		percent?: number;
+		/** Names the bar for screen readers, such as "Download progress for Dune". */
+		label: string;
+		class?: string;
+	} = $props();
 
 	const FULL_PERCENT = 100;
 </script>
@@ -10,6 +19,7 @@
 <div
 	class={cn('h-1 overflow-hidden rounded-full bg-muted', className)}
 	role="progressbar"
+	aria-label={label}
 	aria-valuemin={0}
 	aria-valuemax={FULL_PERCENT}
 	aria-valuenow={percent}

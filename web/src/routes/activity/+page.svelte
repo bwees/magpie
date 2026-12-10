@@ -3,7 +3,6 @@
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import * as Sheet from '$lib/components/ui/sheet';
 	import { ActivityBoard, ActivitySheet } from '$lib/activity/activity-board.svelte';
-	import HistoryFeed from '$lib/activity/HistoryFeed.svelte';
 	import NeedsYouSection from '$lib/activity/NeedsYouSection.svelte';
 	import RecentActivity from '$lib/activity/RecentActivity.svelte';
 	import BlocklistList from '$lib/downloads/BlocklistList.svelte';
@@ -13,31 +12,46 @@
 	import { LoadStatus } from '$lib/load-status';
 	import { NAV_ITEMS } from '$lib/navigation/nav';
 	import { getSession } from '$lib/session/session.svelte';
+	import { getShell } from '$lib/shell/shell-state.svelte';
+	import { ProblemsInbox } from '$lib/activity/problems-inbox.svelte';
+	import { TitleDirectory } from '$lib/catalog/title-directory.svelte';
+	import PageHeader from '$lib/components/PageHeader.svelte';
 	import AgentList from '$lib/transcode/AgentList.svelte';
 	import GpuQueue from '$lib/transcode/GpuQueue.svelte';
 	import GpuWorkSection from '$lib/transcode/GpuWorkSection.svelte';
 
 	const SHEET_TITLES: Record<ActivitySheet, string> = {
-		[ActivitySheet.HISTORY]: 'History',
 		[ActivitySheet.BLOCKLIST]: 'Blocklist',
 		[ActivitySheet.QUEUE]: 'GPU queue'
 	};
 
 	const session = getSession();
 	const live = getLive();
+	const shell = getShell();
 	const board = new ActivityBoard(session.isAdmin);
+	const inbox = new ProblemsInbox({
+		list: shell.attention,
+		directory: new TitleDirectory(),
+		imports: board.importActions
+	});
 
-	onMount(() => board.start(live));
+	onMount(() => {
+		const stops = [board.start(live)];
+		if (board.admin) stops.push(inbox.watch(live));
+		return () => stops.forEach((stop) => stop());
+	});
 </script>
 
 <svelte:head>
 	<title>{NAV_ITEMS.ACTIVITY.label} · Magpie</title>
 </svelte:head>
 
+<PageHeader title={NAV_ITEMS.ACTIVITY.label} />
+
 {#if board.admin}
 	<div class="grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1fr)_340px]">
 		<div class="flex min-w-0 flex-col gap-8">
-			<NeedsYouSection {board} />
+			<NeedsYouSection {board} {inbox} />
 			<DownloadsSection manager={board.downloads} />
 			<GpuWorkSection manager={board.jobs} onShowQueue={() => board.open(ActivitySheet.QUEUE)} />
 		</div>
@@ -82,9 +96,7 @@
 				<Sheet.Title>{SHEET_TITLES[board.sheet]}</Sheet.Title>
 			</Sheet.Header>
 			<div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
-				{#if board.sheet === ActivitySheet.HISTORY}
-					<HistoryFeed />
-				{:else if board.sheet === ActivitySheet.BLOCKLIST}
+				{#if board.sheet === ActivitySheet.BLOCKLIST}
 					<BlocklistList manager={board.blocklist} />
 				{:else}
 					<GpuQueue manager={board.jobs} />

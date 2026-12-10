@@ -82,7 +82,7 @@
 							>
 								{detail(row, percent) || ' '}
 							</div>
-							<ThinProgress {percent} class="mt-2" />
+							<ThinProgress {percent} label={`Progress for ${name(row)}`} class="mt-2" />
 						</div>
 					</a>
 				</li>

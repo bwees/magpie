@@ -362,22 +362,36 @@ export type TrashStatusResponse = {
 };
 export type AttentionItemResponse = {
     action: string;
+    cause: string;
+    dismissible: boolean;
     id: string;
+    jobId: string | null;
     kind: string;
+    mutable: boolean;
     openedAt: string;
     ref: string;
+    resolvedAt: string | null;
+    scope: string;
+    subject: string;
     text: string;
+    tier: string;
     titleId: string | null;
+};
+export type SnoozeAttentionRequest = {
+    length: "DAY" | "WEEK";
 };
 export type HistoryEntryResponse = {
     at: string;
     detail: string;
     episodes: string[];
     eventId: string;
+    milestone: boolean;
     severity: string;
     text: string;
     titleId: string | null;
     titleName: string;
+    topic: string;
+    topicName: string;
     "type": string;
 };
 export type NotificationKindResponse = {
@@ -411,6 +425,7 @@ export type NotificationResponse = {
     kind: string;
     link: string;
     read: boolean;
+    resolvedAt: string | null;
     title: string;
 };
 export type NotificationListResponse = {
@@ -468,6 +483,7 @@ export type TimelineEntryResponse = {
     detail: string;
     episodes: string[];
     eventId: string;
+    milestone: boolean;
     severity: string;
     text: string;
     "type": string;
@@ -2801,7 +2817,7 @@ export function syncTrash({ accept }: {
     }));
 }
 /**
- * Open attention items, oldest first (admin)
+ * Open attention items, oldest first, without snoozed items or muted titles (admin)
  */
 export function getAttention({ accept }: {
     accept?: string;
@@ -2823,9 +2839,33 @@ export function getAttention({ accept }: {
     }));
 }
 /**
- * Dismiss every open attention item (admin)
+ * Attention items that cleared on their own since a time, newest first (admin)
  */
-export function clearAttention({ accept }: {
+export function getResolvedAttention(since: string, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: AttentionItemResponse[];
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>(`/api/activity/attention/resolved${QS.query(QS.explode({
+        since
+    }))}`, {
+        ...opts,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
+ * Dismiss one problem; requests and issues cannot be dismissed (admin)
+ */
+export function dismissAttention(id: string, { accept }: {
     accept?: string;
 } = {}, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
@@ -2837,7 +2877,7 @@ export function clearAttention({ accept }: {
     } | {
         status: 500;
         data: HttpError;
-    }>("/api/activity/attention/clear", {
+    }>(`/api/activity/attention/${encodeURIComponent(id)}/dismiss`, {
         ...opts,
         method: "POST",
         headers: oazapfts.mergeHeaders(opts?.headers, {
@@ -2846,10 +2886,82 @@ export function clearAttention({ accept }: {
     }));
 }
 /**
+ * Hide the problems of the item's title until restored; not for requests and issues (admin)
+ */
+export function muteAttention(id: string, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 204;
+        data: UnknownInterface;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>(`/api/activity/attention/${encodeURIComponent(id)}/mute`, {
+        ...opts,
+        method: "POST",
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
+ * Undo a snooze, a dismissal or a mute (admin)
+ */
+export function restoreAttention(id: string, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 204;
+        data: UnknownInterface;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>(`/api/activity/attention/${encodeURIComponent(id)}/restore`, {
+        ...opts,
+        method: "POST",
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
+ * Hide an attention item for a day or a week (admin)
+ */
+export function snoozeAttention(id: string, snoozeAttentionRequest: SnoozeAttentionRequest, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 204;
+        data: UnknownInterface;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>(`/api/activity/attention/${encodeURIComponent(id)}/snooze`, oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: snoozeAttentionRequest,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    })));
+}
+/**
  * The global history, newest first (admin)
  */
-export function getHistory({ severity, before, limit, accept }: {
+export function getHistory({ severity, category, q, before, limit, accept }: {
     severity?: string;
+    category?: string;
+    q?: string;
     before?: string;
     limit?: number;
     accept?: string;
@@ -2865,6 +2977,8 @@ export function getHistory({ severity, before, limit, accept }: {
         data: HttpError;
     }>(`/api/activity/history${QS.query(QS.explode({
         severity,
+        category,
+        q,
         before,
         limit
     }))}`, {

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import ArrowDownToLine from '@lucide/svelte/icons/arrow-down-to-line';
+	import EmptyState from '$lib/components/EmptyState.svelte';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
 	import { Button } from '$lib/components/ui/button';
@@ -85,12 +85,7 @@
 			<Button variant="outline" size="sm" onclick={() => manager.load()}>Retry</Button>
 		</div>
 	{:else if manager.downloads.length === 0}
-		<p
-			class="flex items-center justify-center gap-2 rounded-xl border border-dashed p-6 text-sm text-muted-foreground"
-		>
-			<ArrowDownToLine class="size-4" />
-			Nothing is downloading right now.
-		</p>
+		<EmptyState>Nothing is downloading right now.</EmptyState>
 	{:else}
 		<div class="hidden rounded-xl border @xl:block">
 			<Table.Root class="table-fixed">
@@ -105,7 +100,12 @@
 					{#each manager.downloads as d (d.id)}
 						<Table.Row>
 							<Table.Cell class="min-w-0">{@render heading(d)}</Table.Cell>
-							<Table.Cell><ProgressBar progress={d.progress} /></Table.Cell>
+							<Table.Cell
+								><ProgressBar
+									progress={d.progress}
+									label={`Download progress for ${d.titleName}`}
+								/></Table.Cell
+							>
 							<Table.Cell class="whitespace-nowrap tabular-nums"
 								>{formatSpeed(d.speedBps)}</Table.Cell
 							>
@@ -127,7 +127,7 @@
 						<div class="min-w-0 text-sm">{@render heading(d)}</div>
 						{@render removeButton(d)}
 					</div>
-					<ProgressBar progress={d.progress} />
+					<ProgressBar progress={d.progress} label={`Download progress for ${d.titleName}`} />
 					<div class="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
 						<span>{formatSpeed(d.speedBps)}</span>
 						<span>{etaOrGoal(d)}</span>

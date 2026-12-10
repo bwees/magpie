@@ -10,9 +10,11 @@ import type {
 import type { LiveEvents } from '$lib/activity/activity-source';
 import { NotificationInbox } from './notification-inbox.svelte';
 import {
+	BELL_PAGE_SIZE,
 	KindScope,
 	MAX_NOTIFICATION_URLS,
 	NotificationEvent,
+	type BellQuery,
 	type NotificationSource
 } from './notification-source';
 import { groupKinds, NotificationSettings, TestOutcome } from './notification-settings.svelte';
@@ -54,7 +56,8 @@ function notification(id: string, read = false): NotificationResponse {
 		body: '',
 		link: '/titles/1',
 		createdAt: AT,
-		read
+		read,
+		resolvedAt: null
 	};
 }
 
@@ -127,9 +130,11 @@ describe('NotificationInbox', () => {
 	});
 
 	it('shows the error when a reload fails, and keeps the list when a refetch fails', async () => {
+		const page = { notifications: [notification('a')], unreadCount: 1 };
 		const list = vi
 			.fn()
-			.mockResolvedValueOnce({ notifications: [notification('a')], unreadCount: 1 })
+			.mockResolvedValueOnce(page)
+			.mockResolvedValueOnce(page)
 			.mockRejectedValue(problem(500, 'database gone'));
 		const inbox = new NotificationInbox(source({ list }));
 		await inbox.load();
@@ -182,16 +187,61 @@ describe('NotificationInbox', () => {
 		const live = new FakeLive();
 		const created = vi.fn();
 		const stop = inbox.connect(live, created);
+		const PAGES_PER_REFRESH = 2;
 
 		live.emit(NotificationEvent.CREATED, { title: 'Dune is available' });
 		expect(created).toHaveBeenCalledWith({ title: 'Dune is available' });
-		expect(list).toHaveBeenCalledOnce();
+		expect(list).toHaveBeenCalledTimes(PAGES_PER_REFRESH);
 		live.resets.forEach((reset) => reset());
-		expect(list).toHaveBeenCalledTimes(2);
+		expect(list).toHaveBeenCalledTimes(2 * PAGES_PER_REFRESH);
 
 		stop();
 		live.emit(NotificationEvent.CREATED, {});
-		expect(list).toHaveBeenCalledTimes(2);
+		expect(list).toHaveBeenCalledTimes(2 * PAGES_PER_REFRESH);
+	});
+
+	it('shows an unread notice that is older than the newest page first', async () => {
+		const newest = Array.from({ length: BELL_PAGE_SIZE }, (_, i) => notification(`n${i}`, true));
+		const list = vi.fn(async (query: BellQuery) =>
+			query.unread
+				? { notifications: [notification('old')], unreadCount: 1 }
+				: { notifications: newest, unreadCount: 1 }
+		);
+		const inbox = new NotificationInbox(source({ list }));
+		await inbox.load();
+
+		expect(inbox.items[0].id).toBe('old');
+		expect(inbox.items).toHaveLength(BELL_PAGE_SIZE + 1);
+		expect(inbox.hasMore).toBe(true);
+	});
+
+	it('loads the page older than the oldest notice shown', async () => {
+		const newest = Array.from({ length: BELL_PAGE_SIZE }, (_, i) => notification(`n${i}`, true));
+		const list = vi.fn(async (query: BellQuery) =>
+			query.before
+				? { notifications: [notification('older', true)], unreadCount: 0 }
+				: { notifications: query.unread ? [] : newest, unreadCount: 0 }
+		);
+		const inbox = new NotificationInbox(source({ list }));
+		await inbox.load();
+
+		await inbox.loadMore();
+
+		expect(list).toHaveBeenLastCalledWith({ before: newest.at(-1)?.createdAt });
+		expect(inbox.items.at(-1)?.id).toBe('older');
+		expect(inbox.hasMore).toBe(false);
+	});
+
+	it('does not count a notice whose problem cleared as unread', async () => {
+		const resolved = { ...notification('a'), resolvedAt: AT };
+		const inbox = new NotificationInbox(
+			source({ list: async () => ({ notifications: [resolved], unreadCount: 0 }) })
+		);
+		await inbox.load();
+
+		expect(inbox.isUnread(inbox.items[0])).toBe(false);
+		await inbox.markRead(inbox.items[0]);
+		expect(inbox.unreadCount).toBe(0);
 	});
 });
 

@@ -12,8 +12,14 @@
 	let {
 		search,
 		requests,
-		actionLabel
-	}: { search: TitleSearch; requests: SearchRequests; actionLabel: string } = $props();
+		actionLabel,
+		placeholder
+	}: {
+		search: TitleSearch;
+		requests: SearchRequests;
+		actionLabel: string;
+		placeholder: string;
+	} = $props();
 </script>
 
 <Button
@@ -47,7 +53,7 @@
 				<Input
 					type="search"
 					class="pl-8"
-					placeholder="Search or add titles"
+					{placeholder}
 					aria-label="Search titles"
 					value={search.query}
 					oninput={(event) => search.type(event.currentTarget.value)}

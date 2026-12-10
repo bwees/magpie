@@ -5,7 +5,7 @@
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import type { ActivityBoard } from '$lib/activity/activity-board.svelte';
 	import { formatWhen } from '$lib/activity/format';
-	import { AGENTS_PATH } from '$lib/home/needs-you.svelte';
+	import { AGENTS_PATH } from '$lib/activity/problems-inbox.svelte';
 	import { cn } from '$lib/utils';
 	import { LoadState } from './agents-manager.svelte';
 	import { formatBytes, formatLinkSpeed } from './agents';
@@ -34,10 +34,7 @@
 			<Button variant="outline" size="sm" onclick={() => agents.load()}>Retry</Button>
 		</div>
 	{:else if agents.agents.length === 0}
-		<a
-			href={AGENTS_PATH}
-			class="flex items-center justify-between gap-2 rounded-xl border border-dashed p-4 text-sm text-muted-foreground hover:bg-muted/50"
-		>
+		<a href={AGENTS_PATH} class="type-meta flex items-center gap-1 hover:text-foreground">
 			No agents yet. Set one up
 			<ChevronRight class="size-4" />
 		</a>

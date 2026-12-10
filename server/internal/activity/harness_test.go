@@ -151,6 +151,7 @@ func newHarness(t *testing.T) *harness {
 		Catalog:    h.catalog,
 		Requests:   h.requests,
 		Identity:   h.identity,
+		Transcode:  h.transcode,
 		Settings:   settings.NewStore(d),
 		Sender:     h.sender,
 		Jobs:       h.jobs,

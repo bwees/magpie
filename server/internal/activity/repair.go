@@ -82,7 +82,7 @@ func (r *PipelineRepair) Run(ctx context.Context) error {
 			}
 		}
 		for _, title := range touched {
-			if err := r.service.pipelineChanged(tx, bus.NewEvent(typePipelineRepaired, string(title), nil), title); err != nil {
+			if err := r.service.pipelineChanged(ctx, tx, bus.NewEvent(typePipelineRepaired, string(title), nil), title); err != nil {
 				return err
 			}
 		}

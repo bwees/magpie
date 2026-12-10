@@ -55,7 +55,11 @@
 			</Badge>
 		{/if}
 		{#if percent !== undefined}
-			<ThinProgress {percent} class="absolute right-2 bottom-2 left-2 bg-black/50" />
+			<ThinProgress
+				{percent}
+				label={`Progress for ${name}`}
+				class="absolute right-2 bottom-2 left-2 bg-black/50"
+			/>
 		{/if}
 	</div>
 	<span class="mt-2 truncate text-sm font-medium" title={name}>{name}</span>

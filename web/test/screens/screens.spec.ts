@@ -68,12 +68,21 @@ async function waitForSpeedGraphs(page: Page): Promise<void> {
 	await expect(page.locator('[data-slot=sparkline] polyline')).toHaveCount(2, { timeout: 5_000 });
 }
 
-async function openActivityHistory(page: Page): Promise<void> {
+async function openBell(page: Page): Promise<void> {
+	await page.getByRole('button', { name: /^Notifications/ }).click();
+	const bell = page.locator('[data-slot=popover-content]');
+	await expect(bell.locator('[data-slot=resolved-chip]')).toBeVisible();
+	await settleAnimations(bell);
+}
+
+const PROBLEM_MENU = 'More for basement-gpu';
+
+async function openProblemMenu(page: Page): Promise<void> {
 	await waitForSpeedGraphs(page);
-	await page.getByRole('button', { name: 'Full history' }).click();
-	const sheet = page.getByRole('dialog');
-	await expect(sheet).toBeVisible();
-	await settleAnimations(sheet);
+	await page.getByRole('button', { name: PROBLEM_MENU }).click();
+	const menu = page.getByRole('menu');
+	await expect(menu).toBeVisible();
+	await settleAnimations(menu);
 }
 
 const FAILED_EPISODE_STATUS = 'S02E01: Subtitles failed';
@@ -116,12 +125,10 @@ const SCREENS: Screen[] = [
 	{ name: 'requests-issues', path: '/requests?tab=issues' },
 	{ name: 'issue-thread', path: '/requests?issue=I1', viewportOnly: true },
 	{ name: 'activity', path: '/activity', open: waitForSpeedGraphs },
-	{
-		name: 'activity-history',
-		path: '/activity',
-		open: openActivityHistory,
-		viewportOnly: true
-	},
+	{ name: 'activity-history', path: '/activity/history' },
+	{ name: 'agents', path: '/activity/agents' },
+	{ name: 'bell', path: '/', open: openBell, viewportOnly: true },
+	{ name: 'needs-you-menu', path: '/activity', open: openProblemMenu, viewportOnly: true },
 	{ name: 'settings', path: '/settings/indexers' },
 	{ name: 'settings-transcode', path: '/settings/transcode' },
 	{
@@ -322,10 +329,11 @@ test('a tap on a request reason shows the full text', async ({ page }) => {
 	await expect(page.locator('[data-slot=detail-popover]')).toContainText(LONG_REQUEST_REASON);
 });
 
-test('the phone avatar menu has Settings and Sign out', async ({ page }, info) => {
+test('the phone avatar menu has Storage, Settings and Sign out', async ({ page }, info) => {
 	test.skip(!isPhone(info), 'phone layout only');
 	await visit(page, '/');
-	await page.getByRole('button', { name: 'Account menu' }).click();
+	await page.getByRole('button', { name: /^Account menu/ }).click();
+	await expect(page.getByRole('menuitem', { name: 'Storage' })).toBeVisible();
 	await expect(page.getByRole('menuitem', { name: 'Settings' })).toBeVisible();
 	await expect(page.getByRole('menuitem', { name: 'Sign out' })).toBeVisible();
 });
@@ -449,3 +457,50 @@ test('Delete title asks first, and Cancel keeps the title', async ({ page }) => 
 });
 
 // --- End of the W1 block. ---
+
+test('Home has no Clear, and a request row has no Dismiss', async ({ page }) => {
+	await visit(page, '/');
+	await expect(page.getByRole('button', { name: 'Clear' })).toHaveCount(0);
+	await page.getByRole('button', { name: 'More for Severance' }).click();
+	await expect(page.getByRole('menuitem', { name: 'Snooze 1 day' })).toBeVisible();
+	await expect(page.getByRole('menuitem', { name: 'Dismiss' })).toHaveCount(0);
+});
+
+test('dismissing a problem asks the server and offers Undo', async ({ page }) => {
+	await visit(page, '/activity');
+	const dismissed = page.waitForRequest(
+		(request) =>
+			request.method() === 'POST' &&
+			new URL(request.url()).pathname === '/api/activity/attention/A3/dismiss'
+	);
+	await page.getByRole('button', { name: PROBLEM_MENU }).click();
+	await page.getByRole('menuitem', { name: 'Dismiss' }).click();
+	await dismissed;
+	await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
+});
+
+test('Back on a title page names and links the page the user came from', async ({ page }) => {
+	await visit(page, `/titles/${SERIES_ID}`);
+	await expect(page.getByRole('link', { name: 'Back to TV' })).toBeVisible();
+
+	await visit(page, '/activity');
+	await page.locator(`a[href="/titles/S3"]:visible`).first().click();
+	await expect(page.getByRole('link', { name: 'Back to Activity' })).toHaveAttribute(
+		'href',
+		'/activity'
+	);
+});
+
+test('the History page keeps its filter in the link', async ({ page }) => {
+	await visit(page, '/activity/history?category=SYSTEM');
+	await expect(page.getByRole('button', { name: 'System', pressed: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Subtitles' }).click();
+	await expect(page).toHaveURL('/activity/history?category=SUBTITLES');
+});
+
+test('"/" moves the focus to the search', async ({ page }, info) => {
+	test.skip(isPhone(info), 'the phone search is a button');
+	await visit(page, '/activity');
+	await page.keyboard.press('/');
+	await expect(page.getByRole('searchbox', { name: 'Search titles' })).toBeFocused();
+});

@@ -1,3 +1,4 @@
+import { RUN_GAP_MS } from './run-log';
 import { describe, expect, it, vi } from 'vitest';
 import type { LiveHandler, ResetListener } from '$lib/live/live-connection';
 import type { LiveMessage } from '$lib/live/protocol';
@@ -75,7 +76,8 @@ function entry(eventId: string): TimelineEntryResponse {
 		severity: Severity.INFO,
 		episodes: [],
 		text: eventId,
-		detail: ''
+		detail: '',
+		milestone: true
 	};
 }
 
@@ -210,18 +212,48 @@ describe('TitleTimeline', () => {
 		expect(manager.entries).toHaveLength(PAGE_SIZE + 2);
 	});
 
+	it('groups steps into runs and shows milestones first, or every step on request', async () => {
+		const step = (eventId: string, milestone: boolean, at: string) => ({
+			...entry(eventId),
+			at,
+			milestone,
+			type: milestone ? 'library.ItemAvailable' : 'acquisition.SearchStarted'
+		});
+		const manager = new TitleTimeline(
+			TITLE,
+			source({
+				timeline: vi.fn(async () => [
+					step('m2', true, '2026-10-11T12:00:00Z'),
+					step('s1', false, '2026-10-11T11:59:00Z'),
+					step('m1', true, '2026-10-09T12:00:00Z')
+				])
+			})
+		);
+		await manager.load();
+
+		expect(manager.runs).toHaveLength(2);
+		expect(manager.runs[0].entries.map((e) => e.eventId)).toEqual(['m2']);
+		manager.showAllSteps(true);
+		expect(manager.runs[0].entries.map((e) => e.eventId)).toEqual(['m2', 's1']);
+		expect(manager.lines(manager.runs[0]).map((line) => line.milestone)).toEqual([true, false]);
+	});
+
 	it('shows the newest entries until expanded, then pages older ones', async () => {
-		const firstPage = Array.from({ length: PAGE_SIZE }, (_, i) => entry(`e${i}`));
+		const apart = (i: number) => new Date(Date.parse(AT) - i * (RUN_GAP_MS + 1)).toISOString();
+		const firstPage = Array.from({ length: PAGE_SIZE }, (_, i) => ({
+			...entry(`e${i}`),
+			at: apart(i)
+		}));
 		const manager = new TitleTimeline(TITLE, source({ timeline: vi.fn(async () => firstPage) }));
 		await manager.load();
 
-		expect(manager.shown).toHaveLength(COLLAPSED_ENTRIES);
+		expect(manager.shownRuns).toHaveLength(COLLAPSED_ENTRIES);
 		expect(manager.canExpand).toBe(true);
 		expect(manager.canLoadMore).toBe(false);
 
 		manager.expand();
 
-		expect(manager.shown).toHaveLength(PAGE_SIZE);
+		expect(manager.shownRuns).toHaveLength(PAGE_SIZE);
 		expect(manager.canExpand).toBe(false);
 		expect(manager.canLoadMore).toBe(true);
 	});
