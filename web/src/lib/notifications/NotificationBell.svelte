@@ -13,11 +13,12 @@
 	import ServerOff from '@lucide/svelte/icons/server-off';
 	import { toast } from 'svelte-sonner';
 	import LoadState from '$lib/components/LoadState.svelte';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import { StatusTone, TONE_SOFT, TONE_TEXT } from '$lib/components/status';
 	import { Button } from '$lib/components/ui/button';
 	import * as Popover from '$lib/components/ui/popover';
 	import { Separator } from '$lib/components/ui/separator';
-	import { formatClockTime, formatRelative } from '$lib/format';
+	import { formatClockTime } from '$lib/format';
 	import { getLive } from '$lib/live/live-client.svelte';
 	import { NOTIFICATION_SETTINGS_PATH } from '$lib/navigation/nav';
 	import type { NotificationResponse } from '$lib/sdk';
@@ -172,7 +173,7 @@
 											<span class="type-meta line-clamp-2 break-words">{item.body}</span>
 										{/if}
 										<span class="type-meta flex flex-wrap items-center gap-x-2 gap-y-1">
-											<time datetime={item.createdAt}>{formatRelative(item.createdAt)}</time>
+											<RelativeTime at={item.createdAt} />
 											{#if item.resolvedAt}
 												<span
 													class={cn('rounded-full px-1.5 text-xs', TONE_SOFT[StatusTone.DONE])}
