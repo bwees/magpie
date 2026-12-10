@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import HardDrive from '@lucide/svelte/icons/hard-drive';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
+	import EmptyState from '$lib/components/EmptyState.svelte';
+	import LoadError from '$lib/components/LoadError.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Skeleton } from '$lib/components/ui/skeleton';
@@ -55,19 +56,13 @@
 		{/each}
 	</div>
 {:else if manager.status === LoadStatus.ERROR || !manager.overview}
-	<section
-		class="flex flex-col items-center gap-3 rounded-xl border border-dashed p-8 text-center"
-		role="alert"
-	>
-		<p class="text-sm text-muted-foreground">{manager.error}</p>
-		<Button variant="outline" size="sm" onclick={() => manager.load()}>Retry</Button>
-	</section>
+	<LoadError what="storage" detail={manager.error} onRetry={() => manager.load()} />
 {:else}
 	{@const overview = manager.overview}
 	<div class="flex flex-col gap-5 pb-20">
 		{#if manager.syncError || overview.sync.error}
 			<p
-				class="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
+				class="rounded-lg border border-status-action/40 bg-status-action/5 p-3 text-sm text-status-action"
 			>
 				Last sync failed: {manager.syncError || overview.sync.error}
 			</p>
@@ -96,14 +91,9 @@
 		</div>
 
 		{#if manager.sections.length === 0}
-			<section
-				class="flex flex-col items-center gap-3 rounded-xl border border-dashed p-8 text-center"
-			>
-				<HardDrive class="size-8 text-muted-foreground" />
-				<p class="text-sm text-muted-foreground">
-					{manager.query ? 'No titles match.' : 'No media files in the library yet.'}
-				</p>
-			</section>
+			<EmptyState>
+				{manager.query ? 'No titles match.' : 'No media files in the library yet.'}
+			</EmptyState>
 		{:else}
 			<StorageTable {manager} thresholds={overview.thresholds} now={manager.loadedAt} />
 		{/if}

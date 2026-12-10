@@ -16,7 +16,7 @@
 	<AlertDialog.Content>
 		<AlertDialog.Header>
 			<AlertDialog.Title class="flex items-center gap-2">
-				<TriangleAlert class="size-5 shrink-0 text-amber-500" />
+				<TriangleAlert class="size-5 shrink-0 text-status-waiting" />
 				A download is waiting for you
 			</AlertDialog.Title>
 			<AlertDialog.Description>
