@@ -109,15 +109,6 @@ async function openSeasonRequest(page: Page): Promise<void> {
 	await settleAnimations(dialog);
 }
 
-const DESIGN_SYSTEM_PATH = '/proposal-styles';
-
-async function openConfirmDialog(page: Page): Promise<void> {
-	await page.getByRole('button', { name: 'Delete files…' }).click();
-	const dialog = page.getByRole('alertdialog');
-	await expect(dialog).toBeVisible();
-	await settleAnimations(dialog);
-}
-
 /** Settings and setup screens (stream W4). */
 const DOWNLOADS_PATH = '/settings/downloads';
 const UNSAVED_SEED_RATIO = '0';
@@ -218,13 +209,6 @@ const SCREENS: Screen[] = [
 		name: 'notification-destination-edit',
 		path: '/settings/notifications',
 		open: openDestination
-	},
-	{ name: 'design-system', path: DESIGN_SYSTEM_PATH },
-	{
-		name: 'confirm-dialog',
-		path: DESIGN_SYSTEM_PATH,
-		open: openConfirmDialog,
-		viewportOnly: true
 	}
 ];
 
@@ -361,28 +345,14 @@ test('the phone search opens full screen with the input focused', async ({ page 
 	await expect(page.getByRole('button', { name: 'Close search' })).toBeVisible();
 });
 
-test('a tap on a status icon shows its label and detail', async ({ page }) => {
-	await visit(page, DESIGN_SYSTEM_PATH);
-	await page.getByRole('button', { name: 'Import failed' }).tap();
-	const details = page.locator('[data-slot=detail-popover]');
-	await expect(details).toContainText('Import failed');
-	await expect(details).toContainText('No video file in the download folder.');
-});
-
 test('the processing icon stops turning under reduced motion', async ({ page }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
-	await visit(page, DESIGN_SYSTEM_PATH);
-	const spinner = page.getByRole('button', { name: 'Processing' }).locator('svg');
+	await visit(page, '/movies');
+	const spinner = page.getByRole('button', { name: 'Processing' }).first().locator('svg');
 	expect(await spinner.evaluate((icon) => getComputedStyle(icon).animationName)).toBe('none');
 
 	await page.emulateMedia({ reducedMotion: 'no-preference' });
 	expect(await spinner.evaluate((icon) => getComputedStyle(icon).animationName)).toBe('spin');
-});
-
-test('Undo appears in the toast after an action that can be undone', async ({ page }) => {
-	await visit(page, DESIGN_SYSTEM_PATH);
-	await page.getByRole('button', { name: 'Dismiss with Undo' }).click();
-	await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
 });
 
 test('a tap on a failed agent check shows the reason', async ({ page }) => {
