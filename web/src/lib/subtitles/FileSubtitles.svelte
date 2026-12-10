@@ -2,7 +2,7 @@
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Search from '@lucide/svelte/icons/search';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
-	import HoverPopover from '$lib/components/HoverPopover.svelte';
+	import DetailPopover from '$lib/components/DetailPopover.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import * as Tooltip from '$lib/components/ui/tooltip';
@@ -149,7 +149,7 @@
 			{#if subs.embedded.length > 0}
 				{@const summary = embeddedSummary(subs.embedded, wantedLanguages(subs.data.coverage))}
 				<li class="flex min-h-10 items-center gap-2 py-1 pr-1 pl-3">
-					<HoverPopover class="w-72 p-3" align="start">
+					<DetailPopover class="w-72 p-3" align="start">
 						{#snippet trigger(props)}
 							<button
 								{...props}
@@ -169,7 +169,7 @@
 								</li>
 							{/each}
 						</ul>
-					</HoverPopover>
+					</DetailPopover>
 					<span class="text-xs text-muted-foreground">{SOURCE_LABELS[SubtitleSource.EMBEDDED]}</span
 					>
 				</li>
