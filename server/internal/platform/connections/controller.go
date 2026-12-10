@@ -22,7 +22,6 @@ const (
 	tagPlatform  = "platform"
 	pathService  = "service"
 	routeAll     = "/platform/connections"
-	routeTestOne = routeAll + "/{" + pathService + "}/test"
 	routeProbe   = routeAll + "/{" + pathService + "}/probe"
 	serviceNames = "tmdb, qbittorrent, prowlarr, jellyfin or opensubtitles"
 
@@ -83,12 +82,6 @@ func (c *Controller) Register(api *fuego.Server) {
 		fuego.OptionOperationID("updateConnections"),
 		fuego.OptionSummary("Change the connections named in the body and re-check them (admin)"),
 		fuego.OptionTags(tagPlatform),
-	)
-	fuego.Post(api, routeTestOne, c.test,
-		fuego.OptionOperationID("testConnection"),
-		fuego.OptionSummary("Probe one stored connection now (admin)"),
-		fuego.OptionTags(tagPlatform),
-		fuego.OptionPath(pathService, serviceNames),
 	)
 	fuego.Post(api, routeProbe, c.probe,
 		fuego.OptionOperationID("probeConnection"),
@@ -157,21 +150,6 @@ func (c *Controller) save(ctx fuego.ContextWithBody[UpdateConnectionsRequest]) (
 		return ConnectionsResponse{}, err
 	}
 	return c.response(ctx.Context(), connections)
-}
-
-func (c *Controller) test(ctx fuego.ContextNoBody) (ServiceHealthResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return ServiceHealthResponse{}, err
-	}
-	service, err := serviceOf(ctx.PathParam(pathService))
-	if err != nil {
-		return ServiceHealthResponse{}, err
-	}
-	check, err := c.service.Test(ctx.Context(), service)
-	if err != nil {
-		return ServiceHealthResponse{}, err
-	}
-	return healthResponse(check), nil
 }
 
 func (c *Controller) response(ctx context.Context, connections Connections) (ConnectionsResponse, error) {

@@ -4894,29 +4894,6 @@ export function probeConnection(service: string, updateConnectionsRequest: Updat
     })));
 }
 /**
- * Probe one stored connection now (admin)
- */
-export function testConnection(service: string, { accept }: {
-    accept?: string;
-} = {}, opts?: Oazapfts.RequestOpts) {
-    return oazapfts.ok(oazapfts.fetchJson<{
-        status: 200;
-        data: ServiceHealthResponse;
-    } | {
-        status: 400;
-        data: HttpError;
-    } | {
-        status: 500;
-        data: HttpError;
-    }>(`/api/platform/connections/${encodeURIComponent(service)}/test`, {
-        ...opts,
-        method: "POST",
-        headers: oazapfts.mergeHeaders(opts?.headers, {
-            Accept: accept
-        })
-    }));
-}
-/**
  * Forget the import to start over; anything committed stays (admin)
  */
 export function resetMigration({ accept }: {

@@ -181,35 +181,12 @@ func TestInvalidConnectionsAreRejected(t *testing.T) {
 	}
 }
 
-func TestTestProbesTheServiceAndReportsItsVersion(t *testing.T) {
-	f := newFixture(t, admin())
-	decode[ConnectionsResponse](t, f.do(t, http.MethodPut, pathConnections, UpdateConnectionsRequest{
-		QBittorrent: &settings.QBittorrentConnection{URL: qbURL, APIKey: qbKey},
-	}))
-
-	got := decode[ServiceHealthResponse](t, f.do(t, http.MethodPost, pathConnections+"/qbittorrent/test", nil))
-	if got.Status != health.StatusHealthy || got.Version != probedVersion || got.CheckedAt == nil {
-		t.Errorf("test = %+v", got)
-	}
-	if rec := f.do(t, http.MethodPost, pathConnections+"/sonarr/test", nil); rec.Code != http.StatusNotFound {
-		t.Errorf("unknown service = %d, want 404", rec.Code)
-	}
-
-	listed := decode[ConnectionsResponse](t, f.do(t, http.MethodGet, pathConnections, nil))
-	for _, h := range listed.Health {
-		if h.Service == platformapi.ServiceQBittorrent && h.Status != health.StatusHealthy {
-			t.Errorf("listed qBittorrent health = %s after a passing test", h.Status)
-		}
-	}
-}
-
 func TestConnectionsAreAdminOnly(t *testing.T) {
 	requester := &domain.Principal{User: domain.NewID[domain.UserID]()}
 	f := newFixture(t, requester)
 	for _, route := range []struct{ method, path string }{
 		{http.MethodGet, pathConnections},
 		{http.MethodPut, pathConnections},
-		{http.MethodPost, pathConnections + "/tmdb/test"},
 		{http.MethodPost, pathConnections + "/tmdb/probe"},
 	} {
 		if rec := f.do(t, route.method, route.path, UpdateConnectionsRequest{}); rec.Code != http.StatusForbidden {
@@ -265,5 +242,8 @@ func TestProbeRejectsAnInvalidOrMissingDraft(t *testing.T) {
 		TMDB: &settings.TMDBConnection{APIKey: tmdbKey},
 	}); rec.Code != http.StatusBadRequest {
 		t.Errorf("draft for another service = %d, want 400", rec.Code)
+	}
+	if rec := f.do(t, http.MethodPost, pathConnections+"/sonarr/probe", UpdateConnectionsRequest{}); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown service = %d, want 404", rec.Code)
 	}
 }
