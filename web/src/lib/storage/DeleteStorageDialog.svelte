@@ -22,11 +22,12 @@
 	const summary = $derived(
 		manager.selectedTitles
 			.map(({ title, units }) =>
-				isSeries(title) && units.length < title.seasons.length
-					? `${title.name} ${seasonsSummary(units)}`
-					: title.name
+				isSeries(title) ? `${title.name} ${seasonsSummary(units)}` : title.name
 			)
 			.join(', ')
+	);
+	const stopsMonitoring = $derived(
+		manager.deleteMode === DeleteMode.STOP_MONITORING || !manager.wholeTitlesSelected
 	);
 	const fileCount = $derived(
 		manager.selectedUnits.reduce((total, unit) => total + unit.group.files.length, 0)
@@ -73,6 +74,22 @@
 				</label>
 			{/each}
 		</div>
+		{#if manager.seriesSelected && stopsMonitoring}
+			<label class="flex cursor-pointer gap-3 rounded-lg border p-3 text-sm">
+				<input
+					type="checkbox"
+					class="mt-0.5 accent-primary"
+					bind:checked={manager.stopWholeSeries}
+				/>
+				<span class="grid gap-0.5">
+					<span class="font-medium">Stop monitoring the whole series</span>
+					<span class="text-xs text-muted-foreground">
+						Also stops seasons that have no files yet and seasons that come later. Off: only the
+						selected seasons stop.
+					</span>
+				</span>
+			</label>
+		{/if}
 		<AlertDialog.Footer>
 			<AlertDialog.Cancel disabled={manager.deleting}>Cancel</AlertDialog.Cancel>
 			<AlertDialog.Action

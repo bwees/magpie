@@ -12,11 +12,14 @@ import {
 	DeleteMode,
 	StorageSection,
 	SuggestionReason,
+	alsoReasons,
 	diskShares,
 	formatLastWatched,
 	formatStorageSize,
+	scopeOf,
 	sectionsFor,
 	seasonsSummary,
+	suggestionSummary,
 	unitsOf
 } from './storage';
 
@@ -90,11 +93,18 @@ function fakeApi(titles: StorageTitleResponse[]): StorageApi {
 		sync: vi.fn(async () => ({ ...overview(titles).sync, running: true })),
 		keep: vi.fn(async () => undefined),
 		deleteFiles: vi.fn(async () => undefined),
-		unmonitorTitle: vi.fn(async () => undefined),
-		unmonitorSeason: vi.fn(async () => undefined),
+		unmonitor: vi.fn(async () => undefined),
 		removeTitle: vi.fn(async () => undefined)
 	};
 }
+
+const seasonsOf = (titleId: string, seasons: number[]) => ({
+	titleId,
+	seasons,
+	wholeSeries: false
+});
+const wholeOf = (titleId: string) => ({ titleId, seasons: [], wholeSeries: true });
+const movieOf = (titleId: string) => ({ titleId, seasons: [], wholeSeries: false });
 
 const quiet = { success: vi.fn(), error: vi.fn() };
 
@@ -133,6 +143,44 @@ describe('sectionsFor', () => {
 			'other'
 		]);
 		expect(sectionsFor(titles, 'BIG')[0].rows.map((row) => row.title.title)).toEqual(['big']);
+	});
+
+	it('sums only the suggestion sections for the summary', () => {
+		const titles = [
+			movie('never', { reasons: [SuggestionReason.NEVER_WATCHED], sizeBytes: 2 * GIB }),
+			movie('stale', { reasons: [SuggestionReason.STALE] }),
+			movie('other')
+		];
+		const summary = suggestionSummary(titles);
+		expect(summary.sizeBytes).toBe(3 * GIB);
+		expect(summary.units).toBe(2);
+		expect(summary.sections.map((view) => view.section)).toEqual([
+			StorageSection.NEVER_WATCHED,
+			StorageSection.STALE
+		]);
+	});
+
+	it('leaves out the reason that the section already names', () => {
+		const title = movie('m', {
+			reasons: [SuggestionReason.NEVER_WATCHED, SuggestionReason.LARGE]
+		});
+		expect(alsoReasons(StorageSection.NEVER_WATCHED, unitsOf(title))).toEqual([
+			SuggestionReason.LARGE
+		]);
+	});
+
+	it('scopes the chosen seasons, and the whole series only on request', () => {
+		const show = series('s', [{}, {}]);
+		expect(scopeOf(show, unitsOf(show))).toEqual({
+			titleId: 's',
+			seasons: [1, 2],
+			wholeSeries: false
+		});
+		expect(scopeOf(show, unitsOf(show), true)).toEqual({
+			titleId: 's',
+			seasons: [],
+			wholeSeries: true
+		});
 	});
 });
 
@@ -207,20 +255,42 @@ describe('StorageManager', () => {
 		manager.askDelete();
 		await manager.confirmDelete();
 
-		expect(api.unmonitorSeason).toHaveBeenCalledWith('s', 1);
-		expect(api.unmonitorSeason).toHaveBeenCalledWith('s', 2);
-		expect(api.unmonitorTitle).not.toHaveBeenCalled();
+		expect(api.unmonitor).toHaveBeenCalledWith(seasonsOf('s', [1, 2]));
 		expect(api.deleteFiles).toHaveBeenCalledWith(['s-S1', 's-S2']);
 		expect(manager.selected.size).toBe(0);
 		expect(manager.confirming).toBe(false);
 	});
 
-	it('unmonitors a whole title before deleting its files', async () => {
+	// LB01: every season with files is selected, but a later season has wanted episodes and no files.
+	it('unmonitors only the selected seasons when every season with files is selected', async () => {
+		const show = series('s', [{}]);
+		const { api, manager } = await loaded([show]);
+		manager.toggleSelection(unitsOf(show));
+		manager.askDelete();
+		await manager.confirmDelete();
+
+		expect(api.unmonitor).toHaveBeenCalledWith(seasonsOf('s', [1]));
+		expect(api.unmonitor).not.toHaveBeenCalledWith(wholeOf('s'));
+	});
+
+	it('unmonitors the whole series only when the admin chooses it', async () => {
+		const show = series('s', [{}]);
+		const { api, manager } = await loaded([show]);
+		manager.toggleSelection(unitsOf(show));
+		manager.askDelete();
+		expect(manager.stopWholeSeries).toBe(false);
+		manager.stopWholeSeries = true;
+		await manager.confirmDelete();
+
+		expect(api.unmonitor).toHaveBeenCalledWith(wholeOf('s'));
+	});
+
+	it('unmonitors a movie before deleting its files', async () => {
 		const { api, manager } = await loaded([movie('m')]);
 		manager.toggleSelection(unitsOf(manager.overview!.titles[0]));
 		await manager.confirmDelete();
 
-		expect(api.unmonitorTitle).toHaveBeenCalledWith('m');
+		expect(api.unmonitor).toHaveBeenCalledWith(movieOf('m'));
 		expect(api.deleteFiles).toHaveBeenCalledWith(['F1']);
 	});
 
@@ -250,28 +320,49 @@ describe('StorageManager', () => {
 		await manager.confirmDelete();
 
 		expect(api.removeTitle).not.toHaveBeenCalled();
-		expect(api.unmonitorSeason).toHaveBeenCalledWith('s', 1);
+		expect(api.unmonitor).toHaveBeenCalledWith(seasonsOf('s', [1]));
 	});
 
-	it('keeps a whole series, and shows its seasons again', async () => {
+	// LB07: the row holds season 1 only; season 2 is in another section.
+	it('keeps only the seasons of its row, and offers Undo', async () => {
 		const show = series('s', [{}, {}]);
+		const api = fakeApi([show]);
+		const undo = vi.fn();
+		const manager = new StorageManager(api, quiet, undo);
+		await manager.load();
+
+		await manager.keep([unitsOf(show)[0]]);
+		expect(api.keep).toHaveBeenCalledWith(seasonsOf('s', [1]), true);
+		expect(undo).toHaveBeenCalledOnce();
+
+		const [, onUndo] = undo.mock.calls[0];
+		await onUndo();
+		expect(api.keep).toHaveBeenLastCalledWith(seasonsOf('s', [1]), false);
+	});
+
+	it('keeps a movie', async () => {
+		const { api, manager } = await loaded([movie('m')]);
+		await manager.keep(unitsOf(manager.overview!.titles[0]));
+		expect(api.keep).toHaveBeenCalledWith(movieOf('m'), true);
+	});
+
+	// LB07: Show again on one season of a kept series leaves the other seasons kept.
+	it('shows one season of a kept series again', async () => {
+		const show = series('s', [{ kept: true }, { kept: true }]);
+		show.totals.kept = true;
 		const { api, manager } = await loaded([show]);
 
-		await manager.keep(unitsOf(show), true);
-		expect(api.keep).toHaveBeenCalledWith('s', null, true);
+		await manager.showAgain([unitsOf(show)[0]]);
+		expect(api.keep).toHaveBeenCalledWith(seasonsOf('s', [1]), false);
+	});
+
+	it('shows a whole kept series again', async () => {
+		const show = series('s', [{ kept: true }, { kept: true }]);
+		show.totals.kept = true;
+		const { api, manager } = await loaded([show]);
 
 		await manager.showAgain(unitsOf(show));
-		expect(api.keep).toHaveBeenCalledWith('s', null, false);
-		expect(api.keep).toHaveBeenCalledWith('s', 1, false);
-		expect(api.keep).toHaveBeenCalledWith('s', 2, false);
-	});
-
-	it('keeps one season', async () => {
-		const show = series('s', [{}, {}]);
-		const { api, manager } = await loaded([show]);
-
-		await manager.keep([unitsOf(show)[1]], false);
-		expect(api.keep).toHaveBeenCalledWith('s', 2, true);
+		expect(api.keep).toHaveBeenCalledWith(wholeOf('s'), false);
 	});
 
 	it('reports a sync that started', async () => {

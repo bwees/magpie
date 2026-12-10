@@ -12,7 +12,7 @@
 	import { formatSince } from '$lib/settings/indexers/indexer-settings';
 	import { cn } from '$lib/utils';
 	import DeleteStorageDialog from './DeleteStorageDialog.svelte';
-	import DiskUsageCards from './DiskUsageCards.svelte';
+	import StorageSummary from './StorageSummary.svelte';
 	import StorageTable from './StorageTable.svelte';
 	import { StorageManager } from './storage-manager.svelte';
 	import { formatStorageSize } from './storage';
@@ -74,7 +74,7 @@
 		{/if}
 		{#if overview.sync.syncedAt && !overview.sync.trusted}
 			<p
-				class="flex gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-200"
+				class="flex gap-2 rounded-lg border border-status-waiting/40 bg-status-waiting/10 p-3 text-sm text-status-waiting"
 			>
 				<TriangleAlert class="mt-0.5 size-4 shrink-0" />
 				None of the {overview.sync.playedPaths} videos Jellyfin has played are Magpie files. Jellyfin
@@ -83,18 +83,10 @@
 			</p>
 		{/if}
 
-		<DiskUsageCards disks={overview.disks} />
+		<StorageSummary summary={manager.summary} disks={overview.disks} />
 
 		<div class="flex flex-wrap items-center gap-3">
-			<p class="text-sm text-muted-foreground">
-				{#if manager.suggestedBytes > 0}
-					<span class="font-medium text-primary tabular-nums"
-						>{formatStorageSize(manager.suggestedBytes)}</span
-					> could be freed
-				{:else}
-					Nothing to suggest right now
-				{/if}
-			</p>
+			<h2 class="type-section">Suggestions</h2>
 			<Input
 				class="ml-auto h-8 w-full sm:w-56"
 				placeholder="Filter titles…"
