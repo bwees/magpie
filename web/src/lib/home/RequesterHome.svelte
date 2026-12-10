@@ -1,5 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import ArrowRight from '@lucide/svelte/icons/arrow-right';
+	import { StatusTone, TONE_SOFT, TONE_TEXT } from '$lib/components/status';
+	import { Route } from '$lib/navigation/nav';
+	import { cn } from '$lib/utils';
 	import LoadState from '$lib/components/LoadState.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -37,7 +41,13 @@
 
 <div class="flex flex-col gap-8">
 	<section aria-labelledby="my-requests">
-		<h2 id="my-requests" class="mb-3 text-sm font-semibold">Your requests</h2>
+		<div class="mb-3 flex items-center justify-between gap-2">
+			<h2 id="my-requests" class="type-section">Your recent requests</h2>
+			<Button href={Route.REQUESTS} variant="ghost" size="sm" class="-mr-2 text-muted-foreground">
+				See all
+				<ArrowRight />
+			</Button>
+		</div>
 		<LoadState
 			block={mine.block}
 			what="your requests"
@@ -51,8 +61,8 @@
 					{/each}
 				</div>
 			{/snippet}
-			<ul class="divide-y rounded-xl border">
-				{#each mine.items as request (request.id)}
+			<ul class="divide-y rounded-xl border bg-card">
+				{#each mine.recent as request (request.id)}
 					{@const media = mine.mediaOf(request)}
 					{@const badge = mine.badge(request)}
 					<li class="flex items-center gap-3 px-3 py-2">
@@ -68,13 +78,21 @@
 							{:else}
 								<span class="block truncate text-sm font-medium">{mine.nameOf(request)}</span>
 							{/if}
-							<span class="block truncate text-xs text-muted-foreground">
-								{[scopeLabel(request.scope, request.seasons), badge.detail]
-									.filter(Boolean)
-									.join(' · ')}
+							<span class="type-meta block truncate">
+								{scopeLabel(request.scope, request.seasons)}
 							</span>
+							{#if badge.detail}
+								<span
+									class={cn(
+										'block text-xs break-words',
+										badge.failed ? TONE_TEXT[StatusTone.ACTION] : 'text-muted-foreground'
+									)}
+								>
+									{badge.detail}
+								</span>
+							{/if}
 						</div>
-						<Badge variant={badge.failed ? 'destructive' : 'secondary'} class="shrink-0">
+						<Badge variant="secondary" class={cn('shrink-0', TONE_SOFT[mine.tone(request)])}>
 							{badge.label}
 						</Badge>
 					</li>
@@ -84,7 +102,7 @@
 	</section>
 
 	<section aria-labelledby="trending">
-		<h2 id="trending" class="mb-3 text-sm font-semibold">Trending this week</h2>
+		<h2 id="trending" class="type-section mb-3">Trending this week</h2>
 		<LoadState
 			block={trending.block}
 			what="trending titles"

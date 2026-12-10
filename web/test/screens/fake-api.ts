@@ -55,15 +55,29 @@ const W1_REQUESTER_ENDPOINTS: Endpoint[] = [
 
 // --- End of the W1 block. ---
 
-// ---- W5 Home and Activity: the GPU board, and the queue that pages on the server. ----
+// ---- W5 Home and Activity: Live now, request stages, the GPU board and the queue that pages on the
+// server. The requester sees two more requests of their own. ----
 
 const W5_QUEUED = 'QUEUED';
+
+const W5_REQUESTER_ENDPOINTS: Endpoint[] = [
+	{ path: /^\/api\/requests$/, respond: (url) => data.w5RequesterRequests(url.searchParams) },
+	{
+		path: /^\/api\/catalog\/discover\/[^/]+\/(\d+)$/,
+		respond: (_, match) => data.w5DiscoverDetail(Number(match[1]))
+	}
+];
 
 const W5_ENDPOINTS: Endpoint[] = [
 	{
 		path: /^\/api\/activity\/pipeline$/,
 		when: (params) => params.has('active'),
 		respond: () => data.W5_ACTIVE_PIPELINE
+	},
+	{
+		path: /^\/api\/activity\/pipeline$/,
+		when: (params) => params.has('requests'),
+		respond: (url) => data.w5RequestStages(url.searchParams)
 	},
 	{
 		path: /^\/api\/transcode\/jobs$/,
@@ -202,7 +216,7 @@ export class FakeApi {
 
 	/** Answers as a requester when requester is true, and as the admin when it is false. */
 	signIn(requester: boolean): void {
-		this.#overrides = requester ? W1_REQUESTER_ENDPOINTS : [];
+		this.#overrides = requester ? [...W5_REQUESTER_ENDPOINTS, ...W1_REQUESTER_ENDPOINTS] : [];
 	}
 
 	async install(page: Page): Promise<void> {

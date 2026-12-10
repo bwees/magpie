@@ -6,6 +6,7 @@ import { AttentionList } from '$lib/activity/attention-list.svelte';
 import type { ActivityFeeds } from '$lib/activity/feeds';
 import { LivePipeline } from '$lib/activity/live-pipeline.svelte';
 import { Stage } from '$lib/activity/pipeline';
+import { StatusTone } from '$lib/components/status';
 import { StepState, stepsNotRun } from '$lib/activity/steps';
 import { JobState } from '$lib/transcode/gpu-jobs';
 import { TitleDirectory } from '$lib/catalog/title-directory.svelte';
@@ -31,6 +32,7 @@ function feeds(overrides: Partial<ActivityFeeds> = {}): ActivityFeeds {
 		active: vi.fn(async () => []),
 		recent: vi.fn(async () => []),
 		stages: vi.fn(async () => []),
+		requestStages: vi.fn(async () => []),
 		...overrides
 	};
 }
@@ -304,7 +306,11 @@ describe('Requester home', () => {
 		const home = new MyRequests(
 			ME,
 			requestsApi([mine, pending, theirs]),
-			feeds({ stages: async () => [pipelineRow({ stage: Stage.DOWNLOADING, detail: 'Upgrade' })] })
+			feeds({
+				requestStages: async () => [
+					pipelineRow({ requestId: 'R1', stage: Stage.DOWNLOADING, detail: 'Upgrade' })
+				]
+			})
 		);
 		await home.load();
 		expect(home.items.map((r) => r.id)).toEqual(['R1', 'R2']);
@@ -313,18 +319,77 @@ describe('Requester home', () => {
 		expect(home.nameOf(mine)).toBe('Dune');
 	});
 
+	it('takes the stage from the requested seasons, not from the whole title (HA02)', async () => {
+		const seasonTwo = request({
+			id: 'R1',
+			status: RequestStatus.PROCESSING,
+			titleId: 'T1',
+			kind: 'SERIES',
+			scope: 'SEASONS',
+			seasons: [2]
+		});
+		const titleStage = vi.fn(async () => [pipelineRow({ stage: Stage.REQUESTED })]);
+		const requestStages = vi.fn(async () => [
+			pipelineRow({ requestId: 'R1', season: 2, stage: Stage.DOWNLOADING })
+		]);
+		const home = new MyRequests(
+			ME,
+			requestsApi([seasonTwo]),
+			feeds({ stages: titleStage, requestStages })
+		);
+
+		await home.load();
+
+		expect(requestStages).toHaveBeenCalledWith(['R1']);
+		expect(titleStage).not.toHaveBeenCalled();
+		expect(home.badge(seasonTwo).label).toBe('Downloading');
+		expect(home.tone(seasonTwo)).toBe(StatusTone.ACQUIRING);
+	});
+
+	it('shows why a request was declined or failed (HA13)', async () => {
+		const declined = request({
+			id: 'R1',
+			status: RequestStatus.DECLINED,
+			declineReason: 'Already on the shelf'
+		});
+		const failed = request({
+			id: 'R2',
+			status: RequestStatus.FAILED,
+			failureReason: 'TMDB has no such title'
+		});
+		const home = new MyRequests(ME, requestsApi([declined, failed]), feeds());
+		await home.load();
+
+		expect(home.badge(declined)).toEqual({
+			label: 'Declined',
+			failed: true,
+			detail: 'Already on the shelf'
+		});
+		expect(home.badge(failed).detail).toBe('TMDB has no such title');
+		expect(home.tone(declined)).toBe(StatusTone.INFO);
+		expect(home.tone(failed)).toBe(StatusTone.ACTION);
+	});
+
+	it('shows the three newest requests on Home', async () => {
+		const ids = ['R1', 'R2', 'R3', 'R4'];
+		const home = new MyRequests(ME, requestsApi(ids.map((id) => request({ id }))), feeds());
+		await home.load();
+
+		expect(home.recent.map((r) => r.id)).toEqual(['R1', 'R2', 'R3']);
+	});
+
 	it('refetches a stage on a pipeline update and the list on request events', async () => {
 		const mine = request({ status: RequestStatus.APPROVED, titleId: 'T1' });
 		const api = requestsApi([mine]);
 		const stages = vi
-			.fn<ActivityFeeds['stages']>()
-			.mockResolvedValue([pipelineRow({ stage: Stage.SEARCHING })]);
-		const home = new MyRequests(ME, api, feeds({ stages }));
+			.fn<ActivityFeeds['requestStages']>()
+			.mockResolvedValue([pipelineRow({ requestId: 'R1', stage: Stage.SEARCHING })]);
+		const home = new MyRequests(ME, api, feeds({ requestStages: stages }));
 		const live = new FakeLive();
 		await home.load();
 		home.watch(live);
 
-		stages.mockResolvedValue([pipelineRow({ stage: Stage.IMPORTING })]);
+		stages.mockResolvedValue([pipelineRow({ requestId: 'R1', stage: Stage.IMPORTING })]);
 		live.emit(LiveEventType.PROJECTION_UPDATED, { projection: Projection.PIPELINE, title: 'T1' });
 		await settle();
 		expect(home.badge(mine).label).toBe('Importing');

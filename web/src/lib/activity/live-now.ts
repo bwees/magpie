@@ -29,7 +29,8 @@ const WORK_TONES: Record<WorkKind, StatusTone> = {
 	[WorkKind.JOB]: StatusTone.PROCESSING
 };
 
-const STAGE_TONES: Partial<Record<Stage, StatusTone>> = {
+/** The status colour of each stage. */
+export const STAGE_TONES: Partial<Record<Stage, StatusTone>> = {
 	[Stage.REQUESTED]: StatusTone.WAITING,
 	[Stage.SEARCHING]: StatusTone.WAITING,
 	[Stage.DOWNLOADING]: StatusTone.ACQUIRING,

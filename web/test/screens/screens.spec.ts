@@ -8,7 +8,8 @@ import {
 	SERIES_ID,
 	W3_DOWNLOAD_PERCENT,
 	W1_OPPENHEIMER_ID,
-	W1_REQUEST_SEASONS
+	W1_REQUEST_SEASONS,
+	W5_DECLINE_REASON
 } from './fake-data';
 
 const PHONE_PROJECT = 'phone';
@@ -155,6 +156,7 @@ const SCREENS: Screen[] = [
 		viewportOnly: true
 	},
 	{ name: 'title-search', path: '/', open: openTitleSearch, viewportOnly: true },
+	{ name: 'requester-home', path: '/', requester: true },
 	{ name: 'design-system', path: DESIGN_SYSTEM_PATH },
 	{
 		name: 'confirm-dialog',
@@ -539,6 +541,18 @@ test('Remove on a download keeps the data unless the user chooses to delete it (
 	await expect(dialog.getByRole('button', { name: 'Remove download' })).toBeVisible();
 	await dialog.getByRole('switch').click();
 	await expect(dialog.getByRole('button', { name: 'Remove and delete data' })).toBeVisible();
+});
+
+test('requester Home shows the requested season’s stage and why a request was declined', async ({
+	page
+}) => {
+	api.signIn(true);
+	await visit(page, '/');
+	const requests = page.getByRole('region', { name: 'Your recent requests' });
+	const severance = requests.getByRole('listitem').filter({ hasText: 'Severance' });
+	await expect(severance.getByText('Downloading', { exact: true })).toBeVisible();
+	await expect(requests.getByText(W5_DECLINE_REASON)).toBeVisible();
+	await expect(page.getByRole('link', { name: 'See all' })).toHaveAttribute('href', '/requests');
 });
 
 // ---- end W5 ----
