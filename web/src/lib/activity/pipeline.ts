@@ -39,6 +39,3 @@ export enum Severity {
 	WARN = 'WARN',
 	ERROR = 'ERROR'
 }
-
-/** Severities shown with the failure styling: rejections, failures and nothing-accepted searches. */
-export const ALERT_SEVERITIES: string[] = [Severity.WARN, Severity.ERROR];

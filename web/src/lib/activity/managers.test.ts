@@ -2,7 +2,7 @@ import { RUN_GAP_MS } from './run-log';
 import { describe, expect, it, vi } from 'vitest';
 import type { LiveHandler, ResetListener } from '$lib/live/live-connection';
 import type { LiveMessage } from '$lib/live/protocol';
-import type { HistoryEntryResponse, PipelineRowResponse, TimelineEntryResponse } from '$lib/sdk';
+import type { PipelineRowResponse, TimelineEntryResponse } from '$lib/sdk';
 import {
 	LiveEventType,
 	LoadStatus,
@@ -11,7 +11,6 @@ import {
 	type ActivitySource,
 	type LiveEvents
 } from './activity-source';
-import { ActivityHistory, HistoryFilter } from './activity-history.svelte';
 import { StatusStage } from '$lib/components/status';
 import { Severity, Stage } from './pipeline';
 import { StepState, stepsNotRun } from './steps';
@@ -255,17 +254,5 @@ describe('TitleTimeline', () => {
 		expect(manager.shownRuns).toHaveLength(PAGE_SIZE);
 		expect(manager.canExpand).toBe(false);
 		expect(manager.canLoadMore).toBe(true);
-	});
-});
-
-describe('ActivityHistory', () => {
-	it('filters to warnings and errors', async () => {
-		const history = vi.fn(async (): Promise<HistoryEntryResponse[]> => []);
-		const manager = new ActivityHistory(source({ history }));
-
-		await manager.setFilter(HistoryFilter.PROBLEMS);
-
-		expect(history).toHaveBeenLastCalledWith(Severity.WARN, undefined);
-		expect(manager.feed.empty).toBe(true);
 	});
 });
