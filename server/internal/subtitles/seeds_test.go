@@ -305,6 +305,25 @@ func TestFileDeletedRemovesSidecarsNotUsedByTheUpgrade(t *testing.T) {
 	}
 }
 
+func TestARemovedRootFolderKeepsTheSidecarsOnDisk(t *testing.T) {
+	h := newHarness(t, english)
+	const sidecar = "/tv/Show (2011)/Season 01/Show S01E02.en.srt"
+	h.sidecars.Put(sidecar, srt)
+	file := h.episodeFile()
+	h.imported(file, libraryapi.Sidecar{Path: sidecar, Language: english})
+	h.library.Remove(file.ID)
+
+	h.handle(subtitles.NewLibraryHandler(h.service), libraryapi.FileDeleted{MediaFile: file.ID, Title: file.Title, Path: file.Path, Reason: libraryapi.DeleteRootFolderRemoved})
+	h.runDue()
+
+	if got := h.sidecars.Paths(); !slices.Equal(got, []string{sidecar}) {
+		t.Errorf("sidecars = %v, want the sidecar kept", got)
+	}
+	if v := h.view(file.ID); len(v.Subtitles) != 0 {
+		t.Errorf("the file still has %+v", v)
+	}
+}
+
 // Seed 14.
 func TestRejectedLoginPausesWithoutHammering(t *testing.T) {
 	h := newHarness(t, english)

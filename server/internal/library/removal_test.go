@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -123,5 +124,41 @@ func TestRemovingATitleWithItsFilesDeletesThemAndSkipsMissingOnes(t *testing.T) 
 	}
 	if got := f.deleted(t); len(got) != len(imported) {
 		t.Errorf("FileDeleted = %d, want one per file however often the title is removed", len(got))
+	}
+}
+
+func TestRemovingARootFolderStopsTrackingItsFilesAndKeepsThemOnDisk(t *testing.T) {
+	f := newImportFixture(t, oneDevice)
+	imported := f.importTwoEpisodes(t)
+	ctx := context.Background()
+	folders, err := f.repo.RootFolders(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tv := folders[slices.IndexFunc(folders, func(r library.RootFolder) bool { return r.Path == f.layout.tv })]
+
+	if rec := do(f.serve(true), http.MethodDelete, "/api/library/root-folders/"+tv.ID); rec.Code != http.StatusNoContent {
+		t.Fatalf("remove = %d %s", rec.Code, rec.Body)
+	}
+
+	for _, file := range imported {
+		if !f.files.Exists(file.Path) {
+			t.Errorf("%s was deleted from disk", file.Path)
+		}
+	}
+	if files, err := f.repo.FilesForTitle(ctx, f.show.ID); err != nil || len(files) != 0 {
+		t.Errorf("files = %+v, %v; want no records", files, err)
+	}
+	got := f.deleted(t)
+	if len(got) != len(imported) {
+		t.Fatalf("FileDeleted = %+v, want one per file", got)
+	}
+	for _, d := range got {
+		if d.Reason != api.DeleteRootFolderRemoved {
+			t.Errorf("reason = %s, want ROOT_FOLDER_REMOVED", d.Reason)
+		}
+	}
+	if folders, err := f.repo.RootFolders(ctx); err != nil || len(folders) != 1 || folders[0].Path != f.layout.movies {
+		t.Errorf("root folders = %+v, %v; want only the movies root", folders, err)
 	}
 }

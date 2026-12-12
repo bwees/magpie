@@ -133,10 +133,11 @@ func (s *Service) recordTranscode(ctx context.Context, tx *gorm.DB, e libraryapi
 	return s.applyWanted(tx, e.MediaFile, st.Wanted, list, append(subs, embedded...), PriorityImport)
 }
 
-// forgetFile drops a deleted file's rows and books the removal of its sidecars.
+// forgetFile drops a deleted file's rows and books the removal of its sidecars. A file that Library only
+// stopped tracking keeps its sidecars on disk.
 func (s *Service) forgetFile(tx *gorm.DB, e libraryapi.FileDeleted) error {
 	paths, err := deleteFile(tx, e.MediaFile)
-	if err != nil || len(paths) == 0 {
+	if err != nil || len(paths) == 0 || e.Reason == libraryapi.DeleteRootFolderRemoved {
 		return err
 	}
 	return s.deps.Jobs.EnqueueTx(tx, removeSidecarsTask{Paths: paths})

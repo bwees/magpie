@@ -11,7 +11,7 @@
 	import type { RootFolderResponse } from '$lib/sdk';
 	import { cn } from '$lib/utils';
 	import type { RootFoldersManager } from './root-folders-manager.svelte';
-	import { canRemove, folderUse, removeEffect } from './root-folders';
+	import { folderUse, removeEffect } from './root-folders';
 
 	let { folders }: { folders: RootFoldersManager } = $props();
 
@@ -86,7 +86,7 @@
 						<Button
 							variant="ghost"
 							class="self-start text-destructive hover:text-destructive sm:self-center"
-							disabled={!canRemove(folder) || folders.removing.has(folder.id)}
+							disabled={folders.removing.has(folder.id)}
 							onclick={() => folders.askRemove(folder)}
 						>
 							Remove

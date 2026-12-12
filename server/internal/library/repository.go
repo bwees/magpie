@@ -219,6 +219,11 @@ func (r *Repository) FilesForTitle(ctx context.Context, title domain.TitleID) ([
 	return publicFiles(files), err
 }
 
+func (r *Repository) FilesInRootFolder(ctx context.Context, id string) ([]api.MediaFile, error) {
+	files, err := r.files(ctx, "root_folder_id = ?", id)
+	return publicFiles(files), err
+}
+
 func (r *Repository) FilesForTitles(ctx context.Context, titles []domain.TitleID, f api.FileFilter) ([]api.MediaFile, error) {
 	if len(titles) == 0 {
 		return []api.MediaFile{}, nil

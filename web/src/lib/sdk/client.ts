@@ -4503,7 +4503,7 @@ export function addRootFolder(addRootFolderRequest: AddRootFolderRequest, { acce
     })));
 }
 /**
- * Forget a root folder that holds no media files (admin)
+ * Forget a root folder and stop tracking its media files; the files stay on disk (admin)
  */
 export function removeRootFolder(id: string, { accept }: {
     accept?: string;

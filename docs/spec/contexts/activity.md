@@ -203,7 +203,7 @@ Every durable event other contexts and the platform publish is handled by the ha
 | `transcode.JobCancelled` | no `transcode` chip |
 | `library.FileTranscoded` | `transcode=DONE`, saved % from sizes |
 | `library.ItemAvailable` | `jellyfin=true` |
-| `library.FileDeleted` | `REMOVED` / `TITLE_REMOVED`: `file=NONE`, transcode/subtitles/jellyfin cleared. `UPGRADED`: no change, because the row already reflects the replacing file from its `FileImported`. |
+| `library.FileDeleted` | `REMOVED` / `TITLE_REMOVED` / `ROOT_FOLDER_REMOVED`: `file=NONE`, transcode/subtitles/jellyfin cleared. `UPGRADED`: no change, because the row already reflects the replacing file from its `FileImported`. |
 
 Which rows an event changes:
 - Events with episodes change those episodes' rows; events with a title and no episodes change every row of the title (a movie has one).

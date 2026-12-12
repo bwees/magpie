@@ -16136,7 +16136,7 @@
 						"description": "Internal Server Error _(panics)_"
 					}
 				},
-				"summary": "Forget a root folder that holds no media files (admin)",
+				"summary": "Forget a root folder and stop tracking its media files; the files stay on disk (admin)",
 				"tags": [
 					"api",
 					"library"
