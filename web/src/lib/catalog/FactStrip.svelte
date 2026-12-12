@@ -3,7 +3,7 @@
 	import Captions from '@lucide/svelte/icons/captions';
 	import Film from '@lucide/svelte/icons/film';
 	import HardDrive from '@lucide/svelte/icons/hard-drive';
-	import { LoadStatus } from '$lib/activity/activity-source';
+	import { LoadStatus } from '$lib/load-status';
 	import type { TitlePipeline } from '$lib/activity/title-pipeline.svelte';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { Button } from '$lib/components/ui/button';

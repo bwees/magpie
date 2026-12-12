@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'svelte-sonner';
 import { HttpError } from '@oazapfts/runtime';
-import type { LiveHandler, ResetListener } from '$lib/live/live-connection';
-import { searchTopic, type LiveMessage } from '$lib/live/protocol';
+import { FakeLive } from '$lib/live/fake-live';
+import { searchTopic } from '$lib/live/protocol';
 import {
 	startSearch,
 	type GrabRequest,
@@ -22,8 +22,7 @@ import {
 	InteractiveSearch,
 	SearchEventType,
 	SearchPhase,
-	type SearchApi,
-	type SearchLive
+	type SearchApi
 } from './interactive-search.svelte';
 import type { SearchTarget } from './search-target';
 
@@ -112,36 +111,7 @@ function snapshot(change: Partial<SearchResponse> = {}): SearchResponse {
 	};
 }
 
-class FakeLive implements SearchLive {
-	readonly handlers = new Map<string, Set<LiveHandler>>();
-	readonly resets = new Set<ResetListener>();
-	readonly topics = new Set<string>();
-
-	on(type: string, handler: LiveHandler): () => void {
-		const handlers = this.handlers.get(type) ?? new Set<LiveHandler>();
-		handlers.add(handler);
-		this.handlers.set(type, handlers);
-		return () => handlers.delete(handler);
-	}
-
-	onReset(listener: ResetListener): () => void {
-		this.resets.add(listener);
-		return () => this.resets.delete(listener);
-	}
-
-	subscribe(topic: string): void {
-		this.topics.add(topic);
-	}
-
-	unsubscribe(topic: string): void {
-		this.topics.delete(topic);
-	}
-
-	emit(type: string, data: unknown): void {
-		const message: LiveMessage = { seq: 1, epoch: 'E', type, topic: searchTopic(SEARCH), data };
-		this.handlers.get(type)?.forEach((handler) => handler(message));
-	}
-
+class FakeSearchLive extends FakeLive {
 	results(indexerName: string, status: IndexerStatus, releases: ReleaseDecision[]): void {
 		const event: SearchResultsReceived = {
 			search: SEARCH,
@@ -182,13 +152,13 @@ class FakeApi implements SearchApi {
 }
 
 describe('InteractiveSearch', () => {
-	let live: FakeLive;
+	let live: FakeSearchLive;
 	let api: FakeApi;
 	let search: InteractiveSearch;
 
 	beforeEach(() => {
 		vi.clearAllMocks();
-		live = new FakeLive();
+		live = new FakeSearchLive();
 		api = new FakeApi();
 		search = new InteractiveSearch(live, api);
 	});

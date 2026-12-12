@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { formatWhen } from '$lib/activity/format';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { SOURCE_LABELS, UserSource, type UserRow } from './users-manager.svelte';
 
@@ -20,6 +20,10 @@
 		{row.user.username} · {SOURCE_LABELS[row.user.source as UserSource] ?? row.user.source}
 	</div>
 	<div class="text-xs text-muted-foreground">
-		{row.user.lastLoginAt ? `Signed in ${formatWhen(row.user.lastLoginAt)}` : 'Never signed in'}
+		{#if row.user.lastLoginAt}
+			Signed in <RelativeTime at={row.user.lastLoginAt} />
+		{:else}
+			Never signed in
+		{/if}
 	</div>
 </div>

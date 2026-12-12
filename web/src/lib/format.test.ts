@@ -57,8 +57,18 @@ describe('formatRelative', () => {
 		expect(formatRelative('2025-03-12T12:00:00Z', NOW)).toBe('Mar 12, 2025');
 	});
 
-	it('shows a time in the future as just now', () => {
-		expect(formatRelative(ago(-MINUTE_MS), NOW)).toBe('just now');
+	it.each([
+		[30_000, 'just now'],
+		[3 * MINUTE_MS, 'in 3 min'],
+		[2 * HOUR_MS, 'in 2 h'],
+		[DAY_MS, 'tomorrow'],
+		[4 * DAY_MS, 'in 4 days']
+	])('shows %i ms from now as "%s"', (wait, text) => {
+		expect(formatRelative(ago(-wait), NOW)).toBe(text);
+	});
+
+	it('shows a date for a time a week or more from now', () => {
+		expect(formatRelative('2026-10-30T12:00:00Z', NOW)).toBe('Oct 30');
 	});
 });
 

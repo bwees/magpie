@@ -2,13 +2,8 @@ import { RUN_GAP_MS } from './run-log';
 import { describe, expect, it, vi } from 'vitest';
 import { FakeLive } from '$lib/live/fake-live';
 import type { PipelineRowResponse, TimelineEntryResponse } from '$lib/sdk';
-import {
-	LiveEventType,
-	LoadStatus,
-	PAGE_SIZE,
-	Projection,
-	type ActivitySource
-} from './activity-source';
+import { LoadStatus } from '$lib/load-status';
+import { LiveEventType, PAGE_SIZE, Projection, type ActivitySource } from './activity-source';
 import { StatusStage } from '$lib/components/status';
 import { Severity, Stage } from './pipeline';
 import { StepState, stepsNotRun } from './steps';

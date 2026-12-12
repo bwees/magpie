@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import LoadState from '$lib/components/LoadState.svelte';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import { StatusTone, TONE_SOFT } from '$lib/components/status';
 	import { Button } from '$lib/components/ui/button';
-	import { formatClockTime, formatFullDate, formatRelative } from '$lib/format';
+	import { formatClockTime } from '$lib/format';
 	import { getLive } from '$lib/live/live-client.svelte';
 	import { cn } from '$lib/utils';
 	import { SDK_SOURCE, type ActivitySource } from './activity-source';
@@ -85,9 +86,7 @@
 				<li>
 					<div class="type-meta mb-1.5 flex items-baseline gap-2 font-medium">
 						{#if scope}<span class="text-foreground">{scope}</span>{/if}
-						<time datetime={run.newest} title={formatFullDate(run.newest)}>
-							{formatRelative(run.newest)}
-						</time>
+						<RelativeTime at={run.newest} />
 					</div>
 					<ol class="relative flex flex-col gap-2 border-l pl-4">
 						{#each timeline.lines(run) as line (line.key)}

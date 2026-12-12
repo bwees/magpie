@@ -3,7 +3,7 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { Skeleton } from '$lib/components/ui/skeleton';
-	import { formatWhen } from '$lib/activity/format';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import { LoadStatus } from '$lib/load-status';
 	import type { BlocklistManager } from './blocklist-manager.svelte';
 	import { REASON_LABELS } from './downloads';
@@ -39,9 +39,16 @@
 						<span class="truncate text-sm">{entry.titleName}</span>
 						<span class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
 							<Badge variant="destructive">{REASON_LABELS[entry.reason] ?? entry.reason}</Badge>
-							{formatWhen(entry.at)}
+							<RelativeTime at={entry.at} />
 							{#if entry.expiresAt}
-								· {manager.isExpired(entry) ? 'expired' : `until ${formatWhen(entry.expiresAt)}`}
+								<span>
+									·
+									{#if manager.isExpired(entry)}
+										expired
+									{:else}
+										expires <RelativeTime at={entry.expiresAt} />
+									{/if}
+								</span>
 							{/if}
 						</span>
 					</div>

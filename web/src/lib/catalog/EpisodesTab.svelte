@@ -3,7 +3,7 @@
 	import Flag from '@lucide/svelte/icons/flag';
 	import Search from '@lucide/svelte/icons/search';
 	import TextSearch from '@lucide/svelte/icons/text-search';
-	import { LoadStatus } from '$lib/activity/activity-source';
+	import { LoadStatus } from '$lib/load-status';
 	import type { TitlePipeline } from '$lib/activity/title-pipeline.svelte';
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import { Button } from '$lib/components/ui/button';

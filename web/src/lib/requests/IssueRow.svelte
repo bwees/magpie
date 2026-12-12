@@ -3,7 +3,7 @@
 	import * as Avatar from '$lib/components/ui/avatar';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
-	import { formatWhen } from '$lib/activity/format';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import type { IssueResponse } from '$lib/sdk';
 	import { initials } from './requests';
 	import { ACTION_LABELS, IssueAction, IssueStatus, KIND_LABELS, PENDING_LABELS } from './issues';
@@ -41,7 +41,7 @@
 				</Avatar.Fallback>
 			</Avatar.Root>
 			<span class="truncate">{issue.reporter.displayName || 'Unknown user'}</span>
-			<span>· {formatWhen(issue.createdAt)}</span>
+			<span>· <RelativeTime at={issue.createdAt} /></span>
 			<span class="flex items-center gap-1" title={commentLabel}>
 				· <MessageSquare class="size-3.5" />
 				<span class="tabular-nums">{issue.comments}</span>
