@@ -27,7 +27,7 @@ What happened, and telling the right people. Activity records every durable even
 |---|---|
 | `activity_timeline` | `id`, `event_id` (unique), `title_id`, `episode_ids` JSON, `type`, `severity` (`INFO` \| `WARN` \| `ERROR`), `text`, `detail`, `at` |
 | `activity_history` | `id`, `event_id` (unique), `type`, `severity`, `title_id` (nullable), `title_name` (the name when recorded, kept after removal), `episode_ids` JSON, `summary`, `detail`, `at` |
-| `activity_pipeline` | PK (`title_id`, `episode_id`; `episode_id` = `""` for movies), `season`, `number` (sort order, from `catalog.Reader` and `EpisodeGroupChanged`), facet columns `wanted`, `search`, `download`, `file`, `media_file_id`, `jellyfin`, `note` (the latest event's own detail), `stage`, `failed`, `detail`, `subs_chip` JSON, `transcode_chip` JSON, `last_event_id`, `updated_at` |
+| `activity_pipeline` | PK (`title_id`, `episode_id`; `episode_id` = `""` for movies), `season`, `number` (sort order, from `catalog.Reader` and `EpisodeGroupChanged`), facet columns `wanted`, `search`, `download`, `file`, `media_file_id`, `jellyfin`, `note` (the latest event's own detail), `stage`, `failed`, `detail`, `subs_chip` JSON, `steps` JSON (download, import, subtitles and transcode), `last_event_id`, `updated_at` |
 | `activity_attention` | `id`, `kind` (`REQUEST_PENDING` \| `ISSUE_OPEN` \| `PIPELINE_FAILED` \| `AGENT_OFFLINE` \| `SERVICE_DOWN` \| `TRANSCODE_FAILED`), `ref` (request/issue/title/media file/agent/service ID), `title_id?`, `text`, `action` (`APPROVE` \| `REGRAB` \| `SEARCH_AGAIN` \| `RETRY` \| `VIEW_AGENT` \| `OPEN_TITLE` \| `OPEN_SETTINGS`; the UI picks the label and the owner's endpoint), `opened_at`, `opened_event_id`, `cleared_at?`, `cleared_event_id?`; unique open (`kind`, `ref`); unique (`kind`, `opened_event_id`) and (`kind`, `cleared_event_id`) so a redelivered event changes nothing |
 | `activity_refs` | PK (`kind` `MEDIA_FILE` \| `DOWNLOAD` \| `SEARCH`, `ref`), `title_id`, `episode_ids` JSON. Written by every handler from `FileImported`, `ReleaseGrabbed`/`DownloadCompleted` and `SearchStarted`, so events carrying only a file, download or search ID find their title |
 | `activity_removed_titles` | `title_id` PK, `removed_at`. Events arriving after `catalog.TitleRemoved` (e.g. `FileDeleted{TITLE_REMOVED}`) add nothing to that title's timeline or pipeline |
@@ -39,7 +39,7 @@ What happened, and telling the right people. Activity records every durable even
 ```go
 package api
 
-// Main stages only. Subtitles and transcode are separate chips beside the bar.
+// Main stages only. Subtitles and transcode are separate steps.
 type Stage string // REQUESTED | SEARCHING | DOWNLOADING | IMPORTING | AVAILABLE
 
 type PipelineRow struct {
@@ -50,8 +50,8 @@ type PipelineRow struct {
     Failed    bool
     Detail    string // human text, e.g. "Waiting for Jellyfin", "No accepted release"
     Download  *domain.DownloadID // set while download=ACTIVE: the UI overlays live % from ephemeral DownloadProgressed
-    Subs      *SubsChip      // nil until a file exists
-    Transcode *TranscodeChip // nil until the file is eligible (CutoffMet) or skipped
+    Subs      *SubsChip // nil until a file exists
+    Steps     Steps
     Updated   time.Time
 }
 
@@ -61,11 +61,15 @@ type SubsChip struct {
     Missing   []domain.Language
 }
 
-type TranscodeChip struct {
-    State   string // QUEUED | RUNNING | DONE | SKIPPED | FAILED
-    Saved   *int   // percent saved, when DONE
-    Reason  string // skip/failure reason
-    Job     *domain.JobID // RUNNING: the UI overlays live % from ephemeral transcode.JobProgressed
+type Steps struct {
+    Download, Import, Subtitles, Transcode Step
+}
+
+type Step struct {
+    State   string        // NONE | QUEUED | RUNNING | DONE | SKIPPED | FAILED
+    At      *time.Time    // when the step reached State
+    Reason  string        // skip/failure reason
+    Job     *domain.JobID // transcode RUNNING: the UI overlays live % from ephemeral transcode.JobProgressed
 }
 
 type AttentionItem struct {
@@ -200,7 +204,7 @@ Every durable event other contexts and the platform publish is handled by the ha
 | `transcode.TranscodeSkipped` | `transcode=SKIPPED` with reason |
 | `transcode.JobFailed` (transcode kind, `Final`) | `transcode=FAILED` |
 | `transcode.JobFailed` (transcode kind, not `Final`) | `transcode=QUEUED`: the job waits for its next attempt, whose `JobStarted` sets `RUNNING` again |
-| `transcode.JobCancelled` | no `transcode` chip |
+| `transcode.JobCancelled` | `transcode` step cleared |
 | `library.FileTranscoded` | `transcode=DONE`, saved % from sizes |
 | `library.ItemAvailable` | `jellyfin=true` |
 | `library.FileDeleted` | `REMOVED` / `TITLE_REMOVED` / `ROOT_FOLDER_REMOVED`: `file=NONE`, transcode/subtitles/jellyfin cleared. `UPGRADED`: no change, because the row already reflects the replacing file from its `FileImported`. |
@@ -210,7 +214,7 @@ Which rows an event changes:
 - `SearchCompleted` and `DownloadFailed` use the episodes their `SearchStarted` / `ReleaseGrabbed` named; `ImportFailed` finds its title through the download.
 - File events (`CoverageSettled`, `Job…`, `TranscodeSkipped`, `FileTranscoded`, `FileDeleted`) change the rows whose `media_file_id` is that file, so late events for a replaced file change nothing.
 - `ReleaseRejected` with a `Download` changes the rows whose current download is that ID, whatever its order against the fallback's `ReleaseGrabbed`; rows the fallback covers are moved by that `ReleaseGrabbed`. Its detail then goes on the title's other rows that are searching or downloading. Without a `Download` (rejected before the grab, or stored before the field existed), only the detail changes.
-- `FileImported` also stores `media_file_id` and clears the transcode chip: the new file isn't eligible yet.
+- `FileImported` also stores `media_file_id` and clears the transcode step: the new file isn't eligible yet.
 - The detail is the latest event's note ("Rejected: …", "No accepted release", a failure reason) unless a stage rule names one.
 
 ### Stage derivation
@@ -235,11 +239,8 @@ Shown beside the bar; they never change the main stage.
 | Subs | `subtitles=PENDING` | "Subs …" |
 | | `subtitles=SETTLED`, none missing | "Subs ✓ en, es" |
 | | `subtitles=SETTLED`, some missing | "Subs ✓ en · es missing" |
-| Transcode | `QUEUED` | "Transcode queued" |
-| | `RUNNING` | "Transcode 41%" (live % from ephemeral `JobProgressed`, never stored) |
-| | `DONE` | "Transcoded −62%" |
-| | `SKIPPED` | "Original kept" (reason on hover) |
-| | `FAILED` | "Transcode failed" (failed styling) |
+
+The transcode state is not a chip. It is the `transcode` step in `Steps`. The live % of a running job comes from ephemeral `JobProgressed` and is never stored.
 
 ### Attention items
 
@@ -338,7 +339,7 @@ Implemented in `internal/adapters/shoutrrr` with the nicholas-fedor fork of shou
   - `WARN`: `ReleaseRejected`, `TranscodeSwapRejected`, `AgentOffline`, `SearchCompleted{NOTHING_ACCEPTED}`, non-final `JobFailed`.
 - **Pipeline repair:** once per boot, a backlite job (`activity.repair-pipeline`) checks the rows still waiting on a download or a running transcode against their owners. Earlier releases left such rows behind, because `ReleaseRejected` carried no download and a non-final `JobFailed` changed nothing.
   - `download=ACTIVE` whose download isn't in `acquisition.Reader.ActiveDownloads` → `download=` cleared.
-  - `transcode=RUNNING` whose job (`transcode.Reader.Job`) is `QUEUED` or `OFFERED` → `QUEUED`; cancelled or unknown → chip cleared. Other states keep the chip.
+  - `transcode=RUNNING` whose job (`transcode.Reader.Job`) is `QUEUED` or `OFFERED` → `QUEUED`; cancelled or unknown → step cleared. Other states keep the step.
   - A row an event changed since the job read it is left alone. `last_event_id` is kept, so events still queued apply after the repair. Changed titles get their `PIPELINE_FAILED` item opened or cleared and a `ProjectionUpdated`.
 - **"Needs you"** (home screen) is the attention list Activity owns (table above). The UI reads `GET /api/activity/attention`, updates it from `AttentionChanged`, and calls the owning context's API for each action (approve → Requests, search again → Acquisition, view agent → Transcode).
 - **Limits:** at most 10 notification URLs per user. A URL is validated on save; invalid → `422`. The 11th URL, and a kind the caller's role may not hold, are also `422`, each with its own problem type (`invalid-notification-url`, `notification-url-limit`, `notification-kind-not-allowed`).
@@ -352,7 +353,7 @@ Implemented in `internal/adapters/shoutrrr` with the nicholas-fedor fork of shou
 2. **Given** the same event is delivered twice, **then** exactly one timeline row, one history row and one pipeline update exist.
 3. **Given** a movie at `SEARCHING`, **when** `ReleaseGrabbed` then `DownloadCompleted` then `FileImported` arrive, **then** the stage moves `DOWNLOADING` → `IMPORTING` → `IMPORTING` ("Waiting for Jellyfin") until `ItemAvailable` and the Subs chip is "Subs …".
 4. **Given** a file imported, **when** `ItemAvailable` arrives, **then** the stage is `AVAILABLE` even while subtitles are still pending; after `CoverageSettled{Satisfied: [en]}` the Subs chip is "Subs ✓ en".
-5. **Given** an available file, **when** `JobQueued` then `JobStarted` then `FileTranscoded` arrive, **then** the stage stays `AVAILABLE` and the Transcode chip goes "Transcode queued" → RUNNING (with job ID) → "Transcoded −N%".
+5. **Given** an available file, **when** `JobQueued` then `JobStarted` then `FileTranscoded` arrive, **then** the stage stays `AVAILABLE` and the transcode step goes `QUEUED` → `RUNNING` (with job ID) → `DONE`.
 6. **Given** an available file, **when** an upgrade `ReleaseGrabbed` arrives, **then** `DOWNLOADING` with detail "Upgrade".
 7. **Given** `SearchCompleted{Outcome: NOTHING_ACCEPTED}`, **then** `SEARCHING` with `failed=true`, and `TitleStages` returns that row for the title.
 8. **Given** events for one episode arrive out of order (older ULID after newer), **then** the older event doesn't change that row's facets.
@@ -368,9 +369,9 @@ Implemented in `internal/adapters/shoutrrr` with the nicholas-fedor fork of shou
 18. **Given** `RequestCreated` for request R, **then** one `REQUEST_PENDING` attention item opens and `AttentionChanged{Open: true, Count: n+1}` is published; **when** `RequestApproved` for R arrives, **then** it clears with `AttentionChanged{Open: false}`; redelivery of either changes nothing.
 19. **Given** `AgentOffline` for agent A delivered twice, **then** one `AGENT_OFFLINE` item exists; `AgentOnline` clears it.
 20. **Given** `transcode.JobFailed{Final: false}`, **then** no notification and no attention item; with `Final: true`, both.
-21. **Given** a running transcode, **when** `JobFailed{Final: false}` arrives, **then** the Transcode chip is `QUEUED` and the row leaves "Live now"; the next attempt's `JobStarted` sets `RUNNING` again.
+21. **Given** a running transcode, **when** `JobFailed{Final: false}` arrives, **then** the transcode step is `QUEUED` and the row leaves "Live now"; the next attempt's `JobStarted` sets `RUNNING` again.
 22. **Given** a season pack D downloading two episodes and a fallback grab covering the first, **when** `ReleaseRejected{Download: D, Next: fallback}` arrives, **then** the first episode keeps downloading the fallback and the second has no download, with detail "Rejected: <reason>".
-23. **Given** a row downloading a download that left qBittorrent, or running a job back in `QUEUED`, **when** the pipeline repair runs, **then** the download is cleared or the chip is `QUEUED`; an event read before the repair still applies after it.
+23. **Given** a row downloading a download that left qBittorrent, or running a job back in `QUEUED`, **when** the pipeline repair runs, **then** the download is cleared or the transcode step is `QUEUED`; an event read before the repair still applies after it.
 24. **Given** open `AGENT_OFFLINE` and `REQUEST_PENDING` items, **when** an admin clears attention, **then** both close with `AttentionChanged{Open: false, Count: 0}`; a later `AgentOnline` changes nothing and a later `AgentOffline` opens a new item. A requester gets `403`.
 25. **Contract (Reader fake vs real):**
     - Ordering: newest first.
