@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
-import { FakeApi } from './fake-api';
+import { FakeApi, LIVE_PATH } from './fake-api';
 import {
 	FAILED_CHECK_REASON,
 	LONG_REQUEST_REASON,
@@ -592,3 +592,28 @@ test('requester Home shows the requested season’s stage and why a request was 
 	await expect(requests.getByText(W5_DECLINE_REASON)).toBeVisible();
 	await expect(page.getByRole('link', { name: 'See all' })).toHaveAttribute('href', '/requests');
 });
+
+test('the request status filters are pressed buttons, not tabs (SH13)', async ({ page }) => {
+	await visit(page, '/requests');
+	const filters = page.getByRole('group', { name: 'Request status' });
+	await expect(filters.getByRole('tab')).toHaveCount(0);
+	await filters.getByRole('button', { name: /^Declined/ }).click();
+	await expect(filters.getByRole('button', { pressed: true })).toHaveText(/^Declined/);
+});
+
+const RECONNECTING = 'Reconnecting…';
+
+test('the reconnect status keeps its text for screen readers (SH14)', async ({ page }) => {
+	await page.routeWebSocket(LIVE_PATH, (socket) => socket.onMessage(() => socket.close()));
+	await visit(page, '/');
+	await expect(page.getByRole('status').getByText(RECONNECTING)).toBeVisible();
+});
+
+for (const path of ['/', '/activity']) {
+	test(`every progress bar on ${path} has a name (SH14)`, async ({ page }) => {
+		await visit(page, path);
+		const bars = await page.getByRole('progressbar').all();
+		expect(bars.length).toBeGreaterThan(0);
+		for (const bar of bars) await expect(bar).toHaveAccessibleName(/progress/i);
+	});
+}
