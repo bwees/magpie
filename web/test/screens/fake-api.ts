@@ -1,4 +1,4 @@
-import type { Page, Route } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import type { MeResponse, SearchResponse, StartSearchRequest } from '../../src/lib/sdk';
 import * as data from './fake-data';
 import * as settings from './fake-data-settings';
@@ -27,8 +27,21 @@ function searchById(id: string): SearchResponse {
 	return SEARCHES.find((search) => search.searchId === id) ?? data.SEARCH;
 }
 
+const OK = 200;
 const NOT_FOUND = 404;
 const SVG_TYPE = 'image/svg+xml';
+const JSON_TYPE = 'application/json';
+export const LIVE_PATH = /\/api\/live$/;
+
+export interface FakeResponse {
+	status: number;
+	contentType: string;
+	body: string;
+}
+
+function json(status: number, value: unknown): FakeResponse {
+	return { status, contentType: JSON_TYPE, body: JSON.stringify(value) ?? '' };
+}
 const POSTER_PATH = /^\/api\/catalog\/images\/([^/]+)\/poster$/;
 const ME_PATH = /^\/api\/identity\/me$/;
 
@@ -222,29 +235,30 @@ export class FakeApi {
 	}
 
 	async install(page: Page): Promise<void> {
-		await page.routeWebSocket(/\/api\/live$/, () => {});
-		await page.route(/\/api\//, (route) => this.#answer(route));
+		await page.routeWebSocket(LIVE_PATH, () => {});
+		await page.route(/\/api\//, (route) => {
+			const request = route.request();
+			return route.fulfill(
+				this.answer(request.method(), new URL(request.url()), request.postDataJSON())
+			);
+		});
 	}
 
-	async #answer(route: Route): Promise<void> {
-		const request = route.request();
-		const url = new URL(request.url());
+	answer(method: string, url: URL, body: unknown): FakeResponse {
 		const poster = url.pathname.match(POSTER_PATH);
-		if (poster) {
-			return route.fulfill({ contentType: SVG_TYPE, body: posterSvg(poster[1]) });
-		}
+		if (poster) return { status: OK, contentType: SVG_TYPE, body: posterSvg(poster[1]) };
 		const me: Endpoint = { path: ME_PATH, respond: () => this.me };
 		for (const endpoint of [...this.#overrides, me, ...ENDPOINTS]) {
 			const match = url.pathname.match(endpoint.path);
 			if (
 				match &&
-				(endpoint.method ?? Method.GET) === request.method() &&
+				(endpoint.method ?? Method.GET) === method &&
 				(endpoint.when?.(url.searchParams) ?? true)
 			) {
-				return route.fulfill({ json: endpoint.respond(url, match, request.postDataJSON()) });
+				return json(OK, endpoint.respond(url, match, body));
 			}
 		}
-		this.unhandled.push(`${request.method()} ${url.pathname}${url.search}`);
-		return route.fulfill({ status: NOT_FOUND, json: { title: 'Not in the fake API' } });
+		this.unhandled.push(`${method} ${url.pathname}${url.search}`);
+		return json(NOT_FOUND, { title: 'Not in the fake API' });
 	}
 }

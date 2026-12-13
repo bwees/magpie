@@ -25,6 +25,11 @@ description = "Run the SvelteKit dev server"
 dir = "web"
 run = "pnpm dev"
 
+[tasks."dev:fake"]
+description = "Run the SvelteKit dev server with fake data and no Go server (FAKE_API_ROLE=requester signs in as a requester)"
+dir = "web"
+run = "pnpm dev:fake"
+
 [tasks.dev]
 description = "Run the server and web dev servers together"
 depends = ["dev:server", "dev:web"]
