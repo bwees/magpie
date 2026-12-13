@@ -7,8 +7,7 @@ export enum LoadStatus {
 
 /** What a loading, error or empty state shows for a block of data. */
 export interface BlockView {
-	/** Also takes the activity code's copy of LoadStatus, which has the same values. */
-	status: `${LoadStatus}`;
+	status: LoadStatus;
 	error: string;
 	empty: boolean;
 }

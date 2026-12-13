@@ -1,5 +1,6 @@
 import { apiErrorMessage } from '$lib/sdk';
-import { LoadStatus, PAGE_SIZE } from './activity-source';
+import { LoadStatus } from '$lib/load-status';
+import { PAGE_SIZE } from './activity-source';
 
 export interface FeedEntry {
 	eventId: string;

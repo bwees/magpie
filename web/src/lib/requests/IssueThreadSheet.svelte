@@ -7,7 +7,7 @@
 	import * as Sheet from '$lib/components/ui/sheet';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { Textarea } from '$lib/components/ui/textarea';
-	import { formatWhen } from '$lib/activity/format';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import { titlePath } from '$lib/catalog/images';
 	import { LoadStatus } from '$lib/load-status';
 	import { initials } from './requests';
@@ -47,7 +47,7 @@
 			<Sheet.Description>
 				{#if issue}
 					{KIND_LABELS[issue.kind as keyof typeof KIND_LABELS] ?? issue.kind} issue reported by
-					{issue.reporter.displayName || 'an unknown user'} · {formatWhen(issue.createdAt)}
+					{issue.reporter.displayName || 'an unknown user'} · <RelativeTime at={issue.createdAt} />
 				{:else}
 					{tab.threadHeading}
 				{/if}
@@ -96,7 +96,7 @@
 									<span class="font-medium text-foreground">
 										{comment.author.displayName || 'Unknown user'}
 									</span>
-									· {formatWhen(comment.createdAt)}
+									· <RelativeTime at={comment.createdAt} />
 								</div>
 								<p class="whitespace-pre-wrap">{comment.body}</p>
 							</div>

@@ -6,7 +6,7 @@
 	import * as Card from '$lib/components/ui/card';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { Switch } from '$lib/components/ui/switch';
-	import { formatWhen } from '$lib/activity/format';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import { LoadStatus } from '$lib/load-status';
 	import type { LibraryScanManager } from './library-scan.svelte';
 
@@ -44,7 +44,7 @@
 						<LoaderCircle class="mr-1 inline size-4 animate-spin align-text-bottom text-primary" />
 						Scanning the root folders…
 					{:else if scan.scan?.finishedAt}
-						Last scan {formatWhen(scan.scan.finishedAt)} reported {scan.scan.reported}
+						Last scan <RelativeTime at={scan.scan.finishedAt} /> reported {scan.scan.reported}
 						{scan.scan.reported === 1 ? 'folder' : 'folders'}.
 					{:else}
 						The library hasn't been scanned yet.

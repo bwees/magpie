@@ -42,9 +42,3 @@ export enum Projection {
 	HISTORY = 'HISTORY',
 	PIPELINE = 'PIPELINE'
 }
-
-export enum LoadStatus {
-	LOADING = 'LOADING',
-	READY = 'READY',
-	ERROR = 'ERROR'
-}

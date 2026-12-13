@@ -2,7 +2,8 @@
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { titlePath } from '$lib/catalog/images';
 	import { StatusTone, TONE_SOFT, TONE_TEXT } from '$lib/components/status';
-	import { formatClockTime, formatFullDate, formatRelative } from '$lib/format';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
+	import { formatClockTime, formatFullDate } from '$lib/format';
 	import { cn } from '$lib/utils';
 	import { CATEGORY_ICONS, categoryTone } from './event-icons';
 	import { episodeScope, foldSteps, handledLabel, type Run } from './run-log';
@@ -22,6 +23,7 @@
 	} = $props();
 
 	const FACT_SEPARATOR = ' · ';
+	const TIME_CLASS = 'type-meta ml-auto shrink-0 pl-1 tabular-nums';
 
 	const Icon = $derived(CATEGORY_ICONS[run.category]);
 	const scope = $derived(episodeScope(run.episodes));
@@ -49,13 +51,13 @@
 			{#if scope}
 				<span class="type-meta shrink-0">{scope}</span>
 			{/if}
-			<time
-				class="type-meta ml-auto shrink-0 pl-1 tabular-nums"
-				datetime={run.newest}
-				title={formatFullDate(run.newest)}
-			>
-				{clock ? formatClockTime(run.newest) : formatRelative(run.newest)}
-			</time>
+			{#if clock}
+				<time class={TIME_CLASS} datetime={run.newest} title={formatFullDate(run.newest)}>
+					{formatClockTime(run.newest)}
+				</time>
+			{:else}
+				<RelativeTime at={run.newest} class={TIME_CLASS} />
+			{/if}
 		</div>
 		<p class="type-meta mt-0.5">
 			<span

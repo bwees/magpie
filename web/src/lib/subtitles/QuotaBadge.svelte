@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { Badge } from '$lib/components/ui/badge';
-	import { formatWhen } from '$lib/activity/format';
+	import { formatRelative } from '$lib/format';
 	import type { QuotaResponse } from '$lib/sdk';
 	import { quotaLabel } from './subtitles';
 
@@ -16,7 +16,7 @@
 	<Badge
 		variant="outline"
 		class={empty ? 'border-amber-500/50 text-amber-500' : 'border-primary/50 text-primary'}
-		title={quota.resetAt ? `Resets ${formatWhen(quota.resetAt)}` : undefined}
+		title={quota.resetAt ? `Resets ${formatRelative(quota.resetAt)}` : undefined}
 	>
 		{label}
 	</Badge>

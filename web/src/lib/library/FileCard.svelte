@@ -5,7 +5,7 @@
 	import DetailPopover from '$lib/components/DetailPopover.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
-	import { formatWhen } from '$lib/activity/format';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import type { MediaFileResponse } from '$lib/sdk';
 	import { formatSize } from '$lib/format';
 	import FileSubtitles from '$lib/subtitles/FileSubtitles.svelte';
@@ -93,7 +93,7 @@
 					<dd class="tabular-nums">{cutoff.cfScore}</dd>
 				{/if}
 				<dt class="text-muted-foreground">Imported</dt>
-				<dd>{formatWhen(file.importedAt)}</dd>
+				<dd><RelativeTime at={file.importedAt} /></dd>
 			</dl>
 		</DetailPopover>
 		{#if manageFiles}

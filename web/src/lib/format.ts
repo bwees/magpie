@@ -9,6 +9,7 @@ const WEEK_MS = 7 * DAY_MS;
 
 const JUST_NOW = 'just now';
 const YESTERDAY = 'yesterday';
+const TOMORROW = 'tomorrow';
 
 const THIS_YEAR = new Intl.DateTimeFormat(LOCALE, { month: 'short', day: 'numeric' });
 const OTHER_YEAR = new Intl.DateTimeFormat(LOCALE, {
@@ -17,15 +18,20 @@ const OTHER_YEAR = new Intl.DateTimeFormat(LOCALE, {
 	year: 'numeric'
 });
 
-/** "3 min ago", "2 h ago", "yesterday", "4 days ago", then "Sep 21", and "Mar 12, 2025" in other years. */
+/**
+ * "3 min ago", "2 h ago", "yesterday", "4 days ago", then "Sep 21", and "Mar 12, 2025" in other years.
+ * A future time reads "in 3 min", "in 2 h", "tomorrow", "in 4 days".
+ */
 export function formatRelative(at: string, now = Date.now()): string {
 	const then = new Date(at);
-	const age = now - then.getTime();
-	if (age < MINUTE_MS) return JUST_NOW;
-	if (age < HOUR_MS) return `${Math.floor(age / MINUTE_MS)} min ago`;
-	if (age < DAY_MS) return `${Math.floor(age / HOUR_MS)} h ago`;
-	if (age < 2 * DAY_MS) return YESTERDAY;
-	if (age < WEEK_MS) return `${Math.floor(age / DAY_MS)} days ago`;
+	const past = now >= then.getTime();
+	const span = Math.abs(now - then.getTime());
+	const relative = (amount: string) => (past ? `${amount} ago` : `in ${amount}`);
+	if (span < MINUTE_MS) return JUST_NOW;
+	if (span < HOUR_MS) return relative(`${Math.floor(span / MINUTE_MS)} min`);
+	if (span < DAY_MS) return relative(`${Math.floor(span / HOUR_MS)} h`);
+	if (span < 2 * DAY_MS) return past ? YESTERDAY : TOMORROW;
+	if (span < WEEK_MS) return relative(`${Math.floor(span / DAY_MS)} days`);
 	const sameYear = then.getFullYear() === new Date(now).getFullYear();
 	return (sameYear ? THIS_YEAR : OTHER_YEAR).format(then);
 }
