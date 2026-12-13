@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"magpie/internal/domain"
+	"magpie/internal/library/api"
 
 	"gorm.io/gorm"
 )
@@ -15,7 +16,6 @@ import (
 var (
 	ErrInvalidRootFolder = errors.New("library: invalid root folder")
 	ErrRootFolderExists  = errors.New("library: that folder is already a root folder")
-	ErrRootFolderInUse   = errors.New("library: the root folder still holds media files")
 )
 
 // writeProbeName is created and removed in a new root folder to check that Magpie can write there.
@@ -92,15 +92,18 @@ func (s *Service) AddRootFolder(ctx context.Context, kind domain.MediaKind, path
 	return check.Folders[0], nil
 }
 
-// RemoveRootFolder forgets an empty root folder; its files on disk are left alone.
+// RemoveRootFolder forgets a root folder and the files in it, publishing FileDeleted{ROOT_FOLDER_REMOVED}
+// for each. The files stay on disk.
 func (s *Service) RemoveRootFolder(ctx context.Context, id string) error {
+	files, err := s.deps.Repo.FilesInRootFolder(ctx, id)
+	if err != nil {
+		return err
+	}
 	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		var files int64
-		if err := tx.Model(&mediaFileRow{}).Where("root_folder_id = ?", id).Count(&files).Error; err != nil {
-			return err
-		}
-		if files > 0 {
-			return ErrRootFolderInUse
+		for _, f := range files {
+			if err := s.forgetFile(tx, f, api.DeleteRootFolderRemoved); err != nil {
+				return err
+			}
 		}
 		result := tx.Where("id = ?", id).Delete(&rootFolderRow{})
 		if result.Error == nil && result.RowsAffected == 0 {

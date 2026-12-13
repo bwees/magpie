@@ -11,7 +11,6 @@ import {
 } from '$lib/sdk';
 import { LoadStatus } from '$lib/load-status';
 import { MediaKind } from '$lib/library/library';
-import { canRemove } from './root-folders';
 
 export interface RootFoldersApi {
 	check: () => Promise<HardlinkCheckResponse>;
@@ -86,9 +85,8 @@ export class RootFoldersManager {
 		}
 	}
 
-	/** Opens the remove dialog. A folder with tracked titles cannot be removed. */
 	askRemove(folder: RootFolderResponse): void {
-		if (canRemove(folder)) this.pendingRemove = folder;
+		this.pendingRemove = folder;
 	}
 
 	cancelRemove(): void {

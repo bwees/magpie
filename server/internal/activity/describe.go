@@ -355,8 +355,11 @@ func init() {
 	})
 	on(func(e libraryapi.FileDeleted) description {
 		d := description{subject: titled(e.Title, episodeIDs(e.Episodes)...), Text: "File deleted", Detail: e.Path}
-		if e.Reason == libraryapi.DeleteUpgraded {
+		switch e.Reason {
+		case libraryapi.DeleteUpgraded:
 			d.Text = "Old file replaced"
+		case libraryapi.DeleteRootFolderRemoved:
+			d.Text = "File no longer tracked"
 		}
 		return d
 	})

@@ -20,6 +20,8 @@ const (
 	DeleteUpgraded     DeleteReason = "UPGRADED"
 	DeleteRemoved      DeleteReason = "REMOVED"
 	DeleteTitleRemoved DeleteReason = "TITLE_REMOVED"
+	// DeleteRootFolderRemoved: Magpie stops tracking the file, which stays on disk.
+	DeleteRootFolderRemoved DeleteReason = "ROOT_FOLDER_REMOVED"
 )
 
 type SwapRejectReason string
