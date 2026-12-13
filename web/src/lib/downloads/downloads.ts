@@ -71,6 +71,17 @@ export function isQuiet(state: string): boolean {
 	return state === DownloadState.AWAITING_METADATA || state === DownloadState.STALLED;
 }
 
+/** The states of a transfer that has not finished. The other downloads only seed or wait for import. */
+const ACTIVE_STATES: string[] = [
+	DownloadState.AWAITING_METADATA,
+	DownloadState.DOWNLOADING,
+	DownloadState.STALLED
+];
+
+export function isActive(state: string): boolean {
+	return ACTIVE_STATES.includes(state);
+}
+
 export function isFinished(state: string): boolean {
 	return state === DownloadState.COMPLETED || state === DownloadState.SEEDING;
 }

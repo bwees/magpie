@@ -102,3 +102,8 @@ export function formatSpeed(bytesPerSecond: number | undefined): string {
 	if (bytesPerSecond === undefined || Number.isNaN(bytesPerSecond)) return NO_SAMPLE;
 	return scaled(Math.max(bytesPerSecond, 0), SPEED_UNITS, FIRST_DECIMAL_SPEED_UNIT);
 }
+
+/** "1 agent", "2 agents". */
+export function plural(count: number, one: string, many: string): string {
+	return `${count} ${count === 1 ? one : many}`;
+}

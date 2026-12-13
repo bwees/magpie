@@ -1,4 +1,5 @@
 import type { TimelineEntryResponse } from '$lib/sdk';
+import { plural } from '$lib/format';
 import {
 	EventCategory,
 	EventType,
@@ -120,10 +121,6 @@ export function episodeScope(
 		if (contiguous) return `${head}–E${pad(last.number)}`;
 	}
 	return plural(ids.length, 'episode', 'episodes');
-}
-
-function plural(count: number, one: string, many: string): string {
-	return `${count} ${count === 1 ? one : many}`;
 }
 
 function count<T extends LogEntry>(entries: T[], type: EventType, severity?: Severity): number {

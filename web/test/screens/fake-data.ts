@@ -907,6 +907,22 @@ export const DOWNLOADS: DownloadResponse[] = [
 		sizeBytes: 11 * GIB,
 		quality: BLURAY_1080,
 		completedAt: ago(DAY_MS)
+	}),
+	download({
+		id: 'D4',
+		title: 'M3',
+		titleName: 'Past Lives',
+		releaseName: 'Past.Lives.2023.1080p.BluRay.x264-SPARKS',
+		indexer: 'IPTorrents',
+		state: DownloadState.COMPLETED,
+		progress: 1,
+		speedBps: 0,
+		etaSeconds: 0,
+		ratio: 2.1,
+		uploadBps: 0,
+		sizeBytes: 9 * GIB,
+		quality: BLURAY_1080,
+		completedAt: ago(2 * DAY_MS)
 	})
 ];
 

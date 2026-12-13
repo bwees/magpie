@@ -1,12 +1,15 @@
 import type { AgentResponse, HistoryEntryResponse, ImportResponse } from '$lib/sdk';
 import { SvelteSet } from 'svelte/reactivity';
+import { StatusTone } from '$lib/components/status';
+import { plural } from '$lib/format';
 import type { ImportActions } from './problems-inbox.svelte';
 import { groupRuns, type Run } from './run-log';
 import { BlocklistManager } from '$lib/downloads/blocklist-manager.svelte';
 import { DownloadsManager } from '$lib/downloads/downloads-manager.svelte';
 import { Throughput } from '$lib/downloads/throughput.svelte';
 import { ImportsManager } from '$lib/library/imports-manager.svelte';
-import { AgentsManager } from '$lib/transcode/agents-manager.svelte';
+import { LoadStatus } from '$lib/load-status';
+import { AgentsManager, LoadState as AgentsLoad } from '$lib/transcode/agents-manager.svelte';
 import { GpuJobsManager } from '$lib/transcode/gpu-jobs-manager.svelte';
 import { SLOT_STATES } from '$lib/transcode/gpu-jobs';
 import { SDK_SOURCE, type ActivitySource, type LiveEvents } from './activity-source';
@@ -20,6 +23,11 @@ export enum ActivitySheet {
 
 /** Recent on the Activity page shows this many runs. The rest are on the History page. */
 export const RECENT_RUNS = 5;
+
+export interface LiveCount {
+	label: string;
+	tone: StatusTone;
+}
 
 export interface BoardParts {
 	downloads: DownloadsManager;
@@ -136,6 +144,27 @@ export class ActivityBoard {
 		return this.jobs.jobs.filter(
 			(job) => job.agent === agent.id && !job.prefetched && SLOT_STATES.includes(job.state)
 		).length;
+	}
+
+	/**
+	 * "Live now" on top of the page. Empty when nothing downloads or runs on a GPU, and undefined
+	 * until the counts load.
+	 */
+	get liveNow(): LiveCount[] | undefined {
+		const loaded =
+			this.downloads.status === LoadStatus.READY &&
+			this.jobs.status === LoadStatus.READY &&
+			this.agents.loadState === AgentsLoad.READY;
+		if (!loaded) return undefined;
+		const downloading = this.downloads.active.length;
+		const running = this.jobs.running.length;
+		if (downloading + running === 0) return [];
+		const online = this.agents.agents.filter((agent) => agent.online).length;
+		return [
+			{ label: `${downloading} downloading`, tone: StatusTone.ACQUIRING },
+			{ label: plural(running, 'GPU job', 'GPU jobs'), tone: StatusTone.PROCESSING },
+			{ label: `${plural(online, 'agent', 'agents')} online`, tone: StatusTone.DONE }
+		];
 	}
 
 	open(sheet: ActivitySheet): void {
