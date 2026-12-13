@@ -1,5 +1,7 @@
 <script lang="ts">
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import { cn } from '$lib/utils';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import LoadState from '$lib/components/LoadState.svelte';
 	import ThroughputStats from './ThroughputStats.svelte';
@@ -64,7 +66,7 @@
 		Downloads
 		{#if manager.downloads.length > 0}
 			<span class="ml-1 font-normal text-muted-foreground tabular-nums">
-				{manager.downloads.length}
+				{manager.countLabel}
 			</span>
 		{/if}
 	</h2>
@@ -92,7 +94,7 @@
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
-						{#each manager.downloads as d (d.id)}
+						{#each manager.shown as d (d.id)}
 							<Table.Row>
 								<Table.Cell class="min-w-0">{@render heading(d)}</Table.Cell>
 								<Table.Cell
@@ -116,7 +118,7 @@
 			</div>
 
 			<ul class="divide-y border-t @xl:hidden">
-				{#each manager.downloads as d (d.id)}
+				{#each manager.shown as d (d.id)}
 					<li class="flex flex-col gap-2 px-3 py-2.5">
 						<div class="flex items-start justify-between gap-2">
 							<div class="min-w-0 text-sm">{@render heading(d)}</div>
@@ -134,6 +136,19 @@
 					</li>
 				{/each}
 			</ul>
+			{#if manager.folded.length > 0}
+				<button
+					type="button"
+					class="flex w-full items-center justify-center gap-1 border-t px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:bg-muted/50"
+					aria-expanded={manager.showFolded}
+					onclick={() => manager.toggleFolded()}
+				>
+					{manager.foldLabel}
+					<ChevronRight
+						class={cn('size-4 transition-transform', manager.showFolded && 'rotate-90')}
+					/>
+				</button>
+			{/if}
 		</div>
 	</LoadState>
 </section>

@@ -1,6 +1,7 @@
 import type {
 	AttentionItemResponse,
 	DiscoverDetailResponse,
+	DownloadResponse,
 	IssueResponse,
 	MediaFileResponse,
 	PipelineRowResponse,
@@ -10,6 +11,7 @@ import type {
 	TranscodeSettingsResponse
 } from '$lib/sdk';
 import { Stage } from '$lib/activity/pipeline';
+import { DownloadState } from '$lib/downloads/downloads';
 import { stepsNotRun } from '$lib/activity/steps';
 import { MediaKind } from '$lib/catalog/title-page.svelte';
 import { Preset, ResolutionClass, TargetCodec } from '$lib/transcode/transcode-settings';
@@ -235,5 +237,31 @@ export function transcodeSettings(
 			}
 		],
 		...overrides
+	};
+}
+
+export function download(id: string, change: Partial<DownloadResponse> = {}): DownloadResponse {
+	return {
+		id,
+		title: 't1',
+		titleName: 'Movie Title',
+		episodes: [],
+		releaseName: `Movie.Title.2024.1080p.WEB-DL-${id}`,
+		indexer: 'Nyaa',
+		infoHash: 'h',
+		quality: { id: 3, name: 'WEBDL-1080p', source: 'WEBDL', resolution: 1080, revision: 1 },
+		cfScore: 0,
+		state: DownloadState.DOWNLOADING,
+		progress: 0.1,
+		speedBps: 0,
+		uploadBps: 0,
+		etaSeconds: 0,
+		ratio: 0,
+		sizeBytes: 1024 ** 3,
+		seedingMode: 'SEED_UNTIL_GOALS',
+		trigger: 'INTERACTIVE',
+		override: false,
+		grabbedAt: '2026-10-11T12:00:00Z',
+		...change
 	};
 }

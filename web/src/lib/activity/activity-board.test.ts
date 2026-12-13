@@ -1,8 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { AgentResponse, ImportResponse, JobListResponse, JobResponse } from '$lib/sdk';
+import type {
+	AgentResponse,
+	DownloadResponse,
+	ImportResponse,
+	JobListResponse,
+	JobResponse
+} from '$lib/sdk';
 import { BlocklistManager } from '$lib/downloads/blocklist-manager.svelte';
 import { DownloadsManager } from '$lib/downloads/downloads-manager.svelte';
+import { DownloadState } from '$lib/downloads/downloads';
 import { ImportStatus, MediaKind } from '$lib/library/library';
+import { download } from '$lib/testing/fixtures';
 import { ImportsManager } from '$lib/library/imports-manager.svelte';
 import { AgentsManager } from '$lib/transcode/agents-manager.svelte';
 import { GpuJobsManager } from '$lib/transcode/gpu-jobs-manager.svelte';
@@ -100,7 +108,7 @@ function parts(
 		history: vi.fn(async () => [])
 	};
 	const api = {
-		downloads: { list: vi.fn(async () => []), remove: vi.fn() },
+		downloads: { list: vi.fn(async (): Promise<DownloadResponse[]> => []), remove: vi.fn() },
 		imports: { list: vi.fn(async () => imports), retry: vi.fn(), remove: vi.fn(), map: vi.fn() },
 		jobs: {
 			list: vi.fn(async () => jobs),
@@ -109,7 +117,11 @@ function parts(
 			retry: vi.fn(),
 			dismiss: vi.fn()
 		},
-		agents: { list: vi.fn(async () => []), update: vi.fn(), retest: vi.fn() },
+		agents: {
+			list: vi.fn(async (): Promise<AgentResponse[]> => []),
+			update: vi.fn(),
+			retest: vi.fn()
+		},
 		blocklist: { list: vi.fn(async () => []), remove: vi.fn() },
 		source
 	};
@@ -214,6 +226,34 @@ describe('ActivityBoard', () => {
 		expect(activity.recent).toHaveLength(1);
 		activity.toggleRun(activity.recent[0].key);
 		expect(activity.openRuns.has(activity.recent[0].key)).toBe(true);
+	});
+
+	it('counts the live work once every count loads, and is empty when nothing runs (HA04)', async () => {
+		const { api, board } = parts([], {
+			jobs: [job('j1', { state: JobState.ENCODING }), job('j2', { state: JobState.QUEUED })],
+			counts: {},
+			backlog: 0,
+			skipped: {},
+			total: 0
+		});
+		vi.mocked(api.downloads.list).mockResolvedValue([
+			download('d1'),
+			download('d2', { state: DownloadState.SEEDING })
+		]);
+		vi.mocked(api.agents.list).mockResolvedValue([agent([1]), { ...agent([1]), online: false }]);
+		const activity = new ActivityBoard(true, board);
+		expect(activity.liveNow).toBeUndefined();
+
+		await Promise.all([board.downloads.load(), board.jobs.load(), board.agents.load()]);
+		expect(activity.liveNow?.map((count) => count.label)).toEqual([
+			'1 downloading',
+			'1 GPU job',
+			'1 agent online'
+		]);
+
+		board.downloads.downloads = [];
+		board.jobs.jobs = [];
+		expect(activity.liveNow).toEqual([]);
 	});
 
 	it('keeps the closed sheet so it slides out with its content', () => {

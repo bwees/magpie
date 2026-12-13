@@ -14,7 +14,10 @@
 	import { getShell } from '$lib/shell/shell-state.svelte';
 	import { ProblemsInbox } from '$lib/activity/problems-inbox.svelte';
 	import { TitleDirectory } from '$lib/catalog/title-directory.svelte';
+	import EmptyState from '$lib/components/EmptyState.svelte';
 	import PageHeader from '$lib/components/PageHeader.svelte';
+	import { TONE_DOT } from '$lib/components/status';
+	import { cn } from '$lib/utils';
 	import AgentList from '$lib/transcode/AgentList.svelte';
 	import GpuQueue from '$lib/transcode/GpuQueue.svelte';
 	import GpuWorkSection from '$lib/transcode/GpuWorkSection.svelte';
@@ -50,6 +53,25 @@
 {#if board.admin}
 	<div class="grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1fr)_340px]">
 		<div class="flex min-w-0 flex-col gap-8">
+			{#if board.liveNow}
+				<section aria-labelledby="live-now">
+					<h2 id="live-now" class="type-section mb-3">Live now</h2>
+					{#if board.liveNow.length === 0}
+						<EmptyState>Nothing is downloading or running on a GPU.</EmptyState>
+					{:else}
+						<ul class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+							{#each board.liveNow as count (count.label)}
+								<li
+									class="flex items-center gap-2 rounded-xl border bg-card px-3 py-2.5 text-sm tabular-nums"
+								>
+									<span class={cn('size-2 shrink-0 rounded-full', TONE_DOT[count.tone])}></span>
+									{count.label}
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				</section>
+			{/if}
 			<NeedsYouSection {board} {inbox} />
 			<DownloadsSection manager={board.downloads} throughput={board.throughput} />
 			<GpuWorkSection manager={board.jobs} onShowQueue={() => board.open(ActivitySheet.QUEUE)} />
