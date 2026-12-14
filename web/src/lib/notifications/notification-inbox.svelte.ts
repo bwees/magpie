@@ -48,17 +48,19 @@ export class NotificationInbox {
 		await this.refresh();
 	}
 
-	async refresh(): Promise<void> {
+	/** dropOlder forgets the older pages, so "Show older" fetches them again with their current state. */
+	async refresh(dropOlder = false): Promise<void> {
 		const request = Promise.all([this.#source.list({ unread: true }), this.#source.list({})]);
 		this.#latest = request;
 		try {
 			const [unread, recent] = await request;
 			if (this.#latest !== request) return;
 			this.unread = unread.notifications;
-			const older = this.recent.slice(BELL_PAGE_SIZE);
+			const pagedOlder = !dropOlder && this.recent.length > BELL_PAGE_SIZE;
 			const fresh = recent.notifications.map((item) => item.id);
-			this.recent = [...recent.notifications, ...older.filter((item) => !fresh.includes(item.id))];
-			if (older.length === 0) this.hasMore = recent.notifications.length === BELL_PAGE_SIZE;
+			const kept = dropOlder ? [] : this.recent.filter((item) => !fresh.includes(item.id));
+			this.recent = [...recent.notifications, ...kept];
+			if (!pagedOlder) this.hasMore = recent.notifications.length === BELL_PAGE_SIZE;
 			this.unreadCount = recent.unreadCount;
 			this.error = '';
 			this.status = LoadStatus.READY;
@@ -124,7 +126,7 @@ export class NotificationInbox {
 				onCreated?.(message.data as NotificationCreated);
 				refresh();
 			}),
-			live.on(LiveEventType.ATTENTION_CHANGED, refresh),
+			live.on(LiveEventType.ATTENTION_CHANGED, () => void this.refresh(true)),
 			live.onReset(refresh)
 		];
 		return () => stops.forEach((stop) => stop());

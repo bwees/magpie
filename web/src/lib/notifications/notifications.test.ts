@@ -209,6 +209,30 @@ describe('NotificationInbox', () => {
 		expect(inbox.hasMore).toBe(false);
 	});
 
+	it('keeps the older notices shown when a new notice arrives, and drops them when a problem changes', async () => {
+		const page = (from: number) =>
+			Array.from({ length: BELL_PAGE_SIZE }, (_, i) => notification(`n${from + i}`, true));
+		let newest = page(1);
+		const list = vi.fn(async (query: BellQuery) => ({
+			notifications: query.before ? [notification('older', true)] : query.unread ? [] : newest,
+			unreadCount: 0
+		}));
+		const live = new FakeLive();
+		const inbox = new NotificationInbox(source({ list }));
+		inbox.connect(live);
+		await inbox.load();
+		await inbox.loadMore();
+
+		newest = page(0);
+		live.emit(NotificationEvent.CREATED, {});
+		await vi.waitFor(() => expect(inbox.items[0].id).toBe('n0'));
+		expect(inbox.items.map((item) => item.id).slice(-2)).toEqual([`n${BELL_PAGE_SIZE}`, 'older']);
+
+		live.emit(LiveEventType.ATTENTION_CHANGED, {});
+		await vi.waitFor(() => expect(inbox.items).toHaveLength(BELL_PAGE_SIZE));
+		expect(inbox.hasMore).toBe(true);
+	});
+
 	it('does not count a notice whose problem cleared as unread', async () => {
 		const resolved = { ...notification('a'), resolvedAt: AT };
 		const inbox = new NotificationInbox(
