@@ -7,7 +7,8 @@
 	import type { TitlePipeline } from '$lib/activity/title-pipeline.svelte';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { Button } from '$lib/components/ui/button';
-	import { STAGE_STYLES, TONE_DOT, TONE_TEXT } from '$lib/components/status';
+	import { STAGE_STYLES, TONE_TEXT } from '$lib/components/status';
+	import ThinProgress from '$lib/components/ThinProgress.svelte';
 	import { STAGE_ICONS } from '$lib/components/status-icons';
 	import type { MediaFileResponse } from '$lib/sdk';
 	import { cn } from '$lib/utils';
@@ -30,7 +31,6 @@
 	const status = $derived(pipeline.titleStatus);
 	const style = $derived(STAGE_STYLES[status.stage]);
 	const StageIcon = $derived(STAGE_ICONS[status.stage]);
-	const PERCENT_MAX = 100;
 </script>
 
 <dl
@@ -62,19 +62,12 @@
 					{status.label}
 				</p>
 				{#if status.percent !== null}
-					<div
-						class="mt-2 h-1 overflow-hidden rounded-full bg-white/15"
-						role="progressbar"
-						aria-label={status.label}
-						aria-valuemin={0}
-						aria-valuemax={PERCENT_MAX}
-						aria-valuenow={status.percent}
-					>
-						<div
-							class={cn('h-full rounded-full', TONE_DOT[style.tone])}
-							style:width="{status.percent}%"
-						></div>
-					</div>
+					<ThinProgress
+						class="mt-2 bg-white/15"
+						percent={status.percent}
+						label={status.label}
+						tone={style.tone}
+					/>
 				{/if}
 				{#if status.detail}
 					<p class="mt-1 truncate text-xs text-white/70">{status.detail}</p>
