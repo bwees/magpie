@@ -43,12 +43,7 @@ import type {
 	TranscodeSettingsResponse,
 	WantedLanguagesResponse
 } from '../../src/lib/sdk';
-import {
-	AttentionAction,
-	AttentionCause,
-	AttentionKind,
-	AttentionTier
-} from '../../src/lib/activity/attention';
+import { AttentionAction, AttentionKind, AttentionTier } from '../../src/lib/activity/attention';
 import { Severity, Stage, SubsState } from '../../src/lib/activity/pipeline';
 import { StepState, stepsNotRun } from '../../src/lib/activity/steps';
 import { DownloadState, SeedingMode } from '../../src/lib/downloads/downloads';
@@ -1341,7 +1336,7 @@ function attention(
 		titleId: null,
 		openedAt: ago(HOUR_MS),
 		tier: AttentionTier.NEEDS_YOU,
-		cause: AttentionCause.PIPELINE_FAILED,
+		cause: 'PIPELINE_FAILED',
 		scope: '',
 		subject: '',
 		jobId: null,
@@ -1360,7 +1355,7 @@ function needsYouItems(): AttentionItemResponse[] {
 			ref: 'I1',
 			titleId: 'S1',
 			scope: 'S01E02',
-			cause: AttentionCause.ISSUE_AUDIO,
+			cause: 'ISSUE_AUDIO',
 			action: AttentionAction.REGRAB,
 			text: 'Audio issue reported: the audio drifts out of sync about twenty minutes in',
 			openedAt: ago(2 * HOUR_MS),
@@ -1371,7 +1366,7 @@ function needsYouItems(): AttentionItemResponse[] {
 			kind: AttentionKind.AGENT_OFFLINE,
 			ref: 'G2',
 			subject: 'basement-gpu',
-			cause: AttentionCause.AGENT_OFFLINE,
+			cause: 'AGENT_OFFLINE',
 			action: AttentionAction.VIEW_AGENT,
 			text: 'Offline. Its jobs wait for another agent.',
 			openedAt: ago(2 * HOUR_MS)
@@ -1382,7 +1377,7 @@ function needsYouItems(): AttentionItemResponse[] {
 			ref: 'D9',
 			titleId: 'S3',
 			scope: 'S01E03',
-			cause: AttentionCause.IMPORT_NEEDS_MAPPING,
+			cause: 'IMPORT_NEEDS_MAPPING',
 			action: AttentionAction.MAP_FILES,
 			text: 'Import stopped: no video file matches an episode',
 			openedAt: ago(12 * HOUR_MS),
@@ -1392,7 +1387,7 @@ function needsYouItems(): AttentionItemResponse[] {
 			id: 'A1',
 			kind: AttentionKind.REQUEST_PENDING,
 			ref: 'R1',
-			cause: AttentionCause.REQUEST,
+			cause: 'REQUEST',
 			action: AttentionAction.APPROVE,
 			text: 'Movie request waiting for approval',
 			openedAt: ago(30 * MINUTE_MS),
@@ -1404,7 +1399,7 @@ function needsYouItems(): AttentionItemResponse[] {
 			ref: 'M4',
 			titleId: 'M4',
 			tier: AttentionTier.WATCHING,
-			cause: AttentionCause.NO_ACCEPTED_RELEASE,
+			cause: 'NO_ACCEPTED_RELEASE',
 			action: AttentionAction.SEARCH_AGAIN,
 			text: 'No release met the profile. Magpie searches again every day.',
 			openedAt: ago(6 * DAY_MS),
@@ -1452,7 +1447,7 @@ export const RESOLVED_ATTENTION: AttentionItemResponse[] = [
 		kind: AttentionKind.SERVICE_DOWN,
 		ref: 'QBITTORRENT',
 		subject: 'qBittorrent',
-		cause: AttentionCause.SERVICE_DOWN,
+		cause: 'SERVICE_DOWN',
 		action: AttentionAction.OPEN_SETTINGS,
 		text: 'qBittorrent unreachable',
 		openedAt: ago(5 * HOUR_MS),
@@ -1669,7 +1664,7 @@ export const W5_ACTIVE_PIPELINE: PipelineRowResponse[] = [
 
 // Requester Home: Maya asked for Severance season 2, which downloads while season 1 waits for a
 // missing episode, and a movie request that an admin declined with a reason.
-export const W5_DECLINE_REASON = 'Already in the library as a 4K remux.';
+const W5_DECLINE_REASON = 'Already in the library as a 4K remux.';
 
 const W5_SEASON_REQUEST = request({
 	id: 'R5',
