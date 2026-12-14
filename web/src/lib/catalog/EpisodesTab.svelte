@@ -60,19 +60,11 @@
 		return files.files.filter((file) => file.episodes.some((ref) => ids.has(ref.episode)));
 	}
 
-	function seasonTarget(season: SeasonResponse): SearchTarget {
+	function target(episodes: EpisodeResponse[], name: string): SearchTarget {
 		return {
 			titleId: page.id,
-			episodeIds: season.episodes.map((episode) => episode.id),
-			label: `${titleName} ${seasonLabel(season.number)}`
-		};
-	}
-
-	function episodeTarget(episode: EpisodeResponse): SearchTarget {
-		return {
-			titleId: page.id,
-			episodeIds: [episode.id],
-			label: `${titleName} ${episodeCode(episode.season, episode.number)}`
+			episodeIds: episodes.map((episode) => episode.id),
+			label: `${titleName} ${name}`
 		};
 	}
 
@@ -139,7 +131,7 @@
 							{#if (manageFiles && season.episodes.length > 0) || canManageTitle}
 								<RowMenu label="Actions for {label}" class={MENU}>
 									{#if manageFiles && season.episodes.length > 0}
-										{@render searchItems(seasonTarget(season))}
+										{@render searchItems(target(season.episodes, label))}
 									{/if}
 									{#if canManageTitle}
 										<DropdownMenu.CheckboxItem
@@ -193,7 +185,7 @@
 												{#if manageFiles || canManageTitle || canReportIssues}
 													<RowMenu label="Actions for {code}" class={MENU}>
 														{#if manageFiles}
-															{@render searchItems(episodeTarget(episode))}
+															{@render searchItems(target([episode], code))}
 														{/if}
 														{#if canManageTitle}
 															<DropdownMenu.CheckboxItem

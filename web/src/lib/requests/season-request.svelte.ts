@@ -9,7 +9,6 @@ import {
 	type SeasonStateResponse,
 	type TitleSeasonsResponse
 } from '$lib/sdk';
-import { seasonLabel } from '$lib/catalog/episodes';
 import { MediaKind } from '$lib/catalog/title-page.svelte';
 import { LoadStatus } from '$lib/load-status';
 import { conflictOf, RequestProblem, RequestScope, RequestStatus } from './requests';
@@ -65,10 +64,6 @@ export class SeasonRequest {
 
 	get canSubmit(): boolean {
 		return this.chosen.size > 0 && !this.submitting;
-	}
-
-	label(season: SeasonStateResponse): string {
-		return seasonLabel(season.number);
 	}
 
 	/** Why a season cannot be picked, or an empty string. */
