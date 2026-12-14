@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { page as route } from '$app/state';
 	import { onMount, untrack } from 'svelte';
+	import PageHeader from '$lib/components/PageHeader.svelte';
 	import { StatusTone, TONE_SOFT } from '$lib/components/status';
+	import { NAV_ITEMS } from '$lib/navigation/nav';
 	import { cn } from '$lib/utils';
 	import * as Tabs from '$lib/components/ui/tabs';
 	import { getLive } from '$lib/live/live-client.svelte';
@@ -51,12 +53,10 @@
 	});
 </script>
 
-<div class="mb-4 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-	<h1 class="text-2xl font-semibold tracking-tight">Requests</h1>
-	{#if viewer.admin && pending}
-		<span class="type-meta tabular-nums">{pending} waiting for you</span>
-	{/if}
-</div>
+<PageHeader
+	title={NAV_ITEMS.REQUESTS.label}
+	meta={viewer.admin && pending ? `${pending} waiting for you` : undefined}
+/>
 
 {#snippet countBadge(count: number, tone: StatusTone, label: string)}
 	<span
