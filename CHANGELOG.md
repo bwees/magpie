@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/bwees/magpie/compare/v0.11.0...v0.12.0) (2026-12-14)
+
+
+### Features
+
+* **web:** redesign the app so that the work that needs you comes first ([#24](https://github.com/bwees/magpie/issues/24)) ([6c19d89](https://github.com/bwees/magpie/commit/6c19d8970da23a9fd5860a2d89d65860e12030e8))
+
 ## [0.11.0](https://github.com/bwees/magpie/compare/v0.10.0...v0.11.0) (2026-12-10)
 
 
