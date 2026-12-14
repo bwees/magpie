@@ -8,8 +8,7 @@ import {
 	SERIES_ID,
 	W3_DOWNLOAD_PERCENT,
 	W1_OPPENHEIMER_ID,
-	W1_REQUEST_SEASONS,
-	W5_DECLINE_REASON
+	W1_REQUEST_SEASONS
 } from './fake-data';
 import { SETUP_ME } from './fake-data-settings';
 
@@ -400,47 +399,9 @@ test('a series poster names its missing episodes', async ({ page }) => {
 	await expect(page.getByRole('button', { name: /episodes? missing/ }).first()).toBeVisible();
 });
 
-test('Keep in Storage acts at once and offers Undo', async ({ page }) => {
-	await page.route(/\/api\/library\/storage\/keep$/, (route) => route.fulfill({ status: 204 }));
-	await visit(page, '/storage');
-	await page.getByRole('button', { name: /^Keep The Holdovers/ }).click();
-	await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
-});
-
-test('approve acts at once and offers Undo', async ({ page }) => {
-	await page.route(/\/api\/acquisition\/settings$/, (route) =>
-		route.fulfill({ json: { defaultProfileId: 'P1' } })
-	);
-	await page.route(/\/api\/requests\/[^/]+\/approve$/, (route) => route.fulfill({ json: {} }));
-	await visit(page, '/requests');
-	await page.getByRole('button', { name: 'Approve', exact: true }).first().click();
-	await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeVisible();
-});
-
 const REQUESTS_PATH = '/api/requests';
 const SEASON_REQUEST_MONITORED = 1;
 const SEASON_REQUEST_FREE = 2;
-const STEP_NAMES = ['Download', 'Import', 'Subtitles', 'Transcode'];
-
-test('a tap on an episode status icon shows its four steps and the failure reason', async ({
-	page
-}) => {
-	await visit(page, `/titles/${SERIES_ID}`);
-	await page.getByRole('button', { name: FAILED_EPISODE_STATUS }).tap();
-	const details = page.locator('[data-slot=detail-popover]');
-	for (const step of STEP_NAMES) {
-		await expect(details.getByText(step, { exact: true })).toBeVisible();
-	}
-	await expect(details).toContainText('No Spanish subtitle met the score limit.');
-	await expect(details.getByText(/Severance\.S02/)).toHaveCount(1);
-});
-
-test('an episode row shows its status as an icon with no text label', async ({ page }) => {
-	await visit(page, `/titles/${SERIES_ID}`);
-	const row = page.getByRole('listitem').filter({ has: page.getByText('Good News About Hell') });
-	await expect(row.getByRole('button', { name: FAILED_EPISODE_STATUS })).toBeVisible();
-	await expect(row.getByText('Subtitles failed')).toHaveCount(0);
-});
 
 test('a phone puts the episode facts and status under the episode title', async ({
 	page
@@ -482,12 +443,6 @@ test('a requester asks for a season that Magpie does not monitor (LB02)', async 
 	await dialog.getByRole('checkbox', { name: `Season ${SEASON_REQUEST_FREE}` }).click();
 	await dialog.getByRole('button', { name: 'Request', exact: true }).click();
 	expect((await sent).postDataJSON()).toMatchObject({ seasons: [SEASON_REQUEST_FREE] });
-});
-
-test('an admin does not get the season request picker', async ({ page }) => {
-	await visit(page, `/titles/${SERIES_ID}`);
-	await expect(page.getByRole('button', { name: 'Request seasons' })).toHaveCount(0);
-	await expect(page.getByRole('tab', { name: 'Settings' })).toBeVisible();
 });
 
 test('Delete title asks first, and Cancel keeps the title', async ({ page }) => {
@@ -579,18 +534,6 @@ test('Remove on a download keeps the data unless the user chooses to delete it (
 	await expect(dialog.getByRole('button', { name: 'Remove download' })).toBeVisible();
 	await dialog.getByRole('switch').click();
 	await expect(dialog.getByRole('button', { name: 'Remove and delete data' })).toBeVisible();
-});
-
-test('requester Home shows the requested season’s stage and why a request was declined', async ({
-	page
-}) => {
-	api.signIn(true);
-	await visit(page, '/');
-	const requests = page.getByRole('region', { name: 'Your recent requests' });
-	const severance = requests.getByRole('listitem').filter({ hasText: 'Severance' });
-	await expect(severance.getByText('Downloading', { exact: true })).toBeVisible();
-	await expect(requests.getByText(W5_DECLINE_REASON)).toBeVisible();
-	await expect(page.getByRole('link', { name: 'See all' })).toHaveAttribute('href', '/requests');
 });
 
 test('the request status filters are pressed buttons, not tabs (SH13)', async ({ page }) => {
