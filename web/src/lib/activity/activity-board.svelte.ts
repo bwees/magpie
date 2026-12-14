@@ -122,11 +122,6 @@ export class ActivityBoard {
 		return this.history.runs.slice(0, RECENT_RUNS);
 	}
 
-	/** The server counts only healthy GPUs, each at its own limit, as the scheduler does. */
-	usableSlots(agent: AgentResponse): number {
-		return agent.usableSlots;
-	}
-
 	/** Prefetched jobs download ahead without a slot, as the scheduler counts them. */
 	busySlots(agent: AgentResponse): number {
 		return this.jobs.jobs.filter(

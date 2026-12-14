@@ -71,7 +71,7 @@ function job(id: string, change: Partial<JobResponse> = {}): JobResponse {
 }
 
 /** An agent whose GPUs allow these slots. usableSlots is what the server counts on the healthy GPUs. */
-function agent(slots: number[], usableSlots = 0): AgentResponse {
+function agent(slots: number[]): AgentResponse {
 	return {
 		id: AGENT,
 		hostname: 'gpu-box',
@@ -85,7 +85,7 @@ function agent(slots: number[], usableSlots = 0): AgentResponse {
 		scratchFreeBytes: 0,
 		throughputBps: 0,
 		lifetimeSavedBytes: 0,
-		usableSlots,
+		usableSlots: 0,
 		devices: slots.map((count, i) => ({
 			id: `cuda:${i}`,
 			name: 'RTX 3090',
@@ -189,12 +189,9 @@ describe('ActivityBoard', () => {
 		});
 		const activity = new ActivityBoard(true, board);
 		await board.jobs.load();
-		const unhealthyGpuSlots = 2;
-		const healthyGpuSlots = 1;
-		const box = agent([unhealthyGpuSlots, healthyGpuSlots], healthyGpuSlots);
+		const box = agent([1]);
 
 		expect(activity.busySlots(box)).toBe(1);
-		expect(activity.usableSlots(box)).toBe(healthyGpuSlots);
 	});
 
 	it('shows the newest runs as recent activity', async () => {
