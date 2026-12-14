@@ -124,6 +124,9 @@ export class ProblemsInbox {
 	readonly #api: NeedsYouApi;
 	readonly #imports?: ImportActions;
 	readonly #now: () => number;
+	/** Request IDs with a name lookup in progress. */
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a change here must not run the caller's effect again
+	readonly #lookingUp = new Set<string>();
 
 	constructor(options: ProblemsInboxOptions) {
 		this.list = options.list;
@@ -197,17 +200,23 @@ export class ProblemsInbox {
 	/** Looks up the titles and requests that the rows name. */
 	async resolve(): Promise<void> {
 		const requests = this.list.items.filter(
-			(item) => item.kind === AttentionKind.REQUEST_PENDING && !this.requestNames.has(item.ref)
+			(item) =>
+				item.kind === AttentionKind.REQUEST_PENDING &&
+				!this.requestNames.has(item.ref) &&
+				!this.#lookingUp.has(item.ref)
 		);
 		await Promise.all([
 			this.directory.ensure(this.#titles(this.list.items)),
 			...requests.map(async (item) => {
+				this.#lookingUp.add(item.ref);
 				try {
 					const request = await this.#api.request(item.ref);
 					const media = await this.#api.media(request.kind, request.tmdbId);
 					this.requestNames.set(item.ref, media.name);
 				} catch {
 					// The folded row keeps its count without this name.
+				} finally {
+					this.#lookingUp.delete(item.ref);
 				}
 			})
 		]);
