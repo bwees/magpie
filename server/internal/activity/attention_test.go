@@ -328,3 +328,15 @@ func TestRecoveryClearsTwoDismissedItemsOfOneProblem(t *testing.T) {
 
 	h.assertUndoShowsNothing(first)
 }
+
+func TestUndoKeepsAnOlderDismissedItemClosedAfterANewerItemCleared(t *testing.T) {
+	h := newHarness(t)
+	agent := domain.NewID[domain.AgentID]()
+	h.deliver(transcodeapi.AgentOffline{Agent: agent})
+	first := h.dismissOnly()
+	h.deliver(transcodeapi.AgentOffline{Agent: agent})
+
+	h.deliver(transcodeapi.AgentOnline{Agent: agent})
+
+	h.assertUndoShowsNothing(first)
+}

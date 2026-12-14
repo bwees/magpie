@@ -125,6 +125,9 @@ func (s *Service) applyAttention(ctx context.Context, tx *gorm.DB, ev bus.Event,
 		if err := s.repo.resolveNotifications(tx, item.Kind, item.Ref, ev.ID, ev.OccurredAt); err != nil {
 			return err
 		}
+		if _, err := s.repo.clearDismissed(tx, item.Kind, item.Ref, ev.ID, ev.OccurredAt); err != nil {
+			return err
+		}
 	case !change.Open && open == nil:
 		_, err := s.repo.clearDismissed(tx, change.Kind, change.Ref, ev.ID, ev.OccurredAt)
 		return err
