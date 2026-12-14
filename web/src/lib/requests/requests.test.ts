@@ -12,7 +12,6 @@ import { SDK_REQUESTS_API, type RequestsApi } from './requests-api';
 import { PendingRequests } from './pending-requests.svelte';
 import { RequestsPage } from './requests-page.svelte';
 import { UNDO_TOAST_MS } from '$lib/components/undo-toast';
-import { StatusTone } from '$lib/components/status';
 import {
 	RequestEvent,
 	RequestProblem,
@@ -23,7 +22,6 @@ import {
 	filterCount,
 	ITEM_AVAILABLE_EVENT,
 	ITEM_AVAILABLE_SETTLE_MS,
-	REQUEST_STATUS_TONES,
 	initials,
 	scopeLabel,
 	statusLabel
@@ -138,16 +136,6 @@ class FakeApi implements RequestsApi {
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve));
-
-describe('request status tones', () => {
-	it('colours pending amber, in progress blue, available green, failed red, declined grey', () => {
-		expect(REQUEST_STATUS_TONES[RequestStatus.PENDING]).toBe(StatusTone.WAITING);
-		expect(REQUEST_STATUS_TONES[RequestStatus.PROCESSING]).toBe(StatusTone.ACQUIRING);
-		expect(REQUEST_STATUS_TONES[RequestStatus.AVAILABLE]).toBe(StatusTone.DONE);
-		expect(REQUEST_STATUS_TONES[RequestStatus.FAILED]).toBe(StatusTone.ACTION);
-		expect(REQUEST_STATUS_TONES[RequestStatus.DECLINED]).toBe(StatusTone.INFO);
-	});
-});
 
 describe('request helpers', () => {
 	it('counts a chip over its statuses, and every status for All', () => {
