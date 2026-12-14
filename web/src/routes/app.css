@@ -6,14 +6,6 @@
 
 :root {
 	--radius: 0.625rem;
-	/* One meaning per status colour. Acquiring is blue so it never reads as the teal of processing. */
-	--status-action: oklch(0.577 0.245 27.325);
-	--status-action-solid: oklch(0.577 0.245 27.325);
-	--status-waiting: oklch(0.666 0.179 58.318);
-	--status-acquiring: oklch(0.546 0.215 262);
-	--status-processing: oklch(0.6 0.11 195);
-	--status-done: oklch(0.596 0.145 163.225);
-	--status-info: oklch(0.556 0 0);
 }
 
 /* Magpie is dark-only: grayscale surfaces, teal as the only accent. */
@@ -49,6 +41,7 @@
 	--sidebar-accent-foreground: oklch(0.985 0 0);
 	--sidebar-border: oklch(1 0 0 / 10%);
 	--sidebar-ring: oklch(0.7 0.11 195);
+	/* One meaning per status colour. Acquiring is blue so it never reads as the teal of processing. */
 	--status-action: oklch(0.72 0.17 22);
 	--status-action-solid: oklch(0.6 0.21 25);
 	--status-waiting: oklch(0.83 0.14 82);
