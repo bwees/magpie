@@ -30,8 +30,9 @@ type attentionRow struct {
 	ClearedEventID *string `gorm:"column:cleared_event_id"`
 	SnoozedUntil   *time.Time
 	DismissedAt    *time.Time
-	// ProblemClearedAt is when the problem of a dismissed item cleared.
-	ProblemClearedAt *time.Time
+	// ProblemClearedAt and ProblemClearedEventID tell when and by which event the problem of a dismissed item cleared.
+	ProblemClearedAt      *time.Time
+	ProblemClearedEventID *string `gorm:"column:problem_cleared_event_id"`
 }
 
 func (attentionRow) TableName() string { return "activity_attention" }
@@ -142,7 +143,7 @@ func (r *Repository) clearAttention(tx *gorm.DB, row *attentionRow, eventID stri
 func (r *Repository) clearDismissed(tx *gorm.DB, kind, ref, eventID string, at time.Time) (int64, error) {
 	result := tx.Model(&attentionRow{}).
 		Where("kind = ? AND ref = ? AND dismissed_at IS NOT NULL AND problem_cleared_at IS NULL AND opened_event_id < ?", kind, ref, eventID).
-		Update("problem_cleared_at", at.UTC())
+		Updates(map[string]any{"problem_cleared_at": at.UTC(), "problem_cleared_event_id": eventID})
 	return result.RowsAffected, result.Error
 }
 
@@ -171,10 +172,14 @@ func (r *Repository) resolveNotifications(tx *gorm.DB, kind, ref, eventID string
 // write a notification after the attention handler already cleared its item.
 func (r *Repository) clearedAfter(tx *gorm.DB, kind, ref, eventID string) (*time.Time, error) {
 	var rows []attentionRow
-	err := tx.Where("kind = ? AND ref = ? AND opened_event_id <= ? AND cleared_event_id > ?", kind, ref, eventID, eventID).
+	err := tx.Where("kind = ? AND ref = ? AND opened_event_id <= ? AND (cleared_event_id > ? OR problem_cleared_event_id > ?)",
+		kind, ref, eventID, eventID, eventID).
 		Order("opened_event_id DESC").Limit(1).Find(&rows).Error
 	if err != nil || len(rows) == 0 {
 		return nil, err
+	}
+	if row := rows[0]; row.ProblemClearedEventID != nil && *row.ProblemClearedEventID > eventID {
+		return row.ProblemClearedAt, nil
 	}
 	return rows[0].ClearedAt, nil
 }

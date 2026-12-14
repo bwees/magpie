@@ -10,6 +10,7 @@ import (
 	"magpie/internal/activity/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
+	"magpie/internal/platform/bus"
 	requestsapi "magpie/internal/requests/api"
 	transcodeapi "magpie/internal/transcode/api"
 )
@@ -339,4 +340,20 @@ func TestUndoKeepsAnOlderDismissedItemClosedAfterANewerItemCleared(t *testing.T)
 	h.deliver(transcodeapi.AgentOnline{Agent: agent})
 
 	h.assertUndoShowsNothing(first)
+}
+
+func TestALateNoticeAfterADismissedProblemClearedIsResolved(t *testing.T) {
+	h := newHarness(t)
+	admin := h.admin("ada")
+	agent := domain.NewID[domain.AgentID]()
+	offline := bus.EventOf(transcodeapi.AgentOffline{Agent: agent})
+	attention := NewAttentionHandler(h.service)
+	h.handle(attention, offline)
+	h.dismissOnly()
+	h.handle(attention, bus.EventOf(transcodeapi.AgentOnline{Agent: agent}))
+	h.handle(NewNotifyHandler(h.service), offline)
+
+	if notices := h.notifications(admin); len(notices) != 1 || notices[0].ResolvedAt == nil {
+		t.Errorf("notices = %+v, want the late notice resolved", notices)
+	}
 }
