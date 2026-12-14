@@ -126,7 +126,8 @@ func (s *Service) applyAttention(ctx context.Context, tx *gorm.DB, ev bus.Event,
 			return err
 		}
 	case !change.Open && open == nil:
-		return s.repo.clearDismissed(tx, change.Kind, change.Ref, ev.ID)
+		_, err := s.repo.clearDismissed(tx, change.Kind, change.Ref, ev.ID, ev.OccurredAt)
+		return err
 	default:
 		return nil
 	}
@@ -270,7 +271,7 @@ func (s *Service) RestoreAttention(ctx context.Context, id string) error {
 			}
 		}
 		row.SnoozedUntil = nil
-		if row.DismissedAt != nil && row.ClearedEventID == nil {
+		if row.DismissedAt != nil && row.ProblemClearedAt == nil {
 			open, err := s.repo.openAttention(tx, row.Kind, row.Ref)
 			if err != nil {
 				return false, err
