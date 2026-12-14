@@ -67,7 +67,6 @@ func (r *Repository) Attention(ctx context.Context) ([]api.AttentionItem, error)
 	return r.items(r.db.Read(ctx), rows)
 }
 
-// resolvedAttention returns the items a clearing event closed at or after since, newest first.
 func (r *Repository) resolvedAttention(ctx context.Context, since time.Time) ([]api.AttentionItem, error) {
 	var rows []attentionRow
 	err := r.db.Read(ctx).Where("cleared_event_id IS NOT NULL AND dismissed_at IS NULL AND cleared_at >= ?", since.UTC()).
@@ -114,7 +113,6 @@ func (r *Repository) attentionItem(tx *gorm.DB, id string) (attentionRow, error)
 	return row, err
 }
 
-// attentionSeen reports whether ev already opened or cleared an item of this kind.
 func (r *Repository) attentionSeen(tx *gorm.DB, kind, eventID string) (bool, error) {
 	var count int64
 	err := tx.Model(&attentionRow{}).

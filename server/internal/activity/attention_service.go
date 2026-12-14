@@ -24,7 +24,6 @@ var (
 	ErrBadSnooze  = errors.New("activity: unknown snooze length")
 )
 
-// Snooze lengths a user can choose.
 const (
 	SnoozeDay  = "DAY"
 	SnoozeWeek = "WEEK"
@@ -45,7 +44,6 @@ var watchFor = map[string]time.Duration{
 	api.CauseNoRelease:    14 * day,
 }
 
-// tierOf is WATCHING while Magpie still retries the cause on its own, else NEEDS_YOU.
 func tierOf(cause string, opened, now time.Time) string {
 	if wait, ok := watchFor[cause]; ok && now.Sub(opened) < wait {
 		return api.TierWatching
@@ -55,7 +53,6 @@ func tierOf(cause string, opened, now time.Time) string {
 
 const episodeCodeFormat = "S%02dE%02d"
 
-// episodeScope names one episode by its code and several by their count.
 func (s *Service) episodeScope(ctx context.Context, episodes []domain.EpisodeID) (string, error) {
 	switch len(episodes) {
 	case 0:
@@ -161,7 +158,6 @@ func (s *Service) attentionChanged(tx *gorm.DB, item *attentionRow, open bool) e
 	}))
 }
 
-// describeAttention fills the item's text, cause, action, title, scope, subject and job from the change.
 func (s *Service) describeAttention(ctx context.Context, tx *gorm.DB, change attentionChange, item *attentionRow) error {
 	item.Text, item.Cause, item.Action, item.Subject = change.Text, change.Cause, causeActions[change.Cause], change.Subject
 	if change.Job != nil {

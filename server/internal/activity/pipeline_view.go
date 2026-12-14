@@ -122,7 +122,6 @@ func (s *Service) RequestStages(ctx context.Context, viewer domain.Principal, id
 	return stages, nil
 }
 
-// summaries picks each title's summary row over all its seasons.
 func (s *Service) summaries(ctx context.Context, viewer domain.Principal, titles []domain.TitleID) (map[domain.TitleID]api.PipelineRow, error) {
 	byTitle, err := s.repo.PipelineOf(ctx, titles)
 	if err != nil {
@@ -143,7 +142,6 @@ func (s *Service) summaries(ctx context.Context, viewer domain.Principal, titles
 	return stages, nil
 }
 
-// scopedSummary picks the summary row of one title, kept to the scope's seasons.
 func (s *Service) scopedSummary(ctx context.Context, viewer domain.Principal, scope catalogapi.WantedScope) (api.PipelineRow, bool, error) {
 	rows, err := s.repo.Pipeline(ctx, scope.Title)
 	if err != nil {
@@ -192,7 +190,6 @@ func (s *Service) wantedOf(ctx context.Context, scopes []catalogapi.WantedScope)
 	return s.catalog.WantedEpisodeIDs(ctx, scopes)
 }
 
-// titlesOf lists the rows' titles, each once, in row order.
 func titlesOf(rows []api.PipelineRow) []domain.TitleID {
 	var titles []domain.TitleID
 	for _, row := range rows {

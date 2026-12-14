@@ -42,7 +42,6 @@ func newLiveProgress() *LiveProgress {
 	return &LiveProgress{downloads: map[domain.DownloadID]downloadSample{}, jobs: map[domain.JobID]jobSample{}}
 }
 
-// NewLiveProgress follows the bus while the app runs.
 func NewLiveProgress(lc fx.Lifecycle, b *bus.Bus) *LiveProgress {
 	live := newLiveProgress()
 	var unsubscribe func()
@@ -59,7 +58,6 @@ func NewLiveProgress(lc fx.Lifecycle, b *bus.Bus) *LiveProgress {
 	return live
 }
 
-// observe keeps progress samples and forgets them when the download or job ends.
 func (l *LiveProgress) observe(ev bus.Event) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -125,7 +123,6 @@ func (l *LiveProgress) overlay(row *api.PipelineRow) {
 	}
 }
 
-// percentOf turns a 0..1 fraction into a whole percent.
 func percentOf(fraction float64) *int {
 	value := int(math.Round(fraction * percent))
 	return &value
