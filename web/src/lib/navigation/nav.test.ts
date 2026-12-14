@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { StatusTone } from '$lib/components/status';
 import {
-	BADGE_STYLES,
 	BOTTOM_TABS,
-	BadgeSource,
 	NAV_ITEMS,
 	NavRole,
 	NOTIFICATION_SETTINGS_PATH,
@@ -62,14 +59,6 @@ describe('navItemFor', () => {
 });
 
 describe('navigation layout', () => {
-	it('groups the sidebar as Browse, Library, System', () => {
-		expect(SIDEBAR_GROUPS.map((group) => [group.label, group.items.map((i) => i.label)])).toEqual([
-			['Browse', ['Home', 'Requests']],
-			['Library', ['Movies', 'TV']],
-			['System', ['Activity', 'Storage', 'Settings']]
-		]);
-	});
-
 	it('gives requesters Home and Requests, with Search between them on phones', () => {
 		expect(
 			sidebarGroupsFor(NavRole.REQUESTER).flatMap((group) => group.items.map((i) => i.label))
@@ -91,16 +80,6 @@ describe('navigation layout', () => {
 		expect(bottomTabsFor(NavRole.FILE_MANAGER).map((tab) => tab.label)).toEqual([
 			'Home',
 			'Search',
-			'Requests',
-			'Activity'
-		]);
-	});
-
-	it('puts five tabs on phones and leaves Settings to the avatar menu', () => {
-		expect(BOTTOM_TABS.map((tab) => tab.label)).toEqual([
-			'Home',
-			'Movies',
-			'TV',
 			'Requests',
 			'Activity'
 		]);
@@ -141,14 +120,5 @@ describe('initials', () => {
 		expect(initials('brandon')).toBe('B');
 		expect(initials('  Ana  María  Ruiz ')).toBe('AM');
 		expect(initials('')).toBe('');
-	});
-});
-
-describe('badges', () => {
-	it('shows a red count on Home, an amber count on Requests and a teal dot on Activity', () => {
-		expect(NAV_ITEMS.HOME.badge).toBe(BadgeSource.ATTENTION);
-		expect(BADGE_STYLES[BadgeSource.ATTENTION].dot).toBe(false);
-		expect(BADGE_STYLES[BadgeSource.LIVE_JOBS].dot).toBe(true);
-		expect(BADGE_STYLES[BadgeSource.PENDING_REQUESTS].tone).toBe(StatusTone.WAITING);
 	});
 });

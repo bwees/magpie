@@ -1,9 +1,8 @@
 import type { AgentResponse, HistoryEntryResponse, ImportResponse } from '$lib/sdk';
-import { SvelteSet } from 'svelte/reactivity';
 import { StatusTone } from '$lib/components/status';
 import { plural } from '$lib/format';
 import type { ImportActions } from './problems-inbox.svelte';
-import { groupRuns, type Run } from './run-log';
+import type { Run } from './run-log';
 import { BlocklistManager } from '$lib/downloads/blocklist-manager.svelte';
 import { DownloadsManager } from '$lib/downloads/downloads-manager.svelte';
 import { Throughput } from '$lib/downloads/throughput.svelte';
@@ -12,8 +11,9 @@ import { LoadStatus } from '$lib/load-status';
 import { AgentsManager, LoadState as AgentsLoad } from '$lib/transcode/agents-manager.svelte';
 import { GpuJobsManager } from '$lib/transcode/gpu-jobs-manager.svelte';
 import { SLOT_STATES } from '$lib/transcode/gpu-jobs';
-import { SDK_SOURCE, type ActivitySource, type LiveEvents } from './activity-source';
-import { ActivityHistory } from './activity-history.svelte';
+import type { LiveEvents } from './activity-source';
+import { HistoryCategory } from './event-kinds';
+import { HistoryPage, SDK_HISTORY } from './history-page.svelte';
 
 /** The panels that slide over the board. */
 export enum ActivitySheet {
@@ -35,24 +35,20 @@ export interface BoardParts {
 	jobs: GpuJobsManager;
 	agents: AgentsManager;
 	blocklist: BlocklistManager;
-	history: ActivityHistory;
+	history: HistoryPage;
 }
 
-function sdkParts(source: ActivitySource): BoardParts {
+function sdkParts(): BoardParts {
 	return {
 		downloads: new DownloadsManager(),
 		imports: new ImportsManager(),
 		jobs: new GpuJobsManager(),
 		agents: new AgentsManager(),
 		blocklist: new BlocklistManager(),
-		history: new ActivityHistory(source)
+		history: new HistoryPage(SDK_HISTORY, { category: HistoryCategory.ALL, search: '' })
 	};
 }
 
-/**
- * The Activity page: what is downloading, importing and running on agents, with what needs you on top.
- * File managers see only their downloads.
- */
 export class ActivityBoard {
 	readonly admin: boolean;
 	readonly downloads: DownloadsManager;
@@ -60,7 +56,7 @@ export class ActivityBoard {
 	readonly jobs: GpuJobsManager;
 	readonly agents: AgentsManager;
 	readonly blocklist: BlocklistManager;
-	readonly history: ActivityHistory;
+	readonly history: HistoryPage;
 	readonly throughput: Throughput;
 
 	/** Kept after closing, so the panel keeps its content while it slides out. */
@@ -68,7 +64,7 @@ export class ActivityBoard {
 	sheetOpen = $state(false);
 	#online: () => boolean = () => true;
 
-	constructor(admin: boolean, parts: BoardParts = sdkParts(SDK_SOURCE)) {
+	constructor(admin: boolean, parts: BoardParts = sdkParts()) {
 		this.admin = admin;
 		this.downloads = parts.downloads;
 		this.imports = parts.imports;
@@ -93,7 +89,7 @@ export class ActivityBoard {
 				this.jobs.load(),
 				this.agents.load(),
 				this.blocklist.load(),
-				this.history.feed.load()
+				this.history.load()
 			]);
 			stops.push(
 				this.imports.watch(live),
@@ -122,21 +118,8 @@ export class ActivityBoard {
 		return this.imports.imports.find((imp) => imp.download === download);
 	}
 
-	/** Runs whose steps are open in Recent. */
-	readonly openRuns = new SvelteSet<string>();
-
 	get recent(): Run<HistoryEntryResponse>[] {
-		return groupRuns(this.history.feed.entries).slice(0, RECENT_RUNS);
-	}
-
-	toggleRun(key: string): void {
-		if (this.openRuns.has(key)) this.openRuns.delete(key);
-		else this.openRuns.add(key);
-	}
-
-	/** The server counts only healthy GPUs, each at its own limit, as the scheduler does. */
-	usableSlots(agent: AgentResponse): number {
-		return agent.usableSlots;
+		return this.history.runs.slice(0, RECENT_RUNS);
 	}
 
 	/** Prefetched jobs download ahead without a slot, as the scheduler counts them. */

@@ -30,16 +30,3 @@ func TestStorageScopeValidate(t *testing.T) {
 		})
 	}
 }
-
-func TestStorageScopeWhole(t *testing.T) {
-	title := NewID[TitleID]()
-	if !(StorageScope{Title: title}).Whole() {
-		t.Error("a movie scope is not whole")
-	}
-	if !(StorageScope{Title: title, WholeSeries: true}).Whole() {
-		t.Error("a whole-series scope is not whole")
-	}
-	if (StorageScope{Title: title, Seasons: []int{1}}).Whole() {
-		t.Error("a season scope is whole")
-	}
-}

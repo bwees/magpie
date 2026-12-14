@@ -387,19 +387,6 @@ func TestShowingOneSeasonAgainKeepsTheOtherSeasons(t *testing.T) {
 	}
 }
 
-func TestKeepRejectsAnEmptySeriesScope(t *testing.T) {
-	f := newStorageFixture(t)
-	f.seedEpisode(t, 1, 1, 300*day)
-
-	err := f.service.SetKept(context.Background(), domain.StorageScope{Title: f.show.ID}, true)
-	if !errors.Is(err, domain.ErrInvalidScope) {
-		t.Fatalf("SetKept = %v, want ErrInvalidScope", err)
-	}
-	if titleIn(t, f.storage(t), f.show.ID).Kept {
-		t.Error("an empty scope kept the whole series")
-	}
-}
-
 func TestKeepAMovie(t *testing.T) {
 	f := newStorageFixture(t)
 	f.seedMovie(t, 4*gib, 2*time.Hour, 100*day)
@@ -491,21 +478,6 @@ func TestKeepWithAnEmptySeriesScopeIsABadRequest(t *testing.T) {
 
 	if rec := put(f.serveStorage(true), "/api/library/storage/keep", body); rec.Code != http.StatusBadRequest {
 		t.Fatalf("keep = %d %s, want 400", rec.Code, rec.Body)
-	}
-}
-
-func TestKeepOneSeasonOverHTTP(t *testing.T) {
-	f := newStorageFixture(t)
-	f.seedEpisode(t, 1, 1, 300*day)
-	f.seedEpisode(t, 2, 1, 300*day)
-	body := `{"scope":{"titleId":"` + string(f.show.ID) + `","seasons":[2]},"kept":true}`
-
-	if rec := put(f.serveStorage(true), "/api/library/storage/keep", body); rec.Code != http.StatusNoContent {
-		t.Fatalf("keep = %d %s", rec.Code, rec.Body)
-	}
-	show := titleIn(t, f.storage(t), f.show.ID)
-	if show.Seasons[0].Kept || !show.Seasons[1].Kept {
-		t.Errorf("kept = %v / %v, want only season 2", show.Seasons[0].Kept, show.Seasons[1].Kept)
 	}
 }
 

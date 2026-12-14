@@ -82,8 +82,6 @@ export const CONNECTIONS_PATH = settingsPath(SettingsSection.CONNECTIONS);
 /** A row's one action: a call to the item's owner, or a link. */
 export interface AttentionButton {
 	label: string;
-	/** A primary button asks for a decision. The rest fix or open something. */
-	primary: boolean;
 	href?: string;
 	run?: () => Promise<void>;
 }
@@ -170,10 +168,6 @@ export class ProblemsInbox {
 		return this.list.count;
 	}
 
-	get empty(): boolean {
-		return this.ready && this.list.items.length === 0;
-	}
-
 	get resolvedToday(): string[] {
 		return this.resolvedItems.map((item) => this.subject(item));
 	}
@@ -237,43 +231,39 @@ export class ProblemsInbox {
 	button(item: AttentionItemResponse): AttentionButton {
 		const action = item.action as AttentionAction;
 		const label = ACTION_LABELS[action] ?? ACTION_LABELS[AttentionAction.OPEN_TITLE];
-		const call = (run: () => Promise<unknown>) => ({
+		const link = (href: string) => ({ label, href });
+		const call = (run: () => Promise<unknown>) => ({ label, run: () => this.#act(item, run) });
+		const fix = (fixAction: IssueAction) => ({
 			label,
-			primary: false,
-			run: () => this.#act(item, run)
+			run: () => this.#issueFix(item, fixAction)
 		});
+		const fallback = link(this.subjectHref(item) ?? Route.ACTIVITY);
 		switch (action) {
 			case AttentionAction.SEARCH_AGAIN:
 				return call(() => this.#api.searchAgain(item.titleId ?? item.ref, this.subject(item)));
 			case AttentionAction.REGRAB:
-				return { label, primary: false, run: () => this.#issueFix(item, IssueAction.REGRAB) };
+				return fix(IssueAction.REGRAB);
 			case AttentionAction.RERUN_SUBTITLES:
-				return {
-					label,
-					primary: false,
-					run: () => this.#issueFix(item, IssueAction.RERUN_SUBTITLES)
-				};
+				return fix(IssueAction.RERUN_SUBTITLES);
 			case AttentionAction.OPEN_ISSUE:
-				return { label, primary: false, href: issuePath(item.ref) };
+				return link(issuePath(item.ref));
 			case AttentionAction.RETRY:
-				return item.jobId
-					? call(() => this.#api.retryJob(item.jobId ?? ''))
-					: { label, primary: false, href: this.subjectHref(item) ?? Route.ACTIVITY };
+				return item.jobId ? call(() => this.#api.retryJob(item.jobId ?? '')) : fallback;
 			case AttentionAction.RETRY_IMPORT:
 				return call(() => this.#api.retryImport(item.ref));
 			case AttentionAction.MAP_FILES: {
 				const imports = this.#imports;
-				if (!imports) return { label, primary: false, href: IMPORTS_PATH };
-				return { label, primary: false, run: async () => imports.mapFiles(item.ref) };
+				if (!imports) return link(IMPORTS_PATH);
+				return { label, run: async () => imports.mapFiles(item.ref) };
 			}
 			case AttentionAction.APPROVE:
-				return { label, primary: true, href: Route.REQUESTS };
+				return link(Route.REQUESTS);
 			case AttentionAction.VIEW_AGENT:
-				return { label, primary: false, href: AGENTS_PATH };
+				return link(AGENTS_PATH);
 			case AttentionAction.OPEN_SETTINGS:
-				return { label, primary: false, href: CONNECTIONS_PATH };
+				return link(CONNECTIONS_PATH);
 			default:
-				return { label, primary: false, href: this.subjectHref(item) ?? Route.ACTIVITY };
+				return fallback;
 		}
 	}
 
@@ -287,35 +277,17 @@ export class ProblemsInbox {
 	}
 
 	snooze(item: AttentionItemResponse, length: SnoozeLength): Promise<void> {
-		return this.#change(item, () => this.#api.snooze(item.id, length), 'Snoozed');
+		return this.#act(item, () => this.#api.snooze(item.id, length), 'Snoozed');
 	}
 
 	mute(item: AttentionItemResponse): Promise<void> {
 		if (!item.mutable) return Promise.resolve();
-		return this.#change(item, () => this.#api.mute(item.id), 'Muted');
+		return this.#act(item, () => this.#api.mute(item.id), 'Muted');
 	}
 
 	dismiss(item: AttentionItemResponse): Promise<void> {
 		if (!item.dismissible) return Promise.resolve();
-		return this.#change(item, () => this.#api.dismiss(item.id), 'Dismissed');
-	}
-
-	async #change(
-		item: AttentionItemResponse,
-		change: () => Promise<unknown>,
-		done: string
-	): Promise<void> {
-		const subject = this.subject(item);
-		this.busy.add(item.id);
-		try {
-			await change();
-			await this.list.block.refresh();
-			showUndoToast(`${done}: ${subject}`, () => void this.#restore(item));
-		} catch (error) {
-			toast.error(apiErrorMessage(error));
-		} finally {
-			this.busy.delete(item.id);
-		}
+		return this.#act(item, () => this.#api.dismiss(item.id), 'Dismissed');
 	}
 
 	async #restore(item: AttentionItemResponse): Promise<void> {
@@ -336,11 +308,17 @@ export class ProblemsInbox {
 		}
 	}
 
-	async #act(item: AttentionItemResponse, action: () => Promise<unknown>): Promise<void> {
+	async #act(
+		item: AttentionItemResponse,
+		action: () => Promise<unknown>,
+		done?: string
+	): Promise<void> {
+		const subject = this.subject(item);
 		this.busy.add(item.id);
 		try {
 			await action();
 			await this.list.block.refresh();
+			if (done) showUndoToast(`${done}: ${subject}`, () => void this.#restore(item));
 		} catch (error) {
 			toast.error(apiErrorMessage(error));
 		} finally {

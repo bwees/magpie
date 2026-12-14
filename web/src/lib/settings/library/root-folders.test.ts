@@ -99,31 +99,13 @@ describe('RootFoldersManager', () => {
 		expect(manager.pendingRemove).toBeUndefined();
 		expect(manager.folders.map((f) => f.id)).toEqual(['r3']);
 	});
-
-	it('offers to remove a folder that holds tracked titles', async () => {
-		const manager = new RootFoldersManager(fakeApi(), notifier());
-		await manager.load();
-
-		manager.askRemove(CHECK.rootFolders[1]);
-
-		expect(manager.pendingRemove?.id).toBe('r3');
-	});
 });
 
 describe('removeEffect', () => {
-	it('says how many titles stop being tracked', () => {
+	it('names the tracked titles and scan review records that removal drops, and only those', () => {
 		expect(removeEffect(CHECK.rootFolders[1])).toContain('212 titles in it stop being tracked');
-	});
-
-	it('says nothing about tracked titles when there are none', () => {
-		expect(removeEffect(CHECK.rootFolders[0])).not.toContain('tracked');
-	});
-
-	it('names the scan review records that removal deletes', () => {
+		expect(removeEffect(CHECK.rootFolders[1])).not.toContain('scan review');
 		expect(removeEffect(CHECK.rootFolders[0])).toContain('3 folders waiting in scan review');
-	});
-
-	it('says nothing about review records when there are none', () => {
-		expect(removeEffect({ ...CHECK.rootFolders[0], reviewCount: 0 })).not.toContain('scan review');
+		expect(removeEffect(CHECK.rootFolders[0])).not.toContain('tracked');
 	});
 });

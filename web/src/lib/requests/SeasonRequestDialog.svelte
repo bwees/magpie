@@ -4,6 +4,7 @@
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Label } from '$lib/components/ui/label';
 	import { Skeleton } from '$lib/components/ui/skeleton';
+	import { seasonLabel } from '$lib/catalog/episodes';
 	import { LoadStatus } from '$lib/load-status';
 	import type { SeasonRequest } from './season-request.svelte';
 
@@ -44,7 +45,7 @@
 							disabled={!requestable}
 							onCheckedChange={(on) => picker.toggle(season.number, on === true)}
 						/>
-						<Label for={id} class="flex-1 font-normal">{picker.label(season)}</Label>
+						<Label for={id} class="flex-1 font-normal">{seasonLabel(season.number)}</Label>
 						<span class="type-meta">{picker.stateLabel(season)}</span>
 					</li>
 				{/each}

@@ -52,16 +52,6 @@ describe('SettingsFormManager', () => {
 		expect(form.dirtyCount).toBe(2);
 	});
 
-	it('discards every section', () => {
-		const form = new SettingsFormManager();
-		const one = new FakeSection(1);
-		const two = new FakeSection(2);
-		form.register(one);
-		form.register(two);
-		form.discard();
-		expect(form.dirty).toBe(false);
-	});
-
 	it('stops a navigation away from unsaved edits until the admin confirms', () => {
 		const form = new SettingsFormManager();
 		expect(form.intercept(new URL(`http://magpie${SETTINGS_PATH}`), false)).toBe(false);

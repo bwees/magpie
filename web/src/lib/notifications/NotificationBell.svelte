@@ -14,6 +14,7 @@
 	import { toast } from 'svelte-sonner';
 	import LoadState from '$lib/components/LoadState.svelte';
 	import RelativeTime from '$lib/components/RelativeTime.svelte';
+	import ToneIcon from '$lib/components/ToneIcon.svelte';
 	import { StatusTone, TONE_SOFT, TONE_TEXT } from '$lib/components/status';
 	import { Button } from '$lib/components/ui/button';
 	import * as Popover from '$lib/components/ui/popover';
@@ -144,7 +145,6 @@
 					<ul>
 						{#each inbox.items as item (item.id)}
 							{@const unread = inbox.isUnread(item)}
-							{@const Icon = KIND_ICONS[item.kind] ?? Bell}
 							{@const goes = linkLabel(item.link)}
 							<li>
 								<button
@@ -155,15 +155,7 @@
 									)}
 									onclick={() => follow(item)}
 								>
-									<span
-										class={cn(
-											'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full',
-											TONE_SOFT[tone(item)]
-										)}
-										aria-hidden="true"
-									>
-										<Icon class="size-3.5" />
-									</span>
+									<ToneIcon icon={KIND_ICONS[item.kind] ?? Bell} tone={tone(item)} />
 									<span class="grid min-w-0 flex-1 gap-0.5">
 										<span class={cn('text-sm break-words', unread && 'font-medium')}>
 											{item.title}

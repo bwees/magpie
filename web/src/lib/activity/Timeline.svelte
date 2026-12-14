@@ -15,10 +15,6 @@
 
 	const SKELETON_ROWS = 4;
 
-	/**
-	 * One vertical line with small icons, grouped by run. Milestones show first. Admins can switch to
-	 * every step; requesters get milestones only from the server.
-	 */
 	let {
 		titleId,
 		source = SDK_SOURCE,

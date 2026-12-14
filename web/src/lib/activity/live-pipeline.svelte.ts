@@ -28,10 +28,6 @@ export class LivePipeline {
 		this.store = new LiveProgressStore({ online: () => this.#online() });
 	}
 
-	get rows(): PipelineRowResponse[] {
-		return this.block.data;
-	}
-
 	/** One entry per title, with how many of its episodes have work in progress. */
 	get titles(): LiveTitle[] {
 		return liveTitles(this.block.data, (titleId) => this.store.byTitle(titleId));

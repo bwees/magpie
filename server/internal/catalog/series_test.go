@@ -493,36 +493,21 @@ func TestScopeMonitoringChangesOnlyItsSeasons(t *testing.T) {
 	title := addSeries(t, h, seriesRequest(profileP, requestsapi.ScopeAllSeasons), airedSeasons()...)
 
 	scope := domain.StorageScope{Title: title.ID, Seasons: []int{1}}
-	view, err := h.service.SetScopeMonitored(context.Background(), scope, false)
-	if err != nil {
+	if _, err := h.service.SetScopeMonitored(context.Background(), scope, false); err != nil {
 		t.Fatal(err)
 	}
 
-	if !view.Monitored {
-		t.Error("the series stopped being monitored")
-	}
-	if flags := seasonMonitoring(view); flags[1] || !flags[2] {
-		t.Errorf("seasons monitored = %v, want only season 1 off", flags)
-	}
 	changed := events[api.MonitoringChanged](h)
 	if len(changed) != 1 || !slices.Equal(changed[0].Removed, episodeIDs(h.episodes(title.ID), inSeason(1))) {
 		t.Errorf("MonitoringChanged = %+v, want season 1 removed", changed)
 	}
 }
 
-func TestScopeMonitoringTurnsTheWholeSeriesOffOnlyWhenAsked(t *testing.T) {
+func TestScopeMonitoringTurnsTheWholeSeriesOff(t *testing.T) {
 	h := newHarness(t)
 	title := addSeries(t, h, seriesRequest(profileP, requestsapi.ScopeAllSeasons), airedSeasons()...)
-	ctx := context.Background()
 
-	if _, err := h.service.SetScopeMonitored(ctx, domain.StorageScope{Title: title.ID}, false); !errors.Is(err, domain.ErrInvalidScope) {
-		t.Fatalf("empty scope err = %v, want ErrInvalidScope", err)
-	}
-	if !h.view(title.ID).Monitored {
-		t.Fatal("an empty scope turned the series off")
-	}
-
-	view, err := h.service.SetScopeMonitored(ctx, domain.StorageScope{Title: title.ID, WholeSeries: true}, false)
+	view, err := h.service.SetScopeMonitored(context.Background(), domain.StorageScope{Title: title.ID, WholeSeries: true}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

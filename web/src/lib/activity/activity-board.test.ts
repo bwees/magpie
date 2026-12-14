@@ -15,9 +15,10 @@ import { ImportsManager } from '$lib/library/imports-manager.svelte';
 import { AgentsManager } from '$lib/transcode/agents-manager.svelte';
 import { GpuJobsManager } from '$lib/transcode/gpu-jobs-manager.svelte';
 import { JobState } from '$lib/transcode/gpu-jobs';
-import { ActivityHistory } from './activity-history.svelte';
-import type { ActivitySource, LiveEvents } from './activity-source';
+import type { LiveEvents } from './activity-source';
 import { ActivityBoard, ActivitySheet, type BoardParts } from './activity-board.svelte';
+import { HistoryCategory } from './event-kinds';
+import { HistoryPage, type HistorySource } from './history-page.svelte';
 
 const AGENT = 'agent-1';
 const OTHER_AGENT = 'agent-2';
@@ -70,7 +71,7 @@ function job(id: string, change: Partial<JobResponse> = {}): JobResponse {
 }
 
 /** An agent whose GPUs allow these slots. usableSlots is what the server counts on the healthy GPUs. */
-function agent(slots: number[], usableSlots = 0): AgentResponse {
+function agent(slots: number[]): AgentResponse {
 	return {
 		id: AGENT,
 		hostname: 'gpu-box',
@@ -84,7 +85,7 @@ function agent(slots: number[], usableSlots = 0): AgentResponse {
 		scratchFreeBytes: 0,
 		throughputBps: 0,
 		lifetimeSavedBytes: 0,
-		usableSlots,
+		usableSlots: 0,
 		devices: slots.map((count, i) => ({
 			id: `cuda:${i}`,
 			name: 'RTX 3090',
@@ -102,11 +103,7 @@ function parts(
 	imports: ImportResponse[] = [],
 	jobs: JobListResponse = { jobs: [], counts: {}, backlog: 0, skipped: {}, total: 0 }
 ) {
-	const source: ActivitySource = {
-		pipeline: vi.fn(async () => []),
-		timeline: vi.fn(async () => []),
-		history: vi.fn(async () => [])
-	};
+	const source: HistorySource = { history: vi.fn(async () => []) };
 	const api = {
 		downloads: { list: vi.fn(async (): Promise<DownloadResponse[]> => []), remove: vi.fn() },
 		imports: { list: vi.fn(async () => imports), retry: vi.fn(), remove: vi.fn(), map: vi.fn() },
@@ -131,7 +128,7 @@ function parts(
 		jobs: new GpuJobsManager(api.jobs, notifier()),
 		agents: new AgentsManager(api.agents, notifier()),
 		blocklist: new BlocklistManager(api.blocklist, notifier()),
-		history: new ActivityHistory(source)
+		history: new HistoryPage(source, { category: HistoryCategory.ALL, search: '' })
 	};
 	return { api, board };
 }
@@ -192,15 +189,12 @@ describe('ActivityBoard', () => {
 		});
 		const activity = new ActivityBoard(true, board);
 		await board.jobs.load();
-		const unhealthyGpuSlots = 2;
-		const healthyGpuSlots = 1;
-		const box = agent([unhealthyGpuSlots, healthyGpuSlots], healthyGpuSlots);
+		const box = agent([1]);
 
 		expect(activity.busySlots(box)).toBe(1);
-		expect(activity.usableSlots(box)).toBe(healthyGpuSlots);
 	});
 
-	it('shows recent activity as one row per title run, and opens a run’s steps', async () => {
+	it('shows the newest runs as recent activity', async () => {
 		const { board, api } = parts();
 		const step = (eventId: string, at: string) => ({
 			eventId,
@@ -221,11 +215,9 @@ describe('ActivityBoard', () => {
 			step('E1', '2026-10-11T11:30:00Z')
 		]);
 		const activity = new ActivityBoard(true, board);
-		await board.history.feed.load();
+		await board.history.load();
 
 		expect(activity.recent).toHaveLength(1);
-		activity.toggleRun(activity.recent[0].key);
-		expect(activity.openRuns.has(activity.recent[0].key)).toBe(true);
 	});
 
 	it('counts the live work once every count loads, and is empty when nothing runs (HA04)', async () => {

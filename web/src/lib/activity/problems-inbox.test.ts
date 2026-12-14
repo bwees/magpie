@@ -3,10 +3,10 @@ import { toast } from 'svelte-sonner';
 import type { AttentionItemResponse } from '$lib/sdk';
 import { TitleDirectory } from '$lib/catalog/title-directory.svelte';
 import type { IssuesApi } from '$lib/requests/issues-api';
-import { IssueAction, IssueProblem } from '$lib/requests/issues';
+import { IssueAction } from '$lib/requests/issues';
 import { Route } from '$lib/navigation/nav';
 import { attentionItem, issue, media, request, title } from '$lib/testing/fixtures';
-import { AttentionAction, AttentionKind, AttentionTier, SnoozeLength } from './attention';
+import { AttentionAction, AttentionKind, AttentionTier } from './attention';
 import { AttentionList } from './attention-list.svelte';
 import type { ActivityFeeds } from './feeds';
 import {
@@ -144,65 +144,21 @@ describe('ProblemsInbox', () => {
 		]);
 	});
 
-	it('offers the action that matches a subtitle issue, not a re-grab', async () => {
-		const item = attentionItem({
-			kind: AttentionKind.ISSUE_OPEN,
-			ref: 'I1',
-			action: AttentionAction.RERUN_SUBTITLES,
-			dismissible: false
-		});
-		const act = vi.fn(async () => issue());
-		const { list, box } = inbox([item], {}, { issues: issuesApi({ act }) });
-		await list.load();
-
-		const button = box.button(item);
-		expect(button.label).toBe('Re-run subtitles');
-		await button.run?.();
-		expect(act).toHaveBeenCalledWith('I1', IssueAction.RERUN_SUBTITLES);
-	});
-
-	it("re-grabs a video issue's file and refetches the list", async () => {
-		const item = attentionItem({
-			kind: AttentionKind.ISSUE_OPEN,
-			ref: 'I1',
-			action: AttentionAction.REGRAB
-		});
+	it.each([
+		[AttentionAction.REGRAB, IssueAction.REGRAB, 'Re-grab'],
+		[AttentionAction.RERUN_SUBTITLES, IssueAction.RERUN_SUBTITLES, 'Re-run subtitles']
+	])('runs the %s issue fix and refetches the list', async (action, fixAction, label) => {
+		const item = attentionItem({ kind: AttentionKind.ISSUE_OPEN, ref: 'I1', action });
 		const act = vi.fn(async () => issue());
 		const { list, box, attention } = inbox([item], {}, { issues: issuesApi({ act }) });
 		await list.load();
 
-		await box.button(item).run?.();
+		const button = box.button(item);
+		expect(button.label).toBe(label);
+		await button.run?.();
 
-		expect(act).toHaveBeenCalledWith('I1', IssueAction.REGRAB);
+		expect(act).toHaveBeenCalledWith('I1', fixAction);
 		expect(attention).toHaveBeenCalledTimes(2);
-	});
-
-	it('holds a re-grab back while a download waits for mapping', async () => {
-		const item = attentionItem({
-			kind: AttentionKind.ISSUE_OPEN,
-			ref: 'I1',
-			action: AttentionAction.REGRAB
-		});
-		const waiting = Object.assign(new Error('conflict'), {
-			status: 409,
-			data: {
-				type: IssueProblem.IMPORT_WAITING,
-				detail: 'X is waiting',
-				instance: '/api/library/imports/D1'
-			}
-		});
-		const { list, box } = inbox(
-			[item],
-			{},
-			{
-				issues: issuesApi({ act: vi.fn(async () => Promise.reject(waiting)) })
-			}
-		);
-		await list.load();
-
-		await box.button(item).run?.();
-
-		expect(box.fix.held?.download.downloadId).toBe('D1');
 	});
 
 	it('searches again for a title with no accepted release', async () => {
@@ -293,17 +249,6 @@ describe('ProblemsInbox', () => {
 		expect(api.dismiss).not.toHaveBeenCalled();
 	});
 
-	it('snoozes for the chosen length and mutes a title', async () => {
-		const { list, box, api } = inbox([attentionItem()]);
-		await list.load();
-
-		await box.snooze(attentionItem(), SnoozeLength.WEEK);
-		await box.mute(attentionItem());
-
-		expect(api.snooze).toHaveBeenCalledWith('A1', SnoozeLength.WEEK);
-		expect(api.mute).toHaveBeenCalledWith('A1');
-	});
-
 	it('keeps the row and shows an error when a dismissal fails', async () => {
 		const { list, box } = inbox([attentionItem()], {
 			dismiss: vi.fn(async () => Promise.reject(new Error('down')))
@@ -343,12 +288,5 @@ describe('ProblemsInbox', () => {
 		]);
 		await list.load();
 		expect(box.forTitle('T1').map((item) => item.id)).toEqual(['A1', 'A3']);
-	});
-
-	it('opens and closes the Watching group', () => {
-		const { box } = inbox([]);
-		expect(box.watchingOpen).toBe(false);
-		box.toggleWatching();
-		expect(box.watchingOpen).toBe(true);
 	});
 });

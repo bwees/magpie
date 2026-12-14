@@ -2,7 +2,7 @@ import { ISSUE_QUERY } from '$lib/requests/issues';
 import { Route } from '$lib/navigation/nav';
 import { SettingsSection, settingsPath } from '$lib/settings/sections';
 
-// Mirrors server/internal/activity: the notification kinds the bell shows.
+// The server notification kinds that the bell gives an icon or a tone.
 export enum NotificationKind {
 	REQUEST_PENDING = 'REQUEST_PENDING',
 	REQUEST_APPROVED = 'REQUEST_APPROVED',
@@ -12,14 +12,12 @@ export enum NotificationKind {
 	ISSUE_REPLY = 'ISSUE_REPLY',
 	ISSUE_RESOLVED = 'ISSUE_RESOLVED',
 	IMPORT_FAILED = 'IMPORT_FAILED',
-	DOWNLOAD_FAILED = 'DOWNLOAD_FAILED',
 	TRANSCODE_FAILED = 'TRANSCODE_FAILED',
 	SERVICE_UNREACHABLE = 'SERVICE_UNREACHABLE',
 	AGENT_OFFLINE = 'AGENT_OFFLINE',
 	GRABBED = 'GRABBED',
 	IMPORTED = 'IMPORTED',
-	TRANSCODED = 'TRANSCODED',
-	BLOCKED_FILE_REJECTED = 'BLOCKED_FILE_REJECTED'
+	TRANSCODED = 'TRANSCODED'
 }
 
 const TITLE_PREFIX = '/titles/';

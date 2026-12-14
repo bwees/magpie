@@ -19,20 +19,19 @@ export interface ActivityFeeds {
 	requestStages(requests: string[]): Promise<PipelineRowResponse[]>;
 }
 
+async function pipelineOf(
+	ids: string[],
+	query: (chunk: string[]) => Parameters<typeof getPipeline>[0]
+): Promise<PipelineRowResponse[]> {
+	if (ids.length === 0) return [];
+	const pages = await Promise.all(chunked(ids).map((chunk) => getPipeline(query(chunk))));
+	return pages.flat();
+}
+
 export const SDK_FEEDS: ActivityFeeds = {
 	attention: () => getAttention(),
 	active: () => getPipeline({ active: true }),
 	recent: () => getPipeline({ recent: true }),
-	stages: async (titles) => {
-		if (titles.length === 0) return [];
-		const pages = await Promise.all(chunked(titles).map((chunk) => getPipeline({ titles: chunk })));
-		return pages.flat();
-	},
-	requestStages: async (requests) => {
-		if (requests.length === 0) return [];
-		const pages = await Promise.all(
-			chunked(requests).map((chunk) => getPipeline({ requests: chunk }))
-		);
-		return pages.flat();
-	}
+	stages: (titles) => pipelineOf(titles, (chunk) => ({ titles: chunk })),
+	requestStages: (requests) => pipelineOf(requests, (chunk) => ({ requests: chunk }))
 };

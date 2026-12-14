@@ -1,13 +1,8 @@
-// Mirrors the event types of the server modules that Activity records.
+// The server event types that the Activity log reads.
 
 export enum EventType {
-	TITLE_ADDED = 'catalog.TitleAdded',
-	RELEASED = 'catalog.WantedReleased',
-	SEARCH_STARTED = 'acquisition.SearchStarted',
-	SEARCH_COMPLETED = 'acquisition.SearchCompleted',
 	GRABBED = 'acquisition.ReleaseGrabbed',
 	REJECTED = 'acquisition.ReleaseRejected',
-	DOWNLOAD_COMPLETED = 'acquisition.DownloadCompleted',
 	DOWNLOAD_FAILED = 'acquisition.DownloadFailed',
 	DOWNLOAD_REMOVED = 'acquisition.DownloadRemoved',
 	IMPORTED = 'library.FileImported',
@@ -16,15 +11,9 @@ export enum EventType {
 	TRANSCODED = 'library.FileTranscoded',
 	SUBTITLE_ADDED = 'subtitles.SubtitleAdded',
 	SUBTITLE_MISSING = 'subtitles.SubtitleMissing',
-	SUBTITLES_SETTLED = 'subtitles.CoverageSettled',
-	JOB_QUEUED = 'transcode.JobQueued',
-	JOB_STARTED = 'transcode.JobStarted',
 	JOB_FAILED = 'transcode.JobFailed',
-	AGENT_ONLINE = 'transcode.AgentOnline',
-	AGENT_OFFLINE = 'transcode.AgentOffline',
 	SERVICE_HEALTH = 'platform.ServiceHealthChanged',
-	REQUEST_CREATED = 'requests.RequestCreated',
-	ISSUE_REPORTED = 'requests.IssueReported'
+	REQUEST_CREATED = 'requests.RequestCreated'
 }
 
 /** What a log row is about. It picks the row's icon. */

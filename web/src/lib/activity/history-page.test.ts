@@ -52,17 +52,6 @@ describe('HistoryPage', () => {
 		});
 		expect(history_.query).toEqual({ category: HistoryCategory.SUBTITLES, search: 'dune' });
 	});
-
-	it('opens and closes the steps of a run', async () => {
-		const history_ = page(async () => [entry('E1', 'T1', '2026-10-11T11:00:00Z')]);
-		await history_.load();
-		const run = history_.runs[0];
-
-		history_.toggle(run.key);
-		expect(history_.isOpen(run.key)).toBe(true);
-		history_.toggle(run.key);
-		expect(history_.isOpen(run.key)).toBe(false);
-	});
 });
 
 describe('historyQueryFrom', () => {

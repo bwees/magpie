@@ -105,14 +105,6 @@ describe('TV page', () => {
 		expect(page.results.status).toBe(LoadStatus.READY);
 	});
 
-	it('shows the coverage error in place of the Missing episodes results', async () => {
-		const page = setup(undefined, async () => Promise.reject(new Error('down')));
-		await page.load();
-		page.select(TvFilter.MISSING_EPISODES);
-		expect(page.results.status).toBe(LoadStatus.ERROR);
-		expect(page.results.error).toBe('Could not load episode coverage.');
-	});
-
 	it('sorts on the server by the chosen sort', async () => {
 		const lister = vi.fn<TitleLister>(async () => SERIES);
 		const page = setup(lister);

@@ -3,6 +3,7 @@
 	import { titlePath } from '$lib/catalog/images';
 	import { StatusTone, TONE_SOFT, TONE_TEXT } from '$lib/components/status';
 	import RelativeTime from '$lib/components/RelativeTime.svelte';
+	import ToneIcon from '$lib/components/ToneIcon.svelte';
 	import { formatClockTime, formatFullDate } from '$lib/format';
 	import { cn } from '$lib/utils';
 	import { CATEGORY_ICONS, categoryTone } from './event-icons';
@@ -25,22 +26,13 @@
 	const FACT_SEPARATOR = ' · ';
 	const TIME_CLASS = 'type-meta ml-auto shrink-0 pl-1 tabular-nums';
 
-	const Icon = $derived(CATEGORY_ICONS[run.category]);
 	const scope = $derived(episodeScope(run.episodes));
 	const steps = $derived(open ? foldSteps(run.entries) : []);
 	const stepsId = $derived(`steps-${run.key}`);
 </script>
 
 <li class="flex gap-3 px-4 py-3" data-slot="run-row">
-	<span
-		class={cn(
-			'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full',
-			TONE_SOFT[categoryTone(run.category)]
-		)}
-		aria-hidden="true"
-	>
-		<Icon class="size-3.5" />
-	</span>
+	<ToneIcon icon={CATEGORY_ICONS[run.category]} tone={categoryTone(run.category)} />
 	<div class="min-w-0 flex-1">
 		<div class="flex min-w-0 items-baseline gap-2">
 			{#if run.titleId && run.subject}
@@ -69,7 +61,7 @@
 				<span>{FACT_SEPARATOR}{run.facts.join(FACT_SEPARATOR)}</span>
 			{/if}
 		</p>
-		{#if run.handled.length > 0 || run.needsYou || run.steps > 1}
+		{#if run.handled.length > 0 || run.needsYou || run.entries.length > 1}
 			<div class="mt-1.5 flex flex-wrap items-center gap-1.5">
 				{#each run.handled as handled (handled.kind)}
 					<span class={cn('rounded-full px-2 text-xs leading-5', TONE_SOFT[StatusTone.WAITING])}>
@@ -81,7 +73,7 @@
 						In Needs you
 					</span>
 				{/if}
-				{#if run.steps > 1}
+				{#if run.entries.length > 1}
 					<button
 						type="button"
 						class="type-meta inline-flex items-center gap-0.5 rounded hover:text-foreground"
@@ -89,7 +81,7 @@
 						aria-controls={stepsId}
 						onclick={onToggle}
 					>
-						{run.steps} steps
+						{run.entries.length} steps
 						<ChevronRight
 							class={cn('size-3.5 transition-transform', open && 'rotate-90')}
 							aria-hidden="true"

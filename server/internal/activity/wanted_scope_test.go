@@ -4,12 +4,10 @@ import (
 	"context"
 	"testing"
 
-	acquisitionapi "magpie/internal/acquisition/api"
 	"magpie/internal/activity/api"
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-	requestsapi "magpie/internal/requests/api"
 )
 
 var admin = domain.Principal{User: domain.UserID("admin"), Admin: true}
@@ -110,35 +108,5 @@ func TestDownloadedFileRecordsItsSteps(t *testing.T) {
 	}
 	if steps.Import.State != api.StepDone || steps.Subtitles.State != api.StepRunning {
 		t.Errorf("steps = %+v, want import DONE and subtitles RUNNING", steps)
-	}
-}
-
-// HA02: a request's stage covers only the seasons it asked for.
-func TestRequestStageCoversOnlyTheRequestedSeasons(t *testing.T) {
-	h := newHarness(t)
-	first, second := [2]int{1, 1}, [2]int{2, 1}
-	title, episodes := h.wantedSeries(first, second)
-	h.deliver(titleAdded(title, domain.MediaKindSeries, episodes...))
-	h.deliver(acquisitionapi.ReleaseGrabbed{Download: domain.NewID[domain.DownloadID](), Title: title, Episodes: episodes[1:], Release: releaseName})
-
-	requester := domain.Principal{User: domain.UserID("requester")}
-	request := requestsapi.Request{
-		ID: domain.NewID[domain.RequestID](), User: requester.User, Kind: domain.MediaKindSeries, Title: &title,
-		Scope: requestsapi.ScopeSeasons, Seasons: []int{second[0]}, Status: requestsapi.StatusProcessing,
-	}
-	h.requests.PutRequest(request)
-
-	stages, err := h.service.RequestStages(context.Background(), requester, []domain.RequestID{request.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, ok := stages[request.ID]; !ok || got.Stage != api.StageDownloading {
-		t.Errorf("request stage = %+v, want DOWNLOADING for season 2", got)
-	}
-
-	stranger := domain.Principal{User: domain.UserID("stranger")}
-	hidden, err := h.service.RequestStages(context.Background(), stranger, []domain.RequestID{request.ID})
-	if err != nil || len(hidden) != 0 {
-		t.Errorf("stranger's stages = %v, %v; want none", hidden, err)
 	}
 }

@@ -7,8 +7,7 @@ import {
 	sectionsFor,
 	SETTINGS_SECTIONS,
 	SettingsSection,
-	settingsPath,
-	showsSectionNav
+	settingsPath
 } from './sections';
 
 describe('sectionGroups', () => {
@@ -19,13 +18,6 @@ describe('sectionGroups', () => {
 		expect(sectionGroups(sectionsFor(false)).map((entry) => entry.group)).toEqual([
 			SectionGroup.SYSTEM
 		]);
-	});
-});
-
-describe('showsSectionNav', () => {
-	it('hides the section list and search when there is only one section', () => {
-		expect(showsSectionNav(sectionsFor(true))).toBe(true);
-		expect(showsSectionNav(sectionsFor(false))).toBe(false);
 	});
 });
 

@@ -15,7 +15,6 @@ import {
 	alsoReasons,
 	diskShares,
 	formatLastWatched,
-	scopeOf,
 	sectionsFor,
 	seasonsSummary,
 	suggestionSummary,
@@ -166,20 +165,6 @@ describe('sectionsFor', () => {
 		expect(alsoReasons(StorageSection.NEVER_WATCHED, unitsOf(title))).toEqual([
 			SuggestionReason.LARGE
 		]);
-	});
-
-	it('scopes the chosen seasons, and the whole series only on request', () => {
-		const show = series('s', [{}, {}]);
-		expect(scopeOf(show, unitsOf(show))).toEqual({
-			titleId: 's',
-			seasons: [1, 2],
-			wholeSeries: false
-		});
-		expect(scopeOf(show, unitsOf(show), true)).toEqual({
-			titleId: 's',
-			seasons: [],
-			wholeSeries: true
-		});
 	});
 });
 

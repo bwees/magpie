@@ -7,9 +7,7 @@ import { movieStatus, seriesStatus } from './library-status';
 
 describe('movieStatus', () => {
 	it.each([
-		[Stage.REQUESTED, StatusStage.REQUESTED, 'Requested'],
 		[Stage.SEARCHING, StatusStage.SEARCHING, 'Searching'],
-		[Stage.IMPORTING, StatusStage.IMPORTING, 'Importing'],
 		[Stage.AVAILABLE, StatusStage.AVAILABLE, 'Available']
 	])('maps the %s stage', (stage, want, label) => {
 		expect(movieStatus(pipelineRow({ stage }), true)).toEqual({ stage: want, label });

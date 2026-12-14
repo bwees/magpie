@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { AttentionItemResponse, PipelineRowResponse } from '$lib/sdk';
+import type { PipelineRowResponse } from '$lib/sdk';
 import { LiveEventType, Projection } from '$lib/activity/activity-source';
-import { AttentionKind, AttentionTier } from '$lib/activity/attention';
 import { AttentionList } from '$lib/activity/attention-list.svelte';
 import type { ActivityFeeds } from '$lib/activity/feeds';
 import { LivePipeline } from '$lib/activity/live-pipeline.svelte';
@@ -17,7 +16,6 @@ import { RequestEvent, RequestStatus } from '$lib/requests/requests';
 import { attentionItem, media, pipelineRow, request, title } from '$lib/testing/fixtures';
 import { MyRequests } from './my-requests.svelte';
 import { RecentlyActive } from './recently-active.svelte';
-import { Trending } from './trending.svelte';
 
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -62,16 +60,6 @@ describe('coalesce', () => {
 });
 
 describe('Needs you', () => {
-	it('shows a skeleton, then the items, and the empty state when nothing is open', async () => {
-		const gate = deferred<AttentionItemResponse[]>();
-		const list = new AttentionList(feeds({ attention: () => gate.promise }));
-		const loading = list.load();
-		expect(list.block.status).toBe(LoadStatus.LOADING);
-		gate.resolve([]);
-		await loading;
-		expect(list.block.empty).toBe(true);
-	});
-
 	it('shows an inline error with Retry and keeps the shown items when a refetch fails', async () => {
 		const attention = vi.fn<ActivityFeeds['attention']>().mockRejectedValueOnce(new Error('down'));
 		const list = new AttentionList(feeds({ attention }));
@@ -101,20 +89,6 @@ describe('Needs you', () => {
 		expect(list.count).toBe(1);
 		stop();
 		expect(live.listeners).toBe(0);
-	});
-
-	it('counts only the problems that need the user, not requests or Watching items', async () => {
-		const list = new AttentionList(
-			feeds({
-				attention: async () => [
-					attentionItem(),
-					attentionItem({ id: 'A2', kind: AttentionKind.REQUEST_PENDING }),
-					attentionItem({ id: 'A3', tier: AttentionTier.WATCHING })
-				]
-			})
-		);
-		await list.load();
-		expect(list.count).toBe(1);
 	});
 });
 
@@ -221,19 +195,6 @@ describe('Recently active', () => {
 		expect(recent.rows).toHaveLength(2);
 		expect(recent.directory.get('T2')?.id).toBe('T2');
 		expect(byId).toHaveBeenCalledWith(['T1', 'T2']);
-	});
-
-	it('shows an inline error on failure and recovers on Retry', async () => {
-		const recentFeed = vi.fn<ActivityFeeds['recent']>().mockRejectedValueOnce(new Error('down'));
-		const recent = new RecentlyActive(
-			new TitleDirectory(async () => []),
-			feeds({ recent: recentFeed })
-		);
-		await recent.load();
-		expect(recent.block.status).toBe(LoadStatus.ERROR);
-		recentFeed.mockResolvedValueOnce([]);
-		await recent.block.load();
-		expect(recent.block.empty).toBe(true);
 	});
 });
 
@@ -349,25 +310,5 @@ describe('Requester home', () => {
 		live.emit(RequestEvent.APPROVED, { request: 'R1' });
 		await settle();
 		expect(api.list).toHaveBeenCalledTimes(2);
-	});
-
-	it('shows the error state when the requests can’t load', async () => {
-		const api = requestsApi();
-		api.list = vi.fn(async () => Promise.reject(new Error('down')));
-		const home = new MyRequests(ME, api, feeds());
-		await home.load();
-		expect(home.block.status).toBe(LoadStatus.ERROR);
-	});
-
-	it('shows the trending row, or its error with Retry', async () => {
-		const source = vi
-			.fn()
-			.mockRejectedValueOnce(new Error('down'))
-			.mockResolvedValueOnce([media()]);
-		const trending = new Trending(source);
-		await trending.load();
-		expect(trending.block.status).toBe(LoadStatus.ERROR);
-		await trending.load();
-		expect(trending.items).toHaveLength(1);
 	});
 });

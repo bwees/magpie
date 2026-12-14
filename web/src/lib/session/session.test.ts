@@ -131,19 +131,12 @@ describe('title capabilities', () => {
 		return session;
 	}
 
-	it('lets only admins manage a title', () => {
-		expect(signedIn(Role.ADMIN).canManageTitle).toBe(true);
-		expect(signedIn(Role.REQUESTER).canManageTitle).toBe(false);
-	});
-
 	it('lets requesters request seasons, since admins monitor them directly', () => {
 		expect(signedIn(Role.REQUESTER).canRequestSeasons).toBe(true);
 		expect(signedIn(Role.ADMIN).canRequestSeasons).toBe(false);
 	});
 
-	it('gives no title capability while signed out', () => {
-		const session = new SessionState();
-		expect(session.canManageTitle).toBe(false);
-		expect(session.canRequestSeasons).toBe(false);
+	it('gives no season requests while signed out', () => {
+		expect(new SessionState().canRequestSeasons).toBe(false);
 	});
 });

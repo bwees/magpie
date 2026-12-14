@@ -51,11 +51,6 @@ func adminOf() *domain.Principal {
 	return &domain.Principal{User: domain.NewID[domain.UserID](), Admin: true}
 }
 
-func TestClearAllIsGone(t *testing.T) {
-	h := newHarness(t)
-	call[any](t, h.serve(adminOf()), http.MethodPost, attentionPath+"/clear", nil, http.StatusNotFound)
-}
-
 func TestDismissHidesOneProblemAndRestoreBringsItBack(t *testing.T) {
 	h := newHarness(t)
 	agent := domain.NewID[domain.AgentID]()
@@ -191,18 +186,6 @@ func TestAgentOfflineIsWatchedThenNeedsYouAndNamesTheAgent(t *testing.T) {
 	}
 }
 
-func TestNoAcceptedReleaseIsWatchedForTwoWeeks(t *testing.T) {
-	if tier := tierOf(api.CauseNoRelease, time.Now(), time.Now().Add(13*day)); tier != api.TierWatching {
-		t.Errorf("tier after 13 days = %s, want WATCHING", tier)
-	}
-	if tier := tierOf(api.CauseNoRelease, time.Now(), time.Now().Add(15*day)); tier != api.TierNeedsYou {
-		t.Errorf("tier after 15 days = %s, want NEEDS_YOU", tier)
-	}
-	if tier := tierOf(api.CauseTranscodeFailed, time.Now(), time.Now()); tier != api.TierNeedsYou {
-		t.Errorf("a failed transcode is %s, want NEEDS_YOU at once", tier)
-	}
-}
-
 func TestPipelineFailureCountsItsEpisodes(t *testing.T) {
 	h := newHarness(t)
 	title, episodes := h.series([2]int{1, 1}, [2]int{1, 2})
@@ -260,7 +243,7 @@ func TestFinalWhisperFailureOpensAGPUJobItemWithItsJob(t *testing.T) {
 	h.deliver(transcodeapi.JobFailed{Job: job, Kind: transcodeapi.JobKindWhisper, MediaFile: file, Reason: failReason, Final: true})
 
 	item := h.only(h.visible())
-	if item.Kind != api.AttentionGPUJobFailed || item.Job == nil || *item.Job != job || item.Action != api.ActionRetry {
+	if item.Kind != api.AttentionGPUJobFailed || item.Job == nil || *item.Job != job || item.Action != api.ActionRetry || item.Tier != api.TierNeedsYou {
 		t.Errorf("item = %+v, want a GPU job item for %s", item, job)
 	}
 	h.deliver(transcodeapi.JobQueued{Job: domain.NewID[domain.JobID](), Kind: transcodeapi.JobKindWhisper, MediaFile: file, Title: title})

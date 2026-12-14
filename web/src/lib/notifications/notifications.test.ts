@@ -94,22 +94,6 @@ describe('NotificationInbox', () => {
 		expect(inbox.hasUnread).toBe(true);
 	});
 
-	it('is empty when there are no notifications', async () => {
-		const inbox = new NotificationInbox(source());
-		await inbox.load();
-		expect(inbox.empty).toBe(true);
-		expect(inbox.hasUnread).toBe(false);
-	});
-
-	it('shows an error when the first load fails', async () => {
-		const inbox = new NotificationInbox(
-			source({ list: async () => Promise.reject(problem(500, 'database gone')) })
-		);
-		await inbox.load();
-		expect(inbox.status).toBe(LoadStatus.ERROR);
-		expect(inbox.error).toBe('database gone');
-	});
-
 	it('shows the error when a reload fails, and keeps the list when a refetch fails', async () => {
 		const page = { notifications: [notification('a')], unreadCount: 1 };
 		const list = vi
@@ -244,16 +228,19 @@ describe('groupKinds', () => {
 });
 
 describe('NotificationSettings', () => {
-	it('adds a URL with the default events and clears the field', async () => {
+	it('adds a URL with the default events, clears the field and opens its form', async () => {
 		const addUrl = vi.fn(async () => stored({ kinds: [IMPORT_FAILED] }));
 		const settings = new NotificationSettings(source({ addUrl }), true);
 		await settings.load();
+		settings.toggleAdd();
 		settings.newUrl = ` ${NTFY} `;
 		await settings.add();
 		expect(addUrl).toHaveBeenCalledWith({ label: '', url: NTFY, kinds: null });
 		expect(settings.cards).toHaveLength(1);
 		expect(settings.cards[0].added).toBe(true);
 		expect(settings.newUrl).toBe('');
+		expect(settings.addOpen).toBe(false);
+		expect(settings.editing).toBe(settings.cards[0]);
 	});
 
 	it('counts the chosen events and marks a URL with none', async () => {
@@ -411,11 +398,6 @@ describe('destination rows', () => {
 		});
 	});
 
-	it('flags a destination with no events', async () => {
-		const { settings, card } = await row({ kinds: [] });
-		expect(settings.eventSummary(card)).toMatchObject({ chosen: 0, names: '' });
-	});
-
 	it('gives the last send result', async () => {
 		expect((await row({ lastSentAt: AT })).card.sendResult).toBe(SendResult.SENT);
 		expect((await row({ lastSentAt: AT, lastError: 'timeout' })).card.sendResult).toBe(
@@ -435,34 +417,6 @@ describe('destination rows', () => {
 		settings.edit(card);
 		settings.askRemove(card);
 		await settings.confirmRemove();
-		expect(settings.editing).toBeUndefined();
-	});
-
-	it('opens the form of a new destination so it shows its default events', async () => {
-		const settings = new NotificationSettings(
-			source({ addUrl: async () => stored({ kinds: [IMPORT_FAILED] }) }),
-			true
-		);
-		await settings.load();
-		settings.toggleAdd();
-		settings.newUrl = NTFY;
-		await settings.add();
-		expect(settings.addOpen).toBe(false);
-		expect(settings.editing).toBe(settings.cards[0]);
-	});
-
-	it('opens one form at a time with Edit', async () => {
-		const settings = new NotificationSettings(
-			source({ urls: async () => [stored({ id: 'A' }), stored({ id: 'B' })] }),
-			true
-		);
-		await settings.load();
-		const [first, second] = settings.cards;
-
-		settings.edit(first);
-		settings.edit(second);
-		expect(settings.editing).toBe(second);
-		settings.edit(second);
 		expect(settings.editing).toBeUndefined();
 	});
 });

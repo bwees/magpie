@@ -62,6 +62,16 @@
 	}
 </script>
 
+{#snippet stat(label: string, value: string | number, note?: string)}
+	<div>
+		<dt class="type-meta">{label}</dt>
+		<dd class="mt-0.5 text-sm font-semibold tabular-nums">{value}</dd>
+		{#if note}
+			<dd class="type-meta">{note}</dd>
+		{/if}
+	</div>
+{/snippet}
+
 <li class="min-w-0">
 	<article class="overflow-hidden rounded-xl border bg-card">
 		<header class="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 p-4 sm:p-5">
@@ -108,31 +118,14 @@
 			<dl
 				class="grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg bg-muted/50 px-3 py-2.5 sm:grid-cols-4"
 			>
-				<div>
-					<dt class="type-meta">Job slots</dt>
-					<dd class="mt-0.5 text-sm font-semibold tabular-nums">{agent.usableSlots}</dd>
-					{#if agent.devices.length > 0}
-						<dd class="type-meta">{gpuSlotsLabel(agent)}</dd>
-					{/if}
-				</div>
-				<div>
-					<dt class="type-meta">Scratch free</dt>
-					<dd class="mt-0.5 text-sm font-semibold tabular-nums">
-						{formatSize(agent.scratchFreeBytes)}
-					</dd>
-				</div>
-				<div>
-					<dt class="type-meta">Link speed</dt>
-					<dd class="mt-0.5 text-sm font-semibold tabular-nums">
-						{formatLinkSpeed(agent.throughputBps)}
-					</dd>
-				</div>
-				<div>
-					<dt class="type-meta">Space saved</dt>
-					<dd class="mt-0.5 text-sm font-semibold tabular-nums">
-						{formatSize(agent.lifetimeSavedBytes)}
-					</dd>
-				</div>
+				{@render stat(
+					'Job slots',
+					agent.usableSlots,
+					agent.devices.length > 0 ? gpuSlotsLabel(agent) : undefined
+				)}
+				{@render stat('Scratch free', formatSize(agent.scratchFreeBytes))}
+				{@render stat('Link speed', formatLinkSpeed(agent.throughputBps))}
+				{@render stat('Space saved', formatSize(agent.lifetimeSavedBytes))}
 			</dl>
 		</section>
 

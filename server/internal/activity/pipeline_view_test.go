@@ -142,4 +142,8 @@ func TestPipelineRequestsQueryReturnsEachRequestsStage(t *testing.T) {
 		t.Errorf("rows = %+v, want all seasons REQUESTED then season 2 DOWNLOADING", rows)
 	}
 	get[any](t, me, "/api/activity/pipeline?requests="+string(seasonTwo.ID)+"&active=true", http.StatusBadRequest)
+	stranger := h.serve(&domain.Principal{User: domain.NewID[domain.UserID]()})
+	if hidden := get[[]PipelineRowResponse](t, stranger, "/api/activity/pipeline?requests="+string(seasonTwo.ID), http.StatusOK); len(hidden) != 0 {
+		t.Errorf("stranger's rows = %+v, want none", hidden)
+	}
 }
