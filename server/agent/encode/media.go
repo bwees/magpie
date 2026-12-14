@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"magpie/internal/platform/streamtime"
 )
 
 // ffprobe codec_type values.
@@ -33,15 +35,17 @@ const (
 
 // Stream is one stream as ffprobe reports it.
 type Stream struct {
-	Index          int    `json:"index"`
-	Type           string `json:"codec_type"`
-	Codec          string `json:"codec_name"`
-	PixFmt         string `json:"pix_fmt"`
-	BitsPerSample  string `json:"bits_per_raw_sample"`
-	FrameRate      string `json:"r_frame_rate"`
-	AvgFrameRate   string `json:"avg_frame_rate"`
-	ColorTransfer  string `json:"color_transfer"`
-	FramesInStream string `json:"nb_read_packets"`
+	Index          int               `json:"index"`
+	Type           string            `json:"codec_type"`
+	Codec          string            `json:"codec_name"`
+	PixFmt         string            `json:"pix_fmt"`
+	BitsPerSample  string            `json:"bits_per_raw_sample"`
+	FrameRate      string            `json:"r_frame_rate"`
+	AvgFrameRate   string            `json:"avg_frame_rate"`
+	ColorTransfer  string            `json:"color_transfer"`
+	FramesInStream string            `json:"nb_read_packets"`
+	Duration       string            `json:"duration"`
+	Tags           map[string]string `json:"tags"`
 	Disposition    struct {
 		AttachedPic int `json:"attached_pic"`
 	} `json:"disposition"`
@@ -93,6 +97,17 @@ func (m Media) Video() (Stream, bool) {
 		}
 	}
 	return Stream{}, false
+}
+
+// VideoDuration is the video stream's length in seconds, or the container's when the stream has none.
+// Streams the output drops can make the container longer than its video.
+func (m Media) VideoDuration() float64 {
+	if video, ok := m.Video(); ok {
+		if length := streamtime.Of(video.Duration, video.Tags); length > 0 {
+			return length.Seconds()
+		}
+	}
+	return m.Duration
 }
 
 // Stream returns the stream with a source index.

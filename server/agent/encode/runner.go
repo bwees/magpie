@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os/exec"
 	"strings"
@@ -28,9 +30,25 @@ type Runner interface {
 	Run(ctx context.Context, cmd Command) (stdout, stderr string, err error)
 }
 
+// ErrCrashed wraps the error of a program that a signal, such as a segmentation fault, killed while
+// nobody cancelled it.
+var ErrCrashed = errors.New("crashed")
+
+// signalledExitCode is the exit code Go reports for a process a signal ended.
+const signalledExitCode = -1
+
 type ExecRunner struct{}
 
-func (ExecRunner) Run(ctx context.Context, c Command) (string, string, error) {
+func (r ExecRunner) Run(ctx context.Context, c Command) (string, string, error) {
+	stdout, stderr, err := r.run(ctx, c)
+	var exit *exec.ExitError
+	if ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() == signalledExitCode {
+		err = fmt.Errorf("%w: %w", ErrCrashed, err)
+	}
+	return stdout, stderr, err
+}
+
+func (ExecRunner) run(ctx context.Context, c Command) (string, string, error) {
 	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, c.Name, c.Args...)
 	cmd.Stderr = &stderr

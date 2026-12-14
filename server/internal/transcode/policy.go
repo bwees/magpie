@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
@@ -206,6 +207,15 @@ func firstVideo(info libraryapi.MediaInfo) (libraryapi.Stream, bool) {
 		return libraryapi.Stream{}, false
 	}
 	return info.Streams[i], true
+}
+
+// videoDuration is the video stream's length, or the container's when the stream has none. Streams a
+// transcode drops can make the container longer than its video.
+func videoDuration(info libraryapi.MediaInfo) time.Duration {
+	if video, ok := firstVideo(info); ok && video.Duration > 0 {
+		return video.Duration
+	}
+	return info.Duration
 }
 
 // videoBitrateKbps is the video stream's own bitrate when the file tags it, else the whole file's.

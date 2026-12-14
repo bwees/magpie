@@ -70,6 +70,7 @@ func (s *stack) runTranscode(agent *fakeAgent, file libraryapi.FileImported) tra
 	}
 	staged := filepath.Join(s.movies, library.StagingDirName, offer.Spec.OutputName)
 	s.prober.Set(staged, hevcOf(file.MediaInfo))
+	s.prober.Set(file.Path, file.MediaInfo)
 	agent.accept(offer.Spec)
 	s.awaitJobState(offer.Spec.Job, transcodeapi.StateLeased)
 	source := agent.fetchSource(offer.Spec)

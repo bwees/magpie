@@ -368,13 +368,16 @@ func (s *JobService) failAttempt(tx *gorm.DB, row jobRow, f failure) error {
 		changes["attempt"] = row.Attempt + 1
 		changes["avoid_agent_id"] = row.AgentID
 		changes["avoid_until"] = now.Add(s.deps.Timings.AvoidAgent)
+	case f.crashed:
+		changes["state"] = api.StateQueued
+		changes["attempt"] = row.Attempt + 1
 	default:
 		changes["state"] = api.StateQueued
 		changes["attempt"] = row.Attempt + 1
 		changes["not_before"] = now.Add(backoffAfter(row.Attempt))
 	}
 	if row.AgentID != nil && !last {
-		excluded, err := s.excludeRepeatOffender(tx, row)
+		excluded, err := s.excludeRepeatOffender(tx, row, f.crashed)
 		if err != nil {
 			return err
 		}
@@ -391,8 +394,9 @@ func (s *JobService) failAttempt(tx *gorm.DB, row jobRow, f failure) error {
 	return s.cleanUpAfterCommit(tx, row, nil)
 }
 
-// excludeRepeatOffender adds the job's agent to its exclusions once it has failed the job twice.
-func (s *JobService) excludeRepeatOffender(tx *gorm.DB, row jobRow) (string, error) {
+// excludeRepeatOffender adds the job's agent to its exclusions once it has failed the job twice, or at
+// once when its ffmpeg crashed.
+func (s *JobService) excludeRepeatOffender(tx *gorm.DB, row jobRow, crashed bool) (string, error) {
 	excluded, err := row.excluded()
 	if err != nil {
 		return "", err
@@ -401,7 +405,7 @@ func (s *JobService) excludeRepeatOffender(tx *gorm.DB, row jobRow) (string, err
 	if err != nil {
 		return "", err
 	}
-	if failures >= failuresBeforeExclusion && !slices.Contains(excluded, *row.AgentID) {
+	if (crashed || failures >= failuresBeforeExclusion) && !slices.Contains(excluded, *row.AgentID) {
 		excluded = append(excluded, *row.AgentID)
 	}
 	encoded, err := json.Marshal(excluded)

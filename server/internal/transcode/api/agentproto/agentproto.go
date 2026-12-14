@@ -214,6 +214,8 @@ type JobResult struct {
 	Outcome Outcome      `json:"outcome"`
 	Verify  VerifyReport `json:"verify"` // agent-side checks
 	Error   string       `json:"error"`
+	// Crashed is set when a signal such as a segmentation fault killed ffmpeg.
+	Crashed bool `json:"crashed,omitempty"`
 }
 
 type VerifyReport struct {

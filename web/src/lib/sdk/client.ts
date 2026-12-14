@@ -1594,6 +1594,7 @@ export type Stream = {
     channels: number;
     codec: string;
     "default": boolean;
+    duration: number;
     forced: boolean;
     image: boolean;
     index: number;

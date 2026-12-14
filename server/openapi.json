@@ -6838,6 +6838,10 @@
 					"default": {
 						"type": "boolean"
 					},
+					"duration": {
+						"format": "int64",
+						"type": "integer"
+					},
 					"forced": {
 						"type": "boolean"
 					},
@@ -6864,6 +6868,7 @@
 					"channels",
 					"codec",
 					"default",
+					"duration",
 					"forced",
 					"image",
 					"index",

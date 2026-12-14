@@ -64,7 +64,9 @@ type failure struct {
 	retryable bool
 	// leaseLost keeps the job away from its agent for a while instead of waiting out a backoff.
 	leaseLost bool
-	outcome   string
+	// crashed excludes the agent from the job at once, with no backoff.
+	crashed bool
+	outcome string
 }
 
 func retryable(reason string) failure {
@@ -112,6 +114,9 @@ func abs(n int) int {
 
 // agentFailure is how a job the agent reported FAILED ends.
 func agentFailure(result agentproto.JobResult) failure {
+	if result.Crashed {
+		return failure{reason: result.Error, retryable: true, crashed: true, outcome: outcomeFailed}
+	}
 	switch result.Error {
 	case agentproto.ErrorSourceChanged:
 		return final(ReasonSourceChanged)
