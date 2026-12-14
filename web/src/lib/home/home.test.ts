@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PipelineRowResponse } from '$lib/sdk';
 import { LiveEventType, Projection } from '$lib/activity/activity-source';
-import { AttentionList } from '$lib/activity/attention-list.svelte';
+import { ATTENTION_REFRESH_MS, AttentionList } from '$lib/activity/attention-list.svelte';
 import type { ActivityFeeds } from '$lib/activity/feeds';
 import { LivePipeline } from '$lib/activity/live-pipeline.svelte';
 import { Stage } from '$lib/activity/pipeline';
@@ -89,6 +89,20 @@ describe('Needs you', () => {
 		expect(list.count).toBe(1);
 		stop();
 		expect(live.listeners).toBe(0);
+	});
+
+	it('refetches on a timer, because tiers and snoozes change with time alone', async () => {
+		vi.useFakeTimers();
+		const attention = vi.fn<ActivityFeeds['attention']>().mockResolvedValue([]);
+		const list = new AttentionList(feeds({ attention }));
+		const stop = list.watch(new FakeLive());
+
+		await vi.advanceTimersByTimeAsync(ATTENTION_REFRESH_MS);
+		expect(attention).toHaveBeenCalledTimes(1);
+		stop();
+		await vi.advanceTimersByTimeAsync(ATTENTION_REFRESH_MS);
+		expect(attention).toHaveBeenCalledTimes(1);
+		vi.useRealTimers();
 	});
 });
 
