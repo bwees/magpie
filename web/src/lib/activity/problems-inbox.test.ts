@@ -21,8 +21,6 @@ vi.mock('svelte-sonner', () => ({
 	toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() })
 }));
 
-const NOW = Date.parse('2026-01-02T15:00:00Z');
-
 function feeds(attention: ActivityFeeds['attention']): ActivityFeeds {
 	return {
 		attention,
@@ -64,7 +62,6 @@ function inbox(
 		mute: vi.fn(async () => undefined),
 		dismiss: vi.fn(async () => undefined),
 		restore: vi.fn(async () => undefined),
-		resolved: vi.fn(async () => []),
 		retryJob: vi.fn(async () => undefined),
 		retryImport: vi.fn(async () => undefined),
 		...api
@@ -74,8 +71,7 @@ function inbox(
 		directory,
 		api: fullApi,
 		issues: options.issues ?? issuesApi(),
-		imports: options.imports,
-		now: () => NOW
+		imports: options.imports
 	});
 	return { list, attention, api: fullApi, box };
 }
@@ -259,24 +255,6 @@ describe('ProblemsInbox', () => {
 
 		expect(toast.error).toHaveBeenCalled();
 		expect(list.items).toHaveLength(1);
-	});
-
-	it('lists what resolved since the start of today', async () => {
-		const resolved = vi.fn<NeedsYouApi['resolved']>(async () => [
-			attentionItem({
-				id: 'X',
-				kind: AttentionKind.SERVICE_DOWN,
-				titleId: null,
-				subject: 'qBittorrent'
-			})
-		]);
-		const { box } = inbox([], { resolved });
-
-		await box.loadResolved();
-
-		const since = new Date(resolved.mock.calls[0][0]);
-		expect(since.getHours()).toBe(0);
-		expect(box.resolvedToday).toEqual(['qBittorrent']);
 	});
 
 	it("lists one title's open problems for the banner on its page", async () => {

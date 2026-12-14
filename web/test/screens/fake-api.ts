@@ -115,7 +115,6 @@ const ENDPOINTS: Endpoint[] = [
 	...W5_ENDPOINTS,
 	{ path: /^\/api\/access\/titles\/[^/]+$/, respond: () => data.TITLE_ACCESS },
 	{ path: /^\/api\/activity\/attention$/, respond: () => data.ATTENTION },
-	{ path: /^\/api\/activity\/attention\/resolved$/, respond: () => data.RESOLVED_ATTENTION },
 	{
 		method: Method.POST,
 		path: /^\/api\/activity\/attention\/[^/]+\/(snooze|mute|dismiss|restore)$/,

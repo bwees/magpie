@@ -37,11 +37,7 @@
 		imports: board.importActions
 	});
 
-	onMount(() => {
-		const stops = [board.start(live, () => live.status === LiveStatus.OPEN)];
-		if (board.admin) stops.push(inbox.watch(live));
-		return () => stops.forEach((stop) => stop());
-	});
+	onMount(() => board.start(live, () => live.status === LiveStatus.OPEN));
 </script>
 
 <svelte:head>
