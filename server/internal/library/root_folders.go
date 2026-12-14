@@ -95,13 +95,13 @@ func (s *Service) AddRootFolder(ctx context.Context, kind domain.MediaKind, path
 // RemoveRootFolder forgets a root folder and the files in it, publishing FileDeleted{ROOT_FOLDER_REMOVED}
 // for each. The files stay on disk.
 func (s *Service) RemoveRootFolder(ctx context.Context, id string) error {
-	files, err := s.deps.Repo.FilesInRootFolder(ctx, id)
-	if err != nil {
-		return err
-	}
 	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+		files, err := filesIn(tx, "root_folder_id = ?", id)
+		if err != nil {
+			return err
+		}
 		for _, f := range files {
-			if err := s.forgetFile(tx, f, api.DeleteRootFolderRemoved); err != nil {
+			if err := s.forgetFile(tx, f.MediaFile, api.DeleteRootFolderRemoved); err != nil {
 				return err
 			}
 		}
