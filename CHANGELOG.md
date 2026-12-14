@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.12.1](https://github.com/bwees/magpie/compare/v0.12.0...v0.12.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **transcode:** compare video durations and move a crashed job off its agent ([#27](https://github.com/bwees/magpie/issues/27)) ([844d6f0](https://github.com/bwees/magpie/commit/844d6f0cc3936e3f27b2788742be867249e361e5))
+* **web:** remove the resolved today list from the Needs you section ([#26](https://github.com/bwees/magpie/issues/26)) ([b2a7f86](https://github.com/bwees/magpie/commit/b2a7f866d72759f0df91dd63552aff0fea6f401f))
+
 ## [0.12.0](https://github.com/bwees/magpie/compare/v0.11.0...v0.12.0) (2026-12-14)
 
 
