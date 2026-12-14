@@ -11,6 +11,7 @@ import (
 
 	"magpie/internal/catalog/api"
 	"magpie/internal/domain"
+	libraryapi "magpie/internal/library/api"
 	requestsapi "magpie/internal/requests/api"
 
 	"github.com/oklog/ulid/v2"
@@ -595,37 +596,49 @@ func (s *Service) changeMonitoring(ctx context.Context, id domain.TitleID, pick 
 		if err != nil {
 			return err
 		}
-		episodes, err := s.repo.titleEpisodes(tx, id)
-		if err != nil {
+		if err := s.setEpisodesMonitored(tx, id, selected, monitored); err != nil {
 			return err
-		}
-		var changed []episodeRow
-		changedIDs := []domain.EpisodeID{}
-		for _, e := range episodes {
-			if selected(e) && e.Monitored != monitored {
-				e.Monitored = monitored
-				changed = append(changed, e)
-				changedIDs = append(changedIDs, domain.EpisodeID(e.ID))
-			}
-		}
-		if err := s.repo.saveEpisodes(tx, changed); err != nil {
-			return err
-		}
-		if len(changed) > 0 {
-			event := api.MonitoringChanged{Title: id, Added: []domain.EpisodeID{}, Removed: []domain.EpisodeID{}}
-			if monitored {
-				event.Added = changedIDs
-			} else {
-				event.Removed = changedIDs
-			}
-			if err := s.publish(tx, event); err != nil {
-				return err
-			}
 		}
 		view, err = s.view(tx, id)
 		return err
 	})
 	return view, err
+}
+
+func (s *Service) setEpisodesMonitored(tx *gorm.DB, id domain.TitleID, selected func(episodeRow) bool, monitored bool) error {
+	episodes, err := s.repo.titleEpisodes(tx, id)
+	if err != nil {
+		return err
+	}
+	var changed []episodeRow
+	changedIDs := []domain.EpisodeID{}
+	for _, e := range episodes {
+		if selected(e) && e.Monitored != monitored {
+			e.Monitored = monitored
+			changed = append(changed, e)
+			changedIDs = append(changedIDs, domain.EpisodeID(e.ID))
+		}
+	}
+	if err := s.repo.saveEpisodes(tx, changed); err != nil || len(changed) == 0 {
+		return err
+	}
+	event := api.MonitoringChanged{Title: id, Added: []domain.EpisodeID{}, Removed: []domain.EpisodeID{}}
+	if monitored {
+		event.Added = changedIDs
+	} else {
+		event.Removed = changedIDs
+	}
+	return s.publish(tx, event)
+}
+
+// UnmonitorFile stops upgrades for what a file held: its episodes, or the movie.
+func (s *Service) UnmonitorFile(tx *gorm.DB, deleted libraryapi.FileDeleted) error {
+	if len(deleted.Episodes) == 0 {
+		return s.updateTitle(tx, deleted.Title, TitleUpdate{Monitored: ptr(false)})
+	}
+	return s.setEpisodesMonitored(tx, deleted.Title, func(e episodeRow) bool {
+		return slices.ContainsFunc(deleted.Episodes, func(ref domain.EpisodeRef) bool { return string(ref.Episode) == e.ID })
+	}, false)
 }
 
 // seriesMonitoringChanged is the event for turning a whole series on or off: its monitored episodes start

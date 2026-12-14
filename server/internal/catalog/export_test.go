@@ -17,6 +17,7 @@ var (
 	RefreshPausedSetting      = refreshPaused
 	NewFolderFoundHandler     = newFolderFoundHandler
 	NewProfileDeletedHandler  = newProfileDeletedHandler
+	NewFileDeletedHandler     = newFileDeletedHandler
 	MatchFolderQueue          = matchFolderQueue
 )
 
