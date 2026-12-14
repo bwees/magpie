@@ -146,6 +146,20 @@ describe('LiveProgressStore', () => {
 		expect(store.byTitle(TITLE)).toEqual([]);
 	});
 
+	it('replaces a stale sample with the values of rows read again', () => {
+		const { clock, store, live } = setup();
+		store.track([downloadingRow(TITLE, 'E1')]);
+		live.emit(LiveEventType.DOWNLOAD_PROGRESSED, downloadProgress(DOWNLOAD, SPEED));
+		clock.online = false;
+		store.checkConnection();
+
+		clock.online = true;
+		const row = downloadingRow(TITLE, 'E1');
+		row.steps.download.speedBps = 0;
+		store.track([row]);
+		expect(store.get(WorkKind.DOWNLOAD, DOWNLOAD)).toMatchObject({ speedBps: 0, stale: false });
+	});
+
 	it('marks the work stale while offline and fresh again on the next report (HA07)', () => {
 		const { clock, store, live } = setup();
 		store.track([downloadingRow(TITLE, 'E1')]);
