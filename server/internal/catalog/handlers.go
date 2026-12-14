@@ -18,7 +18,23 @@ const (
 	handlerTmdbHealth      = "catalog.resume-refresh-on-tmdb-healthy"
 	handlerFolderFound     = "catalog.match-on-folder-found"
 	handlerProfileDeleted  = "catalog.reassign-titles-on-profile-deleted"
+	handlerFileDeleted     = "catalog.unmonitor-on-root-folder-removed"
 )
+
+// newFileDeletedHandler unmonitors what a removed root folder held, so Magpie does not download it again.
+func newFileDeletedHandler(s *Service) bus.Handler {
+	return bus.Handler{
+		Name:       handlerFileDeleted,
+		EventTypes: []string{libraryapi.TypeFileDeleted},
+		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+			deleted, err := bus.Decode[libraryapi.FileDeleted](ev)
+			if err != nil || deleted.Reason != libraryapi.DeleteRootFolderRemoved {
+				return err
+			}
+			return s.UnmonitorFile(tx, deleted)
+		},
+	}
+}
 
 // newFolderFoundHandler queues matching a folder a library scan found; the match calls TMDB.
 func newFolderFoundHandler(queue jobs.Enqueuer) bus.Handler {

@@ -299,3 +299,22 @@ func TestDismissedItemOpensAgainOnItsNextEvent(t *testing.T) {
 
 	assertOpenKinds(t, h.visible(), api.AttentionAgentOffline)
 }
+
+func TestUndoKeepsADismissedItemClosedAfterItsProblemCleared(t *testing.T) {
+	h := newHarness(t)
+	agent := domain.NewID[domain.AgentID]()
+	h.deliver(transcodeapi.AgentOffline{Agent: agent})
+	id := h.only(h.visible()).ID
+	if err := h.service.DismissAttention(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+	h.deliver(transcodeapi.AgentOnline{Agent: agent})
+
+	if err := h.service.RestoreAttention(context.Background(), id); err != nil {
+		t.Fatal(err)
+	}
+
+	if items := h.visible(); len(items) != 0 {
+		t.Errorf("undo brought back %+v, want nothing after the agent came back", items)
+	}
+}

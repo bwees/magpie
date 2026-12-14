@@ -122,13 +122,13 @@ type fileRecord struct {
 	RootPath string
 }
 
-func (r *Repository) records(ctx context.Context, where string, args ...any) ([]fileRecord, error) {
+func records(q *gorm.DB, where string, args ...any) ([]fileRecord, error) {
 	var rows []mediaFileRow
-	if err := r.db.Read(ctx).Where(where, args...).Order(newestFirst).Find(&rows).Error; err != nil {
+	if err := q.Where(where, args...).Order(newestFirst).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	var roots []rootFolderRow
-	if err := r.db.Read(ctx).Find(&roots).Error; err != nil {
+	if err := q.Find(&roots).Error; err != nil {
 		return nil, err
 	}
 	paths := map[string]string{}
@@ -143,7 +143,11 @@ func (r *Repository) records(ctx context.Context, where string, args ...any) ([]
 }
 
 func (r *Repository) files(ctx context.Context, where string, args ...any) ([]storedFile, error) {
-	rows, err := r.records(ctx, where, args...)
+	return filesIn(r.db.Read(ctx), where, args...)
+}
+
+func filesIn(q *gorm.DB, where string, args ...any) ([]storedFile, error) {
+	rows, err := records(q, where, args...)
 	if err != nil || len(rows) == 0 {
 		return []storedFile{}, err
 	}
@@ -152,7 +156,7 @@ func (r *Repository) files(ctx context.Context, where string, args ...any) ([]st
 		ids = append(ids, row.ID)
 	}
 	var episodes []mediaFileEpisodeRow
-	if err := r.db.Read(ctx).Where("media_file_id IN ?", ids).Order(episodeOrder).Find(&episodes).Error; err != nil {
+	if err := q.Where("media_file_id IN ?", ids).Order(episodeOrder).Find(&episodes).Error; err != nil {
 		return nil, err
 	}
 	byFile := map[domain.MediaFileID][]domain.EpisodeRef{}
@@ -216,11 +220,6 @@ func publicFiles(files []storedFile) []api.MediaFile {
 
 func (r *Repository) FilesForTitle(ctx context.Context, title domain.TitleID) ([]api.MediaFile, error) {
 	files, err := r.files(ctx, "title_id = ?", title)
-	return publicFiles(files), err
-}
-
-func (r *Repository) FilesInRootFolder(ctx context.Context, id string) ([]api.MediaFile, error) {
-	files, err := r.files(ctx, "root_folder_id = ?", id)
 	return publicFiles(files), err
 }
 

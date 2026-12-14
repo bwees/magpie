@@ -81,3 +81,15 @@ func TestDownloadRemovalHasALabelOnTheTitleTimeline(t *testing.T) {
 		t.Errorf("newest entry = %s %q, want a readable label for the removal", newest.Type, newest.Text)
 	}
 }
+
+func TestHistorySearchIgnoresTheCaseOfAccentedLetters(t *testing.T) {
+	h := newHarness(t)
+	title := domain.NewID[domain.TitleID]()
+	h.catalog.PutTitle(catalogapi.Title{ID: title, Kind: domain.MediaKindMovie, Name: "Émile"})
+	h.deliver(titleAdded(title, domain.MediaKindMovie))
+	admin := h.serve(&domain.Principal{User: domain.NewID[domain.UserID](), Admin: true})
+
+	if found := get[[]HistoryEntryResponse](t, admin, "/api/activity/history?q=%C3%A9mile", http.StatusOK); len(found) != 1 {
+		t.Errorf("search = %+v, want the title added", found)
+	}
+}

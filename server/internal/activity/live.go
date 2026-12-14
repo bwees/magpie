@@ -2,6 +2,7 @@ package activity
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"sync"
 	"time"
@@ -66,15 +67,15 @@ func (l *LiveProgress) observe(ev bus.Event) {
 			l.setDownload(p.Download, downloadSample{state: p.State, progress: p.Progress, speedBps: p.SpeedBps, eta: p.ETA})
 		}
 	case acquisitionapi.TypeDownloadCompleted, acquisitionapi.TypeDownloadFailed, acquisitionapi.TypeDownloadRemoved:
-		if d, err := bus.Decode[downloadRef](ev); err == nil {
+		if d, err := refOf[downloadRef](ev); err == nil {
 			l.forgetDownload(d.Download)
 		}
 	case transcodeapi.TypeJobProgressed:
 		if p, err := bus.Decode[transcodeapi.JobProgressed](ev); err == nil {
 			l.setJob(p.Job, jobSample{phase: p.Stage, progress: p.Progress, eta: p.ETA})
 		}
-	case transcodeapi.TypeTranscodeVerified, transcodeapi.TypeJobFailed, transcodeapi.TypeJobCancelled:
-		if j, err := bus.Decode[jobRef](ev); err == nil {
+	case transcodeapi.TypeTranscodeVerified, transcodeapi.TypeWhisperCompleted, transcodeapi.TypeJobFailed, transcodeapi.TypeJobCancelled:
+		if j, err := refOf[jobRef](ev); err == nil {
 			l.forgetJob(j.Job)
 		}
 	}
@@ -87,6 +88,16 @@ type downloadRef struct {
 
 type jobRef struct {
 	Job domain.JobID `json:"job"`
+}
+
+// refOf reads a ref from any event payload. In-process events carry their own struct, not a ref.
+func refOf[T downloadRef | jobRef](ev bus.Event) (T, error) {
+	var ref T
+	raw, err := json.Marshal(ev.Payload)
+	if err != nil {
+		return ref, err
+	}
+	return ref, json.Unmarshal(raw, &ref)
 }
 
 func (l *LiveProgress) setDownload(id domain.DownloadID, s downloadSample) {

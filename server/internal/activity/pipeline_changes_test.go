@@ -8,6 +8,7 @@ import (
 	acquisitionapi "magpie/internal/acquisition/api"
 	"magpie/internal/activity/api"
 	"magpie/internal/domain"
+	libraryapi "magpie/internal/library/api"
 	"magpie/internal/platform/bus"
 	transcodeapi "magpie/internal/transcode/api"
 )
@@ -192,4 +193,20 @@ func TestAStoredRejectionWithoutADownloadStillDecodes(t *testing.T) {
 	h.deliverEvent(bus.NewEvent(acquisitionapi.TypeReleaseRejected, string(title), json.RawMessage(stored)))
 
 	assertStage(t, h.row(title), api.StageDownloading, false, rejectedNote(acquisitionapi.RejectStalled))
+}
+
+func TestANewGrabClearsTheFailedImport(t *testing.T) {
+	h := newHarness(t)
+	title := h.movie()
+	failed, next := domain.NewID[domain.DownloadID](), domain.NewID[domain.DownloadID]()
+	h.deliver(titleAdded(title, domain.MediaKindMovie))
+	h.deliver(acquisitionapi.ReleaseGrabbed{Download: failed, Title: title, Release: releaseName})
+	h.deliver(acquisitionapi.DownloadCompleted{Download: failed, Title: title, ReleaseName: releaseName})
+	h.deliver(libraryapi.ImportFailed{Download: failed, Reason: "no video file"})
+
+	h.deliver(acquisitionapi.ReleaseGrabbed{Download: next, Title: title, Release: releaseName})
+
+	if step := h.row(title).Steps.Import; step.State != api.StepNone || step.Reason != "" {
+		t.Errorf("import step = %+v, want NONE after a new grab", step)
+	}
 }

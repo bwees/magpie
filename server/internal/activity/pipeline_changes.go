@@ -125,7 +125,7 @@ func init() {
 	onPipeline(func(e acquisitionapi.ReleaseGrabbed) []pipelineChange {
 		return change(rowTarget{Title: e.Title, Episodes: e.Episodes}, func(f *facets) {
 			f.Download, f.DownloadID, f.Note = downloadActive, e.Download, ""
-			f.Steps.Download = withRelease(reached(api.StepRunning, f.At, ""), e.Release)
+			f.Steps = stepRecords{Download: withRelease(reached(api.StepRunning, f.At, ""), e.Release)}
 		})
 	})
 	onPipeline(func(e acquisitionapi.DownloadFailed) []pipelineChange {

@@ -2,6 +2,7 @@
 package db
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -174,6 +175,16 @@ var gormLogger = logger.New(log.Default(), logger.Config{
 	LogLevel:                  logger.Warn,
 	IgnoreRecordNotFoundError: true,
 })
+
+// SQLite's own lower() changes only ASCII letters. Searches lowercase their text in Go, so lower() must
+// agree with Go for every letter.
+func init() {
+	sqlite3.AutoExtension(func(c *sqlite3.Conn) error {
+		return c.CreateFunction("lower", 1, sqlite3.DETERMINISTIC|sqlite3.INNOCUOUS, func(ctx sqlite3.Context, arg ...sqlite3.Value) {
+			ctx.ResultRawText(bytes.ToLower(arg[0].RawText()))
+		})
+	})
+}
 
 func openGorm(dsn string) (*gorm.DB, error) {
 	return gorm.Open(gormlite.Open(dsn), &gorm.Config{Logger: gormLogger})

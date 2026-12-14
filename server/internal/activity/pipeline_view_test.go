@@ -89,6 +89,23 @@ func TestPipelineNamesTheTranscodePhase(t *testing.T) {
 	}
 }
 
+func TestLiveProgressForgetsAWhisperJobThatFinishesOrFails(t *testing.T) {
+	job, file := domain.NewID[domain.JobID](), domain.NewID[domain.MediaFileID]()
+	for _, end := range []domain.Message{
+		transcodeapi.WhisperCompleted{Job: job, MediaFile: file},
+		transcodeapi.JobFailed{Job: job, Kind: transcodeapi.JobKindWhisper, MediaFile: file, Reason: leaseExpired},
+	} {
+		live := newLiveProgress()
+		live.observe(bus.EventOf(transcodeapi.JobProgressed{Job: job, MediaFile: file, Progress: encoded}))
+
+		live.observe(bus.EventOf(end))
+
+		if len(live.jobs) != 0 {
+			t.Errorf("jobs after %s = %+v, want none", end.Type(), live.jobs)
+		}
+	}
+}
+
 func TestRequestersDoNotSeeReleaseNamesInSteps(t *testing.T) {
 	h := newHarness(t)
 	title := h.movie()
