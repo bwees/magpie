@@ -49,10 +49,6 @@ function sdkParts(): BoardParts {
 	};
 }
 
-/**
- * The Activity page: what is downloading, importing and running on agents, with what needs you on top.
- * File managers see only their downloads.
- */
 export class ActivityBoard {
 	readonly admin: boolean;
 	readonly downloads: DownloadsManager;

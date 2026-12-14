@@ -5,10 +5,6 @@ import { foldSteps, groupRuns, type Run, type StepLine } from './run-log';
 
 export const COLLAPSED_ENTRIES = 4;
 
-/**
- * A title's timeline, newest first, refetched when Activity records something for the title. It groups
- * the steps into runs and shows milestones only until the user asks for every step.
- */
 export class TitleTimeline extends PagedFeed<TimelineEntryResponse> {
 	readonly titleId: string;
 	expanded = $state(false);
