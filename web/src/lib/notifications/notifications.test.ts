@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { LiveEventType } from '$lib/activity/activity-source';
 import { FakeLive } from '$lib/live/fake-live';
 import { LoadStatus } from '$lib/load-status';
 import type {
@@ -144,6 +145,17 @@ describe('NotificationInbox', () => {
 		expect(markAllRead).toHaveBeenCalledOnce();
 		expect(inbox.items.every((item) => item.read)).toBe(true);
 		expect(inbox.unreadCount).toBe(0);
+	});
+
+	it('refetches when a problem clears, which resolves its notices', async () => {
+		const list = vi.fn(async () => ({ notifications: [], unreadCount: 0 }));
+		const inbox = new NotificationInbox(source({ list }));
+		const live = new FakeLive();
+		inbox.connect(live);
+
+		live.emit(LiveEventType.ATTENTION_CHANGED, { open: false });
+
+		expect(list).toHaveBeenCalled();
 	});
 
 	it('refetches and reports each new notification from the live socket', async () => {
