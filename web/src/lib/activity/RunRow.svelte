@@ -69,7 +69,7 @@
 				<span>{FACT_SEPARATOR}{run.facts.join(FACT_SEPARATOR)}</span>
 			{/if}
 		</p>
-		{#if run.handled.length > 0 || run.needsYou || run.steps > 1}
+		{#if run.handled.length > 0 || run.needsYou || run.entries.length > 1}
 			<div class="mt-1.5 flex flex-wrap items-center gap-1.5">
 				{#each run.handled as handled (handled.kind)}
 					<span class={cn('rounded-full px-2 text-xs leading-5', TONE_SOFT[StatusTone.WAITING])}>
@@ -81,7 +81,7 @@
 						In Needs you
 					</span>
 				{/if}
-				{#if run.steps > 1}
+				{#if run.entries.length > 1}
 					<button
 						type="button"
 						class="type-meta inline-flex items-center gap-0.5 rounded hover:text-foreground"
@@ -89,7 +89,7 @@
 						aria-controls={stepsId}
 						onclick={onToggle}
 					>
-						{run.steps} steps
+						{run.entries.length} steps
 						<ChevronRight
 							class={cn('size-3.5 transition-transform', open && 'rotate-90')}
 							aria-hidden="true"

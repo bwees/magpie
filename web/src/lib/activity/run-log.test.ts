@@ -64,7 +64,7 @@ describe('groupRuns', () => {
 		expect(runs[0].headline).toBe('2 episodes available');
 		expect(runs[0].category).toBe(EventCategory.AVAILABLE);
 		expect(runs[0].facts).toEqual(['subs 1/2', '1 file transcoded']);
-		expect(runs[0].steps).toBe(6);
+		expect(runs[0].entries).toHaveLength(6);
 	});
 
 	it('starts a new run after a gap of more than three hours', () => {

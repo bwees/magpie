@@ -60,7 +60,6 @@ export interface Run<T extends LogEntry = LogEntry> {
 	handled: Handled[];
 	/** The run left a problem that is in "Needs you". */
 	needsYou: boolean;
-	steps: number;
 	episodes: string[];
 }
 
@@ -207,7 +206,6 @@ function summarize<T extends LogEntry>(key: string, entries: T[]): Run<T> {
 		facts,
 		handled,
 		needsYou: leftProblem(entries),
-		steps: entries.length,
 		episodes: uniqueEpisodes(entries)
 	};
 }
