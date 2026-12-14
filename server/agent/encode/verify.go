@@ -3,6 +3,7 @@ package encode
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -31,12 +32,17 @@ var vmafScore = regexp.MustCompile(`VMAF score: ([0-9.]+)`)
 func (e *Encoder) Verify(ctx context.Context, job Job) (agentproto.VerifyReport, error) {
 	params := job.params()
 	output := Input{Path: job.Output}
-	report := agentproto.VerifyReport{DecodeOK: e.decodes(ctx, job)}
+	var report agentproto.VerifyReport
+	decodeErr := e.decodes(ctx, job)
+	if errors.Is(decodeErr, ErrCrashed) {
+		return report, decodeErr
+	}
+	report.DecodeOK = decodeErr == nil
 	out, err := e.Probe(ctx, output)
 	if err != nil {
 		return report, nil
 	}
-	report.DurationDelta = out.Duration - job.Source.Duration
+	report.DurationDelta = out.VideoDuration() - job.Source.VideoDuration()
 	report.StreamMapOK = streamMapOK(job, out)
 	if report.FrameDelta, err = e.frameDelta(ctx, job, output); err != nil {
 		return report, err
@@ -81,14 +87,17 @@ func CheckArgs(job Job, hardwareDecode bool) []string {
 // decodes runs the decode check. A hardware check that fails before its first frame runs again on the
 // CPU: ffmpeg couldn't open the device or its decoder, which says nothing about the file. One that fails
 // after a frame hit an error in the file, and fails the check.
-func (e *Encoder) decodes(ctx context.Context, job Job) bool {
+func (e *Encoder) decodes(ctx context.Context, job Job) error {
 	hardware := HardwareCheck(job)
 	decoded, err := e.decode(ctx, job, hardware)
 	if err != nil && hardware && !decoded && ctx.Err() == nil {
 		slog.WarnContext(ctx, "agent: the hardware decode check didn't start; checking on the CPU", "job", job.Spec.Job, "error", err)
-		_, err = e.decode(ctx, job, false)
+		if _, cpuErr := e.decode(ctx, job, false); cpuErr != nil {
+			return errors.Join(err, cpuErr)
+		}
+		return nil
 	}
-	return err == nil
+	return err
 }
 
 // decode runs the decode check once. decoded reports whether ffmpeg wrote a frame before it stopped.

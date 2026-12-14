@@ -205,9 +205,21 @@ func (e *Encoder) encode(ctx context.Context, job Job, hardwareDecode bool) erro
 	progress := newProgressParser(job)
 	_, stderr, err := e.Runner.Run(ctx, Command{Name: e.FFmpeg, Args: Args(job, hardwareDecode), OnLine: progress.line})
 	if err != nil {
-		return fmt.Errorf("ffmpeg: %w: %s", err, firstLine(stderr))
+		return fmt.Errorf("ffmpeg: %w: %s", err, lastLines(stderr))
 	}
 	return nil
+}
+
+// errorLines is how many of ffmpeg's last stderr lines an encode error keeps. ffmpeg ends with its own
+// error, after any warnings the GPU driver wrote first.
+const (
+	errorLines         = 3
+	errorLineSeparator = " | "
+)
+
+func lastLines(stderr string) string {
+	lines := strings.Split(strings.TrimSpace(stderr), "\n")
+	return strings.Join(lines[max(0, len(lines)-errorLines):], errorLineSeparator)
 }
 
 // progressParser reads ffmpeg's -progress key=value lines.

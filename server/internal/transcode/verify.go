@@ -131,7 +131,15 @@ func (s *JobService) checkTranscode(ctx context.Context, row jobRow) (api.Transc
 	if !ok || video.Codec != spec.Transcode.Codec || video.BitDepth != spec.Transcode.BitDepth {
 		return fail(final(fmt.Sprintf("The output is %s %d-bit, not %s %d-bit", video.Codec, video.BitDepth, spec.Transcode.Codec, spec.Transcode.BitDepth)))
 	}
-	if delta := output.Duration - source.MediaInfo.Duration; delta.Abs() > maxDurationDelta {
+	// The library's stored probe may predate per-stream durations.
+	sourceInfo, err := s.deps.Prober.Probe(ctx, source.Path)
+	if err != nil {
+		if ctx.Err() != nil {
+			return api.TranscodeVerified{}, nil, err
+		}
+		return fail(retryable("ffprobe can't read the source: " + err.Error()))
+	}
+	if delta := videoDuration(output) - videoDuration(sourceInfo); delta.Abs() > maxDurationDelta {
 		return fail(retryable(fmt.Sprintf("The output runs %.1f s off the source", delta.Seconds())))
 	}
 

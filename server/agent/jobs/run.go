@@ -28,7 +28,9 @@ func (m *Manager) run(ctx context.Context, j *job, device agentproto.DeviceRepor
 	case ctx.Err() != nil:
 		m.abandon(j, true)
 	case err != nil:
-		result = agentproto.JobResult{Job: j.spec.Job, Outcome: agentproto.OutcomeFailed, Error: err.Error()}
+		result = agentproto.JobResult{
+			Job: j.spec.Job, Outcome: agentproto.OutcomeFailed, Error: err.Error(), Crashed: errors.Is(err, encode.ErrCrashed),
+		}
 		if errors.Is(err, transfer.ErrSourceChanged) {
 			result.Error = agentproto.ErrorSourceChanged
 		}

@@ -145,6 +145,12 @@ func (p *testProber) set(path string, info libraryapi.MediaInfo) {
 	p.infos[path] = info
 }
 
+func (p *testProber) forget(path string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.infos, path)
+}
+
 func (p *testProber) Probe(_ context.Context, path string) (libraryapi.MediaInfo, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -281,6 +287,7 @@ func (f *fixture) addFile(info libraryapi.MediaInfo) sourceFile {
 		Size: int64(len(content)), MediaInfo: info, Origin: domain.OriginDownload, ImportedAt: testStart,
 	}
 	f.library.Put(librarytest.StoredFile{File: file, ETag: "library-" + string(id)})
+	f.prober.set(path, info)
 	return sourceFile{MediaFile: file, content: content}
 }
 

@@ -92,6 +92,7 @@ type runner struct {
 	outputSize   int
 	sourceHashes string
 	outputHashes string
+	encodeErr    error
 	// checking, when set, is closed once the decode check is halfway; the check then waits for hold.
 	checking, hold chan struct{}
 }
@@ -118,6 +119,8 @@ func (r *runner) Run(_ context.Context, c encode.Command) (string, string, error
 			close(r.checking)
 			<-r.hold
 		}
+	case strings.Contains(line, "-f matroska") && r.encodeErr != nil:
+		return "", "", r.encodeErr
 	case strings.Contains(line, "-f matroska"):
 		return "", "", os.WriteFile(c.Args[len(c.Args)-1], bytes.Repeat([]byte("o"), r.outputSize), filePerm)
 	}
@@ -321,6 +324,17 @@ func TestAnOutputFailingItsChecksIsNotUploaded(t *testing.T) {
 	}
 	if n := len(f.server.uploaded()); n != 0 {
 		t.Fatalf("%d bytes uploaded, want none", n)
+	}
+}
+
+func TestACrashedEncodeSaysSo(t *testing.T) {
+	f := newFixture(t, t.TempDir())
+	f.runner.encodeErr = encode.ErrCrashed
+
+	f.accept(t, offer(domain.NewID[domain.JobID]()))
+
+	if result := f.sender.result(t); result.Outcome != agentproto.OutcomeFailed || !result.Crashed {
+		t.Fatalf("result = %+v, want FAILED and crashed", result)
 	}
 }
 

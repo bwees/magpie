@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -341,6 +342,46 @@ func TestVerifiedUploadPublishesTranscodeVerified(t *testing.T) {
 	}
 }
 
+// A subtitle the spec drops can run past the video and make the source's container longer than the
+// output's.
+func TestASourceFFprobeCantReadFailsTheAttempt(t *testing.T) {
+	f := newFixture(t)
+	file := f.addFile(h264Movie(0))
+	f.cutoff(file, domain.OriginDownload)
+	a, _ := f.connect(capableHello("gpu-a"))
+	spec := f.lease(a)
+	f.uploadAndReport(a, spec, []byte("hevc output"))
+	f.prober.set(f.job(spec.Job).StagingPath, hevcOutput())
+	f.prober.forget(file.Path)
+
+	f.runVerify()
+
+	if job := f.job(spec.Job); job.State != api.StateQueued || !strings.HasPrefix(job.Error, "ffprobe can't read the source") {
+		t.Fatalf("job = %s %q, want QUEUED for a retry", job.State, job.Error)
+	}
+}
+
+func TestVerifyComparesTheVideoDurations(t *testing.T) {
+	f := newFixture(t)
+	info := h264Movie(0)
+	info.Duration = movieLength + 6*time.Second
+	info.Streams[0].Duration = movieLength
+	file := f.addFile(info)
+	f.cutoff(file, domain.OriginDownload)
+	a, _ := f.connect(capableHello("gpu-a"))
+	spec := f.lease(a)
+	f.uploadAndReport(a, spec, []byte("hevc output"))
+	output := hevcOutput()
+	output.Streams[0].Duration = movieLength
+	f.prober.set(f.job(spec.Job).StagingPath, output)
+
+	f.runVerify()
+
+	if job := f.job(spec.Job); job.State != api.StateVerified {
+		t.Fatalf("job = %s %q, want VERIFIED", job.State, job.Error)
+	}
+}
+
 // Seed 16.
 func TestDigestMismatchEmptiesTheStagedFile(t *testing.T) {
 	f := newFixture(t)
@@ -646,6 +687,27 @@ func TestRetryGoesToAnotherAgent(t *testing.T) {
 
 	if job := f.job(spec.Job); job.State != api.StateOffered || *job.AgentID != b.id {
 		t.Fatalf("job = %s to %v, want OFFERED to B", job.State, job.AgentID)
+	}
+}
+
+// A crashed ffmpeg points at the agent's host more than at the file, so the job leaves that agent at once.
+func TestACrashSendsTheJobToAnotherAgentAtOnce(t *testing.T) {
+	f := newFixture(t)
+	file := f.addFile(h264Movie(0))
+	f.cutoff(file, domain.OriginDownload)
+	a, _ := f.connect(capableHello("gpu-a"))
+	spec := f.lease(a)
+	a.send(agentproto.TypeJobResult, agentproto.JobResult{Job: spec.Job, Outcome: agentproto.OutcomeFailed, Error: "ffmpeg: crashed", Crashed: true})
+	f.inState(spec.Job, api.StateQueued)
+	b, _ := f.connect(capableHello("gpu-b"))
+
+	f.schedule()
+
+	if job := f.job(spec.Job); job.State != api.StateOffered || *job.AgentID != b.id {
+		t.Fatalf("job = %s to %v, want OFFERED to B without a backoff", job.State, job.AgentID)
+	}
+	if excluded, err := f.onlyJob(file).excluded(); err != nil || !slices.Contains(excluded, a.id) {
+		t.Fatalf("excluded = %v, %v; want agent A", excluded, err)
 	}
 }
 

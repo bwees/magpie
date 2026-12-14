@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ type rule struct {
 	stderr    string
 	lines     []string
 	fail      bool
+	err       error
 }
 
 // fakeRunner answers from rules, first match wins, and records every command.
@@ -44,6 +46,9 @@ func (r *fakeRunner) Run(_ context.Context, c Command) (string, string, error) {
 			if c.OnLine != nil {
 				c.OnLine(l)
 			}
+		}
+		if rule.err != nil {
+			return rule.stdout, rule.stderr, rule.err
 		}
 		if rule.fail {
 			return rule.stdout, rule.stderr, errExit
@@ -191,6 +196,19 @@ func TestAFailedHardwarePipelineRetriesWithTheCPUDecoding(t *testing.T) {
 	}
 }
 
+// Mesa writes a warning before ffmpeg's own error.
+func TestAFailedEncodeReportsFFmpegsLastErrors(t *testing.T) {
+	runner := &fakeRunner{rules: []rule{{program: DefaultFFmpeg, fail: true, stderr: "Failed to create //.cache for shader cache (Permission denied)---disabling.\n" +
+		"[hevc_vaapi @ 0x1] No usable encoding profile found.\n[vost#0:0/hevc_vaapi @ 0x2] Error while opening encoder\nConversion failed!\n"}}}
+	e := &Encoder{Runner: runner, FFmpeg: DefaultFFmpeg, FFprobe: DefaultFFprobe}
+
+	err := e.Transcode(context.Background(), job(agentproto.DeviceReport{}, "libx265", source("h264", "yuv420p")))
+
+	if err == nil || !strings.Contains(err.Error(), "No usable encoding profile found") {
+		t.Fatalf("err = %v, want ffmpeg's error, not the shader cache warning", err)
+	}
+}
+
 // ffmpeg 8 prints out_time_us=N/A while it copies subtitle streams, so progress falls back to frames.
 func TestProgressCountsFramesWhenFFmpegHasNoOutputTime(t *testing.T) {
 	const halfOfAnHourAt23976 = 43157
@@ -251,6 +269,24 @@ func TestVerifyReportsAGoodOutput(t *testing.T) {
 	}
 	if calls := runner.called("streamhash", "source.mkv", "-map 0:1 -map 0:2 -map 0:3"); len(calls) != 1 {
 		t.Fatalf("source streamhash calls = %v", runner.calls)
+	}
+}
+
+// A subtitle the spec drops can run past the video and make the source's container longer than the
+// output's.
+func TestVerifyComparesTheVideoDurations(t *testing.T) {
+	runner := verifyRunner(sourceHashes)
+	runner.rules = append([]rule{{program: DefaultFFprobe, fragments: []string{"-show_format", "output.mkv"}, stdout: `{"format":{"duration":"3600.4"},"streams":[
+		{"index":0,"codec_type":"video","codec_name":"hevc","pix_fmt":"p010le","tags":{"DURATION":"01:00:00.400000000"}}]}`}}, runner.rules...)
+	e := &Encoder{Runner: runner, FFmpeg: DefaultFFmpeg, FFprobe: DefaultFFprobe}
+	src := source("h264", "yuv420p")
+	src.Duration = 3606
+	src.Streams[0].Tags = map[string]string{"DURATION": "01:00:00.000000000"}
+
+	report, err := e.Verify(context.Background(), job(nvidiaFull, "hevc_nvenc", src))
+
+	if err != nil || math.Abs(report.DurationDelta-0.4) > 0.001 {
+		t.Fatalf("report = %+v, %v; want the video 0.4 s longer", report, err)
 	}
 }
 
@@ -365,6 +401,29 @@ func TestAHardwareCheckThatCannotStartRunsOnTheCPU(t *testing.T) {
 	}
 	if calls := runner.called("-xerror"); len(calls) != 2 || strings.Contains(calls[1], "-hwaccel") {
 		t.Fatalf("decode checks = %v, want the GPU then the CPU", calls)
+	}
+}
+
+func TestACrashBeforeTheCPUCheckFailsIsStillACrash(t *testing.T) {
+	runner := checkRunner(rule{err: ErrCrashed})
+	runner.rules = slices.Insert(runner.rules, 1, rule{program: DefaultFFmpeg, fragments: []string{"-xerror"}, fail: true})
+	e := &Encoder{Runner: runner, FFmpeg: DefaultFFmpeg, FFprobe: DefaultFFprobe}
+
+	_, err := e.Verify(context.Background(), job(nvidiaFull, "hevc_nvenc", source("h264", "yuv420p")))
+
+	if !errors.Is(err, ErrCrashed) {
+		t.Fatalf("err = %v, want ErrCrashed", err)
+	}
+}
+
+func TestACrashedCheckIsAnErrorNotABadOutput(t *testing.T) {
+	runner := checkRunner(rule{lines: []string{"frame=51234", "out_time_us=2137000000"}, err: ErrCrashed})
+	e := &Encoder{Runner: runner, FFmpeg: DefaultFFmpeg, FFprobe: DefaultFFprobe}
+
+	_, err := e.Verify(context.Background(), job(nvidiaFull, "hevc_nvenc", source("h264", "yuv420p")))
+
+	if !errors.Is(err, ErrCrashed) {
+		t.Fatalf("err = %v, want ErrCrashed", err)
 	}
 }
 
