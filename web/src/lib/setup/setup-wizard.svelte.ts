@@ -128,6 +128,7 @@ export class SetupWizard {
 
 	/** Loads the saved progress and opens the first step that is not done or skipped. */
 	async resume(): Promise<void> {
+		void this.connections.load();
 		try {
 			this.#apply(await getSetupProgress());
 		} catch (error) {
@@ -136,7 +137,6 @@ export class SetupWizard {
 		}
 		const open = WIZARD_STEPS.findIndex((spec) => this.outcomes[spec.step] === StepOutcome.PENDING);
 		this.index = open < 0 ? WIZARD_STEPS.length - 1 : open;
-		void this.connections.load();
 	}
 
 	/** Creates the local admin and signs them in. Returns the user for the session. */
@@ -147,6 +147,8 @@ export class SetupWizard {
 		try {
 			const user = await setupAdmin({ username: form.username.trim(), password: form.password });
 			form.password = form.confirmation = '';
+			this.outcomes[WizardStep.LOCAL_ADMIN] = StepOutcome.DONE;
+			this.#advance();
 			await this.resume();
 			return user;
 		} catch (error) {
