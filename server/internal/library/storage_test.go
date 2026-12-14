@@ -401,7 +401,9 @@ func TestKeepAMovie(t *testing.T) {
 
 func TestRootFoldersOnOneDiskShareItsUsage(t *testing.T) {
 	f := newStorageFixture(t)
-	f.disks.Set(f.layout.movies, library.DiskUsage{Total: 100 * gib, Free: 40 * gib})
+	for _, root := range []string{f.layout.movies, f.layout.tv} {
+		f.disks.Set(root, library.DiskUsage{Total: 100 * gib, Free: 40 * gib})
+	}
 	f.seedMovie(t, 4*gib, 2*time.Hour, day)
 	f.seedEpisode(t, 1, 1, day)
 
@@ -410,6 +412,7 @@ func TestRootFoldersOnOneDiskShareItsUsage(t *testing.T) {
 		t.Fatalf("disks = %+v, want one shared by both root folders", o.Disks)
 	}
 	d := o.Disks[0]
+	slices.Sort(d.Paths)
 	if !slices.Equal(d.Paths, []string{f.layout.movies, f.layout.tv}) || d.Magpie != 5*gib || d.Usage.Free != 40*gib {
 		t.Errorf("disk = %+v, want both roots, 5 GiB of Magpie files, 40 GiB free", d)
 	}
