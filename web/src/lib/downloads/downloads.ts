@@ -71,6 +71,17 @@ export function isQuiet(state: string): boolean {
 	return state === DownloadState.AWAITING_METADATA || state === DownloadState.STALLED;
 }
 
+/** The states of a transfer that has not finished. The other downloads only seed or wait for import. */
+const ACTIVE_STATES: string[] = [
+	DownloadState.AWAITING_METADATA,
+	DownloadState.DOWNLOADING,
+	DownloadState.STALLED
+];
+
+export function isActive(state: string): boolean {
+	return ACTIVE_STATES.includes(state);
+}
+
 export function isFinished(state: string): boolean {
 	return state === DownloadState.COMPLETED || state === DownloadState.SEEDING;
 }
@@ -88,23 +99,11 @@ export function etaOrGoal(
 const NANOSECONDS_PER_SECOND = 1e9;
 const SECONDS_PER_MINUTE = 60;
 const SECONDS_PER_HOUR = 3600;
-const BYTES_PER_KB = 1024;
-const BYTES_PER_MB = 1024 ** 2;
 const PERCENT = 100;
 
 /** Live events carry Go durations in nanoseconds; the list carries seconds. */
 export function nanosecondsToSeconds(ns: number): number {
 	return Math.round(ns / NANOSECONDS_PER_SECOND);
-}
-
-export function formatSpeed(bytesPerSecond: number): string {
-	if (bytesPerSecond <= 0) {
-		return '—';
-	}
-	if (bytesPerSecond >= BYTES_PER_MB) {
-		return `${(bytesPerSecond / BYTES_PER_MB).toFixed(1)} MB/s`;
-	}
-	return `${Math.round(bytesPerSecond / BYTES_PER_KB)} KB/s`;
 }
 
 export function formatEta(seconds: number): string {

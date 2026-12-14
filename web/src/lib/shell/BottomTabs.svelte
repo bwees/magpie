@@ -3,6 +3,7 @@
 	import { bottomTabsFor, isActionTab, ownsPath, type BottomTab } from '$lib/navigation/nav';
 	import { getSession } from '$lib/session/session.svelte';
 	import { cn } from '$lib/utils';
+	import NavBadge from './NavBadge.svelte';
 	import { getShell } from './shell-state.svelte';
 
 	const shell = getShell();
@@ -16,12 +17,13 @@
 {#snippet tabContent(tab: BottomTab, badge: number)}
 	<tab.icon class="size-5" />
 	<span class="truncate">{tab.label}</span>
-	{#if badge}
-		<span
-			class="absolute top-1.5 left-1/2 ml-1.5 min-w-4 rounded-full bg-primary px-1 text-center text-[9px] leading-4 font-semibold text-primary-foreground"
-		>
-			{badge}
-		</span>
+	{#if badge && !isActionTab(tab) && tab.badge}
+		<NavBadge
+			source={tab.badge}
+			count={badge}
+			label={shell.badgeLabel(tab)}
+			class="absolute top-1.5 left-1/2 ml-1.5"
+		/>
 	{/if}
 {/snippet}
 

@@ -49,6 +49,8 @@ type env struct {
 	db       *db.DB
 	repo     *identity.Repository
 	jellyfin *fakes.JellyfinAuth
+	checker  *fakes.ConnectionChecker
+	folders  *fakes.RootFolders
 	handler  http.Handler
 	admin    *http.Cookie
 }
@@ -58,13 +60,19 @@ func newEnv(t *testing.T) *env {
 	d := dbtest.Open(t, identity.Migrations())
 	repo := identity.NewRepository(d)
 	jellyfin := fakes.NewJellyfinAuth()
-	service := identity.NewService(d, bus.New(), repo, jellyfin, settings.NewStore(d), nil)
-	controllers := []httpserver.Controller{identity.NewController(service)}
+	store := settings.NewStore(d)
+	checker := fakes.NewConnectionChecker()
+	folders := fakes.NewRootFolders()
+	service := identity.NewService(d, bus.New(), repo, jellyfin, store, nil)
+	setup := identity.NewSetupService(store, checker, folders)
+	controllers := []httpserver.Controller{identity.NewController(service, setup)}
 	e := &env{
 		t:        t,
 		db:       d,
 		repo:     repo,
 		jellyfin: jellyfin,
+		checker:  checker,
+		folders:  folders,
 		handler:  httpserver.Build(config.Env{}, httpserver.ModeServe, controllers, service.Middleware).Mux,
 	}
 	rec := e.do(http.MethodPost, pathSetup, identity.CredentialsRequest{Username: adminUsername, Password: adminPassword}, nil)

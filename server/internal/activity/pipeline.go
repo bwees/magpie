@@ -2,6 +2,7 @@ package activity
 
 import (
 	"math"
+	"time"
 
 	"magpie/internal/activity/api"
 	"magpie/internal/domain"
@@ -52,9 +53,11 @@ type facets struct {
 	MediaFile  domain.MediaFileID
 	Jellyfin   bool
 	// Note is the latest event's own detail, such as a rejection or failure reason.
-	Note      string
-	Subs      *api.SubsChip
-	Transcode *api.TranscodeChip
+	Note  string
+	Subs  *api.SubsChip
+	Steps stepRecords
+	// At is when the event being applied occurred. It is not stored.
+	At time.Time
 }
 
 type stageOf struct {

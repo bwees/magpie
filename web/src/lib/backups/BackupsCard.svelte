@@ -1,18 +1,22 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import * as AlertDialog from '$lib/components/ui/alert-dialog';
+	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
+	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
 	import { Skeleton } from '$lib/components/ui/skeleton';
+	import { formatSize } from '$lib/format';
 	import { LoadStatus } from '$lib/load-status';
-	import { BACKUP_KIND_LABELS, BackupKind, BackupsState, formatSize } from './backups-state.svelte';
+	import {
+		BACKUP_KIND_LABELS,
+		BackupKind,
+		BackupsState,
+		restoreSummary
+	} from './backups-state.svelte';
 
 	const SKELETON_ROWS = 3;
-	const dateFormat = new Intl.DateTimeFormat(undefined, {
-		dateStyle: 'medium',
-		timeStyle: 'short'
-	});
 
 	const backups = new BackupsState();
 
@@ -30,7 +34,7 @@
 			<Button
 				size="sm"
 				variant="outline"
-				disabled={backups.creating || backups.status !== LoadStatus.READY}
+				disabled={backups.creating || backups.status !== LoadStatus.READY || backups.restarting}
 				onclick={() => backups.create()}
 			>
 				{backups.creating ? 'Backing up…' : 'Back up now'}
@@ -38,7 +42,12 @@
 		</Card.Action>
 	</Card.Header>
 	<Card.Content>
-		{#if backups.status === LoadStatus.LOADING}
+		{#if backups.restarting}
+			<p class="flex items-center gap-2 text-sm" role="status">
+				<LoaderCircle class="size-4 animate-spin motion-reduce:animate-none" />
+				Magpie is restarting with the backup. The page reloads when it is back.
+			</p>
+		{:else if backups.status === LoadStatus.LOADING}
 			<div class="grid gap-2" aria-busy="true">
 				{#each { length: SKELETON_ROWS }, row (row)}
 					<Skeleton class="h-10 w-full" />
@@ -56,7 +65,7 @@
 				{#each backups.backups as backup (backup.name)}
 					<li class="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
 						<span class="min-w-0 flex-1 basis-full sm:basis-auto">
-							<span class="block truncate">{dateFormat.format(new Date(backup.createdAt))}</span>
+							<RelativeTime at={backup.createdAt} class="block truncate" />
 							<span class="block truncate font-mono text-xs text-muted-foreground">
 								{backup.name} · {formatSize(backup.size)}
 							</span>
@@ -67,7 +76,7 @@
 							variant="ghost"
 							class="ml-auto"
 							disabled={backups.restoring !== undefined}
-							onclick={() => backups.askToRestore(backup.name)}
+							onclick={() => backups.askToRestore(backup)}
 						>
 							Restore
 						</Button>
@@ -78,25 +87,15 @@
 	</Card.Content>
 </Card.Root>
 
-<AlertDialog.Root
+<ConfirmDialog
 	open={backups.confirming !== undefined}
-	onOpenChange={(open) => {
-		if (!open) backups.cancelRestore();
-	}}
+	title="Restore this backup?"
+	effect="Magpie restarts with this backup. Changes since then are lost. Magpie keeps the current database as a backup first."
+	confirmLabel="Restore"
+	onConfirm={() => backups.restoreConfirmed()}
+	onCancel={() => backups.cancelRestore()}
 >
-	<AlertDialog.Content>
-		<AlertDialog.Header>
-			<AlertDialog.Title>Restore this backup?</AlertDialog.Title>
-			<AlertDialog.Description>
-				Magpie restarts with {backups.confirming}. Changes since then are lost; the current database
-				is kept as a backup first.
-			</AlertDialog.Description>
-		</AlertDialog.Header>
-		<AlertDialog.Footer>
-			<AlertDialog.Cancel>Cancel</AlertDialog.Cancel>
-			<AlertDialog.Action variant="destructive" onclick={() => backups.restoreConfirmed()}>
-				Restore
-			</AlertDialog.Action>
-		</AlertDialog.Footer>
-	</AlertDialog.Content>
-</AlertDialog.Root>
+	{#if backups.confirming}
+		<p class="rounded-lg border p-3 text-sm">{restoreSummary(backups.confirming)}</p>
+	{/if}
+</ConfirmDialog>

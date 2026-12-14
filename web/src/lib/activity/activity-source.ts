@@ -1,8 +1,6 @@
 import {
-	getHistory,
 	getPipeline,
 	getTimeline,
-	type HistoryEntryResponse,
 	type PipelineRowResponse,
 	type TimelineEntryResponse
 } from '$lib/sdk';
@@ -15,13 +13,11 @@ export const PAGE_SIZE = 50;
 export interface ActivitySource {
 	pipeline(titleId: string): Promise<PipelineRowResponse[]>;
 	timeline(titleId: string, before?: string): Promise<TimelineEntryResponse[]>;
-	history(severity: string | undefined, before?: string): Promise<HistoryEntryResponse[]>;
 }
 
 export const SDK_SOURCE: ActivitySource = {
 	pipeline: (titleId) => getPipeline({ title: titleId }),
-	timeline: (titleId, before) => getTimeline(titleId, { before, limit: PAGE_SIZE }),
-	history: (severity, before) => getHistory({ severity, before, limit: PAGE_SIZE })
+	timeline: (titleId, before) => getTimeline(titleId, { before, limit: PAGE_SIZE })
 };
 
 /** The part of the live connection Activity's views use. */
@@ -41,10 +37,4 @@ export enum Projection {
 	TIMELINE = 'TIMELINE',
 	HISTORY = 'HISTORY',
 	PIPELINE = 'PIPELINE'
-}
-
-export enum LoadStatus {
-	LOADING = 'LOADING',
-	READY = 'READY',
-	ERROR = 'ERROR'
 }

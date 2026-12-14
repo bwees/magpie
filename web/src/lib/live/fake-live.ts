@@ -6,6 +6,7 @@ import type { LiveMessage } from './protocol';
 export class FakeLive implements LiveEvents {
 	readonly handlers = new Map<string, Set<LiveHandler>>();
 	readonly resets = new Set<ResetListener>();
+	readonly topics = new Set<string>();
 
 	on(type: string, handler: LiveHandler): () => void {
 		const handlers = this.handlers.get(type) ?? new Set<LiveHandler>();
@@ -19,7 +20,15 @@ export class FakeLive implements LiveEvents {
 		return () => this.resets.delete(listener);
 	}
 
-	emit(type: string, data: unknown): void {
+	subscribe(topic: string): void {
+		this.topics.add(topic);
+	}
+
+	unsubscribe(topic: string): void {
+		this.topics.delete(topic);
+	}
+
+	emit(type: string, data: unknown = {}): void {
 		const message: LiveMessage = { seq: 1, epoch: 'E', type, topic: '', data };
 		this.handlers.get(type)?.forEach((handler) => handler(message));
 	}

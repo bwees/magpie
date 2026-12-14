@@ -1,16 +1,18 @@
 <script lang="ts">
 	import Check from '@lucide/svelte/icons/check';
 	import X from '@lucide/svelte/icons/x';
+	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { settingsPath, SettingsSection } from '$lib/settings/sections';
 	import JobProgress from './JobProgress.svelte';
-	import { MigrationPhase, STEP_LABELS, WizardStep } from './migration';
+	import { commitPlan, MigrationPhase, STEP_LABELS, WizardStep } from './migration';
 	import type { MigrationWizard } from './migration-wizard.svelte';
 
 	let { wizard }: { wizard: MigrationWizard } = $props();
 
 	const state = $derived(wizard.state);
 	const summary = $derived(state?.summary);
+	const plan = $derived(state?.report ? commitPlan(state.report) : []);
 	const checks = $derived([
 		{
 			label: 'Every review queue is settled',
@@ -96,13 +98,34 @@
 			</p>
 		{/if}
 		<div class="flex justify-end">
-			<Button disabled={!wizard.canCommit} onclick={() => wizard.startCommit()}>
+			<Button disabled={!wizard.canCommit} onclick={() => wizard.requestCommit()}>
 				{wizard.phase === MigrationPhase.COMMIT_FAILED
 					? 'Resume import'
 					: wizard.running
 						? 'Importing…'
-						: 'Commit'}
+						: 'Start import'}
 			</Button>
 		</div>
 	{/if}
 </div>
+
+<ConfirmDialog
+	open={wizard.confirmingCommit}
+	title="Start the import?"
+	effect="Magpie writes these to its library and settings. Titles are added without a search. The import cannot be undone."
+	confirmLabel="Start import"
+	destructive={false}
+	onConfirm={() => wizard.confirmCommit()}
+	onCancel={() => wizard.cancelCommit()}
+>
+	{#if plan.length > 0}
+		<dl class="grid grid-cols-2 gap-x-6 gap-y-1 rounded-lg border p-3 text-sm">
+			{#each plan as write (write.label)}
+				<div class="flex justify-between gap-2">
+					<dt class="text-muted-foreground">{write.label}</dt>
+					<dd class="tabular-nums">{write.count}</dd>
+				</div>
+			{/each}
+		</dl>
+	{/if}
+</ConfirmDialog>

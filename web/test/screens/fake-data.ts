@@ -15,11 +15,15 @@ import type {
 	IssueListResponse,
 	IssueResponse,
 	IssueThreadResponse,
+	HistoryEntryResponse,
 	JobListResponse,
 	JobResponse,
 	MeResponse,
 	MediaFileResponse,
+	NotificationKindResponse,
 	NotificationListResponse,
+	NotificationResponse,
+	NotificationUrlResponse,
 	PipelineRowResponse,
 	ProfileSummaryResponse,
 	Quality,
@@ -28,17 +32,22 @@ import type {
 	RequestResponse,
 	SearchResponse,
 	SeasonResponse,
+	StorageGroupResponse,
+	StorageResponse,
+	StorageTitleResponse,
 	TimelineEntryResponse,
 	TitleAccessResponse,
 	TitleCoverageResponse,
 	TitleResponse,
+	TitleSeasonsResponse,
 	TranscodeSettingsResponse,
 	WantedLanguagesResponse
 } from '../../src/lib/sdk';
-import { AttentionAction, AttentionKind } from '../../src/lib/activity/attention';
-import { Severity, Stage, SubsState, TranscodeState } from '../../src/lib/activity/pipeline';
+import { AttentionAction, AttentionKind, AttentionTier } from '../../src/lib/activity/attention';
+import { Severity, Stage, SubsState } from '../../src/lib/activity/pipeline';
+import { StepState, stepsNotRun } from '../../src/lib/activity/steps';
 import { DownloadState, SeedingMode } from '../../src/lib/downloads/downloads';
-import { MediaKind } from '../../src/lib/library/library';
+import { MediaKind, StreamKind } from '../../src/lib/library/library';
 import {
 	IndexerPrivacy,
 	IndexerStatus,
@@ -66,6 +75,122 @@ function ago(ms: number): string {
 	return new Date(Date.parse(NOW) - ms).toISOString();
 }
 
+/** Why the basement GPU fails its encoder checks. */
+export const FAILED_CHECK_REASON = 'not supported';
+
+/** Longer than a phone row, so only a tap shows all of it. */
+export const LONG_REQUEST_REASON =
+	'No release met the 1080p profile after 3 searches. The best release was 720p WEB-DL from TorrentLeech.';
+
+/** The live percent of the Oppenheimer download, for the poster's bar and icon label. */
+export const W3_DOWNLOAD_PERCENT = 42;
+
+const W3_KIND_MOVIE = 'MOVIE';
+const W3_KIND_SERIES = 'SERIES';
+const W3_NEVER_WATCHED = 'NEVER_WATCHED';
+const W3_STALE = 'STALE';
+const W3_FINISHED_SEASON = 'FINISHED_SEASON';
+const W3_LARGE = 'LARGE';
+const W3_EPISODE_SECONDS = 3_000;
+const W3_MOVIE_SECONDS = 9_000;
+
+function w3Group(overrides: Partial<StorageGroupResponse>): StorageGroupResponse {
+	return {
+		season: null,
+		episodes: 0,
+		episodesWatched: 0,
+		durationSeconds: W3_MOVIE_SECONDS,
+		files: ['F-storage'],
+		importedAt: ago(400 * DAY_MS),
+		kept: false,
+		monitored: true,
+		reasons: [],
+		sizeBytes: 0,
+		watch: { lastPlayedAt: null, plays: 0, started: false, viewers: 0 },
+		...overrides
+	};
+}
+
+function w3Movie(
+	title: string,
+	name: string,
+	year: number,
+	group: Partial<StorageGroupResponse>
+): StorageTitleResponse {
+	const totals = w3Group(group);
+	return { title, name, year, kind: W3_KIND_MOVIE, seasons: [totals], totals };
+}
+
+function w3Series(
+	title: string,
+	name: string,
+	year: number,
+	seasons: Partial<StorageGroupResponse>[]
+): StorageTitleResponse {
+	const groups = seasons.map((season, index) =>
+		w3Group({ season: index + 1, durationSeconds: W3_EPISODE_SECONDS, ...season })
+	);
+	const totals = w3Group({
+		sizeBytes: groups.reduce((sum, group) => sum + group.sizeBytes, 0),
+		kept: groups.every((group) => group.kept)
+	});
+	return { title, name, year, kind: W3_KIND_SERIES, seasons: groups, totals };
+}
+
+export const STORAGE: StorageResponse = {
+	disks: [
+		{
+			paths: ['/media/movies', '/media/tv'],
+			totalBytes: 8 * 1024 * GIB,
+			freeBytes: 2.1 * 1024 * GIB,
+			magpieBytes: 4.6 * 1024 * GIB,
+			error: ''
+		}
+	],
+	sync: {
+		running: false,
+		syncedAt: ago(52 * MINUTE_MS),
+		startedAt: ago(53 * MINUTE_MS),
+		trusted: true,
+		playedPaths: 412,
+		matchedPaths: 410,
+		error: ''
+	},
+	thresholds: { neverWatchedDays: 90, staleDays: 180, finishedSeasonDays: 60, largeGbPerHour: 10 },
+	titles: [
+		w3Movie('M6', 'The Holdovers', 2023, {
+			sizeBytes: 62 * GIB,
+			reasons: [W3_NEVER_WATCHED, W3_LARGE]
+		}),
+		w3Movie('M3', 'Past Lives', 2023, { sizeBytes: 28 * GIB, reasons: [W3_NEVER_WATCHED] }),
+		w3Movie('M1', 'Dune: Part Two', 2024, {
+			sizeBytes: 68 * GIB,
+			reasons: [W3_STALE, W3_LARGE],
+			watch: { lastPlayedAt: ago(240 * DAY_MS), plays: 3, started: true, viewers: 2 }
+		}),
+		w3Series('S3', 'Chernobyl', 2019, [
+			{
+				sizeBytes: 21 * GIB,
+				episodes: 5,
+				episodesWatched: 5,
+				reasons: [W3_FINISHED_SEASON],
+				watch: { lastPlayedAt: ago(120 * DAY_MS), plays: 12, started: true, viewers: 1 }
+			}
+		]),
+		w3Series('S2', 'Slow Horses', 2022, [
+			{
+				sizeBytes: 24 * GIB,
+				episodes: 6,
+				episodesWatched: 2,
+				watch: { lastPlayedAt: ago(3 * DAY_MS), plays: 4, started: true, viewers: 1 }
+			}
+		]),
+		w3Series('S4', 'Station Eleven', 2021, [
+			{ sizeBytes: 17 * GIB, episodes: 9, episodesWatched: 9, kept: true }
+		])
+	]
+};
+
 const ADMIN_ROLE = 'ADMIN';
 const REQUEST_ORIGIN = 'REQUEST';
 const ENGLISH = 'en';
@@ -75,7 +200,8 @@ enum RequestStatus {
 	PENDING = 'PENDING',
 	APPROVED = 'APPROVED',
 	AVAILABLE = 'AVAILABLE',
-	DECLINED = 'DECLINED'
+	DECLINED = 'DECLINED',
+	FAILED = 'FAILED'
 }
 
 enum RequestScope {
@@ -96,6 +222,7 @@ export const ME: MeResponse = {
 	displayName: 'Brandon',
 	username: 'admin',
 	localAdmin: true,
+	setupInProgress: false,
 	role: ADMIN_ROLE,
 	permissions: {
 		autoApproveMovies: true,
@@ -267,6 +394,176 @@ export const TITLES = [...MOVIES, ...SERIES];
 export const MOVIE_ID = 'M1';
 export const SERIES_ID = 'S1';
 
+const W1_SEVERANCE_RELEASE = 'Severance.S01.2160p.ATVP.WEB-DL.DDP5.1.HDR.H.265-FLUX';
+const W1_SEVERANCE_S2_RELEASE = 'Severance.S02.2160p.ATVP.WEB-DL.DDP5.1.HDR.H.265-FLUX';
+const W1_DUNE_RELEASE = 'Dune.Part.Two.2024.2160p.WEB-DL.DDP5.1.Atmos.HDR.H.265-FLUX';
+const W1_SUBTITLE_REASON = 'No Spanish subtitle met the score limit.';
+const W1_SKIP_REASON = 'The file already uses AV1.';
+const W1_DOWNLOAD_PHASE = 'DOWNLOADING';
+const W1_SEVERANCE_SPEED_BPS = 12.4 * MIB;
+const W1_OPPENHEIMER_SPEED_BPS = 18.2 * MIB;
+export const W1_OPPENHEIMER_ID = 'M2';
+const W1_EPISODE_SIZE = 4.2 * GIB;
+const W1_SURROUND_CHANNELS = 6;
+const W1_REQUESTER_ROLE = 'REQUESTER';
+
+type W1Steps = PipelineRowResponse['steps'];
+type W1Step = W1Steps['download'];
+
+function w1Step(state: StepState, overrides: Partial<W1Step> = {}): W1Step {
+	return { ...stepsNotRun().download, state, ...overrides };
+}
+
+/** Downloaded and imported from release, with subtitles found. */
+function w1Imported(release: string, at: string): W1Steps {
+	return {
+		download: w1Step(StepState.DONE, { at, release }),
+		import: w1Step(StepState.DONE, { at, release }),
+		subtitles: w1Step(StepState.DONE, { at }),
+		transcode: w1Step(StepState.SKIPPED, { at, reason: W1_SKIP_REASON })
+	};
+}
+
+/** The steps of the rows the Title page screens show. Other rows keep steps that never ran. */
+function w1Steps(titleId: string | undefined, episodeId: string | null | undefined): W1Steps {
+	const imported = ago(DAY_MS);
+	switch (episodeId ?? titleId) {
+		case 'M1':
+			return {
+				...w1Imported(W1_DUNE_RELEASE, imported),
+				transcode: w1Step(StepState.RUNNING, {
+					at: ago(10 * MINUTE_MS),
+					jobId: 'J1',
+					agentId: 'gpu-box',
+					phase: JobState.ENCODING,
+					percent: 41,
+					secondsLeft: 540
+				})
+			};
+		case 'M2':
+			return {
+				...stepsNotRun(),
+				download: w1Step(StepState.RUNNING, {
+					at: ago(2 * MINUTE_MS),
+					percent: W3_DOWNLOAD_PERCENT,
+					speedBps: W1_OPPENHEIMER_SPEED_BPS,
+					secondsLeft: 240
+				})
+			};
+		case W1_OPPENHEIMER_ID:
+			return {
+				...stepsNotRun(),
+				download: w1Step(StepState.RUNNING, {
+					at: ago(20 * MINUTE_MS),
+					release: 'Oppenheimer.2023.1080p.BluRay.DDP5.1.x264-ZQ',
+					phase: W1_DOWNLOAD_PHASE,
+					percent: 42,
+					speedBps: W1_OPPENHEIMER_SPEED_BPS,
+					secondsLeft: 240
+				})
+			};
+		case 'S1-S2E1':
+			return {
+				...w1Imported(W1_SEVERANCE_S2_RELEASE, imported),
+				subtitles: w1Step(StepState.FAILED, { at: ago(HOUR_MS), reason: W1_SUBTITLE_REASON })
+			};
+		case 'S1-S2E2':
+			return {
+				...w1Imported(W1_SEVERANCE_S2_RELEASE, imported),
+				transcode: w1Step(StepState.RUNNING, {
+					at: ago(5 * MINUTE_MS),
+					phase: JobState.ENCODING,
+					percent: 41
+				})
+			};
+		case 'S1-S2E3':
+			return {
+				...stepsNotRun(),
+				download: w1Step(StepState.RUNNING, {
+					at: ago(30 * MINUTE_MS),
+					release: W1_SEVERANCE_S2_RELEASE,
+					phase: W1_DOWNLOAD_PHASE,
+					percent: 64,
+					speedBps: W1_SEVERANCE_SPEED_BPS,
+					secondsLeft: 360
+				})
+			};
+	}
+	if (episodeId?.startsWith('S1-S1E')) return w1Imported(W1_SEVERANCE_RELEASE, ago(30 * DAY_MS));
+	return stepsNotRun();
+}
+
+function w1Episodes(season: number, numbers: number[]): MediaFileResponse[] {
+	return numbers.map((number) => ({
+		id: `F-S1-S${season}E${number}`,
+		title: SERIES_ID,
+		available: true,
+		episodes: [{ episode: `S1-S${season}E${number}`, season, number }],
+		importedAt: ago(DAY_MS),
+		mediaInfo: {
+			bitrateKbps: 16_000,
+			container: 'mkv',
+			durationSeconds: 3_300,
+			hdr: 'HDR10',
+			height: 2160,
+			width: 3840,
+			streams: [
+				{
+					bitDepth: 0,
+					bitrateKbps: 640,
+					channels: W1_SURROUND_CHANNELS,
+					codec: 'eac3',
+					default: true,
+					forced: false,
+					image: false,
+					index: 1,
+					kind: StreamKind.AUDIO,
+					language: 'eng'
+				}
+			]
+		},
+		origin: REQUEST_ORIGIN,
+		path: `/media/tv/Severance/Season ${season}/Severance S0${season}E0${number}.mkv`,
+		quality: WEB_DL_2160,
+		releaseName: season === 1 ? W1_SEVERANCE_RELEASE : W1_SEVERANCE_S2_RELEASE,
+		rootFolder: '/media/tv',
+		size: W1_EPISODE_SIZE,
+		transcoded: false
+	}));
+}
+
+/** Severance's files: all of season 1, and the first two episodes of season 2. */
+export function w1SeriesFiles(): MediaFileResponse[] {
+	return [...w1Episodes(1, [1, 2, 3, 4, 5, 6, 7, 8, 9]), ...w1Episodes(2, [1, 2])];
+}
+
+/** Season 1 is monitored, and another user asked for season 3. */
+export const W1_REQUEST_SEASONS: TitleSeasonsResponse = {
+	seasons: [
+		{ number: 1, monitored: true, requested: false },
+		{ number: 2, monitored: false, requested: false },
+		{ number: 3, monitored: false, requested: true }
+	]
+};
+
+export const W1_REQUESTER: MeResponse = {
+	id: 'U2',
+	displayName: 'Maya Lin',
+	username: 'maya',
+	localAdmin: false,
+	role: W1_REQUESTER_ROLE,
+	setupInProgress: false,
+	permissions: {
+		autoApproveMovies: false,
+		autoApproveTv: false,
+		reportIssues: true,
+		viewOthersRequests: false,
+		manageFiles: false
+	}
+};
+
+export const W1_NO_FILE_ACCESS: TitleAccessResponse = { manageFiles: false };
+
 function row(overrides: Partial<PipelineRowResponse>): PipelineRowResponse {
 	return {
 		titleId: MOVIE_ID,
@@ -278,6 +575,9 @@ function row(overrides: Partial<PipelineRowResponse>): PipelineRowResponse {
 		failed: false,
 		detail: '',
 		updatedAt: ago(HOUR_MS),
+		wanted: true,
+		requestId: null,
+		steps: w1Steps(overrides.titleId ?? MOVIE_ID, overrides.episodeId),
 		...overrides
 	};
 }
@@ -304,8 +604,7 @@ export const PIPELINE: PipelineRowResponse[] = [
 		titleId: 'M1',
 		stage: Stage.AVAILABLE,
 		updatedAt: ago(20 * MINUTE_MS),
-		subs: { state: SubsState.SETTLED, satisfied: [ENGLISH], missing: ['es'] },
-		transcode: { state: TranscodeState.RUNNING, jobId: 'J1', reason: '', savedPercent: null }
+		subs: { state: SubsState.SETTLED, satisfied: [ENGLISH], missing: ['es'] }
 	}),
 	row({
 		titleId: 'M2',
@@ -336,48 +635,11 @@ export const PIPELINE: PipelineRowResponse[] = [
 ];
 
 /** Rows still moving through the pipeline: what "Live now" and the Activity badge show. */
-export const ACTIVE_PIPELINE = PIPELINE.filter(
+const ACTIVE_PIPELINE = PIPELINE.filter(
 	(entry) => entry.stage !== Stage.AVAILABLE && entry.stage !== Stage.REQUESTED && !entry.failed
 );
 
-export const ATTENTION: AttentionItemResponse[] = [
-	{
-		id: 'A1',
-		kind: AttentionKind.REQUEST_PENDING,
-		action: AttentionAction.APPROVE,
-		ref: 'R1',
-		text: 'Maya Lin requested it',
-		titleId: null,
-		openedAt: ago(30 * MINUTE_MS)
-	},
-	{
-		id: 'A2',
-		kind: AttentionKind.PIPELINE_FAILED,
-		action: AttentionAction.SEARCH_AGAIN,
-		ref: 'M4',
-		text: 'No release met the profile',
-		titleId: 'M4',
-		openedAt: ago(3 * HOUR_MS)
-	},
-	{
-		id: 'A4',
-		kind: AttentionKind.ISSUE_OPEN,
-		action: AttentionAction.REGRAB,
-		ref: 'I1',
-		text: 'Audio issue reported',
-		titleId: 'S1',
-		openedAt: ago(2 * HOUR_MS)
-	},
-	{
-		id: 'A3',
-		kind: AttentionKind.AGENT_OFFLINE,
-		action: AttentionAction.VIEW_AGENT,
-		ref: 'G2',
-		text: 'basement-gpu has been offline for 2 hours',
-		titleId: null,
-		openedAt: ago(2 * HOUR_MS)
-	}
-];
+export const ATTENTION: AttentionItemResponse[] = needsYouItems();
 
 function request(overrides: Partial<RequestResponse>): RequestResponse {
 	return {
@@ -417,7 +679,9 @@ export const REQUESTS: RequestResponse[] = [
 		id: 'R3',
 		tmdbId: 103,
 		requester: REQUESTERS[1],
-		createdAt: ago(DAY_MS)
+		createdAt: ago(DAY_MS),
+		status: RequestStatus.FAILED,
+		failureReason: LONG_REQUEST_REASON
 	})
 ];
 
@@ -507,11 +771,16 @@ export function requestById(id: string): RequestResponse | undefined {
 	return [...REQUESTS, TITLE_REQUEST].find((r) => r.id === id);
 }
 
+const W5_SEVERANCE_TMDB = 205;
+const W5_DECLINED_TMDB = 206;
+
 const REQUESTED_MEDIA: Record<number, Pick<DiscoverDetailResponse, 'name' | 'year' | 'kind'>> = {
 	101: { name: 'The Zone of Interest', year: 2023, kind: MediaKind.MOVIE },
 	102: { name: 'Shōgun', year: 2024, kind: MediaKind.SERIES },
 	103: { name: 'Anatomy of a Fall', year: 2023, kind: MediaKind.MOVIE },
-	104: { name: 'Dune: Part Two', year: 2024, kind: MediaKind.MOVIE }
+	104: { name: 'Dune: Part Two', year: 2024, kind: MediaKind.MOVIE },
+	[W5_SEVERANCE_TMDB]: { name: 'Severance', year: 2022, kind: MediaKind.SERIES },
+	[W5_DECLINED_TMDB]: { name: 'Perfect Days', year: 2023, kind: MediaKind.MOVIE }
 };
 
 export const TRENDING: DiscoverResponse = {
@@ -633,6 +902,22 @@ export const DOWNLOADS: DownloadResponse[] = [
 		sizeBytes: 11 * GIB,
 		quality: BLURAY_1080,
 		completedAt: ago(DAY_MS)
+	}),
+	download({
+		id: 'D4',
+		title: 'M3',
+		titleName: 'Past Lives',
+		releaseName: 'Past.Lives.2023.1080p.BluRay.x264-SPARKS',
+		indexer: 'IPTorrents',
+		state: DownloadState.COMPLETED,
+		progress: 1,
+		speedBps: 0,
+		etaSeconds: 0,
+		ratio: 2.1,
+		uploadBps: 0,
+		sizeBytes: 9 * GIB,
+		quality: BLURAY_1080,
+		completedAt: ago(2 * DAY_MS)
 	})
 ];
 
@@ -646,7 +931,12 @@ function device(name: string, ok: boolean): AgentResponse['devices'][number] {
 		maxSessions: 3,
 		slots: 2,
 		capabilities: [Capability.ENC_HEVC_10, Capability.ENC_AV1_10, Capability.WHISPER_VULKAN].map(
-			(capability) => ({ capability, ok, error: ok ? '' : 'not supported', testedAt: ago(DAY_MS) })
+			(capability) => ({
+				capability,
+				ok,
+				error: ok ? '' : FAILED_CHECK_REASON,
+				testedAt: ago(DAY_MS)
+			})
 		)
 	};
 }
@@ -661,6 +951,7 @@ export const AGENTS: AgentResponse[] = [
 		draining: false,
 		lastSeenAt: NOW,
 		lifetimeSavedBytes: 812 * GIB,
+		usableSlots: 2,
 		mode: TransferMode.DOWNLOAD_FIRST,
 		scratchFreeBytes: 420 * GIB,
 		slotsOverride: null,
@@ -676,6 +967,7 @@ export const AGENTS: AgentResponse[] = [
 		draining: false,
 		lastSeenAt: ago(2 * HOUR_MS),
 		lifetimeSavedBytes: 96 * GIB,
+		usableSlots: 1,
 		mode: TransferMode.DIRECT_READ,
 		scratchFreeBytes: 80 * GIB,
 		slotsOverride: 1,
@@ -758,25 +1050,6 @@ export const TRANSCODE_BACKLOG: BacklogResponse = {
 	skipped: { [SkipReason.ALREADY_TARGET]: 120, [SkipReason.NO_CAPABLE_AGENT]: 4 }
 };
 
-export const JOBS: JobListResponse = {
-	backlog: TRANSCODE_BACKLOG.backlog,
-	skipped: TRANSCODE_BACKLOG.skipped,
-	counts: {},
-	jobs: [
-		job({}),
-		job({
-			id: 'J2',
-			state: JobState.QUEUED,
-			title: 'M6',
-			titleName: 'The Holdovers',
-			fileName: 'The Holdovers (2023).mkv',
-			agent: null,
-			agentName: '',
-			progress: 0
-		})
-	]
-};
-
 const PROFILE_1080 = 'P1';
 
 export const PROFILES: ProfileSummaryResponse[] = [
@@ -833,7 +1106,8 @@ export const NOTIFICATIONS: NotificationListResponse = {
 			body: '',
 			link: '/titles/M6',
 			read: false,
-			createdAt: ago(2 * DAY_MS)
+			createdAt: ago(2 * DAY_MS),
+			resolvedAt: null
 		}
 	]
 };
@@ -846,7 +1120,8 @@ export const TIMELINE: TimelineEntryResponse[] = [
 		text: 'Available in Jellyfin',
 		detail: '',
 		episodes: [],
-		severity: Severity.INFO
+		severity: Severity.INFO,
+		milestone: true
 	},
 	{
 		eventId: 'E2',
@@ -855,7 +1130,8 @@ export const TIMELINE: TimelineEntryResponse[] = [
 		text: 'Rejected: blocked file inside the release',
 		detail: 'Dune.Part.Two.2024.2160p.WEB-DL.DDP5.1.Atmos.DV.HDR.H.265-FLUX.rar',
 		episodes: [],
-		severity: Severity.WARN
+		severity: Severity.WARN,
+		milestone: false
 	},
 	{
 		eventId: 'E1',
@@ -864,7 +1140,8 @@ export const TIMELINE: TimelineEntryResponse[] = [
 		text: 'Requested by Maya Lin',
 		detail: '',
 		episodes: [],
-		severity: Severity.INFO
+		severity: Severity.INFO,
+		milestone: true
 	}
 ];
 
@@ -873,7 +1150,10 @@ export const COVERAGE: TitleCoverageResponse[] = [
 	{ title: 'S2', episodesWithFile: 6, episodesAvailable: 6, sizeBytes: 24 * GIB },
 	{ title: 'S3', episodesWithFile: 2, episodesAvailable: 2, sizeBytes: 9 * GIB },
 	{ title: 'S4', episodesWithFile: 9, episodesAvailable: 9, sizeBytes: 31 * GIB }
-];
+].map((coverage) => ({
+	...coverage,
+	episodesWanted: SERIES.find((title) => title.id === coverage.title)?.wantedEpisodeCount ?? 0
+}));
 
 export function mediaFile(titleId: string): MediaFileResponse {
 	return {
@@ -1046,3 +1326,450 @@ export const SERIES_SEARCH: SearchResponse = {
 		})
 	]
 };
+
+function attention(
+	overrides: Partial<AttentionItemResponse> & Pick<AttentionItemResponse, 'id' | 'kind' | 'ref'>
+): AttentionItemResponse {
+	return {
+		action: AttentionAction.OPEN_TITLE,
+		text: '',
+		titleId: null,
+		openedAt: ago(HOUR_MS),
+		tier: AttentionTier.NEEDS_YOU,
+		cause: 'PIPELINE_FAILED',
+		scope: '',
+		subject: '',
+		jobId: null,
+		dismissible: true,
+		mutable: false,
+		resolvedAt: null,
+		...overrides
+	};
+}
+
+function needsYouItems(): AttentionItemResponse[] {
+	return [
+		attention({
+			id: 'A4',
+			kind: AttentionKind.ISSUE_OPEN,
+			ref: 'I1',
+			titleId: 'S1',
+			scope: 'S01E02',
+			cause: 'ISSUE_AUDIO',
+			action: AttentionAction.REGRAB,
+			text: 'Audio issue reported: the audio drifts out of sync about twenty minutes in',
+			openedAt: ago(2 * HOUR_MS),
+			dismissible: false
+		}),
+		attention({
+			id: 'A3',
+			kind: AttentionKind.AGENT_OFFLINE,
+			ref: 'G2',
+			subject: 'basement-gpu',
+			cause: 'AGENT_OFFLINE',
+			action: AttentionAction.VIEW_AGENT,
+			text: 'Offline. Its jobs wait for another agent.',
+			openedAt: ago(2 * HOUR_MS)
+		}),
+		attention({
+			id: 'A5',
+			kind: AttentionKind.IMPORT_STOPPED,
+			ref: 'D9',
+			titleId: 'S3',
+			scope: 'S01E03',
+			cause: 'IMPORT_NEEDS_MAPPING',
+			action: AttentionAction.MAP_FILES,
+			text: 'Import stopped: no video file matches an episode',
+			openedAt: ago(12 * HOUR_MS),
+			mutable: true
+		}),
+		attention({
+			id: 'A1',
+			kind: AttentionKind.REQUEST_PENDING,
+			ref: 'R1',
+			cause: 'REQUEST',
+			action: AttentionAction.APPROVE,
+			text: 'Movie request waiting for approval',
+			openedAt: ago(30 * MINUTE_MS),
+			dismissible: false
+		}),
+		attention({
+			id: 'A2',
+			kind: AttentionKind.PIPELINE_FAILED,
+			ref: 'M4',
+			titleId: 'M4',
+			tier: AttentionTier.WATCHING,
+			cause: 'NO_ACCEPTED_RELEASE',
+			action: AttentionAction.SEARCH_AGAIN,
+			text: 'No release met the profile. Magpie searches again every day.',
+			openedAt: ago(6 * DAY_MS),
+			mutable: true
+		})
+	];
+}
+
+const BELL: NotificationResponse[] = [
+	{
+		id: 'N2',
+		kind: 'AGENT_OFFLINE',
+		title: 'basement-gpu offline',
+		body: 'It stopped answering. Its jobs go to other agents.',
+		link: '/activity/agents',
+		read: false,
+		createdAt: ago(2 * HOUR_MS),
+		resolvedAt: null
+	},
+	{
+		id: 'N3',
+		kind: 'SERVICE_UNREACHABLE',
+		title: 'qBittorrent unreachable',
+		body: 'connection refused',
+		link: '/settings/connections',
+		read: false,
+		createdAt: ago(5 * HOUR_MS),
+		resolvedAt: ago(4 * HOUR_MS)
+	},
+	...NOTIFICATIONS.notifications
+];
+
+/** The bell asks for its unread notices and for its newest page. */
+export function bellPage(params: URLSearchParams): NotificationListResponse {
+	const unread = BELL.filter((item) => !item.read && !item.resolvedAt);
+	return {
+		notifications: params.get('unread') === 'true' ? unread : BELL,
+		unreadCount: unread.length
+	};
+}
+
+export const RESOLVED_ATTENTION: AttentionItemResponse[] = [
+	attention({
+		id: 'X1',
+		kind: AttentionKind.SERVICE_DOWN,
+		ref: 'QBITTORRENT',
+		subject: 'qBittorrent',
+		cause: 'SERVICE_DOWN',
+		action: AttentionAction.OPEN_SETTINGS,
+		text: 'qBittorrent unreachable',
+		openedAt: ago(5 * HOUR_MS),
+		resolvedAt: ago(4 * HOUR_MS)
+	})
+];
+
+let historyEvent = 0;
+
+function step(
+	overrides: Partial<HistoryEntryResponse> & Pick<HistoryEntryResponse, 'type' | 'text' | 'at'>
+): HistoryEntryResponse {
+	historyEvent += 1;
+	return {
+		eventId: `H${String(historyEvent).padStart(3, '0')}`,
+		severity: Severity.INFO,
+		episodes: [],
+		detail: '',
+		milestone: false,
+		titleId: null,
+		titleName: '',
+		topic: '',
+		topicName: '',
+		...overrides
+	};
+}
+
+const STATION_ELEVEN = { titleId: 'S4', titleName: 'Station Eleven' };
+const station = (n: number) => `S4-S1E${n}`;
+const SEASON_ONE = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(station);
+const QBITTORRENT = { topic: 'SERVICE:QBITTORRENT', topicName: 'qBittorrent' };
+const BASEMENT_GPU = { topic: 'AGENT:G2', topicName: 'basement-gpu' };
+
+/** Newest first, the way the server pages it: three runs today and two yesterday. */
+export const HISTORY: HistoryEntryResponse[] = [
+	step({
+		...STATION_ELEVEN,
+		type: 'library.FileTranscoded',
+		text: 'Transcoded, saved 41%',
+		episodes: SEASON_ONE,
+		at: ago(40 * MINUTE_MS)
+	}),
+	step({
+		...STATION_ELEVEN,
+		type: 'library.ItemAvailable',
+		text: 'Available in Jellyfin',
+		episodes: SEASON_ONE,
+		milestone: true,
+		at: ago(55 * MINUTE_MS)
+	}),
+	step({
+		...STATION_ELEVEN,
+		type: 'subtitles.SubtitleAdded',
+		text: 'Subtitle added: en',
+		episodes: SEASON_ONE,
+		at: ago(60 * MINUTE_MS)
+	}),
+	step({
+		...STATION_ELEVEN,
+		type: 'library.FileImported',
+		text: 'Imported',
+		episodes: SEASON_ONE,
+		milestone: true,
+		at: ago(70 * MINUTE_MS)
+	}),
+	step({
+		...STATION_ELEVEN,
+		type: 'acquisition.DownloadFailed',
+		text: 'Download failed, looking for another release',
+		severity: Severity.WARN,
+		at: ago(100 * MINUTE_MS)
+	}),
+	step({
+		...STATION_ELEVEN,
+		type: 'acquisition.ReleaseGrabbed',
+		text: 'Grabbed from BeyondHD',
+		milestone: true,
+		at: ago(110 * MINUTE_MS)
+	}),
+	step({
+		...QBITTORRENT,
+		type: 'platform.ServiceHealthChanged',
+		text: 'Reachable again',
+		at: ago(4 * HOUR_MS)
+	}),
+	step({
+		...QBITTORRENT,
+		type: 'platform.ServiceHealthChanged',
+		text: 'Unreachable',
+		detail: 'connection refused',
+		severity: Severity.ERROR,
+		at: ago(4 * HOUR_MS + 4 * MINUTE_MS)
+	}),
+	step({
+		type: 'requests.RequestCreated',
+		text: 'Maya Lin requested a movie',
+		topic: 'REQUEST:R1',
+		topicName: 'Movie request',
+		milestone: true,
+		at: ago(5 * HOUR_MS)
+	}),
+	step({
+		...BASEMENT_GPU,
+		type: 'transcode.AgentOffline',
+		text: 'Agent offline',
+		severity: Severity.WARN,
+		at: ago(DAY_MS + 2 * HOUR_MS)
+	}),
+	step({
+		titleId: 'S3',
+		titleName: 'Chernobyl',
+		type: 'library.ImportFailed',
+		text: 'Import stopped',
+		detail: 'no video file matches an episode',
+		severity: Severity.ERROR,
+		episodes: ['S3-S1E3'],
+		milestone: true,
+		at: ago(DAY_MS + 4 * HOUR_MS)
+	})
+];
+
+const W5_QUEUED_JOBS = 12;
+const W5_CHECKING_PROGRESS = 0.12;
+const W5_FETCHED = 1;
+
+const W5_BOARD_JOBS: JobResponse[] = [
+	job({}),
+	job({
+		id: 'J3',
+		state: JobState.CHECKING,
+		title: 'M6',
+		titleName: 'The Holdovers',
+		fileName: 'The Holdovers (2023).mkv',
+		mediaFile: 'F6',
+		progress: W5_CHECKING_PROGRESS
+	}),
+	job({
+		id: 'J4',
+		state: JobState.FETCHING,
+		title: 'M4',
+		titleName: 'Aftersun',
+		fileName: 'Aftersun (2022).mkv',
+		mediaFile: 'F4',
+		prefetched: true,
+		progress: W5_FETCHED
+	})
+];
+
+const W5_QUEUE: JobResponse[] = Array.from({ length: W5_QUEUED_JOBS }, (_, index) =>
+	job({
+		id: `Q${index + 1}`,
+		state: JobState.QUEUED,
+		title: 'S1',
+		titleName: 'Severance',
+		episodes: `S01E${String(index + 1).padStart(2, '0')}`,
+		fileName: `Severance S01E${index + 1}.mkv`,
+		mediaFile: `FQ${index + 1}`,
+		agent: null,
+		agentName: '',
+		origin: JobOrigin.LIBRARY_SCAN,
+		progress: 0
+	})
+);
+
+/** The board without the queue, as the server lists it. */
+export const JOBS: JobListResponse = {
+	backlog: TRANSCODE_BACKLOG.backlog,
+	skipped: TRANSCODE_BACKLOG.skipped,
+	counts: {
+		[JobState.ENCODING]: 1,
+		[JobState.CHECKING]: 1,
+		[JobState.FETCHING]: 1,
+		[JobState.QUEUED]: W5_QUEUED_JOBS
+	},
+	jobs: W5_BOARD_JOBS,
+	total: W5_BOARD_JOBS.length
+};
+
+/** One page of the queue, from the offset and limit the client asks for. */
+export function w5QueuePage(params: URLSearchParams): JobListResponse {
+	const offset = Number(params.get('offset') ?? 0);
+	const limit = Number(params.get('limit') ?? W5_QUEUED_JOBS);
+	return { ...JOBS, jobs: W5_QUEUE.slice(offset, offset + limit), total: W5_QUEUE.length };
+}
+
+// Live now: Severance's season 2 pack downloads two episodes under one Download, and Dune encodes.
+const W5_PACK_DOWNLOAD = 'D2';
+const W5_PACK_PERCENT = 71;
+const W5_PACK_SECONDS_LEFT = 360;
+const W5_PACK_EPISODES = ['S1-S2E3', 'S1-S2E4'];
+
+function w5PackRow(entry: PipelineRowResponse): PipelineRowResponse {
+	const steps = stepsNotRun();
+	steps.download = w1Step(StepState.RUNNING, {
+		at: ago(30 * MINUTE_MS),
+		release: W1_SEVERANCE_S2_RELEASE,
+		phase: W1_DOWNLOAD_PHASE,
+		percent: W5_PACK_PERCENT,
+		speedBps: W1_SEVERANCE_SPEED_BPS,
+		secondsLeft: W5_PACK_SECONDS_LEFT
+	});
+	return { ...entry, stage: Stage.DOWNLOADING, downloadId: W5_PACK_DOWNLOAD, steps };
+}
+
+const W5_ENCODING_MOVIE = PIPELINE.filter((entry) => entry.titleId === 'M1');
+
+/** What "Live now" and the Activity badge read: each Title once on Home, however many rows it has. */
+export const W5_ACTIVE_PIPELINE: PipelineRowResponse[] = [
+	...ACTIVE_PIPELINE.map((entry) =>
+		W5_PACK_EPISODES.includes(entry.episodeId ?? '') ? w5PackRow(entry) : entry
+	),
+	...W5_ENCODING_MOVIE
+];
+
+// Requester Home: Maya asked for Severance season 2, which downloads while season 1 waits for a
+// missing episode, and a movie request that an admin declined with a reason.
+const W5_DECLINE_REASON = 'Already in the library as a 4K remux.';
+
+const W5_SEASON_REQUEST = request({
+	id: 'R5',
+	kind: MediaKind.SERIES,
+	tmdbId: W5_SEVERANCE_TMDB,
+	titleId: SERIES_ID,
+	scope: RequestScope.SEASONS,
+	seasons: [2],
+	status: RequestStatus.APPROVED,
+	createdAt: ago(10 * MINUTE_MS),
+	totalItems: 4
+});
+
+const W5_DECLINED_REQUEST = request({
+	id: 'R6',
+	tmdbId: W5_DECLINED_TMDB,
+	status: RequestStatus.DECLINED,
+	declineReason: W5_DECLINE_REASON,
+	createdAt: ago(2 * HOUR_MS),
+	decidedAt: ago(HOUR_MS)
+});
+
+/** The requester's list: their two requests around the shared ones. */
+export function w5RequesterRequests(params: URLSearchParams): RequestListResponse {
+	if (params.has('titleId')) return requestList(params);
+	const items = [W5_SEASON_REQUEST, ...REQUESTS, W5_DECLINED_REQUEST];
+	return { items, total: items.length, counts: REQUEST_COUNTS };
+}
+
+/** The stage of each request's own seasons: season 2 downloads, whatever season 1 does. */
+export function w5RequestStages(params: URLSearchParams): PipelineRowResponse[] {
+	const ids = params.getAll('requests').flatMap((value) => value.split(','));
+	const seasonTwo = PIPELINE.find((entry) => entry.episodeId === 'S1-S2E3');
+	if (!ids.includes(W5_SEASON_REQUEST.id) || !seasonTwo) return [];
+	return [{ ...w5PackRow(seasonTwo), requestId: W5_SEASON_REQUEST.id }];
+}
+
+// Notification destinations: one that sent, one whose last send failed, and one with no events.
+const W5_KIND_SCOPE = { REQUESTER: 'REQUESTER', ADMIN: 'ADMIN' } as const;
+
+export const W5_NOTIFICATION_KINDS: NotificationKindResponse[] = [
+	{
+		kind: 'REQUEST_APPROVED',
+		label: 'Request approved',
+		scope: W5_KIND_SCOPE.REQUESTER,
+		optIn: false,
+		default: false
+	},
+	{
+		kind: 'TITLE_AVAILABLE',
+		label: 'Title available',
+		scope: W5_KIND_SCOPE.REQUESTER,
+		optIn: false,
+		default: false
+	},
+	{
+		kind: 'DOWNLOAD_FAILED',
+		label: 'Download failed',
+		scope: W5_KIND_SCOPE.ADMIN,
+		optIn: false,
+		default: true
+	},
+	{
+		kind: 'IMPORT_FAILED',
+		label: 'Import failed',
+		scope: W5_KIND_SCOPE.ADMIN,
+		optIn: false,
+		default: true
+	},
+	{
+		kind: 'AGENT_OFFLINE',
+		label: 'Agent offline',
+		scope: W5_KIND_SCOPE.ADMIN,
+		optIn: false,
+		default: true
+	}
+];
+
+function w5Destination(overrides: Partial<NotificationUrlResponse>): NotificationUrlResponse {
+	return {
+		id: 'N1',
+		label: '',
+		maskedUrl: 'ntfy://ntfy.sh/…',
+		kinds: [],
+		createdAt: ago(30 * DAY_MS),
+		lastSentAt: null,
+		lastError: '',
+		...overrides
+	};
+}
+
+export const W5_NOTIFICATION_URLS: NotificationUrlResponse[] = [
+	w5Destination({
+		id: 'N1',
+		label: 'Phone',
+		kinds: ['REQUEST_APPROVED', 'TITLE_AVAILABLE'],
+		lastSentAt: ago(18 * MINUTE_MS)
+	}),
+	w5Destination({
+		id: 'N2',
+		label: 'Discord',
+		maskedUrl: 'discord://…@…',
+		kinds: ['DOWNLOAD_FAILED', 'IMPORT_FAILED', 'AGENT_OFFLINE'],
+		lastSentAt: ago(HOUR_MS),
+		lastError: 'The webhook answered 404 Not Found.'
+	}),
+	w5Destination({ id: 'N3', label: 'Email', maskedUrl: 'smtp://…@mail.example.com' })
+];

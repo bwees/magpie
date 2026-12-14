@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
 	CreateRequestRequest,
 	DiscoverDetailResponse,
@@ -7,11 +7,11 @@ import type {
 	RequestResponse
 } from '$lib/sdk';
 import { LoadStatus } from '$lib/load-status';
-import type { LiveHandler, ResetListener } from '$lib/live/live-connection';
-import type { LiveMessage } from '$lib/live/protocol';
-import type { RequestsApi } from './requests-api';
+import { FakeLive } from '$lib/live/fake-live';
+import { SDK_REQUESTS_API, type RequestsApi } from './requests-api';
 import { PendingRequests } from './pending-requests.svelte';
 import { RequestsPage } from './requests-page.svelte';
+import { UNDO_TOAST_MS } from '$lib/components/undo-toast';
 import {
 	RequestEvent,
 	RequestProblem,
@@ -135,30 +135,6 @@ class FakeApi implements RequestsApi {
 	}
 }
 
-class FakeLive {
-	readonly handlers = new Map<string, LiveHandler[]>();
-	readonly resets: ResetListener[] = [];
-
-	on(type: string, handler: LiveHandler): () => void {
-		this.handlers.set(type, [...(this.handlers.get(type) ?? []), handler]);
-		return () =>
-			this.handlers.set(
-				type,
-				(this.handlers.get(type) ?? []).filter((h) => h !== handler)
-			);
-	}
-
-	onReset(listener: ResetListener): () => void {
-		this.resets.push(listener);
-		return () => undefined;
-	}
-
-	emit(type: string): void {
-		const message: LiveMessage = { seq: 1, epoch: 'e', type, topic: '', data: {} };
-		for (const handler of this.handlers.get(type) ?? []) handler(message);
-	}
-}
-
 const settle = () => new Promise((resolve) => setTimeout(resolve));
 
 describe('request helpers', () => {
@@ -225,17 +201,87 @@ describe('RequestsPage', () => {
 		expect(page.titleOf(api.rows[0])).toBe('Title 1');
 	});
 
-	it('approves with the default profile and refetches', async () => {
-		const page = new RequestsPage(ADMIN, api);
-		await page.load();
-		await page.askToApprove(page.items[0]);
-		expect(page.approveProfile).toBe('2160p');
+	describe('one-click approve', () => {
+		beforeEach(() => vi.useFakeTimers());
+		afterEach(() => vi.useRealTimers());
 
-		await page.approve();
+		it('approves with the default profile after the Undo time, and refetches', async () => {
+			const undo = vi.fn();
+			const page = new RequestsPage(ADMIN, api, undo);
+			await page.load();
 
-		expect(api.approved).toEqual([{ id: 'p1', profileId: '2160p' }]);
-		expect(page.approving).toBeUndefined();
-		expect(page.items.map((r) => r.id)).toEqual(['p2']);
+			await page.approveWith(page.items[0]);
+			expect(undo).toHaveBeenCalledOnce();
+			expect(page.isApproving(page.items[0])).toBe(true);
+			expect(api.approved).toEqual([]);
+
+			await vi.advanceTimersByTimeAsync(UNDO_TOAST_MS);
+
+			expect(api.approved).toEqual([{ id: 'p1', profileId: '2160p' }]);
+			expect(page.items.map((r) => r.id)).toEqual(['p2']);
+		});
+
+		it('sends nothing when the admin presses Undo', async () => {
+			const undo = vi.fn();
+			const page = new RequestsPage(ADMIN, api, undo);
+			await page.load();
+			await page.approveWith(page.items[0], '1080p');
+
+			const [, onUndo] = undo.mock.calls[0];
+			onUndo();
+			await vi.advanceTimersByTimeAsync(UNDO_TOAST_MS);
+
+			expect(api.approved).toEqual([]);
+			expect(page.isApproving(page.items[0])).toBe(false);
+		});
+
+		// LB04: the default profile arrives after the admin picked another profile.
+		it('keeps the profile the admin picked when the default arrives late', async () => {
+			let answer: (id: string) => void = () => {};
+			api.defaultProfile = () => new Promise((resolve) => (answer = resolve));
+			const page = new RequestsPage(ADMIN, api, vi.fn());
+			await page.load();
+
+			const first = page.approveWith(page.items[0]);
+			await page.approveWith(page.items[1], '1080p');
+			answer('2160p');
+			await first;
+			await vi.advanceTimersByTimeAsync(UNDO_TOAST_MS);
+
+			expect(api.approved).toContainEqual({ id: 'p2', profileId: '1080p' });
+			expect(api.approved).toContainEqual({ id: 'p1', profileId: '2160p' });
+		});
+
+		it('sends a waiting approval at once when the page closes', async () => {
+			const page = new RequestsPage(ADMIN, api, vi.fn());
+			await page.load();
+			const stop = page.watch(new FakeLive());
+			await page.approveWith(page.items[0], '1080p');
+
+			stop();
+			await vi.advanceTimersByTimeAsync(0);
+
+			expect(api.approved).toEqual([{ id: 'p1', profileId: '1080p' }]);
+		});
+
+		it('sends a waiting approval at once when the tab hides', async () => {
+			const page = new RequestsPage(ADMIN, api, vi.fn());
+			await page.load();
+			await page.approveWith(page.items[0], '1080p');
+
+			page.sendWaiting();
+			await vi.advanceTimersByTimeAsync(0);
+
+			expect(api.approved).toEqual([{ id: 'p1', profileId: '1080p' }]);
+		});
+	});
+
+	it('sends an approval with keepalive, so it reaches the server after the tab closes', async () => {
+		const fetch = vi.fn(async () => Response.json(request('p1', RequestStatus.APPROVED)));
+		vi.stubGlobal('fetch', fetch);
+		await SDK_REQUESTS_API.approve('p1');
+		vi.unstubAllGlobals();
+		expect(fetch.mock.calls[0]).toMatchObject([expect.anything(), { keepalive: true }]);
 	});
 
 	it('declines with the trimmed reason', async () => {

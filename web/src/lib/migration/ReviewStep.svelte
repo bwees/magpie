@@ -51,7 +51,7 @@
 				disabled={wizard.busy}
 				onclick={() => wizard.skipQueue(current.queue as ReviewQueue)}
 			>
-				{QUEUE_SKIP_LABELS[current.queue as ReviewQueue]}
+				{QUEUE_SKIP_LABELS[current.queue as ReviewQueue]} ({current.pending})
 			</Button>
 		{/if}
 		<Button disabled={wizard.pendingReviews > 0} onclick={() => wizard.next()}>Continue</Button>

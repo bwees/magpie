@@ -85,6 +85,7 @@ func TestFileSubtitlesCandidatesAndDownloadOverHTTP(t *testing.T) {
 		}
 	}
 	call[any](t, admin, http.MethodDelete, "/api/subtitles/"+string(embedded), nil, http.StatusConflict)
+	call[any](t, admin, http.MethodDelete, "/api/subtitles/"+string(embedded)+"?block=maybe", nil, http.StatusBadRequest)
 }
 
 func TestSettingsAndQuotaOverHTTP(t *testing.T) {

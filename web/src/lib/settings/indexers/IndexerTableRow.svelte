@@ -1,12 +1,12 @@
 <script lang="ts">
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Input } from '$lib/components/ui/input';
 	import * as Select from '$lib/components/ui/select';
 	import * as Table from '$lib/components/ui/table';
 	import {
 		formatResponseTime,
-		formatSince,
 		IndexerStatus,
 		LIMITS,
 		PRIVACY_LABELS,
@@ -17,11 +17,11 @@
 	} from './indexer-settings';
 	import type { IndexerRow, IndexersManager } from './indexers-manager.svelte';
 
-	let { row, manager, now }: { row: IndexerRow; manager: IndexersManager; now: Date } = $props();
+	let { row, manager }: { row: IndexerRow; manager: IndexersManager } = $props();
 
 	const failing = $derived(row.indexer.status === IndexerStatus.FAILING);
 	const goalsApply = $derived(seedingGoalsApply(row.draft.seedingOverride));
-	const save = () => manager.save(row);
+	const save = () => manager.saveRow(row);
 
 	function setOverride(value: string) {
 		row.draft.seedingOverride = value as SeedingOverride;
@@ -58,7 +58,7 @@
 		{failing ? '—' : formatResponseTime(row.indexer.averageResponseMs)}
 	</Table.Cell>
 	<Table.Cell class="text-sm whitespace-nowrap text-muted-foreground">
-		{formatSince(row.indexer.lastOkAt, now)}
+		{#if row.indexer.lastOkAt}<RelativeTime at={row.indexer.lastOkAt} />{:else}—{/if}
 	</Table.Cell>
 	<Table.Cell>
 		<Input

@@ -13,16 +13,17 @@ import (
 )
 
 const (
-	ReaderTitle           scripted.Method = "catalog.Reader.Title"
-	ReaderTitleByTmdb     scripted.Method = "catalog.Reader.TitleByTmdb"
-	ReaderTitles          scripted.Method = "catalog.Reader.Titles"
-	ReaderEpisodes        scripted.Method = "catalog.Reader.Episodes"
-	ReaderEpisode         scripted.Method = "catalog.Reader.Episode"
-	ReaderEpisodeByNumber scripted.Method = "catalog.Reader.EpisodeByNumber"
-	ReaderWanted          scripted.Method = "catalog.Reader.Wanted"
-	ReaderImagePath       scripted.Method = "catalog.Reader.ImagePath"
-	ReaderWantedLanguages scripted.Method = "catalog.Reader.WantedLanguages"
-	ReaderGlobalLanguages scripted.Method = "catalog.Reader.GlobalLanguages"
+	ReaderTitle            scripted.Method = "catalog.Reader.Title"
+	ReaderTitleByTmdb      scripted.Method = "catalog.Reader.TitleByTmdb"
+	ReaderTitles           scripted.Method = "catalog.Reader.Titles"
+	ReaderEpisodes         scripted.Method = "catalog.Reader.Episodes"
+	ReaderEpisode          scripted.Method = "catalog.Reader.Episode"
+	ReaderEpisodeByNumber  scripted.Method = "catalog.Reader.EpisodeByNumber"
+	ReaderWanted           scripted.Method = "catalog.Reader.Wanted"
+	ReaderWantedEpisodeIDs scripted.Method = "catalog.Reader.WantedEpisodeIDs"
+	ReaderImagePath        scripted.Method = "catalog.Reader.ImagePath"
+	ReaderWantedLanguages  scripted.Method = "catalog.Reader.WantedLanguages"
+	ReaderGlobalLanguages  scripted.Method = "catalog.Reader.GlobalLanguages"
 )
 
 type imageKey struct {
@@ -239,6 +240,31 @@ func (f *Fake) Wanted(ctx context.Context, title domain.TitleID) ([]api.Episode,
 	}
 	wanted := f.episodesOf(title, func(e api.Episode) bool { return e.Monitored && e.Released })
 	return wanted, len(wanted) > 0, nil
+}
+
+func (f *Fake) WantedEpisodeIDs(ctx context.Context, scopes []api.WantedScope) (map[domain.TitleID][]domain.EpisodeID, error) {
+	if err := f.Enter(ctx, ReaderWantedEpisodeIDs); err != nil {
+		return nil, err
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	wanted := map[domain.TitleID][]domain.EpisodeID{}
+	for _, scope := range scopes {
+		t, ok := f.titles[scope.Title]
+		if !ok {
+			continue
+		}
+		ids := []domain.EpisodeID{}
+		if t.Kind == domain.MediaKindSeries && t.Monitored {
+			for _, e := range f.episodesOf(scope.Title, func(e api.Episode) bool {
+				return e.Monitored && e.Released && (len(scope.Seasons) == 0 || slices.Contains(scope.Seasons, e.Season))
+			}) {
+				ids = append(ids, e.ID)
+			}
+		}
+		wanted[scope.Title] = ids
+	}
+	return wanted, nil
 }
 
 func (f *Fake) ImagePath(ctx context.Context, title domain.TitleID, kind string) (string, error) {

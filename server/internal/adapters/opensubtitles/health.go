@@ -68,7 +68,6 @@ type userInfoResponse struct {
 // HealthProbe logs in once and reuses the token, since OpenSubtitles limits logins. A rejected token
 // triggers one fresh login.
 type HealthProbe struct {
-	store   *settings.Store
 	client  *http.Client
 	baseURL string
 	appKey  string
@@ -80,17 +79,14 @@ type HealthProbe struct {
 
 var _ health.Probe = (*HealthProbe)(nil)
 
-func NewHealthProbe(store *settings.Store) *HealthProbe {
-	return &HealthProbe{store: store, client: &http.Client{}, baseURL: BaseURL, appKey: AppKey}
+func NewHealthProbe() *HealthProbe {
+	return &HealthProbe{client: &http.Client{}, baseURL: BaseURL, appKey: AppKey}
 }
 
 func (p *HealthProbe) Service() platformapi.Service { return platformapi.ServiceOpenSubtitles }
 
-func (p *HealthProbe) Probe(ctx context.Context) (health.Result, error) {
-	conn, err := settings.OpenSubtitles.Get(ctx, p.store)
-	if err != nil {
-		return health.Result{}, err
-	}
+func (p *HealthProbe) Probe(ctx context.Context, conns settings.Connections) (health.Result, error) {
+	conn := conns.OpenSubtitles
 	if conn.Username == "" || conn.Password == "" {
 		return health.Result{}, health.ErrNotConfigured
 	}

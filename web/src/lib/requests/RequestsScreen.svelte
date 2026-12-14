@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { page as route } from '$app/state';
 	import { onMount, untrack } from 'svelte';
-	import { Badge } from '$lib/components/ui/badge';
+	import PageHeader from '$lib/components/PageHeader.svelte';
+	import { StatusTone, TONE_SOFT } from '$lib/components/status';
+	import { NAV_ITEMS } from '$lib/navigation/nav';
+	import { cn } from '$lib/utils';
 	import * as Tabs from '$lib/components/ui/tabs';
 	import { getLive } from '$lib/live/live-client.svelte';
 	import IssuesView from './IssuesView.svelte';
@@ -50,26 +53,34 @@
 	});
 </script>
 
+<svelte:window onpagehide={() => requests.sendWaiting()} />
+
+<PageHeader
+	title={NAV_ITEMS.REQUESTS.label}
+	meta={viewer.admin && pending ? `${pending} waiting for you` : undefined}
+/>
+
+{#snippet countBadge(count: number, tone: StatusTone, label: string)}
+	<span
+		class={cn('ml-1 rounded-md px-1.5 text-xs font-medium tabular-nums', TONE_SOFT[tone])}
+		aria-label={label}
+	>
+		{count}
+	</span>
+{/snippet}
+
 <Tabs.Root value={tab} onValueChange={(value) => (picked = value as RequestsTab)} class="gap-4">
-	<Tabs.List>
-		<Tabs.Trigger value={RequestsTab.REQUESTS}>
+	<Tabs.List variant="line" class="w-full justify-start gap-5 rounded-none border-b">
+		<Tabs.Trigger value={RequestsTab.REQUESTS} class="flex-none px-0.5">
 			Requests
-			{#if viewer.admin && pending > 0}
-				<Badge class="ml-1 h-5 min-w-5 px-1.5 tabular-nums" aria-label="{pending} pending">
-					{pending}
-				</Badge>
+			{#if viewer.admin && pending}
+				{@render countBadge(pending, StatusTone.WAITING, `${pending} pending`)}
 			{/if}
 		</Tabs.Trigger>
-		<Tabs.Trigger value={RequestsTab.ISSUES}>
+		<Tabs.Trigger value={RequestsTab.ISSUES} class="flex-none px-0.5">
 			Issues
 			{#if issues.openCount > 0}
-				<Badge
-					variant="secondary"
-					class="ml-1 h-5 min-w-5 px-1.5 tabular-nums"
-					aria-label="{issues.openCount} open"
-				>
-					{issues.openCount}
-				</Badge>
+				{@render countBadge(issues.openCount, StatusTone.INFO, `${issues.openCount} open`)}
 			{/if}
 		</Tabs.Trigger>
 	</Tabs.List>

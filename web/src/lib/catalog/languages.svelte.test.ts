@@ -108,6 +108,16 @@ describe('GlobalLanguages', () => {
 		expect(api.saved).toEqual([[entry('es'), entry('en')]]);
 		expect(languages.list.dirty).toBe(false);
 	});
+
+	it('counts the changed list as one setting for the save bar', async () => {
+		const languages = new GlobalLanguages(new FakeLanguagesApi());
+		await languages.load();
+		expect(languages.dirtyCount).toBe(0);
+		languages.list.move(1, 0);
+		expect(languages.dirtyCount).toBe(1);
+		languages.discard();
+		expect(languages.dirtyCount).toBe(0);
+	});
 });
 
 function series(change: Partial<TitleResponse> = {}): TitleResponse {

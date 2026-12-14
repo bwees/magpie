@@ -11,6 +11,7 @@ import (
 
 	"magpie/internal/catalog/api"
 	"magpie/internal/domain"
+	libraryapi "magpie/internal/library/api"
 	requestsapi "magpie/internal/requests/api"
 
 	"github.com/oklog/ulid/v2"
@@ -533,19 +534,41 @@ func (s *Service) seriesRow(conn *gorm.DB, id domain.TitleID) (titleRow, error) 
 
 // SetSeasonMonitored sets a season's flag and every episode in it, publishing the episodes that changed.
 func (s *Service) SetSeasonMonitored(ctx context.Context, id domain.TitleID, number int, monitored bool) (TitleView, error) {
+	return s.setSeasonsMonitored(ctx, id, []int{number}, monitored)
+}
+
+// SetScopeMonitored sets the monitoring of a storage scope: a movie, some seasons, or the whole series.
+// Only an explicit whole-series scope changes the series' own flag. ErrInvalidScope for an empty scope.
+func (s *Service) SetScopeMonitored(ctx context.Context, scope domain.StorageScope, monitored bool) (TitleView, error) {
+	title, err := s.repo.Title(ctx, scope.Title)
+	if err != nil {
+		return TitleView{}, err
+	}
+	if err := scope.Validate(title.Kind); err != nil {
+		return TitleView{}, err
+	}
+	if scope.Whole() {
+		return s.UpdateTitle(ctx, scope.Title, TitleUpdate{Monitored: &monitored})
+	}
+	return s.setSeasonsMonitored(ctx, scope.Title, scope.Seasons, monitored)
+}
+
+func (s *Service) setSeasonsMonitored(ctx context.Context, id domain.TitleID, numbers []int, monitored bool) (TitleView, error) {
 	return s.changeMonitoring(ctx, id, func(tx *gorm.DB) (func(episodeRow) bool, error) {
-		season, err := s.repo.season(tx, id, number)
-		if errors.Is(err, api.ErrNotFound) {
-			return nil, fmt.Errorf("%w: season %d of %s", ErrSeasonNotFound, number, id)
+		for _, number := range numbers {
+			season, err := s.repo.season(tx, id, number)
+			if errors.Is(err, api.ErrNotFound) {
+				return nil, fmt.Errorf("%w: season %d of %s", ErrSeasonNotFound, number, id)
+			}
+			if err != nil {
+				return nil, err
+			}
+			season.Monitored = monitored
+			if err := s.repo.saveSeason(tx, season); err != nil {
+				return nil, err
+			}
 		}
-		if err != nil {
-			return nil, err
-		}
-		season.Monitored = monitored
-		if err := s.repo.saveSeason(tx, season); err != nil {
-			return nil, err
-		}
-		return func(e episodeRow) bool { return e.SeasonNumber == number }, nil
+		return func(e episodeRow) bool { return slices.Contains(numbers, e.SeasonNumber) }, nil
 	}, monitored)
 }
 
@@ -573,37 +596,49 @@ func (s *Service) changeMonitoring(ctx context.Context, id domain.TitleID, pick 
 		if err != nil {
 			return err
 		}
-		episodes, err := s.repo.titleEpisodes(tx, id)
-		if err != nil {
+		if err := s.setEpisodesMonitored(tx, id, selected, monitored); err != nil {
 			return err
-		}
-		var changed []episodeRow
-		changedIDs := []domain.EpisodeID{}
-		for _, e := range episodes {
-			if selected(e) && e.Monitored != monitored {
-				e.Monitored = monitored
-				changed = append(changed, e)
-				changedIDs = append(changedIDs, domain.EpisodeID(e.ID))
-			}
-		}
-		if err := s.repo.saveEpisodes(tx, changed); err != nil {
-			return err
-		}
-		if len(changed) > 0 {
-			event := api.MonitoringChanged{Title: id, Added: []domain.EpisodeID{}, Removed: []domain.EpisodeID{}}
-			if monitored {
-				event.Added = changedIDs
-			} else {
-				event.Removed = changedIDs
-			}
-			if err := s.publish(tx, event); err != nil {
-				return err
-			}
 		}
 		view, err = s.view(tx, id)
 		return err
 	})
 	return view, err
+}
+
+func (s *Service) setEpisodesMonitored(tx *gorm.DB, id domain.TitleID, selected func(episodeRow) bool, monitored bool) error {
+	episodes, err := s.repo.titleEpisodes(tx, id)
+	if err != nil {
+		return err
+	}
+	var changed []episodeRow
+	changedIDs := []domain.EpisodeID{}
+	for _, e := range episodes {
+		if selected(e) && e.Monitored != monitored {
+			e.Monitored = monitored
+			changed = append(changed, e)
+			changedIDs = append(changedIDs, domain.EpisodeID(e.ID))
+		}
+	}
+	if err := s.repo.saveEpisodes(tx, changed); err != nil || len(changed) == 0 {
+		return err
+	}
+	event := api.MonitoringChanged{Title: id, Added: []domain.EpisodeID{}, Removed: []domain.EpisodeID{}}
+	if monitored {
+		event.Added = changedIDs
+	} else {
+		event.Removed = changedIDs
+	}
+	return s.publish(tx, event)
+}
+
+// UnmonitorFile stops upgrades for what a file held: its episodes, or the movie.
+func (s *Service) UnmonitorFile(tx *gorm.DB, deleted libraryapi.FileDeleted) error {
+	if len(deleted.Episodes) == 0 {
+		return s.updateTitle(tx, deleted.Title, TitleUpdate{Monitored: ptr(false)})
+	}
+	return s.setEpisodesMonitored(tx, deleted.Title, func(e episodeRow) bool {
+		return slices.ContainsFunc(deleted.Episodes, func(ref domain.EpisodeRef) bool { return string(ref.Episode) == e.ID })
+	}, false)
 }
 
 // seriesMonitoringChanged is the event for turning a whole series on or off: its monitored episodes start

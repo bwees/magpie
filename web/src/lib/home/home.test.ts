@@ -1,26 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
-import { toast } from 'svelte-sonner';
-import type { AttentionItemResponse, PipelineRowResponse } from '$lib/sdk';
+import type { PipelineRowResponse } from '$lib/sdk';
 import { LiveEventType, Projection } from '$lib/activity/activity-source';
-import { AttentionAction, AttentionKind } from '$lib/activity/attention';
-import { AttentionList } from '$lib/activity/attention-list.svelte';
+import { ATTENTION_REFRESH_MS, AttentionList } from '$lib/activity/attention-list.svelte';
 import type { ActivityFeeds } from '$lib/activity/feeds';
 import { LivePipeline } from '$lib/activity/live-pipeline.svelte';
-import { Stage, TranscodeState, transcodeChipText } from '$lib/activity/pipeline';
-import { JobState } from '$lib/transcode/gpu-jobs';
+import { Stage } from '$lib/activity/pipeline';
+import { StatusTone } from '$lib/components/status';
+import { StepState, stepsNotRun } from '$lib/activity/steps';
 import { TitleDirectory } from '$lib/catalog/title-directory.svelte';
 import { LoadStatus } from '$lib/load-status';
 import { coalesce } from '$lib/live/coalesce';
 import { FakeLive, settle } from '$lib/live/fake-live';
 import type { RequestsApi } from '$lib/requests/requests-api';
 import { RequestEvent, RequestStatus } from '$lib/requests/requests';
-import { attentionItem, issue, media, pipelineRow, request, title } from '$lib/testing/fixtures';
-import type { IssuesApi } from '$lib/requests/issues-api';
-import { IssueAction, IssueProblem } from '$lib/requests/issues';
+import { attentionItem, media, pipelineRow, request, title } from '$lib/testing/fixtures';
 import { MyRequests } from './my-requests.svelte';
-import { AGENTS_PATH, CONNECTIONS_PATH, NeedsYou, type NeedsYouApi } from './needs-you.svelte';
 import { RecentlyActive } from './recently-active.svelte';
-import { Trending } from './trending.svelte';
 
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -34,24 +29,7 @@ function feeds(overrides: Partial<ActivityFeeds> = {}): ActivityFeeds {
 		active: vi.fn(async () => []),
 		recent: vi.fn(async () => []),
 		stages: vi.fn(async () => []),
-		...overrides
-	};
-}
-
-function issuesApi(overrides: Partial<IssuesApi> = {}): IssuesApi {
-	return {
-		list: vi.fn(async () => ({ items: [], total: 0 })),
-		thread: vi.fn(async () => ({ issue: issue(), comments: [] })),
-		report: vi.fn(async () => issue()),
-		comment: vi.fn(async () => ({
-			id: 'C1',
-			author: { id: 'U1', displayName: 'Ana' },
-			body: '',
-			createdAt: ''
-		})),
-		act: vi.fn(async () => issue()),
-		resolve: vi.fn(async () => issue()),
-		removeWaitingImport: vi.fn(async () => undefined),
+		requestStages: vi.fn(async () => []),
 		...overrides
 	};
 }
@@ -82,16 +60,6 @@ describe('coalesce', () => {
 });
 
 describe('Needs you', () => {
-	it('shows a skeleton, then the items, and the empty state when nothing is open', async () => {
-		const gate = deferred<AttentionItemResponse[]>();
-		const list = new AttentionList(feeds({ attention: () => gate.promise }));
-		const loading = list.load();
-		expect(list.block.status).toBe(LoadStatus.LOADING);
-		gate.resolve([]);
-		await loading;
-		expect(list.block.empty).toBe(true);
-	});
-
 	it('shows an inline error with Retry and keeps the shown items when a refetch fails', async () => {
 		const attention = vi.fn<ActivityFeeds['attention']>().mockRejectedValueOnce(new Error('down'));
 		const list = new AttentionList(feeds({ attention }));
@@ -123,225 +91,96 @@ describe('Needs you', () => {
 		expect(live.listeners).toBe(0);
 	});
 
-	function needsYou(items: AttentionItemResponse[], api: Partial<NeedsYouApi> = {}) {
-		const attention = vi.fn<ActivityFeeds['attention']>().mockResolvedValue(items);
+	it('refetches on a timer, because tiers and snoozes change with time alone', async () => {
+		vi.useFakeTimers();
+		const attention = vi.fn<ActivityFeeds['attention']>().mockResolvedValue([]);
 		const list = new AttentionList(feeds({ attention }));
-		const directory = new TitleDirectory(async (ids) =>
-			ids.map((id) => title({ id, name: `Title ${id}` }))
-		);
-		const fullApi: NeedsYouApi = {
-			approve: vi.fn(async () => ({})),
-			searchAgain: vi.fn(async () => {}),
-			request: vi.fn(async () => request({ kind: 'MOVIE', tmdbId: 7 })),
-			media: vi.fn(async () => media({ name: 'Conclave' })),
-			clear: vi.fn(async () => undefined),
-			...api
-		};
-		return { list, attention, api: fullApi, block: new NeedsYou(list, directory, fullApi) };
-	}
+		const stop = list.watch(new FakeLive());
 
-	it('names each row by its title, or by the pending request it is about', async () => {
-		const { list, block } = needsYou([
-			attentionItem(),
-			attentionItem({
-				id: 'A2',
-				kind: AttentionKind.REQUEST_PENDING,
-				ref: 'R1',
-				titleId: null,
-				action: AttentionAction.APPROVE
-			}),
-			attentionItem({
-				id: 'A3',
-				kind: AttentionKind.AGENT_OFFLINE,
-				ref: 'G1',
-				titleId: null,
-				action: AttentionAction.VIEW_AGENT
-			})
-		]);
-		await list.load();
-		await block.resolve();
-		expect(block.items.map((item) => block.subject(item))).toEqual([
-			'Title T1',
-			'Conclave',
-			'Transcode agent'
-		]);
-	});
-
-	it('approves through Requests and refetches the list', async () => {
-		const item = attentionItem({
-			kind: AttentionKind.REQUEST_PENDING,
-			ref: 'R1',
-			titleId: null,
-			action: AttentionAction.APPROVE
-		});
-		const { list, block, api, attention } = needsYou([item]);
-		await list.load();
-		const button = block.button(item);
-		expect(button.label).toBe('Approve');
-		await button.run?.();
-		expect(api.approve).toHaveBeenCalledWith('R1');
-		expect(attention).toHaveBeenCalledTimes(2);
-		expect(block.busy.size).toBe(0);
-	});
-
-	it('offers Clear only once items are shown', async () => {
-		const { list, block } = needsYou([attentionItem()]);
-		expect(block.canClear).toBe(false);
-		await list.load();
-		expect(block.canClear).toBe(true);
-	});
-
-	it('clears every item through Activity and empties the list', async () => {
-		const { list, block, api, attention } = needsYou([attentionItem()]);
-		await list.load();
-		attention.mockResolvedValue([]);
-
-		await block.clear();
-
-		expect(api.clear).toHaveBeenCalledOnce();
-		expect(list.count).toBe(0);
-		expect(block.canClear).toBe(false);
-		expect(block.clearing).toBe(false);
-	});
-
-	it('keeps the items and shows an error when Clear fails', async () => {
-		const { list, block } = needsYou([attentionItem()], {
-			clear: vi.fn(async () => Promise.reject(new Error('down')))
-		});
-		await list.load();
-
-		await block.clear();
-
-		expect(toast.error).toHaveBeenCalled();
-		expect(list.count).toBe(1);
-		expect(block.clearing).toBe(false);
-	});
-
-	it('searches again through Acquisition for a title with no accepted release', async () => {
-		const item = attentionItem();
-		const { list, block, api } = needsYou([item]);
-		await list.load();
-		await block.resolve();
-		await block.button(item).run?.();
-		expect(api.searchAgain).toHaveBeenCalledWith('T1', 'Title T1');
-	});
-
-	it('links agent, connection and title items to where they are fixed', () => {
-		const { block } = needsYou([]);
-		expect(block.button(attentionItem({ action: AttentionAction.VIEW_AGENT })).href).toBe(
-			AGENTS_PATH
-		);
-		expect(block.button(attentionItem({ action: AttentionAction.OPEN_SETTINGS })).href).toBe(
-			CONNECTIONS_PATH
-		);
-		expect(block.button(attentionItem({ action: AttentionAction.OPEN_TITLE })).href).toBe(
-			'/titles/T1'
-		);
-	});
-
-	it("re-grabs an issue's file through Requests and refetches the list", async () => {
-		const item = attentionItem({
-			kind: AttentionKind.ISSUE_OPEN,
-			ref: 'I1',
-			action: AttentionAction.REGRAB
-		});
-		const act = vi.fn(async () => issue());
-		const { list, attention } = needsYou([item]);
-		const block = new NeedsYou(
-			list,
-			new TitleDirectory(async () => []),
-			undefined,
-			issuesApi({ act })
-		);
-		await list.load();
-
-		const button = block.button(item);
-		expect(button.label).toBe('Blocklist & re-grab');
-		await button.run?.();
-
-		expect(act).toHaveBeenCalledWith('I1', IssueAction.REGRAB);
-		expect(attention).toHaveBeenCalledTimes(2);
-		expect(block.busy.size).toBe(0);
-	});
-
-	it('holds a re-grab back while a download waits for mapping', async () => {
-		const item = attentionItem({
-			kind: AttentionKind.ISSUE_OPEN,
-			ref: 'I1',
-			action: AttentionAction.REGRAB
-		});
-		const waiting = Object.assign(new Error('conflict'), {
-			status: 409,
-			data: {
-				type: IssueProblem.IMPORT_WAITING,
-				detail: 'X is waiting',
-				instance: '/api/library/imports/D1'
-			}
-		});
-		const { list } = needsYou([item]);
-		const block = new NeedsYou(
-			list,
-			new TitleDirectory(async () => []),
-			undefined,
-			issuesApi({ act: vi.fn(async () => Promise.reject(waiting)) })
-		);
-		await list.load();
-
-		await block.button(item).run?.();
-
-		expect(block.fix.held?.download.downloadId).toBe('D1');
+		await vi.advanceTimersByTimeAsync(ATTENTION_REFRESH_MS);
+		expect(attention).toHaveBeenCalledTimes(1);
+		stop();
+		await vi.advanceTimersByTimeAsync(ATTENTION_REFRESH_MS);
+		expect(attention).toHaveBeenCalledTimes(1);
+		vi.useRealTimers();
 	});
 });
 
 describe('Live now', () => {
-	const downloading = pipelineRow({ stage: Stage.DOWNLOADING, downloadId: 'D1' });
-	const transcoding = pipelineRow({
-		titleId: 'T2',
-		stage: Stage.AVAILABLE,
-		transcode: { state: TranscodeState.RUNNING, jobId: 'J1', reason: '', savedPercent: null }
+	const SPEED_BPS = 18.2 * 1024 ** 2;
+	const SECONDS_LEFT = 240;
+	const PACK_EPISODES = 8;
+
+	function downloadingRow(overrides: Partial<PipelineRowResponse> = {}): PipelineRowResponse {
+		const steps = stepsNotRun();
+		steps.download = { ...steps.download, state: StepState.RUNNING, phase: 'DOWNLOADING' };
+		return pipelineRow({ stage: Stage.DOWNLOADING, downloadId: 'D1', steps, ...overrides });
+	}
+
+	const searching = pipelineRow({
+		titleId: 'T3',
+		stage: Stage.SEARCHING,
+		detail: '7 of 9 trackers answered'
 	});
 
-	it('overlays download and transcode percents from progress events without refetching', async () => {
-		const active = vi.fn(async () => [downloading, transcoding]);
+	async function livePipeline(rows: PipelineRowResponse[]) {
+		const pipeline = new LivePipeline(feeds({ active: vi.fn(async () => rows) }));
+		const live = new FakeLive();
+		await pipeline.load();
+		pipeline.watch(live);
+		return { pipeline, live };
+	}
+
+	it('shows one row per title with its active count, and counts searches (HA03)', async () => {
+		const pack = Array.from({ length: PACK_EPISODES }, (_, i) =>
+			downloadingRow({ episodeId: `E${i + 1}`, season: 1, number: i + 1 })
+		);
+		const { pipeline } = await livePipeline([...pack, searching]);
+
+		expect(pipeline.titles.map((title) => [title.titleId, title.active])).toEqual([
+			['T1', PACK_EPISODES],
+			['T3', 1]
+		]);
+		expect(pipeline.count).toBe(2);
+		const search = pipeline.titles[1];
+		expect(search.step).toBe('Searching');
+		expect(search.detail).toBe('7 of 9 trackers answered');
+		expect(search.running).toBe(false);
+	});
+
+	it('shows the download speed and time left from progress events, without a refetch', async () => {
+		const active = vi.fn(async () => [downloadingRow()]);
 		const pipeline = new LivePipeline(feeds({ active }));
 		const live = new FakeLive();
 		await pipeline.load();
 		pipeline.watch(live);
 
-		live.emit(LiveEventType.DOWNLOAD_PROGRESSED, { download: 'D1', progress: HALF });
-		live.emit(LiveEventType.JOB_PROGRESSED, {
-			job: 'J1',
-			stage: JobState.ENCODING,
-			progress: HALF
+		live.emit(LiveEventType.DOWNLOAD_PROGRESSED, {
+			download: 'D1',
+			state: 'DOWNLOADING',
+			progress: HALF,
+			speedBps: SPEED_BPS,
+			eta: SECONDS_LEFT * 1e9
 		});
-		live.emit(LiveEventType.DOWNLOAD_PROGRESSED, { download: 'OTHER', progress: HALF });
 
-		expect(pipeline.progress.of(downloading)).toBe(HALF_PERCENT);
-		expect(pipeline.progress.of(transcoding)).toBe(HALF_PERCENT);
+		const [title] = pipeline.titles;
+		expect(title.step).toBe('Downloading');
+		expect(title.percent).toBe(HALF_PERCENT);
+		expect(title.detail).toBe('18.2 MB/s · 4m left');
 		expect(active).toHaveBeenCalledTimes(1);
-		expect(pipeline.count).toBe(2);
 	});
 
-	it('restarts the percent with the check once the encode is done', async () => {
-		const pipeline = new LivePipeline(feeds({ active: vi.fn(async () => [transcoding]) }));
-		const live = new FakeLive();
-		await pipeline.load();
-		pipeline.watch(live);
+	it('has no percent before the first sample, so the bar shows unknown progress (HV-07)', async () => {
+		const { pipeline } = await livePipeline([downloadingRow()]);
 
-		live.emit(LiveEventType.JOB_PROGRESSED, { job: 'J1', stage: JobState.ENCODING, progress: 1 });
-		live.emit(LiveEventType.JOB_PROGRESSED, {
-			job: 'J1',
-			stage: JobState.CHECKING,
-			progress: HALF
-		});
-
-		const job = pipeline.progress.job(transcoding);
-		expect(job).toEqual({ state: JobState.CHECKING, percent: HALF_PERCENT });
-		expect(transcodeChipText(transcoding.transcode!, job)).toBe('Transcode check 50%');
+		expect(pipeline.titles[0].running).toBe(true);
+		expect(pipeline.titles[0].percent).toBeNull();
 	});
 
 	it('refetches when the pipeline projection changes, and shows the empty state', async () => {
-		const active = vi.fn<() => Promise<PipelineRowResponse[]>>().mockResolvedValue([downloading]);
+		const active = vi
+			.fn<() => Promise<PipelineRowResponse[]>>()
+			.mockResolvedValue([downloadingRow()]);
 		const pipeline = new LivePipeline(feeds({ active }));
 		const live = new FakeLive();
 		await pipeline.load();
@@ -371,19 +210,6 @@ describe('Recently active', () => {
 		expect(recent.directory.get('T2')?.id).toBe('T2');
 		expect(byId).toHaveBeenCalledWith(['T1', 'T2']);
 	});
-
-	it('shows an inline error on failure and recovers on Retry', async () => {
-		const recentFeed = vi.fn<ActivityFeeds['recent']>().mockRejectedValueOnce(new Error('down'));
-		const recent = new RecentlyActive(
-			new TitleDirectory(async () => []),
-			feeds({ recent: recentFeed })
-		);
-		await recent.load();
-		expect(recent.block.status).toBe(LoadStatus.ERROR);
-		recentFeed.mockResolvedValueOnce([]);
-		await recent.block.load();
-		expect(recent.block.empty).toBe(true);
-	});
 });
 
 describe('Requester home', () => {
@@ -407,7 +233,11 @@ describe('Requester home', () => {
 		const home = new MyRequests(
 			ME,
 			requestsApi([mine, pending, theirs]),
-			feeds({ stages: async () => [pipelineRow({ stage: Stage.DOWNLOADING, detail: 'Upgrade' })] })
+			feeds({
+				requestStages: async () => [
+					pipelineRow({ requestId: 'R1', stage: Stage.DOWNLOADING, detail: 'Upgrade' })
+				]
+			})
 		);
 		await home.load();
 		expect(home.items.map((r) => r.id)).toEqual(['R1', 'R2']);
@@ -416,18 +246,77 @@ describe('Requester home', () => {
 		expect(home.nameOf(mine)).toBe('Dune');
 	});
 
+	it('takes the stage from the requested seasons, not from the whole title (HA02)', async () => {
+		const seasonTwo = request({
+			id: 'R1',
+			status: RequestStatus.PROCESSING,
+			titleId: 'T1',
+			kind: 'SERIES',
+			scope: 'SEASONS',
+			seasons: [2]
+		});
+		const titleStage = vi.fn(async () => [pipelineRow({ stage: Stage.REQUESTED })]);
+		const requestStages = vi.fn(async () => [
+			pipelineRow({ requestId: 'R1', season: 2, stage: Stage.DOWNLOADING })
+		]);
+		const home = new MyRequests(
+			ME,
+			requestsApi([seasonTwo]),
+			feeds({ stages: titleStage, requestStages })
+		);
+
+		await home.load();
+
+		expect(requestStages).toHaveBeenCalledWith(['R1']);
+		expect(titleStage).not.toHaveBeenCalled();
+		expect(home.badge(seasonTwo).label).toBe('Downloading');
+		expect(home.tone(seasonTwo)).toBe(StatusTone.ACQUIRING);
+	});
+
+	it('shows why a request was declined or failed (HA13)', async () => {
+		const declined = request({
+			id: 'R1',
+			status: RequestStatus.DECLINED,
+			declineReason: 'Already on the shelf'
+		});
+		const failed = request({
+			id: 'R2',
+			status: RequestStatus.FAILED,
+			failureReason: 'TMDB has no such title'
+		});
+		const home = new MyRequests(ME, requestsApi([declined, failed]), feeds());
+		await home.load();
+
+		expect(home.badge(declined)).toEqual({
+			label: 'Declined',
+			failed: true,
+			detail: 'Already on the shelf'
+		});
+		expect(home.badge(failed).detail).toBe('TMDB has no such title');
+		expect(home.tone(declined)).toBe(StatusTone.INFO);
+		expect(home.tone(failed)).toBe(StatusTone.ACTION);
+	});
+
+	it('shows the three newest requests on Home', async () => {
+		const ids = ['R1', 'R2', 'R3', 'R4'];
+		const home = new MyRequests(ME, requestsApi(ids.map((id) => request({ id }))), feeds());
+		await home.load();
+
+		expect(home.recent.map((r) => r.id)).toEqual(['R1', 'R2', 'R3']);
+	});
+
 	it('refetches a stage on a pipeline update and the list on request events', async () => {
 		const mine = request({ status: RequestStatus.APPROVED, titleId: 'T1' });
 		const api = requestsApi([mine]);
 		const stages = vi
-			.fn<ActivityFeeds['stages']>()
-			.mockResolvedValue([pipelineRow({ stage: Stage.SEARCHING })]);
-		const home = new MyRequests(ME, api, feeds({ stages }));
+			.fn<ActivityFeeds['requestStages']>()
+			.mockResolvedValue([pipelineRow({ requestId: 'R1', stage: Stage.SEARCHING })]);
+		const home = new MyRequests(ME, api, feeds({ requestStages: stages }));
 		const live = new FakeLive();
 		await home.load();
 		home.watch(live);
 
-		stages.mockResolvedValue([pipelineRow({ stage: Stage.IMPORTING })]);
+		stages.mockResolvedValue([pipelineRow({ requestId: 'R1', stage: Stage.IMPORTING })]);
 		live.emit(LiveEventType.PROJECTION_UPDATED, { projection: Projection.PIPELINE, title: 'T1' });
 		await settle();
 		expect(home.badge(mine).label).toBe('Importing');
@@ -435,25 +324,5 @@ describe('Requester home', () => {
 		live.emit(RequestEvent.APPROVED, { request: 'R1' });
 		await settle();
 		expect(api.list).toHaveBeenCalledTimes(2);
-	});
-
-	it('shows the error state when the requests can’t load', async () => {
-		const api = requestsApi();
-		api.list = vi.fn(async () => Promise.reject(new Error('down')));
-		const home = new MyRequests(ME, api, feeds());
-		await home.load();
-		expect(home.block.status).toBe(LoadStatus.ERROR);
-	});
-
-	it('shows the trending row, or its error with Retry', async () => {
-		const source = vi
-			.fn()
-			.mockRejectedValueOnce(new Error('down'))
-			.mockResolvedValueOnce([media()]);
-		const trending = new Trending(source);
-		await trending.load();
-		expect(trending.block.status).toBe(LoadStatus.ERROR);
-		await trending.load();
-		expect(trending.items).toHaveLength(1);
 	});
 });

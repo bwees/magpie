@@ -129,7 +129,7 @@ export class SignInPage {
 			this.#onSignedIn(user);
 		} catch (error) {
 			this.error = signInErrorFor(error);
-			this.password = '';
+			if (this.error.kind === SignInErrorKind.INVALID_CREDENTIALS) this.password = '';
 		} finally {
 			this.submitting = false;
 		}

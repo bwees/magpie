@@ -50,6 +50,44 @@ func TestRequesterCannotSubscribeToAdminKinds(t *testing.T) {
 	call[any](t, me, http.MethodPatch, urlsPath+"/"+added.ID, NotificationURLChangeRequest{Kinds: []string{api.KindGrabbed}}, http.StatusUnprocessableEntity)
 }
 
+func TestANewURLWithoutKindsStartsWithTheDefaultKinds(t *testing.T) {
+	h := newHarness(t)
+	admin, requester := h.admin("admin"), h.requester("alice")
+
+	adminURL := call[NotificationURLResponse](t, h.serve(&admin), http.MethodPost, urlsPath, NotificationURLRequest{URL: ntfyURL}, http.StatusCreated)
+	wantAdmin := []string{
+		api.KindRequestPending, api.KindIssueReported, api.KindImportFailed, api.KindDownloadFailed,
+		api.KindTranscodeFailed, api.KindServiceUnreachable, api.KindAgentOffline,
+	}
+	if !slices.Equal(adminURL.Kinds, wantAdmin) {
+		t.Errorf("admin URL kinds = %v, want the 7 needs-attention kinds %v", adminURL.Kinds, wantAdmin)
+	}
+
+	requesterURL := call[NotificationURLResponse](t, h.serve(&requester), http.MethodPost, urlsPath, NotificationURLRequest{URL: ntfyURL}, http.StatusCreated)
+	wantRequester := []string{
+		api.KindRequestApproved, api.KindRequestDeclined, api.KindRequestAvailable, api.KindIssueReply, api.KindIssueResolved,
+	}
+	if !slices.Equal(requesterURL.Kinds, wantRequester) {
+		t.Errorf("requester URL kinds = %v, want all own request kinds %v", requesterURL.Kinds, wantRequester)
+	}
+
+	explicit := call[NotificationURLResponse](t, h.serve(&admin), http.MethodPost, urlsPath, NotificationURLRequest{URL: ntfyURL, Kinds: []string{}}, http.StatusCreated)
+	if len(explicit.Kinds) != 0 {
+		t.Errorf("explicit empty kinds = %v, want none", explicit.Kinds)
+	}
+
+	kinds := get[[]NotificationKindResponse](t, h.serve(&admin), "/api/activity/notification-kinds", http.StatusOK)
+	var defaults []string
+	for _, kind := range kinds {
+		if kind.Default {
+			defaults = append(defaults, kind.Kind)
+		}
+	}
+	if !slices.Equal(defaults, wantAdmin) {
+		t.Errorf("kinds marked default = %v, want %v", defaults, wantAdmin)
+	}
+}
+
 // Seed 15.
 func TestInvalidURLIsRejectedAndNotStored(t *testing.T) {
 	h := newHarness(t)

@@ -64,8 +64,27 @@ describe('TitleSearch', () => {
 		await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
 
 		expect(source.discoverCalls).toEqual(['dune']);
-		expect(search.libraryHits).toHaveLength(LIBRARY_HIT_LIMIT);
+		expect(search.shownHits).toHaveLength(LIBRARY_HIT_LIMIT);
 		expect(search.trending).toBe(false);
+	});
+
+	// LB10: a fifth local match must stay reachable.
+	it('keeps every library hit and shows the rest on request', async () => {
+		const source = new FakeSource();
+		source.libraryResult = ['a', 'b', 'c', 'd', 'e'].map(title);
+		const search = new TitleSearch(source);
+
+		search.type('a');
+		await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
+		expect(search.libraryHits).toHaveLength(5);
+		expect(search.moreHits).toBe(1);
+
+		search.showAllHits();
+		expect(search.shownHits).toHaveLength(5);
+		expect(search.moreHits).toBe(0);
+
+		search.type('ab');
+		expect(search.shownHits).toHaveLength(LIBRARY_HIT_LIMIT);
 	});
 
 	it('keeps library hits and reports TMDB as failed when TMDB is down', async () => {

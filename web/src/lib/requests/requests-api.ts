@@ -34,7 +34,7 @@ export interface RequestsApi {
 export const SDK_REQUESTS_API: RequestsApi = {
 	list: (status, { count, titleId } = {}) => listRequests({ status, count, titleId }),
 	create: (request) => createRequest(request),
-	approve: (id, profileId) => approveRequest(id, { profileId }),
+	approve: (id, profileId) => approveRequest(id, { profileId }, {}, { keepalive: true }),
 	decline: (id, reason) => declineRequest(id, { reason }),
 	retry: (id) => retryRequest(id),
 	cancel: (id) => cancelRequest(id),

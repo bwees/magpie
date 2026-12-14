@@ -3,13 +3,33 @@ import { HttpError } from '@oazapfts/runtime';
 import type { AddRootFolderRequest, HardlinkCheckResponse } from '$lib/sdk';
 import { LinkMode, MediaKind } from '$lib/library/library';
 import { RootFoldersManager, type RootFoldersApi } from './root-folders-manager.svelte';
+import { removeEffect } from './root-folders';
 
 const BAD_REQUEST = 400;
 const MISSING_DETAIL = '/missing doesn’t exist or can’t be read';
+const TITLES_IN_USE = 212;
+const REVIEWS = 3;
 
 const CHECK: HardlinkCheckResponse = {
 	downloadPath: '/data/downloads',
-	rootFolders: [{ id: 'r1', kind: MediaKind.MOVIE, path: '/data/movies', link: LinkMode.HARDLINK }]
+	rootFolders: [
+		{
+			id: 'r1',
+			kind: MediaKind.MOVIE,
+			path: '/data/movies',
+			link: LinkMode.HARDLINK,
+			titleCount: 0,
+			reviewCount: REVIEWS
+		},
+		{
+			id: 'r3',
+			kind: MediaKind.SERIES,
+			path: '/data/tv',
+			link: LinkMode.HARDLINK,
+			titleCount: TITLES_IN_USE,
+			reviewCount: 0
+		}
+	]
 };
 
 function fakeApi(): RootFoldersApi & { added: AddRootFolderRequest[] } {
@@ -22,7 +42,7 @@ function fakeApi(): RootFoldersApi & { added: AddRootFolderRequest[] } {
 				throw new HttpError(BAD_REQUEST, { detail: MISSING_DETAIL }, new Headers());
 			}
 			added.push(request);
-			return { id: 'r2', link: LinkMode.COPY, ...request };
+			return { id: 'r2', link: LinkMode.COPY, titleCount: 0, reviewCount: 0, ...request };
 		}),
 		remove: vi.fn(async () => undefined)
 	};
@@ -60,12 +80,32 @@ describe('RootFoldersManager', () => {
 		expect(manager.addError).toBe(MISSING_DETAIL);
 	});
 
-	it('removes a folder from the list', async () => {
-		const manager = new RootFoldersManager(fakeApi(), notifier());
+	it('removes a folder only after the admin confirms', async () => {
+		const api = fakeApi();
+		const manager = new RootFoldersManager(api, notifier());
 		await manager.load();
 
-		await manager.remove(CHECK.rootFolders[0]);
+		manager.askRemove(CHECK.rootFolders[0]);
+		expect(manager.pendingRemove?.id).toBe('r1');
+		expect(api.remove).not.toHaveBeenCalled();
 
-		expect(manager.folders).toHaveLength(0);
+		manager.cancelRemove();
+		expect(manager.pendingRemove).toBeUndefined();
+		expect(api.remove).not.toHaveBeenCalled();
+
+		manager.askRemove(CHECK.rootFolders[0]);
+		await manager.confirmRemove();
+		expect(api.remove).toHaveBeenCalledWith('r1');
+		expect(manager.pendingRemove).toBeUndefined();
+		expect(manager.folders.map((f) => f.id)).toEqual(['r3']);
+	});
+});
+
+describe('removeEffect', () => {
+	it('names the tracked titles and scan review records that removal drops, and only those', () => {
+		expect(removeEffect(CHECK.rootFolders[1])).toContain('212 titles in it stop being tracked');
+		expect(removeEffect(CHECK.rootFolders[1])).not.toContain('scan review');
+		expect(removeEffect(CHECK.rootFolders[0])).toContain('3 folders waiting in scan review');
+		expect(removeEffect(CHECK.rootFolders[0])).not.toContain('tracked');
 	});
 });

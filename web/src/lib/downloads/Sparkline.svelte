@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { cn } from '$lib/utils';
+	import { sparkRuns, type SparkPoint } from './sparkline';
 
-	let { values, class: className }: { values: number[]; class?: string } = $props();
+	/** A null value is a gap in the samples: the line breaks there. */
+	let { values, class: className }: { values: (number | null)[]; class?: string } = $props();
 
 	const WIDTH = 100;
 	const HEIGHT = 1;
@@ -9,13 +11,26 @@
 	const MIN_SCALE_BPS = 1024 ** 2;
 	/** The peak sits below the top edge so a steady speed doesn't draw along the border. */
 	const HEADROOM = 1.25;
+	/** A run needs two points to draw a line. */
+	const MIN_RUN_POINTS = 2;
 
-	const scale = $derived(Math.max(MIN_SCALE_BPS, ...values) * HEADROOM);
-	const step = $derived(WIDTH / Math.max(values.length - 1, 1));
-	const line = $derived(
-		values.map((value, i) => `${i * step},${HEIGHT - value / scale}`).join(' ')
+	const runs = $derived(sparkRuns(values).filter((run) => run.length >= MIN_RUN_POINTS));
+	const scale = $derived(
+		Math.max(MIN_SCALE_BPS, ...runs.flat().map((point) => point.value)) * HEADROOM
 	);
-	const area = $derived(`0,${HEIGHT} ${line} ${WIDTH},${HEIGHT}`);
+	const step = $derived(WIDTH / Math.max(values.length - 1, 1));
+
+	function x(point: SparkPoint): number {
+		return point.index * step;
+	}
+
+	function line(run: SparkPoint[]): string {
+		return run.map((point) => `${x(point)},${HEIGHT - point.value / scale}`).join(' ');
+	}
+
+	function area(run: SparkPoint[]): string {
+		return `${x(run[0])},${HEIGHT} ${line(run)} ${x(run[run.length - 1])},${HEIGHT}`;
+	}
 </script>
 
 <svg
@@ -34,14 +49,14 @@
 		stroke-width="1"
 		vector-effect="non-scaling-stroke"
 	/>
-	{#if values.length > 1}
-		<polygon points={area} class="fill-current opacity-15" />
+	{#each runs as run (run[0].index)}
+		<polygon points={area(run)} class="fill-current opacity-15" />
 		<polyline
-			points={line}
+			points={line(run)}
 			class="fill-none stroke-current"
 			stroke-width="1.5"
 			stroke-linejoin="round"
 			vector-effect="non-scaling-stroke"
 		/>
-	{/if}
+	{/each}
 </svg>

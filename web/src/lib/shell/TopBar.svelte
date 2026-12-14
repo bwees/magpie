@@ -11,45 +11,55 @@
 	import AvatarMenu from './AvatarMenu.svelte';
 	import { getShell } from './shell-state.svelte';
 
+	const RECONNECTING = 'Reconnecting…';
+
 	const shell = getShell();
 	const session = getSession();
 	const live = getLive();
 	const current = $derived(shell.pageFor(page.url.pathname));
+	const back = $derived(shell.back);
 	const search = shell.search;
 	const requests = shell.searchRequests;
 	const actionLabel = $derived(session.isAdmin ? 'Add' : 'Request');
+	const placeholder = $derived(shell.searchPlaceholder(session.navRole));
 </script>
 
 <header class="sticky top-0 z-30 border-b bg-background/80 backdrop-blur">
-	<div class="flex h-14 items-center gap-3 px-4 md:gap-4 md:px-6">
-		{#if current}
-			<h1 class="truncate text-sm font-medium">{current.label}</h1>
-		{:else}
-			<button
-				type="button"
-				class="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-				onclick={() => history.back()}
-			>
-				<ChevronLeft class="size-4" />
-				Back
-			</button>
+	<div
+		class="grid h-14 grid-cols-[1fr_auto] items-center gap-3 px-4 md:grid-cols-[1fr_minmax(0,28rem)_1fr] md:gap-4 md:px-6"
+	>
+		<div class="flex min-w-0 items-center">
+			{#if !current}
+				<a
+					href={back.href}
+					class="flex items-center gap-1 truncate text-sm text-muted-foreground hover:text-foreground"
+				>
+					<ChevronLeft class="size-4 shrink-0" aria-hidden="true" />
+					{back.label}
+				</a>
+			{/if}
+		</div>
+
+		{#if !shell.isMobile}
+			<TopSearch {search} {requests} {actionLabel} {placeholder} />
 		{/if}
 
-		<div class="ml-auto flex items-center gap-1 md:gap-3">
+		<div class="flex items-center justify-end gap-1 md:gap-3">
 			{#if live.status === LiveStatus.RECONNECTING}
 				<span
 					class="flex items-center gap-1.5 text-xs text-muted-foreground"
 					role="status"
 					aria-live="polite"
 				>
-					<LoaderCircle class="size-3.5 animate-spin" />
-					<span class="hidden sm:inline">Reconnecting…</span>
+					<LoaderCircle
+						class="size-3.5 animate-spin motion-reduce:animate-none"
+						aria-hidden="true"
+					/>
+					<span class="sr-only sm:not-sr-only">{RECONNECTING}</span>
 				</span>
 			{/if}
 			{#if shell.isMobile}
-				<SearchOverlay {search} {requests} {actionLabel} />
-			{:else}
-				<TopSearch {search} {requests} {actionLabel} />
+				<SearchOverlay {search} {requests} {actionLabel} {placeholder} />
 			{/if}
 			<ScopePickerDialog {requests} {actionLabel} />
 

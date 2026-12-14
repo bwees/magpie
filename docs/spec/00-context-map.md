@@ -170,7 +170,7 @@ type Event struct {
 | `library.ImportRemoved` | Library | download, title, releaseName (the user chose Remove & blocklist on a failed or manual import) | Acquisition → blocklist, delete with data, try next; Activity |
 | `library.FileTranscoded` | Library | mediaFile, oldSize, newSize | Acquisition → stop upgrades; Subtitles → re-check embedded tracks; Transcode → job SWAPPED; Activity |
 | `library.TranscodeSwapRejected` | Library | job, mediaFile, reason `SOURCE_CHANGED` \| `HASH_MISMATCH` \| `PROBE_FAILED` \| `FILE_GONE`, detail | Transcode → job FAILED / retry; Activity |
-| `library.FileDeleted` | Library | mediaFile, title, episodes, path, reason `UPGRADED` \| `REMOVED` \| `TITLE_REMOVED` | **Only cleanup signal for a removed file.** Acquisition → drop file score; Subtitles → drop sidecars; Transcode → cancel jobs; Activity |
+| `library.FileDeleted` | Library | mediaFile, title, episodes, path, reason `UPGRADED` \| `REMOVED` \| `TITLE_REMOVED` \| `ROOT_FOLDER_REMOVED` | **Only cleanup signal for a removed file.** Acquisition → drop file score; Catalog → unmonitor on `ROOT_FOLDER_REMOVED`; Subtitles → drop sidecars; Transcode → cancel jobs; Activity |
 | `library.FileRenamed` | Library | mediaFile, title, episodes (new numbering), oldPath, newPath, sidecars [{oldPath, newPath}] (published with the new path) | Subtitles → rewrite stored sidecar paths; Activity → timeline |
 | `library.FolderFound` | Library | path, kind, parsed title/year, tmdbHint | Catalog → match against TMDB or review queue |
 | `library.ItemAvailable` | Library | title, episodes | Requests → mark available; Activity |

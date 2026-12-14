@@ -12,6 +12,38 @@ export enum TestOutcome {
 	FAILED = 'FAILED'
 }
 
+/** No kinds in the add request: the server starts the URL with the role's default events. */
+const DEFAULT_KINDS = null;
+
+/** The result of the destination's newest send. */
+export enum SendResult {
+	SENT = 'SENT',
+	FAILED = 'FAILED',
+	NONE = 'NONE'
+}
+
+/** Services whose scheme is not their name. Other schemes show as they are. */
+const SERVICE_NAMES: Record<string, string> = {
+	discord: 'Discord',
+	telegram: 'Telegram',
+	pushover: 'Pushover',
+	smtp: 'Email',
+	slack: 'Slack'
+};
+
+const SCHEME_END = '://';
+/** The row names this many events; a count stands for the rest. */
+const NAMED_EVENTS = 2;
+const NAME_SEPARATOR = ' · ';
+
+export interface EventSummary {
+	chosen: number;
+	/** How many events this account may pick. */
+	total: number;
+	/** "Request approved · Title available +1"; empty when no event is on. */
+	names: string;
+}
+
 export interface KindGroup {
 	label: string;
 	kinds: NotificationKindResponse[];
@@ -42,10 +74,17 @@ export class NotificationUrlCard {
 	error = $state<string>();
 	testOutcome = $state<TestOutcome>();
 	testMessage = $state('');
+	/** Added on this visit with the default events, so the card asks for a test send. */
+	readonly added: boolean;
 
-	constructor(url: NotificationUrlResponse) {
+	constructor(url: NotificationUrlResponse, added = false) {
 		this.url = url;
 		this.label = url.label;
+		this.added = added;
+	}
+
+	chosenIn(group: KindGroup): number {
+		return group.kinds.filter((kind) => this.subscribes(kind.kind)).length;
 	}
 
 	get busy(): boolean {
@@ -59,6 +98,17 @@ export class NotificationUrlCard {
 	subscribes(kind: string): boolean {
 		return this.url.kinds.includes(kind);
 	}
+
+	/** The service the URL sends to, from its scheme: "Discord", "Email", "ntfy". */
+	get service(): string {
+		const scheme = this.url.maskedUrl.split(SCHEME_END)[0];
+		return SERVICE_NAMES[scheme] ?? scheme;
+	}
+
+	get sendResult(): SendResult {
+		if (this.url.lastError) return SendResult.FAILED;
+		return this.url.lastSentAt ? SendResult.SENT : SendResult.NONE;
+	}
 }
 
 /** State for Settings → Notifications: the user's URLs, the kinds they may pick, and the add form. */
@@ -71,6 +121,8 @@ export class NotificationSettings {
 	newUrl = $state('');
 	adding = $state(false);
 	addError = $state<string>();
+	/** The URL in the delete dialog. */
+	pendingRemove = $state<NotificationUrlCard>();
 
 	readonly #source: NotificationSource;
 	readonly #admin: boolean;
@@ -86,6 +138,33 @@ export class NotificationSettings {
 
 	get atLimit(): boolean {
 		return this.cards.length >= MAX_NOTIFICATION_URLS;
+	}
+
+	/** The destination whose form is open. One form opens at a time. */
+	editing = $state<NotificationUrlCard>();
+	/** The add form opens from "Add destination". */
+	addOpen = $state(false);
+
+	toggleAdd(): void {
+		this.addOpen = !this.addOpen;
+	}
+
+	/** Opens the card's form, or closes it when it is open. */
+	edit(card: NotificationUrlCard): void {
+		this.editing = this.editing === card ? undefined : card;
+	}
+
+	/** How many events the card gets, with the first names in the order the form lists them. */
+	eventSummary(card: NotificationUrlCard): EventSummary {
+		const on = this.groups
+			.flatMap((group) => group.kinds)
+			.filter((kind) => card.subscribes(kind.kind));
+		const shown = on.slice(0, NAMED_EVENTS).map((kind) => kind.label);
+		const more = on.length - shown.length;
+		const names = [shown.join(NAME_SEPARATOR), more > 0 ? `+${more}` : '']
+			.filter(Boolean)
+			.join(' ');
+		return { chosen: on.length, total: this.kinds.length, names };
 	}
 
 	async load(): Promise<void> {
@@ -112,10 +191,17 @@ export class NotificationSettings {
 		this.adding = true;
 		this.addError = undefined;
 		try {
-			const added = await this.#source.addUrl({ label: this.newLabel.trim(), url, kinds: [] });
-			this.cards.push(new NotificationUrlCard(added));
+			const added = await this.#source.addUrl({
+				label: this.newLabel.trim(),
+				url,
+				kinds: DEFAULT_KINDS
+			});
+			const card = new NotificationUrlCard(added, true);
+			this.cards.push(card);
+			this.editing = card;
 			this.newLabel = '';
 			this.newUrl = '';
+			this.addOpen = false;
 		} catch (error) {
 			this.addError = apiErrorMessage(error, 'Could not add that URL.');
 		} finally {
@@ -135,16 +221,29 @@ export class NotificationSettings {
 		return this.#update(card, { label: card.label.trim(), kinds: null });
 	}
 
-	async remove(card: NotificationUrlCard): Promise<void> {
+	askRemove(card: NotificationUrlCard): void {
+		this.pendingRemove = card;
+	}
+
+	cancelRemove(): void {
+		this.pendingRemove = undefined;
+	}
+
+	/** Deletes the URL in the confirm dialog. A failure shows on the URL's card. */
+	async confirmRemove(): Promise<void> {
+		const card = this.pendingRemove;
+		if (!card) return;
 		card.saving = true;
 		card.error = undefined;
 		try {
 			await this.#source.deleteUrl(card.url.id);
 			this.cards = this.cards.filter((existing) => existing !== card);
+			if (this.editing === card) this.editing = undefined;
 		} catch (error) {
 			card.error = apiErrorMessage(error, 'Could not delete this URL.');
 		} finally {
 			card.saving = false;
+			this.pendingRemove = undefined;
 		}
 	}
 

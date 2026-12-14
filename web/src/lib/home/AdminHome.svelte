@@ -1,23 +1,29 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { NEEDS_YOU_ANCHOR } from '$lib/activity/activity-links';
+	import NeedsYouList from '$lib/activity/NeedsYouList.svelte';
+	import { ProblemsInbox } from '$lib/activity/problems-inbox.svelte';
 	import { TitleDirectory } from '$lib/catalog/title-directory.svelte';
 	import { getLive } from '$lib/live/live-client.svelte';
+	import { Route } from '$lib/navigation/nav';
 	import { getShell } from '$lib/shell/shell-state.svelte';
 	import LiveNowBlock from './LiveNowBlock.svelte';
-	import NeedsYouBlock from './NeedsYouBlock.svelte';
-	import { NeedsYou } from './needs-you.svelte';
 	import RecentlyActiveBlock from './RecentlyActiveBlock.svelte';
 	import { RecentlyActive } from './recently-active.svelte';
+
+	/** Home shows the first problems. The rest are on the Activity page. */
+	const HOME_PROBLEM_ROWS = 5;
 
 	const shell = getShell();
 	const live = getLive();
 	const directory = new TitleDirectory();
 	const recent = new RecentlyActive(directory);
-	const needsYou = new NeedsYou(shell.attention, directory);
+	const inbox = new ProblemsInbox({ list: shell.attention, directory });
 
 	onMount(() => {
 		void recent.load();
-		return recent.watch(live);
+		const stops = [recent.watch(live), inbox.watch(live)];
+		return () => stops.forEach((stop) => stop());
 	});
 </script>
 
@@ -26,7 +32,12 @@
 		<RecentlyActiveBlock {recent} />
 	</div>
 	<aside class="flex min-w-0 flex-col gap-8">
-		<NeedsYouBlock {needsYou} />
+		<NeedsYouList
+			{inbox}
+			headingId="needs-you"
+			limit={HOME_PROBLEM_ROWS}
+			moreHref={`${Route.ACTIVITY}#${NEEDS_YOU_ANCHOR}`}
+		/>
 		<LiveNowBlock pipeline={shell.livePipeline} {directory} />
 	</aside>
 </div>

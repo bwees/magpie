@@ -26,24 +26,20 @@ type authenticationResponse struct {
 
 // HealthProbe checks that TMDB accepts the API key.
 type HealthProbe struct {
-	store   *settings.Store
 	client  *http.Client
 	baseURL string
 }
 
 var _ health.Probe = (*HealthProbe)(nil)
 
-func NewHealthProbe(store *settings.Store) *HealthProbe {
-	return &HealthProbe{store: store, client: &http.Client{}, baseURL: defaultBaseURL}
+func NewHealthProbe() *HealthProbe {
+	return &HealthProbe{client: &http.Client{}, baseURL: defaultBaseURL}
 }
 
 func (p *HealthProbe) Service() platformapi.Service { return platformapi.ServiceTMDB }
 
-func (p *HealthProbe) Probe(ctx context.Context) (health.Result, error) {
-	conn, err := settings.TMDB.Get(ctx, p.store)
-	if err != nil {
-		return health.Result{}, err
-	}
+func (p *HealthProbe) Probe(ctx context.Context, conns settings.Connections) (health.Result, error) {
+	conn := conns.TMDB
 	if conn.APIKey == "" {
 		return health.Result{}, health.ErrNotConfigured
 	}

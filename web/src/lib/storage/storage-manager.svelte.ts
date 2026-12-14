@@ -5,55 +5,59 @@ import {
 	deleteMediaFiles,
 	getStorage,
 	removeTitle,
+	setScopeMonitored,
 	setStorageKeep,
 	syncWatchHistory,
-	updateSeason,
-	updateTitle,
 	type StorageResponse,
+	type StorageScope,
 	type StorageTitleResponse,
 	type WatchSyncResponse
 } from '$lib/sdk';
+import { showUndoToast, type UndoNotifier } from '$lib/components/undo-toast';
 import { CatalogEvent } from '$lib/catalog/library-titles';
 import { LibraryEvent } from '$lib/library/library';
 import type { Notifier } from '$lib/library/imports-manager.svelte';
 import { coalesce } from '$lib/live/coalesce';
 import type { LiveConnection } from '$lib/live/live-connection';
 import { LoadStatus } from '$lib/load-status';
-import { formatSize } from '$lib/search/format';
+import { formatSize } from '$lib/format';
 import {
 	COLLAPSED_SECTIONS,
 	DeleteMode,
-	SUGGESTION_SECTIONS,
+	isSeries,
+	scopeOf,
 	sectionsFor,
+	suggestionSummary,
 	sumBytes,
 	unitsOf,
 	type StorageRow,
 	type StorageSection,
 	type StorageSectionView,
-	type StorageUnit
+	type StorageUnit,
+	type SuggestionSummary
 } from './storage';
 
 export interface StorageApi {
 	load: () => Promise<StorageResponse>;
 	sync: () => Promise<WatchSyncResponse>;
-	keep: (title: string, season: number | null, kept: boolean) => Promise<unknown>;
+	keep: (scope: StorageScope, kept: boolean) => Promise<unknown>;
 	deleteFiles: (files: string[]) => Promise<unknown>;
-	unmonitorTitle: (title: string) => Promise<unknown>;
-	unmonitorSeason: (title: string, season: number) => Promise<unknown>;
+	unmonitor: (scope: StorageScope) => Promise<unknown>;
 	removeTitle: (title: string) => Promise<unknown>;
 }
 
 const sdkApi: StorageApi = {
 	load: () => getStorage(),
 	sync: () => syncWatchHistory(),
-	keep: (title, season, kept) => setStorageKeep({ title, season, kept }),
+	keep: (scope, kept) => setStorageKeep({ scope, kept }),
 	deleteFiles: (files) => deleteMediaFiles({ files }),
-	unmonitorTitle: (title) => updateTitle(title, { monitored: false }),
-	unmonitorSeason: (title, season) => updateSeason(title, String(season), { monitored: false }),
+	unmonitor: (scope) => setScopeMonitored({ scope, monitored: false }),
 	removeTitle: (title) => removeTitle(title, { deleteFiles: true })
 };
 
 export type StorageLive = Pick<LiveConnection, 'on' | 'onReset'>;
+
+export const KEPT_MESSAGE = 'Kept · moved to Kept';
 
 /** How often the page re-reads while a watch sync runs. */
 export const SYNC_POLL_MS = 2_000;
@@ -83,6 +87,8 @@ export class StorageManager {
 	confirming = $state(false);
 	deleting = $state(false);
 	deleteMode = $state(DeleteMode.STOP_MONITORING);
+	/** The admin's explicit choice to also stop the selected series' other and later seasons. */
+	stopWholeSeries = $state(false);
 	readonly collapsed = new SvelteSet<StorageSection>(COLLAPSED_SECTIONS);
 	readonly expanded = new SvelteSet<string>();
 	readonly selected = new SvelteSet<string>();
@@ -91,11 +97,7 @@ export class StorageManager {
 	readonly sections: StorageSectionView[] = $derived(
 		sectionsFor(this.overview?.titles ?? [], this.query)
 	);
-	readonly suggestedBytes: number = $derived(
-		sectionsFor(this.overview?.titles ?? [], '')
-			.filter((view) => SUGGESTION_SECTIONS.includes(view.section))
-			.reduce((total, view) => total + view.sizeBytes, 0)
-	);
+	readonly summary: SuggestionSummary = $derived(suggestionSummary(this.overview?.titles ?? []));
 	readonly #units: Record<string, StorageUnit> = $derived(
 		Object.fromEntries(
 			(this.overview?.titles ?? []).flatMap(unitsOf).map((unit) => [unit.key, unit])
@@ -113,14 +115,25 @@ export class StorageManager {
 	);
 	readonly syncing: boolean = $derived(this.overview?.sync.running ?? false);
 
+	/** The selection holds a series, so the dialog offers the whole-series choice. */
+	readonly seriesSelected: boolean = $derived(
+		this.selectedTitles.some(({ title }) => isSeries(title))
+	);
+
 	readonly #api: StorageApi;
 	readonly #notify: Notifier;
+	readonly #undo: UndoNotifier;
 	readonly #reload = coalesce(() => this.load());
 	#poll: ReturnType<typeof setTimeout> | undefined;
 
-	constructor(api: StorageApi = sdkApi, notify: Notifier = toast) {
+	constructor(
+		api: StorageApi = sdkApi,
+		notify: Notifier = toast,
+		undo: UndoNotifier = showUndoToast
+	) {
 		this.#api = api;
 		this.#notify = notify;
+		this.#undo = undo;
 	}
 
 	async load(): Promise<void> {
@@ -194,35 +207,46 @@ export class StorageManager {
 		this.selected.clear();
 	}
 
-	/** Hides the units from the suggestions; wholeTitle also hides seasons the title gets later. */
-	async keep(units: StorageUnit[], wholeTitle: boolean): Promise<void> {
-		const seasons = wholeTitle ? [null] : units.map((unit) => unit.group.season);
-		await this.#setKept(units, seasons, true);
-	}
-
-	/** Shows the units in the suggestions again, whether their season or their whole title was kept. */
-	async showAgain(units: StorageUnit[]): Promise<void> {
-		const seasons = [null, ...units.flatMap((unit) => unit.group.season ?? [])];
-		await this.#setKept(units, seasons, false);
-	}
-
-	async #setKept(units: StorageUnit[], seasons: (number | null)[], kept: boolean): Promise<void> {
-		const title = units[0]?.title.title;
+	/** Hides only these units from the suggestions, then offers Undo. */
+	async keep(units: StorageUnit[]): Promise<void> {
+		const title = units[0]?.title;
 		if (!title) return;
+		const scope = scopeOf(title, units);
+		if (!(await this.#setKept(units, scope, true))) return;
+		this.#undo(KEPT_MESSAGE, () => void this.#setKept(units, scope, false));
+	}
+
+	/**
+	 * Shows the units in the suggestions again. All seasons of a series kept whole show the whole series
+	 * again, with the seasons it gets later. Other seasons of the series stay kept.
+	 */
+	async showAgain(units: StorageUnit[]): Promise<void> {
+		const title = units[0]?.title;
+		if (!title) return;
+		const whole = title.totals.kept && units.length === unitsOf(title).length;
+		await this.#setKept(units, scopeOf(title, units, whole), false);
+	}
+
+	/** Returns false when the change failed. */
+	async #setKept(units: StorageUnit[], scope: StorageScope, kept: boolean): Promise<boolean> {
 		for (const unit of units) this.keeping.add(unit.key);
+		let done = true;
 		try {
-			for (const season of seasons) await this.#api.keep(title, season, kept);
+			await this.#api.keep(scope, kept);
 		} catch (error) {
+			done = false;
 			this.#notify.error(apiErrorMessage(error, 'Could not change what is kept.'));
 		} finally {
 			for (const unit of units) this.keeping.delete(unit.key);
 		}
 		await this.load();
+		return done;
 	}
 
 	askDelete(): void {
 		if (this.selectedUnits.length === 0) return;
 		this.deleteMode = DeleteMode.STOP_MONITORING;
+		this.stopWholeSeries = false;
 		this.confirming = true;
 	}
 
@@ -253,15 +277,7 @@ export class StorageManager {
 			await this.#api.removeTitle(title.title);
 			return;
 		}
-		if (units.length === unitsOf(title).length) {
-			await this.#api.unmonitorTitle(title.title);
-		} else {
-			for (const unit of units) {
-				if (unit.group.season !== null) {
-					await this.#api.unmonitorSeason(title.title, unit.group.season);
-				}
-			}
-		}
+		await this.#api.unmonitor(scopeOf(title, units, this.stopWholeSeries));
 		await this.#api.deleteFiles(units.flatMap((unit) => unit.group.files));
 	}
 

@@ -51,13 +51,27 @@ func recordedJellyfin(t *testing.T, fixture string) *httptest.Server {
 	return server
 }
 
-func newProbe(t *testing.T, conn settings.JellyfinConnection) *HealthProbe {
+type boundProbe struct {
+	probe *HealthProbe
+	conns settings.Connections
+}
+
+func (b boundProbe) Probe(ctx context.Context) (health.Result, error) {
+	return b.probe.Probe(ctx, b.conns)
+}
+
+func newProbe(t *testing.T, conn settings.JellyfinConnection) boundProbe {
+	t.Helper()
+	return boundProbe{probe: NewHealthProbe(), conns: settings.Connections{Jellyfin: conn}}
+}
+
+func newStore(t *testing.T, conn settings.JellyfinConnection) *settings.Store {
 	t.Helper()
 	store := settings.NewStore(dbtest.Open(t))
 	if err := settings.Jellyfin.Set(context.Background(), store, conn); err != nil {
 		t.Fatal(err)
 	}
-	return NewHealthProbe(store)
+	return store
 }
 
 func TestProbeReportsJellyfin12(t *testing.T) {

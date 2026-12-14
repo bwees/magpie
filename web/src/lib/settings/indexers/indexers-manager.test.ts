@@ -86,12 +86,12 @@ describe('IndexersManager', () => {
 		const [row] = manager.rows;
 
 		row.draft.priority = 99;
-		await manager.save(row);
+		await manager.saveRow(row);
 		expect(row.error).toBe('Priority must be 1–50');
 		expect(sdk.updateIndexer).not.toHaveBeenCalled();
 
 		row.draft.priority = 10;
-		await manager.save(row);
+		await manager.saveRow(row);
 		expect(sdk.updateIndexer).toHaveBeenCalledWith(2, {
 			priority: 10,
 			minSeeders: 1,
@@ -101,5 +101,21 @@ describe('IndexersManager', () => {
 		});
 		expect(row.error).toBeUndefined();
 		expect(row.indexer.priority).toBe(10);
+	});
+
+	it('counts edited options for the save bar, then saves or discards them', async () => {
+		sdk.setIndexerOptions.mockImplementation(async (request) => request);
+		const manager = new IndexersManager();
+		await manager.load();
+		manager.options!.searchTimeoutSeconds = 90;
+		expect(manager.dirtyCount).toBe(1);
+
+		manager.discard();
+		expect(manager.dirtyCount).toBe(0);
+
+		manager.options!.resultCacheMinutes = 45;
+		expect(await manager.save()).toBe(true);
+		expect(sdk.setIndexerOptions).toHaveBeenCalledWith({ ...OPTIONS, resultCacheMinutes: 45 });
+		expect(manager.dirtyCount).toBe(0);
 	});
 });

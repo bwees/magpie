@@ -1,6 +1,22 @@
 {
 	"components": {
 		"schemas": {
+			"AboutResponse": {
+				"description": "AboutResponse schema",
+				"properties": {
+					"buildDate": {
+						"format": "date-time",
+						"type": "string"
+					},
+					"version": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"version"
+				],
+				"type": "object"
+			},
 			"AcquisitionSettingsRequest": {
 				"description": "AcquisitionSettingsRequest schema",
 				"properties": {
@@ -218,6 +234,9 @@
 						"format": "int64",
 						"type": "integer"
 					},
+					"usableSlots": {
+						"type": "integer"
+					},
 					"version": {
 						"type": "string"
 					}
@@ -235,6 +254,7 @@
 					"scratchFreeBytes",
 					"slotsOverride",
 					"throughputBps",
+					"usableSlots",
 					"version"
 				],
 				"type": "object"
@@ -302,11 +322,24 @@
 					"action": {
 						"type": "string"
 					},
+					"cause": {
+						"type": "string"
+					},
+					"dismissible": {
+						"type": "boolean"
+					},
 					"id": {
+						"type": "string"
+					},
+					"jobId": {
+						"nullable": true,
 						"type": "string"
 					},
 					"kind": {
 						"type": "string"
+					},
+					"mutable": {
+						"type": "boolean"
 					},
 					"openedAt": {
 						"format": "date-time",
@@ -315,7 +348,21 @@
 					"ref": {
 						"type": "string"
 					},
+					"resolvedAt": {
+						"format": "date-time",
+						"nullable": true,
+						"type": "string"
+					},
+					"scope": {
+						"type": "string"
+					},
+					"subject": {
+						"type": "string"
+					},
 					"text": {
+						"type": "string"
+					},
+					"tier": {
 						"type": "string"
 					},
 					"titleId": {
@@ -325,11 +372,19 @@
 				},
 				"required": [
 					"action",
+					"cause",
+					"dismissible",
 					"id",
+					"jobId",
 					"kind",
+					"mutable",
 					"openedAt",
 					"ref",
+					"resolvedAt",
+					"scope",
+					"subject",
 					"text",
+					"tier",
 					"titleId"
 				],
 				"type": "object"
@@ -2113,6 +2168,9 @@
 					"eventId": {
 						"type": "string"
 					},
+					"milestone": {
+						"type": "boolean"
+					},
 					"severity": {
 						"type": "string"
 					},
@@ -2126,6 +2184,12 @@
 					"titleName": {
 						"type": "string"
 					},
+					"topic": {
+						"type": "string"
+					},
+					"topicName": {
+						"type": "string"
+					},
 					"type": {
 						"type": "string"
 					}
@@ -2135,10 +2199,13 @@
 					"detail",
 					"episodes",
 					"eventId",
+					"milestone",
 					"severity",
 					"text",
 					"titleId",
 					"titleName",
+					"topic",
+					"topicName",
 					"type"
 				],
 				"type": "object"
@@ -2851,13 +2918,17 @@
 							"type": "integer"
 						},
 						"type": "object"
+					},
+					"total": {
+						"type": "integer"
 					}
 				},
 				"required": [
 					"backlog",
 					"counts",
 					"jobs",
-					"skipped"
+					"skipped",
+					"total"
 				],
 				"type": "object"
 			},
@@ -3185,6 +3256,9 @@
 					"role": {
 						"type": "string"
 					},
+					"setupInProgress": {
+						"type": "boolean"
+					},
 					"username": {
 						"type": "string"
 					}
@@ -3195,6 +3269,7 @@
 					"localAdmin",
 					"permissions",
 					"role",
+					"setupInProgress",
 					"username"
 				],
 				"type": "object"
@@ -4268,6 +4343,9 @@
 			"NotificationKindResponse": {
 				"description": "NotificationKindResponse schema",
 				"properties": {
+					"default": {
+						"type": "boolean"
+					},
 					"kind": {
 						"type": "string"
 					},
@@ -4282,6 +4360,7 @@
 					}
 				},
 				"required": [
+					"default",
 					"kind",
 					"label",
 					"optIn",
@@ -4329,6 +4408,11 @@
 					"read": {
 						"type": "boolean"
 					},
+					"resolvedAt": {
+						"format": "date-time",
+						"nullable": true,
+						"type": "string"
+					},
 					"title": {
 						"type": "string"
 					}
@@ -4340,6 +4424,7 @@
 					"kind",
 					"link",
 					"read",
+					"resolvedAt",
 					"title"
 				],
 				"type": "object"
@@ -4544,11 +4629,18 @@
 					"number": {
 						"type": "integer"
 					},
+					"requestId": {
+						"nullable": true,
+						"type": "string"
+					},
 					"season": {
 						"type": "integer"
 					},
 					"stage": {
 						"type": "string"
+					},
+					"steps": {
+						"$ref": "#/components/schemas/PipelineStepsResponse"
 					},
 					"subs": {
 						"$ref": "#/components/schemas/SubsChipResponse"
@@ -4556,12 +4648,12 @@
 					"titleId": {
 						"type": "string"
 					},
-					"transcode": {
-						"$ref": "#/components/schemas/TranscodeChipResponse"
-					},
 					"updatedAt": {
 						"format": "date-time",
 						"type": "string"
+					},
+					"wanted": {
+						"type": "boolean"
 					}
 				},
 				"required": [
@@ -4570,10 +4662,91 @@
 					"episodeId",
 					"failed",
 					"number",
+					"requestId",
 					"season",
 					"stage",
+					"steps",
 					"titleId",
-					"updatedAt"
+					"updatedAt",
+					"wanted"
+				],
+				"type": "object"
+			},
+			"PipelineStepResponse": {
+				"properties": {
+					"agentId": {
+						"nullable": true,
+						"type": "string"
+					},
+					"at": {
+						"format": "date-time",
+						"nullable": true,
+						"type": "string"
+					},
+					"jobId": {
+						"nullable": true,
+						"type": "string"
+					},
+					"percent": {
+						"nullable": true,
+						"type": "integer"
+					},
+					"phase": {
+						"type": "string"
+					},
+					"reason": {
+						"type": "string"
+					},
+					"release": {
+						"type": "string"
+					},
+					"secondsLeft": {
+						"nullable": true,
+						"type": "integer"
+					},
+					"speedBps": {
+						"format": "int64",
+						"nullable": true,
+						"type": "integer"
+					},
+					"state": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"agentId",
+					"at",
+					"jobId",
+					"percent",
+					"phase",
+					"reason",
+					"release",
+					"secondsLeft",
+					"speedBps",
+					"state"
+				],
+				"type": "object"
+			},
+			"PipelineStepsResponse": {
+				"properties": {
+					"download": {
+						"$ref": "#/components/schemas/PipelineStepResponse"
+					},
+					"import": {
+						"$ref": "#/components/schemas/PipelineStepResponse"
+					},
+					"subtitles": {
+						"$ref": "#/components/schemas/PipelineStepResponse"
+					},
+					"transcode": {
+						"$ref": "#/components/schemas/PipelineStepResponse"
+					}
+				},
+				"required": [
+					"download",
+					"import",
+					"subtitles",
+					"transcode"
 				],
 				"type": "object"
 			},
@@ -5632,13 +5805,21 @@
 					},
 					"path": {
 						"type": "string"
+					},
+					"reviewCount": {
+						"type": "integer"
+					},
+					"titleCount": {
+						"type": "integer"
 					}
 				},
 				"required": [
 					"id",
 					"kind",
 					"link",
-					"path"
+					"path",
+					"reviewCount",
+					"titleCount"
 				],
 				"type": "object"
 			},
@@ -6106,6 +6287,25 @@
 				],
 				"type": "object"
 			},
+			"SeasonStateResponse": {
+				"properties": {
+					"monitored": {
+						"type": "boolean"
+					},
+					"number": {
+						"type": "integer"
+					},
+					"requested": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"monitored",
+					"number",
+					"requested"
+				],
+				"type": "object"
+			},
 			"SelectEpisodeGroupRequest": {
 				"description": "SelectEpisodeGroupRequest schema",
 				"properties": {
@@ -6166,6 +6366,72 @@
 					"service",
 					"status",
 					"version"
+				],
+				"type": "object"
+			},
+			"SetScopeMonitoredRequest": {
+				"description": "SetScopeMonitoredRequest schema",
+				"properties": {
+					"monitored": {
+						"type": "boolean"
+					},
+					"scope": {
+						"$ref": "#/components/schemas/StorageScope"
+					}
+				},
+				"required": [
+					"monitored",
+					"scope"
+				],
+				"type": "object"
+			},
+			"SetupProgressResponse": {
+				"description": "SetupProgressResponse schema",
+				"properties": {
+					"active": {
+						"type": "boolean"
+					},
+					"steps": {
+						"items": {
+							"$ref": "#/components/schemas/SetupStepResponse"
+						},
+						"type": "array"
+					}
+				},
+				"required": [
+					"active",
+					"steps"
+				],
+				"type": "object"
+			},
+			"SetupStepRequest": {
+				"description": "SetupStepRequest schema",
+				"properties": {
+					"outcome": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"outcome"
+				],
+				"type": "object"
+			},
+			"SetupStepResponse": {
+				"properties": {
+					"outcome": {
+						"type": "string"
+					},
+					"required": {
+						"type": "boolean"
+					},
+					"step": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"outcome",
+					"required",
+					"step"
 				],
 				"type": "object"
 			},
@@ -6248,6 +6514,22 @@
 				},
 				"required": [
 					"signedOut"
+				],
+				"type": "object"
+			},
+			"SnoozeAttentionRequest": {
+				"description": "SnoozeAttentionRequest schema",
+				"properties": {
+					"length": {
+						"enum": [
+							"DAY",
+							"WEEK"
+						],
+						"type": "string"
+					}
+				},
+				"required": [
+					"length"
 				],
 				"type": "object"
 			},
@@ -6391,18 +6673,13 @@
 					"kept": {
 						"type": "boolean"
 					},
-					"season": {
-						"nullable": true,
-						"type": "integer"
-					},
-					"title": {
-						"type": "string"
+					"scope": {
+						"$ref": "#/components/schemas/StorageScope"
 					}
 				},
 				"required": [
 					"kept",
-					"season",
-					"title"
+					"scope"
 				],
 				"type": "object"
 			},
@@ -6433,6 +6710,31 @@
 					"sync",
 					"thresholds",
 					"titles"
+				],
+				"type": "object"
+			},
+			"StorageScope": {
+				"properties": {
+					"seasons": {
+						"items": {
+							"type": "integer"
+						},
+						"type": [
+							"array",
+							"null"
+						]
+					},
+					"titleId": {
+						"type": "string"
+					},
+					"wholeSeries": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"seasons",
+					"titleId",
+					"wholeSeries"
 				],
 				"type": "object"
 			},
@@ -6838,6 +7140,9 @@
 					"eventId": {
 						"type": "string"
 					},
+					"milestone": {
+						"type": "boolean"
+					},
 					"severity": {
 						"type": "string"
 					},
@@ -6853,6 +7158,7 @@
 					"detail",
 					"episodes",
 					"eventId",
+					"milestone",
 					"severity",
 					"text",
 					"type"
@@ -6959,6 +7265,9 @@
 					"episodesAvailable": {
 						"type": "integer"
 					},
+					"episodesWanted": {
+						"type": "integer"
+					},
 					"episodesWithFile": {
 						"type": "integer"
 					},
@@ -6972,6 +7281,7 @@
 				},
 				"required": [
 					"episodesAvailable",
+					"episodesWanted",
 					"episodesWithFile",
 					"sizeBytes",
 					"title"
@@ -7155,28 +7465,18 @@
 				],
 				"type": "object"
 			},
-			"TranscodeChipResponse": {
+			"TitleSeasonsResponse": {
+				"description": "TitleSeasonsResponse schema",
 				"properties": {
-					"jobId": {
-						"nullable": true,
-						"type": "string"
-					},
-					"reason": {
-						"type": "string"
-					},
-					"savedPercent": {
-						"nullable": true,
-						"type": "integer"
-					},
-					"state": {
-						"type": "string"
+					"seasons": {
+						"items": {
+							"$ref": "#/components/schemas/SeasonStateResponse"
+						},
+						"type": "array"
 					}
 				},
 				"required": [
-					"jobId",
-					"reason",
-					"savedPercent",
-					"state"
+					"seasons"
 				],
 				"type": "object"
 			},
@@ -10639,18 +10939,101 @@
 						"description": "Internal Server Error _(panics)_"
 					}
 				},
-				"summary": "Open attention items, oldest first (admin)",
+				"summary": "Open attention items, oldest first, without snoozed items or muted titles (admin)",
 				"tags": [
 					"api",
 					"activity"
 				]
 			}
 		},
-		"/api/activity/attention/clear": {
-			"post": {
-				"description": "#### Controller: \n\n`magpie/internal/activity.(*Controller).clearAttention`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
-				"operationId": "clearAttention",
+		"/api/activity/attention/resolved": {
+			"get": {
+				"description": "#### Controller: \n\n`magpie/internal/activity.(*Controller).resolvedAttention`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "getResolvedAttention",
 				"parameters": [
+					{
+						"description": "RFC 3339 time, e.g. the start of today",
+						"in": "query",
+						"name": "since",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"items": {
+										"$ref": "#/components/schemas/AttentionItemResponse"
+									},
+									"type": "array"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Attention items that cleared on their own since a time, newest first (admin)",
+				"tags": [
+					"api",
+					"activity"
+				]
+			}
+		},
+		"/api/activity/attention/{id}/dismiss": {
+			"post": {
+				"description": "#### Controller: \n\n`magpie/internal/activity.(*Controller).dismissAttention`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "dismissAttention",
+				"parameters": [
+					{
+						"description": "Attention item ID",
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
 					{
 						"in": "header",
 						"name": "Accept",
@@ -10701,7 +11084,231 @@
 						"description": "Internal Server Error _(panics)_"
 					}
 				},
-				"summary": "Dismiss every open attention item (admin)",
+				"summary": "Dismiss one problem; requests and issues cannot be dismissed (admin)",
+				"tags": [
+					"api",
+					"activity"
+				]
+			}
+		},
+		"/api/activity/attention/{id}/mute": {
+			"post": {
+				"description": "#### Controller: \n\n`magpie/internal/activity.(*Controller).muteAttention`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "muteAttention",
+				"parameters": [
+					{
+						"description": "Attention item ID",
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/unknown-interface"
+								}
+							}
+						},
+						"description": "No Content"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Hide the problems of the item's title until restored; not for requests and issues (admin)",
+				"tags": [
+					"api",
+					"activity"
+				]
+			}
+		},
+		"/api/activity/attention/{id}/restore": {
+			"post": {
+				"description": "#### Controller: \n\n`magpie/internal/activity.(*Controller).restoreAttention`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "restoreAttention",
+				"parameters": [
+					{
+						"description": "Attention item ID",
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/unknown-interface"
+								}
+							}
+						},
+						"description": "No Content"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Undo a snooze, a dismissal or a mute (admin)",
+				"tags": [
+					"api",
+					"activity"
+				]
+			}
+		},
+		"/api/activity/attention/{id}/snooze": {
+			"post": {
+				"description": "#### Controller: \n\n`magpie/internal/activity.(*Controller).snoozeAttention`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "snoozeAttention",
+				"parameters": [
+					{
+						"description": "Attention item ID",
+						"in": "path",
+						"name": "id",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/SnoozeAttentionRequest"
+							}
+						}
+					},
+					"description": "Request body for activity.SnoozeAttentionRequest",
+					"required": true
+				},
+				"responses": {
+					"204": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/unknown-interface"
+								}
+							}
+						},
+						"description": "No Content"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Hide an attention item for a day or a week (admin)",
 				"tags": [
 					"api",
 					"activity"
@@ -10717,6 +11324,22 @@
 						"description": "Only entries at this severity or above: INFO, WARN or ERROR",
 						"in": "query",
 						"name": "severity",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"description": "Only entries of this category: NEEDS_YOU, GRABS_IMPORTS, REQUESTS_ISSUES, SUBTITLES, SYSTEM, TRANSCODES",
+						"in": "query",
+						"name": "category",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"description": "Only entries whose title, agent or service name contains this text",
+						"in": "query",
+						"name": "q",
 						"schema": {
 							"type": "string"
 						}
@@ -11441,7 +12064,7 @@
 		},
 		"/api/activity/pipeline": {
 			"get": {
-				"description": "#### Controller: \n\n`magpie/internal/activity.(*Controller).pipeline`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"description": "#### Controller: \n\n`magpie/internal/activity.(*Controller).pipeline`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\nEach row has its steps (download, import, subtitles, transcode). Catalog's wanted episodes set each row's wanted flag, and a summary row is the least-advanced wanted row.",
 				"operationId": "getPipeline",
 				"parameters": [
 					{
@@ -11456,6 +12079,17 @@
 						"description": "The least-advanced row of each title, for library grids",
 						"in": "query",
 						"name": "titles",
+						"schema": {
+							"items": {
+								"type": "string"
+							},
+							"type": "array"
+						}
+					},
+					{
+						"description": "The least-advanced row of each request's seasons, in input order; the viewer's own requests, or any for an admin",
+						"in": "query",
+						"name": "requests",
 						"schema": {
 							"items": {
 								"type": "string"
@@ -11532,7 +12166,7 @@
 						"description": "Internal Server Error _(panics)_"
 					}
 				},
-				"summary": "Pipeline rows: one title's rows, each listed title's summary row, the active rows, or the recently active titles' summary rows",
+				"summary": "Pipeline rows: one title's rows, each listed title's or request's summary row, the active rows, or the recently active titles' summary rows",
 				"tags": [
 					"api",
 					"activity"
@@ -12460,7 +13094,7 @@
 						}
 					},
 					{
-						"description": "NAME (default), ADDED (newest first) or YEAR (newest first)",
+						"description": "NAME (default), ADDED (newest first), YEAR (newest first) or NEXT_AIRING (soonest next episode first)",
 						"in": "query",
 						"name": "sort",
 						"schema": {
@@ -12521,6 +13155,79 @@
 					}
 				},
 				"summary": "List Titles in the library",
+				"tags": [
+					"api",
+					"catalog"
+				]
+			}
+		},
+		"/api/catalog/titles/monitoring": {
+			"put": {
+				"description": "#### Controller: \n\n`magpie/internal/catalog.(*Controller).setScopeMonitored`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "setScopeMonitored",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/SetScopeMonitoredRequest"
+							}
+						}
+					},
+					"description": "Request body for catalog.SetScopeMonitoredRequest",
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/TitleResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Monitor or unmonitor a movie, some seasons, or a whole series; an empty series scope is rejected (admin)",
 				"tags": [
 					"api",
 					"catalog"
@@ -14067,6 +14774,212 @@
 				]
 			}
 		},
+		"/api/identity/setup/progress": {
+			"get": {
+				"description": "#### Controller: \n\n`magpie/internal/identity.(*Controller).setupProgress`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "getSetupProgress",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SetupProgressResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "The first-run wizard steps and what the admin did with each (admin)",
+				"tags": [
+					"api",
+					"identity"
+				]
+			}
+		},
+		"/api/identity/setup/progress/finish": {
+			"post": {
+				"description": "#### Controller: \n\n`magpie/internal/identity.(*Controller).finishSetup`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "finishSetup",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SetupProgressResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "End the first-run wizard once every required step is done (admin)",
+				"tags": [
+					"api",
+					"identity"
+				]
+			}
+		},
+		"/api/identity/setup/progress/steps/{step}": {
+			"put": {
+				"description": "#### Controller: \n\n`magpie/internal/identity.(*Controller).setSetupStep`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "setSetupStep",
+				"parameters": [
+					{
+						"description": "Wizard step, for example TMDB",
+						"in": "path",
+						"name": "step",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/SetupStepRequest"
+							}
+						}
+					},
+					"description": "Request body for identity.SetupStepRequest",
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/SetupProgressResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Mark a wizard step done or skipped; a connection step must pass a check of the saved values (admin)",
+				"tags": [
+					"api",
+					"identity"
+				]
+			}
+		},
 		"/api/identity/sign-in-settings": {
 			"get": {
 				"description": "#### Controller: \n\n`magpie/internal/identity.(*Controller).signInSettings`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
@@ -14364,6 +15277,14 @@
 						}
 					},
 					{
+						"description": "MISSING puts the most missing wanted episodes first; left out keeps the input order",
+						"in": "query",
+						"name": "sort",
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
 						"in": "header",
 						"name": "Accept",
 						"schema": {
@@ -14416,7 +15337,7 @@
 						"description": "Internal Server Error _(panics)_"
 					}
 				},
-				"summary": "Episodes with a file, episodes available and size per title, in input order (admin)",
+				"summary": "Wanted episodes, those with a file and those available, and size per title, in input order or sorted (admin)",
 				"tags": [
 					"api",
 					"library"
@@ -15215,7 +16136,7 @@
 						"description": "Internal Server Error _(panics)_"
 					}
 				},
-				"summary": "Forget a root folder that holds no media files (admin)",
+				"summary": "Forget a root folder and stop tracking its media files; the files stay on disk (admin)",
 				"tags": [
 					"api",
 					"library"
@@ -15820,6 +16741,68 @@
 				]
 			}
 		},
+		"/api/platform/about": {
+			"get": {
+				"description": "#### Controller: \n\n`magpie/internal/platform/httpserver.(*AboutController).Register.func1`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "getAbout",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/AboutResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "The Magpie version and build date",
+				"tags": [
+					"api",
+					"platform"
+				]
+			}
+		},
 		"/api/platform/backups": {
 			"get": {
 				"description": "#### Controller: \n\n`magpie/internal/platform/backup.(*Controller).list`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
@@ -16149,10 +17132,10 @@
 				]
 			}
 		},
-		"/api/platform/connections/{service}/test": {
+		"/api/platform/connections/{service}/probe": {
 			"post": {
-				"description": "#### Controller: \n\n`magpie/internal/platform/connections.(*Controller).test`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
-				"operationId": "testConnection",
+				"description": "#### Controller: \n\n`magpie/internal/platform/connections.(*Controller).probe`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\nThe body holds the draft for the named service. A masked secret uses the stored secret. The result does not change the stored health status.",
+				"operationId": "probeConnection",
 				"parameters": [
 					{
 						"description": "tmdb, qbittorrent, prowlarr, jellyfin or opensubtitles",
@@ -16171,6 +17154,17 @@
 						}
 					}
 				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/UpdateConnectionsRequest"
+							}
+						}
+					},
+					"description": "Request body for connections.UpdateConnectionsRequest",
+					"required": true
+				},
 				"responses": {
 					"200": {
 						"content": {
@@ -16213,7 +17207,7 @@
 						"description": "Internal Server Error _(panics)_"
 					}
 				},
-				"summary": "Probe one stored connection now (admin)",
+				"summary": "Probe unsaved values for one connection without saving them (admin)",
 				"tags": [
 					"api",
 					"platform"
@@ -17843,6 +18837,77 @@
 				]
 			}
 		},
+		"/api/requests/titles/{titleId}/seasons": {
+			"get": {
+				"description": "#### Controller: \n\n`magpie/internal/requests.(*Controller).titleSeasons`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "getTitleRequestSeasons",
+				"parameters": [
+					{
+						"description": "Title ID",
+						"in": "path",
+						"name": "titleId",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/TitleSeasonsResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Each season of a tracked series: whether Magpie monitors it and whether an open request covers it",
+				"tags": [
+					"api",
+					"requests"
+				]
+			}
+		},
 		"/api/requests/{id}": {
 			"delete": {
 				"description": "#### Controller: \n\n`magpie/internal/requests.(*Controller).cancel`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
@@ -18743,6 +19808,14 @@
 						}
 					},
 					{
+						"description": "Also stop searches from picking this OpenSubtitles file again for the media file",
+						"in": "query",
+						"name": "block",
+						"schema": {
+							"type": "boolean"
+						}
+					},
+					{
 						"in": "header",
 						"name": "Accept",
 						"schema": {
@@ -19392,6 +20465,14 @@
 						"description": "At most this many jobs (default 200)",
 						"in": "query",
 						"name": "limit",
+						"schema": {
+							"type": "integer"
+						}
+					},
+					{
+						"description": "Skip this many jobs of the order, for the next page (default 0)",
+						"in": "query",
+						"name": "offset",
 						"schema": {
 							"type": "integer"
 						}

@@ -122,13 +122,13 @@ type fileRecord struct {
 	RootPath string
 }
 
-func (r *Repository) records(ctx context.Context, where string, args ...any) ([]fileRecord, error) {
+func records(q *gorm.DB, where string, args ...any) ([]fileRecord, error) {
 	var rows []mediaFileRow
-	if err := r.db.Read(ctx).Where(where, args...).Order(newestFirst).Find(&rows).Error; err != nil {
+	if err := q.Where(where, args...).Order(newestFirst).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	var roots []rootFolderRow
-	if err := r.db.Read(ctx).Find(&roots).Error; err != nil {
+	if err := q.Find(&roots).Error; err != nil {
 		return nil, err
 	}
 	paths := map[string]string{}
@@ -143,7 +143,11 @@ func (r *Repository) records(ctx context.Context, where string, args ...any) ([]
 }
 
 func (r *Repository) files(ctx context.Context, where string, args ...any) ([]storedFile, error) {
-	rows, err := r.records(ctx, where, args...)
+	return filesIn(r.db.Read(ctx), where, args...)
+}
+
+func filesIn(q *gorm.DB, where string, args ...any) ([]storedFile, error) {
+	rows, err := records(q, where, args...)
 	if err != nil || len(rows) == 0 {
 		return []storedFile{}, err
 	}
@@ -152,7 +156,7 @@ func (r *Repository) files(ctx context.Context, where string, args ...any) ([]st
 		ids = append(ids, row.ID)
 	}
 	var episodes []mediaFileEpisodeRow
-	if err := r.db.Read(ctx).Where("media_file_id IN ?", ids).Order(episodeOrder).Find(&episodes).Error; err != nil {
+	if err := q.Where("media_file_id IN ?", ids).Order(episodeOrder).Find(&episodes).Error; err != nil {
 		return nil, err
 	}
 	byFile := map[domain.MediaFileID][]domain.EpisodeRef{}
@@ -290,10 +294,18 @@ func (r *Repository) AvailableEpisodes(ctx context.Context, title domain.TitleID
 	return episodes, nil
 }
 
-func (r *Repository) Coverage(ctx context.Context, titles []domain.TitleID) ([]api.TitleCoverage, error) {
-	coverage := make([]api.TitleCoverage, 0, len(titles))
+// TitleFiles is what one title's files cover.
+type TitleFiles struct {
+	SizeBytes int64
+	// Episodes maps each episode with a file to whether one of its files is available.
+	Episodes map[domain.EpisodeID]bool
+}
+
+// FilesOfTitles returns what each listed title's files cover. Titles without files are absent.
+func (r *Repository) FilesOfTitles(ctx context.Context, titles []domain.TitleID) (map[domain.TitleID]TitleFiles, error) {
+	covered := map[domain.TitleID]TitleFiles{}
 	if len(titles) == 0 {
-		return coverage, nil
+		return covered, nil
 	}
 	var sizes []struct {
 		TitleID domain.TitleID
@@ -304,36 +316,30 @@ func (r *Repository) Coverage(ctx context.Context, titles []domain.TitleID) ([]a
 	if err != nil {
 		return nil, err
 	}
+	for _, s := range sizes {
+		covered[s.TitleID] = TitleFiles{SizeBytes: s.Size, Episodes: map[domain.EpisodeID]bool{}}
+	}
 	var episodes []struct {
 		TitleID   domain.TitleID
-		WithFile  int
-		Available int
+		EpisodeID domain.EpisodeID
+		Available bool
 	}
 	err = r.db.Read(ctx).Table("library_media_file_episodes AS e").
 		Joins("JOIN library_media_files AS f ON f.id = e.media_file_id").
-		Select("f.title_id AS title_id, COUNT(DISTINCT e.episode_id) AS with_file, "+
-			"COUNT(DISTINCT CASE WHEN f.available_at IS NOT NULL THEN e.episode_id END) AS available").
-		Where("f.title_id IN ?", titles).Group("f.title_id").Scan(&episodes).Error
+		Select("f.title_id AS title_id, e.episode_id AS episode_id, MAX(f.available_at IS NOT NULL) AS available").
+		Where("f.title_id IN ?", titles).Group("f.title_id, e.episode_id").Scan(&episodes).Error
 	if err != nil {
 		return nil, err
 	}
-	byTitle := make(map[domain.TitleID]api.TitleCoverage, len(titles))
-	for _, s := range sizes {
-		c := byTitle[s.TitleID]
-		c.SizeBytes = s.Size
-		byTitle[s.TitleID] = c
-	}
 	for _, e := range episodes {
-		c := byTitle[e.TitleID]
-		c.EpisodesWithFile, c.EpisodesAvailable = e.WithFile, e.Available
-		byTitle[e.TitleID] = c
+		files, ok := covered[e.TitleID]
+		if !ok {
+			files = TitleFiles{Episodes: map[domain.EpisodeID]bool{}}
+			covered[e.TitleID] = files
+		}
+		files.Episodes[e.EpisodeID] = e.Available
 	}
-	for _, title := range titles {
-		c := byTitle[title]
-		c.Title = title
-		coverage = append(coverage, c)
-	}
-	return coverage, nil
+	return covered, nil
 }
 
 // RootFolder is a library folder Library imports into.
@@ -364,6 +370,42 @@ func (r *Repository) RootFolders(ctx context.Context) ([]RootFolder, error) {
 		folders = append(folders, row.folder())
 	}
 	return folders, nil
+}
+
+// FolderUse is what a root folder holds: titles with tracked files, and folders in scan review.
+type FolderUse struct {
+	Titles  int
+	Reviews int
+}
+
+// RootFolderUse counts the use of each root folder by its ID. A folder with no use is absent.
+func (r *Repository) RootFolderUse(ctx context.Context) (map[string]FolderUse, error) {
+	type count struct {
+		RootFolderID string
+		N            int
+	}
+	var titles, reviews []count
+	conn := r.db.Read(ctx)
+	if err := conn.Model(&mediaFileRow{}).Select("root_folder_id, COUNT(DISTINCT title_id) AS n").
+		Group("root_folder_id").Scan(&titles).Error; err != nil {
+		return nil, err
+	}
+	if err := conn.Model(&scanFolderRow{}).Select("root_folder_id, COUNT(*) AS n").
+		Group("root_folder_id").Scan(&reviews).Error; err != nil {
+		return nil, err
+	}
+	use := map[string]FolderUse{}
+	for _, c := range titles {
+		u := use[c.RootFolderID]
+		u.Titles = c.N
+		use[c.RootFolderID] = u
+	}
+	for _, c := range reviews {
+		u := use[c.RootFolderID]
+		u.Reviews = c.N
+		use[c.RootFolderID] = u
+	}
+	return use, nil
 }
 
 // rootFolderFor is the oldest root folder of a kind; imports go there.

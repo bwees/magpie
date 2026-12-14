@@ -1,12 +1,13 @@
 import type {
 	StorageDiskResponse,
 	StorageGroupResponse,
+	StorageScope,
 	StorageThresholdsResponse,
 	StorageTitleResponse,
 	WatchResponse
 } from '$lib/sdk';
+import { formatRelative } from '$lib/format';
 import { MediaKind } from '$lib/library/library';
-import { formatSize } from '$lib/search/format';
 
 /** Mirrors the Go `library.SuggestionReason` values. */
 export enum SuggestionReason {
@@ -123,6 +124,21 @@ export function unitsOf(title: StorageTitleResponse): StorageUnit[] {
 	return title.seasons.map((group) => ({ key: unitKey(title.title, group.season), title, group }));
 }
 
+/**
+ * The units' seasons, or the whole series only when wholeSeries is set. A scope never widens to the
+ * series by itself: a season without files can still be wanted.
+ */
+export function scopeOf(
+	title: StorageTitleResponse,
+	units: StorageUnit[],
+	wholeSeries = false
+): StorageScope {
+	if (!isSeries(title)) return { titleId: title.title, seasons: [], wholeSeries: false };
+	if (wholeSeries) return { titleId: title.title, seasons: [], wholeSeries: true };
+	const seasons = units.flatMap((unit) => unit.group.season ?? []);
+	return { titleId: title.title, seasons, wholeSeries: false };
+}
+
 export function sumBytes(units: StorageUnit[]): number {
 	return units.reduce((total, unit) => total + unit.group.sizeBytes, 0);
 }
@@ -144,6 +160,32 @@ export function sectionsFor(titles: StorageTitleResponse[], query: string): Stor
 		const units = rows.flatMap((row) => row.units);
 		return { section, rows, units, sizeBytes: sumBytes(units) };
 	}).filter((view) => view.units.length > 0);
+}
+
+/** What the suggestion sections can free together, for the summary at the top of the page. */
+export interface SuggestionSummary {
+	sections: StorageSectionView[];
+	sizeBytes: number;
+	units: number;
+}
+
+export function suggestionSummary(titles: StorageTitleResponse[]): SuggestionSummary {
+	const sections = sectionsFor(titles, '').filter((view) =>
+		SUGGESTION_SECTIONS.includes(view.section)
+	);
+	return {
+		sections,
+		sizeBytes: sections.reduce((total, view) => total + view.sizeBytes, 0),
+		units: sections.reduce((total, view) => total + view.units.length, 0)
+	};
+}
+
+const SECTION_REASON: Partial<Record<StorageSection, SuggestionReason>> =
+	Object.fromEntries(SECTION_REASONS);
+
+/** The units' reasons, less the one that their section already names. */
+export function alsoReasons(section: StorageSection, units: StorageUnit[]): SuggestionReason[] {
+	return combinedReasons(units).filter((reason) => reason !== SECTION_REASON[section]);
 }
 
 /** The plays of several units together; viewers is the most any one unit had. */
@@ -183,25 +225,6 @@ export function seasonsSummary(units: StorageUnit[]): string {
 	return seasons.map(short).join(', ');
 }
 
-const MS_PER_DAY = 86_400_000;
-
-const RELATIVE_UNITS: { unit: Intl.RelativeTimeFormatUnit; days: number }[] = [
-	{ unit: 'year', days: 365 },
-	{ unit: 'month', days: 30 },
-	{ unit: 'week', days: 7 },
-	{ unit: 'day', days: 1 }
-];
-
-const relativeFormat = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
-
-/** "3 months ago", "yesterday", "today". */
-export function formatAge(iso: string, now: number): string {
-	const days = (now - Date.parse(iso)) / MS_PER_DAY;
-	const match = RELATIVE_UNITS.find((unit) => days >= unit.days);
-	if (!match) return 'today';
-	return relativeFormat.format(-Math.floor(days / match.days), match.unit);
-}
-
 export const NEVER_WATCHED_LABEL = 'Never';
 /** Marked played in Jellyfin without a play date. */
 export const WATCHED_UNDATED_LABEL = 'Watched';
@@ -209,19 +232,7 @@ export const WATCHED_UNDATED_LABEL = 'Watched';
 export function formatLastWatched(watch: WatchResponse, now: number): string {
 	if (!watch.started) return NEVER_WATCHED_LABEL;
 	if (!watch.lastPlayedAt) return WATCHED_UNDATED_LABEL;
-	return formatAge(watch.lastPlayedAt, now);
-}
-
-const BYTES_PER_TB = 1024 ** 4;
-const TERABYTES = new Intl.NumberFormat('en', {
-	maximumFractionDigits: 2,
-	minimumFractionDigits: 1
-});
-
-/** Like formatSize, with TB from a terabyte up. */
-export function formatStorageSize(bytes: number): string {
-	if (bytes >= BYTES_PER_TB) return `${TERABYTES.format(bytes / BYTES_PER_TB)} TB`;
-	return formatSize(bytes);
+	return formatRelative(watch.lastPlayedAt, now);
 }
 
 /** A disk's bar: Magpie's files, everything else and what's free, as fractions of its size. */

@@ -32,10 +32,6 @@ type Reader interface {
 	// AvailableEpisodes returns the title's episodes whose files are available.
 	// A movie or a title without available files returns an empty slice.
 	AvailableEpisodes(ctx context.Context, title domain.TitleID) ([]domain.EpisodeID, error)
-	// Coverage returns per-title file coverage for the TV page, one entry per requested title in input
-	// order: episodes with a file and episodes available. Titles without files return zero
-	// counts, not ErrNotFound.
-	Coverage(ctx context.Context, titles []domain.TitleID) ([]TitleCoverage, error)
 }
 
 type MediaFile struct {
@@ -60,13 +56,6 @@ type MediaFile struct {
 // FileFilter narrows FilesForTitles. Transcoded nil keeps every file.
 type FileFilter struct {
 	Transcoded *bool
-}
-
-type TitleCoverage struct {
-	Title             domain.TitleID
-	EpisodesWithFile  int
-	EpisodesAvailable int
-	SizeBytes         int64
 }
 
 type ProcessingSource struct {

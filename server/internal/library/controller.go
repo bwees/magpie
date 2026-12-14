@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +19,8 @@ import (
 	"github.com/go-fuego/fuego"
 )
 
+var coverageSorts = []CoverageSort{CoverageSortInput, CoverageSortMissing}
+
 const (
 	tagLibrary = "library"
 
@@ -28,6 +31,7 @@ const (
 	queryTitles      = "titles"
 	queryTranscoded  = "transcoded"
 	queryStatus      = "status"
+	querySort        = "sort"
 	listSeparator    = ","
 
 	// maxBatchTitles bounds one library-table lookup.
@@ -36,7 +40,6 @@ const (
 	TypeFileNotFound        problem.Type = "urn:magpie:problem:file-not-found"
 	TypeRootFolderNotFound  problem.Type = "urn:magpie:problem:root-folder-not-found"
 	TypeRootFolderExists    problem.Type = "urn:magpie:problem:root-folder-exists"
-	TypeRootFolderInUse     problem.Type = "urn:magpie:problem:root-folder-in-use"
 	TypeInvalidRootFolder   problem.Type = "urn:magpie:problem:invalid-root-folder"
 	TypeImportNotFound      problem.Type = "urn:magpie:problem:import-not-found"
 	TypeImportNotStopped    problem.Type = "urn:magpie:problem:import-not-stopped"
@@ -98,6 +101,7 @@ type MediaFileResponse struct {
 // TitleCoverageResponse is one series row's coverage on the TV page.
 type TitleCoverageResponse struct {
 	Title             domain.TitleID `json:"title" validate:"required"`
+	EpisodesWanted    int            `json:"episodesWanted" validate:"required"`
 	EpisodesWithFile  int            `json:"episodesWithFile" validate:"required"`
 	EpisodesAvailable int            `json:"episodesAvailable" validate:"required"`
 	SizeBytes         int64          `json:"sizeBytes" validate:"required"`
@@ -110,6 +114,10 @@ type RootFolderResponse struct {
 	Path string           `json:"path"`
 	// Link is HARDLINK (same filesystem as the downloads), COPY or UNKNOWN.
 	Link LinkMode `json:"link"`
+	// TitleCount is how many titles have tracked files in the folder. Removal stops tracking these files.
+	TitleCount int `json:"titleCount" validate:"required"`
+	// ReviewCount is how many of its folders wait in scan review. Removal deletes these records.
+	ReviewCount int `json:"reviewCount" validate:"required"`
 }
 
 type AddRootFolderRequest struct {
@@ -189,8 +197,9 @@ func (c *Controller) Register(s *fuego.Server) {
 		fuego.OptionQueryBool(queryTranscoded, "With titles: only transcoded (true) or not transcoded (false) files"))
 	fuego.Get(s, "/library/coverage", c.coverage, tags,
 		fuego.OptionOperationID("getCoverage"),
-		fuego.OptionSummary("Episodes with a file, episodes available and size per title, in input order (admin)"),
-		fuego.OptionQueryArray(queryTitles, "Title IDs, at most 500", reflect.String))
+		fuego.OptionSummary("Wanted episodes, those with a file and those available, and size per title, in input order or sorted (admin)"),
+		fuego.OptionQueryArray(queryTitles, "Title IDs, at most 500", reflect.String),
+		fuego.OptionQuery(querySort, "MISSING puts the most missing wanted episodes first; left out keeps the input order"))
 	fuego.Get(s, "/library/files/{id}", c.file, tags,
 		fuego.OptionPath(pathFileID, "Media file ID"),
 		fuego.OptionOperationID("getMediaFile"),
@@ -210,7 +219,7 @@ func (c *Controller) Register(s *fuego.Server) {
 	fuego.Delete(s, "/library/root-folders/{id}", c.removeRootFolder, tags,
 		fuego.OptionPath(pathRootFolderID, "Root folder ID"),
 		fuego.OptionOperationID("removeRootFolder"),
-		fuego.OptionSummary("Forget a root folder that holds no media files (admin)"),
+		fuego.OptionSummary("Forget a root folder and stop tracking its media files; the files stay on disk (admin)"),
 		fuego.OptionDefaultStatusCode(http.StatusNoContent))
 	fuego.Get(s, "/library/hardlink-check", c.hardlinkCheck, tags,
 		fuego.OptionOperationID("getHardlinkCheck"),
@@ -288,7 +297,11 @@ func (c *Controller) coverage(ctx fuego.ContextNoBody) ([]TitleCoverageResponse,
 	if err != nil {
 		return nil, err
 	}
-	coverage, err := c.library.Coverage(ctx.Context(), titles)
+	order := CoverageSort(ctx.QueryParam(querySort))
+	if !slices.Contains(coverageSorts, order) {
+		return nil, problem.New(problem.TypeBadRequest, http.StatusBadRequest, "sort must be MISSING or left out")
+	}
+	coverage, err := c.library.Coverage(ctx.Context(), titles, order)
 	if err != nil {
 		return nil, err
 	}
@@ -451,8 +464,6 @@ func libraryProblem(err error) error {
 		return problem.New(TypeRootFolderNotFound, http.StatusNotFound, "No such root folder")
 	case errors.Is(err, ErrRootFolderExists):
 		return problem.New(TypeRootFolderExists, http.StatusConflict, "That folder is already a root folder")
-	case errors.Is(err, ErrRootFolderInUse):
-		return problem.New(TypeRootFolderInUse, http.StatusConflict, "The root folder still holds media files")
 	case errors.Is(err, ErrInvalidRootFolder):
 		return problem.New(TypeInvalidRootFolder, http.StatusBadRequest, strings.TrimPrefix(err.Error(), ErrInvalidRootFolder.Error()+": "))
 	case errors.Is(err, ErrImportNotFound):
@@ -494,7 +505,9 @@ func mediaFileResponse(f api.MediaFile) MediaFileResponse {
 }
 
 func rootFolderResponse(f FolderLink) RootFolderResponse {
-	return RootFolderResponse{ID: f.ID, Kind: f.Kind, Path: f.Path, Link: f.Link}
+	return RootFolderResponse{
+		ID: f.ID, Kind: f.Kind, Path: f.Path, Link: f.Link, TitleCount: f.TitleCount, ReviewCount: f.ReviewCount,
+	}
 }
 
 func rootFolderResponses(folders []FolderLink) []RootFolderResponse {

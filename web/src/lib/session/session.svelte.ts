@@ -38,9 +38,9 @@ export function isAuthRoute(pathname: string): boolean {
 }
 
 /**
- * Where a visitor on pathname must go, or undefined to stay. The wizard is reachable only while no admin
- * exists, or right after the admin was created in this tab; once left, it can't be reopened.
- * Non-admins are sent home from pages their role may not open.
+ * Where a visitor on pathname must go, or undefined to stay. The wizard is open while no admin exists,
+ * and for the admin until they finish it. A reload goes back to the wizard. Non-admins are sent home
+ * from pages their role may not open.
  */
 export function redirectFor(
 	status: SessionStatus,
@@ -54,8 +54,9 @@ export function redirectFor(
 		case SessionStatus.SIGNED_OUT:
 			return pathname === AuthRoute.SIGN_IN ? undefined : AuthRoute.SIGN_IN;
 		case SessionStatus.SIGNED_IN:
+			if (wizardActive) return pathname === AuthRoute.SETUP ? undefined : AuthRoute.SETUP;
 			if (pathname === AuthRoute.SIGN_IN) return HOME;
-			if (pathname === AuthRoute.SETUP && !wizardActive) return HOME;
+			if (pathname === AuthRoute.SETUP) return HOME;
 			if (!mayOpen(pathname, role)) return HOME;
 			return undefined;
 		default:
@@ -79,9 +80,9 @@ export class SessionState {
 	}
 
 	/** Called after setup or sign-in returned the user and set the session cookie. */
-	signedIn(user: MeResponse, { startWizard = false } = {}): void {
+	signedIn(user: MeResponse): void {
 		this.user = user;
-		this.wizardActive = startWizard;
+		this.wizardActive = user.setupInProgress;
 		this.status = SessionStatus.SIGNED_IN;
 	}
 
@@ -111,6 +112,16 @@ export class SessionState {
 	/** Admins always may; requesters need the "manage files" toggle, and then only for titles they may see. */
 	get canManageFiles(): boolean {
 		return this.isAdmin || (this.user?.permissions.manageFiles ?? false);
+	}
+
+	/** Monitoring, the quality profile, title settings and removal. The server allows them to admins only. */
+	get canManageTitle(): boolean {
+		return this.isAdmin;
+	}
+
+	/** Requesters ask for more seasons of a tracked series. Admins change monitoring directly. */
+	get canRequestSeasons(): boolean {
+		return this.user !== undefined && !this.canManageTitle;
 	}
 
 	get navRole(): NavRole {

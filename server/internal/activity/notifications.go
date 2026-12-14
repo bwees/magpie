@@ -49,6 +49,7 @@ type NotificationURL struct {
 	LastError  string
 }
 
+// NewNotificationURL is a URL to add. Nil Kinds means the role's default kinds; an empty list means none.
 type NewNotificationURL struct {
 	Label string
 	URL   string
@@ -80,7 +81,7 @@ func (s *Service) Notify(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
 		if !ok {
 			continue
 		}
-		if !spec.OptIn {
+		if !spec.OptIn && !n.ExternalOnly {
 			if err := s.notifyInApp(ctx, tx, ev, n); err != nil {
 				return err
 			}
@@ -115,10 +116,19 @@ func (s *Service) notifyInApp(ctx context.Context, tx *gorm.DB, ev bus.Event, n 
 	if err != nil {
 		return err
 	}
+	var key attentionKey
+	var resolved *time.Time
+	if n.Attention != nil {
+		key = *n.Attention
+		if resolved, err = s.repo.clearedAfter(tx, key.Kind, key.Ref, ev.ID); err != nil {
+			return err
+		}
+	}
 	for _, user := range recipients {
 		row := notificationRow{
 			ID: string(domain.NewID[notificationID]()), UserID: string(user.ID), EventID: ev.ID, Kind: n.Kind,
 			Title: n.Title, Body: n.Body, Link: n.Link, CreatedAt: ev.OccurredAt.UTC(),
+			AttentionKind: key.Kind, AttentionRef: key.Ref, ResolvedAt: resolved,
 		}
 		added, err := s.repo.addNotification(tx, &row)
 		if err != nil {
@@ -273,7 +283,11 @@ func (s *Service) AddNotificationURL(ctx context.Context, viewer domain.Principa
 	if err := s.sender.Validate(raw); err != nil {
 		return NotificationURL{}, err
 	}
-	kinds, err := allowedKinds(viewer, in.Kinds)
+	requested := in.Kinds
+	if requested == nil {
+		requested = defaultKinds(viewer.Admin)
+	}
+	kinds, err := allowedKinds(viewer, requested)
 	if err != nil {
 		return NotificationURL{}, err
 	}

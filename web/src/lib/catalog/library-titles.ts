@@ -5,7 +5,15 @@ import type { MediaKind } from './title-page.svelte';
 export enum TitleSort {
 	NAME = 'NAME',
 	ADDED = 'ADDED',
-	YEAR = 'YEAR'
+	YEAR = 'YEAR',
+	/** The soonest next episode first. */
+	NEXT_AIRING = 'NEXT_AIRING'
+}
+
+/** How the Movies and TV pages show their titles. */
+export enum LibraryLayout {
+	GRID = 'GRID',
+	LIST = 'LIST'
 }
 
 /** Lists the library's titles of one kind. The SDK in the app, a fake in tests. */

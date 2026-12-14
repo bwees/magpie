@@ -11,6 +11,7 @@ import {
 	type UpdateTranscodeSettingsRequest
 } from '$lib/sdk';
 import { LoadStatus } from '$lib/load-status';
+import { countChanges, type UnsavedSection } from '$lib/settings/form/settings-form.svelte';
 import type { Notifier } from './gpu-jobs-manager.svelte';
 import {
 	BITRATE_CAP_MBPS,
@@ -44,7 +45,7 @@ type Override = number | null;
 const EMPTY_BACKLOG: BacklogResponse = { backlog: 0, eligible: 0, skipped: {} };
 
 /** State and actions behind Settings → Transcode. */
-export class TranscodeSettingsManager {
+export class TranscodeSettingsManager implements UnsavedSection {
 	status = $state(LoadStatus.LOADING);
 	error = $state('');
 	saving = $state(false);
@@ -107,6 +108,10 @@ export class TranscodeSettingsManager {
 		this.saved !== null && !sameSettings(this.#request(), toUpdate(this.saved))
 	);
 
+	readonly dirtyCount = $derived(
+		this.saved === null ? 0 : countChanges(this.#request(), toUpdate(this.saved))
+	);
+
 	readonly canSave = $derived(this.dirty && this.valid && !this.saving);
 
 	async load(): Promise<void> {
@@ -122,15 +127,18 @@ export class TranscodeSettingsManager {
 		}
 	}
 
-	async save(): Promise<void> {
-		if (!this.canSave) return;
+	/** Returns false when the values are out of range or the server rejects them. */
+	async save(): Promise<boolean> {
+		if (!this.canSave) return false;
 		this.saving = true;
 		try {
 			this.#apply(await this.#api.save(this.#request()));
 			this.#notify.success('Transcode settings saved.');
 			this.backlog = await this.#api.backlog();
+			return true;
 		} catch (error) {
 			this.#notify.error(apiErrorMessage(error, 'Could not save the transcode settings.'));
+			return false;
 		} finally {
 			this.saving = false;
 		}

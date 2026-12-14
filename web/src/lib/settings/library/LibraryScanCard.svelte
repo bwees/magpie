@@ -1,11 +1,12 @@
 <script lang="ts">
 	import FolderSearch from '@lucide/svelte/icons/folder-search';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
+	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { Switch } from '$lib/components/ui/switch';
-	import { formatWhen } from '$lib/activity/format';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import { LoadStatus } from '$lib/load-status';
 	import type { LibraryScanManager } from './library-scan.svelte';
 
@@ -43,7 +44,7 @@
 						<LoaderCircle class="mr-1 inline size-4 animate-spin align-text-bottom text-primary" />
 						Scanning the root folders…
 					{:else if scan.scan?.finishedAt}
-						Last scan {formatWhen(scan.scan.finishedAt)} reported {scan.scan.reported}
+						Last scan <RelativeTime at={scan.scan.finishedAt} /> reported {scan.scan.reported}
 						{scan.scan.reported === 1 ? 'folder' : 'folders'}.
 					{:else}
 						The library hasn't been scanned yet.
@@ -83,10 +84,20 @@
 				</div>
 				<Switch
 					id="rename-matched"
-					checked={scan.scan?.renameMatched ?? false}
-					onCheckedChange={(checked) => scan.setRenameMatched(checked)}
+					bind:checked={
+						() => scan.scan?.renameMatched ?? false, (checked) => scan.requestRenameMatched(checked)
+					}
 				/>
 			</div>
 		{/if}
 	</Card.Content>
 </Card.Root>
+
+<ConfirmDialog
+	open={scan.confirmingRename}
+	title="Move matched files on scan?"
+	effect="From the next scan, Magpie moves the videos and subtitles of each matched folder to the Jellyfin naming below. Players and tools that use the old paths lose them."
+	confirmLabel="Turn on moves"
+	onConfirm={() => scan.confirmRename()}
+	onCancel={() => scan.cancelRename()}
+/>

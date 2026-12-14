@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"magpie/internal/domain"
+	"magpie/internal/library/api"
 
 	"gorm.io/gorm"
 )
@@ -15,7 +16,6 @@ import (
 var (
 	ErrInvalidRootFolder = errors.New("library: invalid root folder")
 	ErrRootFolderExists  = errors.New("library: that folder is already a root folder")
-	ErrRootFolderInUse   = errors.New("library: the root folder still holds media files")
 )
 
 // writeProbeName is created and removed in a new root folder to check that Magpie can write there.
@@ -33,10 +33,14 @@ const (
 	LinkUnknown LinkMode = "UNKNOWN"
 )
 
-// FolderLink is one root folder's result in the hardlink check.
+// FolderLink is one root folder's result in the hardlink check, with what the folder holds.
 type FolderLink struct {
 	RootFolder
 	Link LinkMode
+	// TitleCount is how many titles have tracked files in the folder.
+	TitleCount int
+	// ReviewCount is how many of its folders wait in scan review. Removal deletes these records.
+	ReviewCount int
 }
 
 // HardlinkCheck says whether imports from qBittorrent's download folder can be hardlinks.
@@ -88,15 +92,18 @@ func (s *Service) AddRootFolder(ctx context.Context, kind domain.MediaKind, path
 	return check.Folders[0], nil
 }
 
-// RemoveRootFolder forgets an empty root folder; its files on disk are left alone.
+// RemoveRootFolder forgets a root folder and the files in it, publishing FileDeleted{ROOT_FOLDER_REMOVED}
+// for each. The files stay on disk.
 func (s *Service) RemoveRootFolder(ctx context.Context, id string) error {
 	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		var files int64
-		if err := tx.Model(&mediaFileRow{}).Where("root_folder_id = ?", id).Count(&files).Error; err != nil {
+		files, err := filesIn(tx, "root_folder_id = ?", id)
+		if err != nil {
 			return err
 		}
-		if files > 0 {
-			return ErrRootFolderInUse
+		for _, f := range files {
+			if err := s.forgetFile(tx, f.MediaFile, api.DeleteRootFolderRemoved); err != nil {
+				return err
+			}
 		}
 		result := tx.Where("id = ?", id).Delete(&rootFolderRow{})
 		if result.Error == nil && result.RowsAffected == 0 {
@@ -115,7 +122,16 @@ func (s *Service) HardlinkCheck(ctx context.Context) (HardlinkCheck, error) {
 	if err != nil {
 		return HardlinkCheck{}, err
 	}
-	return s.linksTo(ctx, folders), nil
+	use, err := s.deps.Repo.RootFolderUse(ctx)
+	if err != nil {
+		return HardlinkCheck{}, err
+	}
+	check := s.linksTo(ctx, folders)
+	for i, folder := range check.Folders {
+		check.Folders[i].TitleCount = use[folder.ID].Titles
+		check.Folders[i].ReviewCount = use[folder.ID].Reviews
+	}
+	return check, nil
 }
 
 func (s *Service) linksTo(ctx context.Context, folders []RootFolder) HardlinkCheck {

@@ -1,22 +1,33 @@
-import type { AgentResponse, HistoryEntryResponse } from '$lib/sdk';
+import type { AgentResponse, HistoryEntryResponse, ImportResponse } from '$lib/sdk';
+import { StatusTone } from '$lib/components/status';
+import { plural } from '$lib/format';
+import type { ImportActions } from './problems-inbox.svelte';
+import type { Run } from './run-log';
 import { BlocklistManager } from '$lib/downloads/blocklist-manager.svelte';
 import { DownloadsManager } from '$lib/downloads/downloads-manager.svelte';
 import { Throughput } from '$lib/downloads/throughput.svelte';
 import { ImportsManager } from '$lib/library/imports-manager.svelte';
-import { AgentsManager } from '$lib/transcode/agents-manager.svelte';
+import { LoadStatus } from '$lib/load-status';
+import { AgentsManager, LoadState as AgentsLoad } from '$lib/transcode/agents-manager.svelte';
 import { GpuJobsManager } from '$lib/transcode/gpu-jobs-manager.svelte';
 import { SLOT_STATES } from '$lib/transcode/gpu-jobs';
-import { SDK_SOURCE, type ActivitySource, type LiveEvents } from './activity-source';
-import { ActivityHistory } from './activity-history.svelte';
+import type { LiveEvents } from './activity-source';
+import { HistoryCategory } from './event-kinds';
+import { HistoryPage, SDK_HISTORY } from './history-page.svelte';
 
 /** The panels that slide over the board. */
 export enum ActivitySheet {
-	HISTORY = 'HISTORY',
 	BLOCKLIST = 'BLOCKLIST',
 	QUEUE = 'QUEUE'
 }
 
-export const RECENT_ENTRIES = 5;
+/** Recent on the Activity page shows this many runs. The rest are on the History page. */
+export const RECENT_RUNS = 5;
+
+export interface LiveCount {
+	label: string;
+	tone: StatusTone;
+}
 
 export interface BoardParts {
 	downloads: DownloadsManager;
@@ -24,24 +35,20 @@ export interface BoardParts {
 	jobs: GpuJobsManager;
 	agents: AgentsManager;
 	blocklist: BlocklistManager;
-	history: ActivityHistory;
+	history: HistoryPage;
 }
 
-function sdkParts(source: ActivitySource): BoardParts {
+function sdkParts(): BoardParts {
 	return {
 		downloads: new DownloadsManager(),
 		imports: new ImportsManager(),
 		jobs: new GpuJobsManager(),
 		agents: new AgentsManager(),
 		blocklist: new BlocklistManager(),
-		history: new ActivityHistory(source)
+		history: new HistoryPage(SDK_HISTORY, { category: HistoryCategory.ALL, search: '' })
 	};
 }
 
-/**
- * The Activity page: what is downloading, importing and running on agents, with what needs you on top.
- * File managers see only their downloads.
- */
 export class ActivityBoard {
 	readonly admin: boolean;
 	readonly downloads: DownloadsManager;
@@ -49,14 +56,15 @@ export class ActivityBoard {
 	readonly jobs: GpuJobsManager;
 	readonly agents: AgentsManager;
 	readonly blocklist: BlocklistManager;
-	readonly history: ActivityHistory;
+	readonly history: HistoryPage;
 	readonly throughput: Throughput;
 
 	/** Kept after closing, so the panel keeps its content while it slides out. */
 	sheet = $state<ActivitySheet | undefined>();
 	sheetOpen = $state(false);
+	#online: () => boolean = () => true;
 
-	constructor(admin: boolean, parts: BoardParts = sdkParts(SDK_SOURCE)) {
+	constructor(admin: boolean, parts: BoardParts = sdkParts()) {
 		this.admin = admin;
 		this.downloads = parts.downloads;
 		this.imports = parts.imports;
@@ -64,11 +72,15 @@ export class ActivityBoard {
 		this.agents = parts.agents;
 		this.blocklist = parts.blocklist;
 		this.history = parts.history;
-		this.throughput = new Throughput(this.downloads);
+		this.throughput = new Throughput(this.downloads, { online: () => this.#online() });
 	}
 
-	/** Loads what the user may see and follows it until the returned function is called. */
-	start(live: LiveEvents): () => void {
+	/**
+	 * Loads what the user may see and follows it until the returned function is called. online says
+	 * whether the live connection is open; the speed charts stop while it is not.
+	 */
+	start(live: LiveEvents, online: () => boolean = () => true): () => void {
+		this.#online = online;
 		void this.downloads.load().then(() => this.throughput.record());
 		const stops = [this.downloads.watch(live), this.throughput.start()];
 		if (this.admin) {
@@ -77,7 +89,7 @@ export class ActivityBoard {
 				this.jobs.load(),
 				this.agents.load(),
 				this.blocklist.load(),
-				this.history.feed.load()
+				this.history.load()
 			]);
 			stops.push(
 				this.imports.watch(live),
@@ -90,18 +102,24 @@ export class ActivityBoard {
 		return () => stops.forEach((stop) => stop());
 	}
 
-	/** Stopped imports, failed jobs, and one row for files no agent can encode yet. */
-	get needsYouCount(): number {
-		const waiting = this.jobs.waitingForAgent > 0 ? 1 : 0;
-		return this.imports.count + this.jobs.failed.length + waiting;
+	/** "Needs you" runs Map files and Remove & blocklist here, because this page holds the imports. */
+	readonly importActions: ImportActions = {
+		mapFiles: (download) => {
+			const imp = this.#importOf(download);
+			if (imp) this.imports.openMapping(imp);
+		},
+		removeAndBlocklist: (download) => {
+			const imp = this.#importOf(download);
+			if (imp) this.imports.askRemove(imp);
+		}
+	};
+
+	#importOf(download: string): ImportResponse | undefined {
+		return this.imports.imports.find((imp) => imp.download === download);
 	}
 
-	get recent(): HistoryEntryResponse[] {
-		return this.history.feed.entries.slice(0, RECENT_ENTRIES);
-	}
-
-	totalSlots(agent: AgentResponse): number {
-		return agent.devices.reduce((total, device) => total + device.slots, 0);
+	get recent(): Run<HistoryEntryResponse>[] {
+		return this.history.runs.slice(0, RECENT_RUNS);
 	}
 
 	/** Prefetched jobs download ahead without a slot, as the scheduler counts them. */
@@ -109,6 +127,27 @@ export class ActivityBoard {
 		return this.jobs.jobs.filter(
 			(job) => job.agent === agent.id && !job.prefetched && SLOT_STATES.includes(job.state)
 		).length;
+	}
+
+	/**
+	 * "Live now" on top of the page. Empty when nothing downloads or runs on a GPU, and undefined
+	 * until the counts load.
+	 */
+	get liveNow(): LiveCount[] | undefined {
+		const loaded =
+			this.downloads.status === LoadStatus.READY &&
+			this.jobs.status === LoadStatus.READY &&
+			this.agents.loadState === AgentsLoad.READY;
+		if (!loaded) return undefined;
+		const downloading = this.downloads.active.length;
+		const running = this.jobs.running.length;
+		if (downloading + running === 0) return [];
+		const online = this.agents.agents.filter((agent) => agent.online).length;
+		return [
+			{ label: `${downloading} downloading`, tone: StatusTone.ACQUIRING },
+			{ label: plural(running, 'GPU job', 'GPU jobs'), tone: StatusTone.PROCESSING },
+			{ label: `${plural(online, 'agent', 'agents')} online`, tone: StatusTone.DONE }
+		];
 	}
 
 	open(sheet: ActivitySheet): void {

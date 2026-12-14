@@ -1,17 +1,19 @@
 <script lang="ts">
+	import EmptyState from '$lib/components/EmptyState.svelte';
+	import LoadState from '$lib/components/LoadState.svelte';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import SkipForward from '@lucide/svelte/icons/skip-forward';
 	import X from '@lucide/svelte/icons/x';
-	import HoverPopover from '$lib/components/HoverPopover.svelte';
+	import DetailPopover from '$lib/components/DetailPopover.svelte';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
-	import { Skeleton } from '$lib/components/ui/skeleton';
 	import ProgressBar from '$lib/downloads/ProgressBar.svelte';
-	import { LoadStatus } from '$lib/load-status';
 	import { SettingsSection, settingsPath } from '$lib/settings/sections';
 	import { SKIP_LABELS } from './transcode-settings';
 	import type { GpuJobsManager } from './gpu-jobs-manager.svelte';
-	import { detailLabel, jobName, kindLabel, stateLabel } from './gpu-jobs';
+	import { StatusTone, TONE_TEXT } from '$lib/components/status';
+	import { cn } from '$lib/utils';
+	import { detailLabel, isWaiting, jobName, kindLabel, stateLabel } from './gpu-jobs';
 
 	let { manager, onShowQueue }: { manager: GpuJobsManager; onShowQueue: () => void } = $props();
 
@@ -19,7 +21,7 @@
 </script>
 
 <section aria-labelledby="gpu-work">
-	<h2 id="gpu-work" class="mb-3 text-sm font-semibold">
+	<h2 id="gpu-work" class="type-section mb-3">
 		GPU work
 		{#if manager.running.length > 0}
 			<span class="ml-1 font-normal text-muted-foreground tabular-nums">
@@ -28,25 +30,18 @@
 		{/if}
 	</h2>
 
-	{#if manager.status === LoadStatus.LOADING}
-		<div class="flex flex-col gap-2" aria-busy="true" aria-label="Loading GPU jobs">
-			{#each { length: SKELETON_ROWS }, i (i)}
-				<Skeleton class="h-14 w-full rounded-lg" />
-			{/each}
-		</div>
-	{:else if manager.status === LoadStatus.ERROR}
-		<div
-			class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm"
-			role="alert"
-		>
-			<span class="text-destructive">{manager.error}</span>
-			<Button variant="outline" size="sm" onclick={() => manager.load()}>Retry</Button>
-		</div>
-	{:else}
+	<LoadState
+		block={{ status: manager.status, error: manager.error, empty: false }}
+		what="GPU jobs"
+		empty=""
+		onRetry={() => manager.load()}
+		rows={SKELETON_ROWS}
+		rowClass="h-14"
+	>
 		{#if manager.running.length === 0}
-			<p class="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+			<EmptyState>
 				Nothing is running. Files queue here once they meet their quality cutoff.
-			</p>
+			</EmptyState>
 		{:else}
 			<ul class="divide-y rounded-xl border">
 				{#each manager.running as job (job.id)}
@@ -59,12 +54,26 @@
 									{kindLabel(job)}{job.agentName ? ` · ${job.agentName}` : ''}
 								</span>
 							</div>
-							<div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-								<div class="min-w-40 flex-1"><ProgressBar progress={job.progress} /></div>
-								<span class="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+							{#if isWaiting(job)}
+								<p class={cn('mt-1 text-xs', TONE_TEXT[StatusTone.WAITING])}>
 									{stateLabel(job)} · {detailLabel(job, manager.details.get(job.id))}
-								</span>
-							</div>
+								</p>
+							{:else}
+								<div class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+									<div class="min-w-40 flex-1">
+										<ProgressBar
+											progress={job.progress}
+											label={`${stateLabel(job)} progress for ${jobName(job)}`}
+										/>
+									</div>
+									<span class="text-xs whitespace-nowrap tabular-nums">
+										<span class={TONE_TEXT[StatusTone.PROCESSING]}>{stateLabel(job)}</span>
+										<span class="text-muted-foreground">
+											· {detailLabel(job, manager.details.get(job.id))}</span
+										>
+									</span>
+								</div>
+							{/if}
 						</div>
 						<Button
 							size="icon-sm"
@@ -100,7 +109,7 @@
 					</Button>
 				{/if}
 				{#if manager.skipReasons.length > 0}
-					<HoverPopover class="w-64" align="start">
+					<DetailPopover class="w-64" align="start">
 						{#snippet trigger(props)}
 							<Button
 								{...props}
@@ -125,9 +134,9 @@
 								class="text-primary underline-offset-4 hover:underline">Transcode settings</a
 							>
 						</div>
-					</HoverPopover>
+					</DetailPopover>
 				{/if}
 			</div>
 		{/if}
-	{/if}
+	</LoadState>
 </section>

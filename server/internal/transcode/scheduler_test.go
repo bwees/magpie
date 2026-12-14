@@ -302,3 +302,13 @@ func TestFreeSlotsCountsEachDevice(t *testing.T) {
 		t.Fatalf("free = %v, want %v", free, want)
 	}
 }
+
+const thirdDevice = "cuda:1"
+
+// mixedAgent has a GPU capped at one session, a GPU at the override of two and an unhealthy GPU.
+func mixedAgent() (api.Agent, int) {
+	two := 2
+	agent := onlineAgent(device(testDevice, maxSessions(1)), device(secondDevice), device(thirdDevice, unhealthy()))
+	agent.SlotsOverride = &two
+	return agent, two
+}

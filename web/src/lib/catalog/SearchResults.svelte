@@ -45,7 +45,7 @@
 		<section aria-label="In your library">
 			<h3 class={sectionHeading}>In your library</h3>
 			<ul class="flex flex-col">
-				{#each search.libraryHits as hit (hit.id)}
+				{#each search.shownHits as hit (hit.id)}
 					<li>
 						<a
 							href={titlePath(hit.id)}
@@ -65,6 +65,16 @@
 					</li>
 				{/each}
 			</ul>
+			{#if search.moreHits > 0}
+				<Button
+					variant="link"
+					size="xs"
+					class="h-auto px-1 py-1"
+					onclick={() => search.showAllHits()}
+				>
+					Show {search.moreHits} more in your library
+				</Button>
+			{/if}
 		</section>
 	{/if}
 

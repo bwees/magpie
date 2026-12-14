@@ -94,7 +94,7 @@ var tmdbLogo []byte
 
 var (
 	mediaKinds = []domain.MediaKind{domain.MediaKindMovie, domain.MediaKindSeries}
-	titleSorts = []TitleSort{TitleSortName, TitleSortAdded, TitleSortYear}
+	titleSorts = []TitleSort{TitleSortName, TitleSortAdded, TitleSortYear, TitleSortNextAiring}
 )
 
 type ReleaseDatesResponse struct {
@@ -208,6 +208,11 @@ type UpdateMonitoredRequest struct {
 	Monitored bool `json:"monitored"`
 }
 
+type SetScopeMonitoredRequest struct {
+	Scope     domain.StorageScope `json:"scope" validate:"required"`
+	Monitored bool                `json:"monitored"`
+}
+
 type EpisodeGroupResponse struct {
 	ID           string           `json:"id" validate:"required"`
 	Name         string           `json:"name" validate:"required"`
@@ -305,7 +310,7 @@ func (c *Controller) Register(server *fuego.Server) {
 		fuego.OptionQueryBool(queryMonitored, "Only monitored (true) or unmonitored (false) Titles"),
 		fuego.OptionQueryBool(queryReleased, "Only released (true) or unreleased (false) Titles"),
 		fuego.OptionQueryArray(queryIDs, "Only these Titles, at most 500", reflect.String),
-		fuego.OptionQuery(querySort, "NAME (default), ADDED (newest first) or YEAR (newest first)"),
+		fuego.OptionQuery(querySort, "NAME (default), ADDED (newest first), YEAR (newest first) or NEXT_AIRING (soonest next episode first)"),
 	)
 	fuego.Get(api, "/titles/{id}", c.getTitle,
 		fuego.OptionOperationID("getTitle"),
@@ -325,6 +330,11 @@ func (c *Controller) Register(server *fuego.Server) {
 		fuego.OptionTags(tagCatalog),
 		fuego.OptionPath(pathTitleID, "Title ID"),
 		fuego.OptionDefaultStatusCode(http.StatusAccepted),
+	)
+	fuego.Put(api, "/titles/monitoring", c.setScopeMonitored,
+		fuego.OptionOperationID("setScopeMonitored"),
+		fuego.OptionSummary("Monitor or unmonitor a movie, some seasons, or a whole series; an empty series scope is rejected (admin)"),
+		fuego.OptionTags(tagCatalog),
 	)
 	fuego.Patch(api, "/titles/{id}/seasons/{n}", c.updateSeason,
 		fuego.OptionOperationID("updateSeason"),
@@ -452,7 +462,7 @@ func titleQuery(ctx fuego.ContextNoBody) (TitleQuery, error) {
 	if raw := ctx.QueryParam(querySort); raw != "" {
 		q.Sort = TitleSort(raw)
 		if !slices.Contains(titleSorts, q.Sort) {
-			return q, badRequest("sort must be NAME, ADDED or YEAR")
+			return q, badRequest("sort must be NAME, ADDED, YEAR or NEXT_AIRING")
 		}
 	}
 	ids := ctx.QueryParamArr(queryIDs)
@@ -519,6 +529,21 @@ func (c *Controller) updateSeason(ctx fuego.ContextWithBody[UpdateMonitoredReque
 		return TitleResponse{}, err
 	}
 	view, err := c.service.SetSeasonMonitored(ctx.Context(), domain.TitleID(ctx.PathParam(pathTitleID)), number, body.Monitored)
+	return titleResult(view, err)
+}
+
+func (c *Controller) setScopeMonitored(ctx fuego.ContextWithBody[SetScopeMonitoredRequest]) (TitleResponse, error) {
+	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
+		return TitleResponse{}, err
+	}
+	body, err := ctx.Body()
+	if err != nil {
+		return TitleResponse{}, err
+	}
+	view, err := c.service.SetScopeMonitored(ctx.Context(), body.Scope, body.Monitored)
+	if errors.Is(err, domain.ErrInvalidScope) {
+		return TitleResponse{}, problem.New(problem.TypeInvalidScope, http.StatusBadRequest, err.Error())
+	}
 	return titleResult(view, err)
 }
 

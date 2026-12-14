@@ -488,6 +488,34 @@ func TestSeasonMonitoringSetsItsEpisodes(t *testing.T) {
 	}
 }
 
+func TestScopeMonitoringChangesOnlyItsSeasons(t *testing.T) {
+	h := newHarness(t)
+	title := addSeries(t, h, seriesRequest(profileP, requestsapi.ScopeAllSeasons), airedSeasons()...)
+
+	scope := domain.StorageScope{Title: title.ID, Seasons: []int{1}}
+	if _, err := h.service.SetScopeMonitored(context.Background(), scope, false); err != nil {
+		t.Fatal(err)
+	}
+
+	changed := events[api.MonitoringChanged](h)
+	if len(changed) != 1 || !slices.Equal(changed[0].Removed, episodeIDs(h.episodes(title.ID), inSeason(1))) {
+		t.Errorf("MonitoringChanged = %+v, want season 1 removed", changed)
+	}
+}
+
+func TestScopeMonitoringTurnsTheWholeSeriesOff(t *testing.T) {
+	h := newHarness(t)
+	title := addSeries(t, h, seriesRequest(profileP, requestsapi.ScopeAllSeasons), airedSeasons()...)
+
+	view, err := h.service.SetScopeMonitored(context.Background(), domain.StorageScope{Title: title.ID, WholeSeries: true}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Monitored {
+		t.Error("the series is still monitored")
+	}
+}
+
 func TestEpisodeMonitoringPublishesMonitoringChanged(t *testing.T) {
 	h := newHarness(t)
 	title := addSeries(t, h, seriesRequest(profileP, requestsapi.ScopeAllSeasons), airedSeasons()...)

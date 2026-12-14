@@ -55,6 +55,7 @@ var Module = fx.Module("httpserver",
 	fx.Provide(
 		New,
 		AsController(NewHealthController),
+		AsController(NewAboutController),
 	),
 	fx.Invoke(func(*fuego.Server) {}),
 )

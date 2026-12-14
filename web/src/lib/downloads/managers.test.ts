@@ -1,54 +1,24 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HttpError } from '@oazapfts/runtime';
-import type { LiveHandler, ResetListener } from '$lib/live/live-connection';
-import type { LiveMessage } from '$lib/live/protocol';
+import { FakeLive } from '$lib/live/fake-live';
 import { LoadStatus } from '$lib/load-status';
-import type { BlocklistEntryResponse, DownloadProgressed, DownloadResponse } from '$lib/sdk';
+import type { BlocklistEntryResponse, DownloadProgressed } from '$lib/sdk';
 import { BlocklistManager, type BlocklistApi } from './blocklist-manager.svelte';
-import {
-	DownloadsManager,
-	type DownloadsApi,
-	type DownloadsLive
-} from './downloads-manager.svelte';
+import { DownloadsManager, type DownloadsApi } from './downloads-manager.svelte';
 import {
 	DownloadEvent,
 	DownloadState,
 	etaOrGoal,
 	formatEta,
 	formatPercent,
-	formatSpeed,
 	nanosecondsToSeconds,
 	STATE_LABELS
 } from './downloads';
+import { formatSpeed } from '$lib/format';
+import { download } from '$lib/testing/fixtures';
 
 const SERVER_ERROR = 500;
 const NANOS_PER_SECOND = 1e9;
-
-function download(id: string, change: Partial<DownloadResponse> = {}): DownloadResponse {
-	return {
-		id,
-		title: 't1',
-		titleName: 'Movie Title',
-		episodes: [],
-		releaseName: `Movie.Title.2024.1080p.WEB-DL-${id}`,
-		indexer: 'Nyaa',
-		infoHash: 'h',
-		quality: { id: 3, name: 'WEBDL-1080p', source: 'WEBDL', resolution: 1080, revision: 1 },
-		cfScore: 0,
-		state: DownloadState.DOWNLOADING,
-		progress: 0.1,
-		speedBps: 0,
-		uploadBps: 0,
-		etaSeconds: 0,
-		ratio: 0,
-		sizeBytes: 1024 ** 3,
-		seedingMode: 'SEED_UNTIL_GOALS',
-		trigger: 'INTERACTIVE',
-		override: false,
-		grabbedAt: '2026-10-11T12:00:00Z',
-		...change
-	};
-}
 
 function entry(id: string, change: Partial<BlocklistEntryResponse> = {}): BlocklistEntryResponse {
 	return {
@@ -62,28 +32,6 @@ function entry(id: string, change: Partial<BlocklistEntryResponse> = {}): Blockl
 		at: '2026-10-11T12:00:00Z',
 		...change
 	};
-}
-
-class FakeLive implements DownloadsLive {
-	readonly handlers = new Map<string, Set<LiveHandler>>();
-	readonly resets = new Set<ResetListener>();
-
-	on(type: string, handler: LiveHandler): () => void {
-		const handlers = this.handlers.get(type) ?? new Set<LiveHandler>();
-		handlers.add(handler);
-		this.handlers.set(type, handlers);
-		return () => handlers.delete(handler);
-	}
-
-	onReset(listener: ResetListener): () => void {
-		this.resets.add(listener);
-		return () => this.resets.delete(listener);
-	}
-
-	emit(type: string, data: unknown): void {
-		const message: LiveMessage = { seq: 1, epoch: 'E', type, topic: '', data };
-		this.handlers.get(type)?.forEach((handler) => handler(message));
-	}
 }
 
 const notifier = () => ({ success: vi.fn(), error: vi.fn() });
@@ -119,6 +67,58 @@ describe('DownloadsManager', () => {
 		live.emit(DownloadEvent.PROGRESSED, { ...progress, download: 'new' });
 		live.emit(DownloadEvent.COMPLETED, {});
 		expect(api.list).toHaveBeenCalledTimes(3);
+	});
+
+	it('shows active downloads first and folds the seeding and completed ones (HA04)', async () => {
+		const api: DownloadsApi = {
+			list: vi.fn(async () => [
+				download('seed', { state: DownloadState.SEEDING }),
+				download('a', { state: DownloadState.DOWNLOADING }),
+				download('done', { state: DownloadState.COMPLETED }),
+				download('b', { state: DownloadState.STALLED }),
+				download('map', { state: DownloadState.IMPORT_PENDING_USER })
+			]),
+			remove: vi.fn()
+		};
+		const manager = new DownloadsManager(api, notifier());
+		await manager.load();
+		const ids = () => manager.shown.map((d) => d.id);
+
+		expect(ids()).toEqual(['a', 'b']);
+		expect(manager.countLabel).toBe('2 active · 3 in queue');
+		expect(manager.foldLabel).toBe('Show 3 seeding or completed');
+
+		manager.toggleFolded();
+		expect(ids()).toEqual(['a', 'b', 'seed', 'done', 'map']);
+		expect(manager.foldLabel).toBe('Hide seeding or completed');
+	});
+
+	it('counts only active downloads when none seed', async () => {
+		const api: DownloadsApi = { list: vi.fn(async () => [download('a')]), remove: vi.fn() };
+		const manager = new DownloadsManager(api, notifier());
+		await manager.load();
+
+		expect(manager.countLabel).toBe('1 active');
+		expect(manager.folded).toEqual([]);
+	});
+
+	it('keeps the data by default, and names the deletion on the button when chosen (HA01)', async () => {
+		const api: DownloadsApi = {
+			list: vi.fn(async () => [download('a')]),
+			remove: vi.fn(async () => undefined)
+		};
+		const manager = new DownloadsManager(api, notifier());
+		await manager.load();
+
+		manager.askRemove(manager.downloads[0]);
+		expect(manager.deleteData).toBe(false);
+		expect(manager.confirmLabel).toBe('Remove download');
+		manager.deleteData = true;
+		expect(manager.confirmLabel).toBe('Remove and delete data');
+		manager.deleteData = false;
+		await manager.confirmRemove();
+
+		expect(api.remove).toHaveBeenCalledWith('a', false);
 	});
 
 	it('removes a download with or without its data after confirming', async () => {
@@ -189,7 +189,7 @@ describe('BlocklistManager', () => {
 
 describe('download formatting', () => {
 	it('formats speed, ETA and progress', () => {
-		expect(formatSpeed(0)).toBe('—');
+		expect(formatSpeed(0)).toBe('0 B/s');
 		expect(formatSpeed(2048)).toBe('2 KB/s');
 		expect(formatSpeed(5 * 1024 ** 2)).toBe('5.0 MB/s');
 		expect(formatEta(0)).toBe('—');

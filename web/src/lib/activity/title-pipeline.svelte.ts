@@ -1,89 +1,65 @@
-import { SvelteMap } from 'svelte/reactivity';
+import type { PipelineRowResponse, ProjectionUpdated } from '$lib/sdk';
+import { DataBlock } from '$lib/data-block.svelte';
 import {
-	apiErrorMessage,
-	type DownloadProgressed,
-	type JobProgressed,
-	type PipelineRowResponse,
-	type ProjectionUpdated
-} from '$lib/sdk';
-import {
-	LiveEventType,
-	LoadStatus,
-	Projection,
-	type ActivitySource,
-	type LiveEvents
-} from './activity-source';
-import { liveJob, percentOf } from './live-progress.svelte';
-import { Stage, summarize, type LiveJob, type PipelineSummary } from './pipeline';
+	episodeStatus,
+	isWatchable,
+	titleStatus,
+	type EpisodeFacts,
+	type EpisodeStatus,
+	type TitleStatus
+} from '$lib/catalog/title-status';
+import { LiveEventType, Projection, type ActivitySource, type LiveEvents } from './activity-source';
+import { LiveProgressStore } from './live-progress-store.svelte';
 
-/** The stage bar of one title: its pipeline rows, refetched when Activity updates them, plus live percents. */
+/** One title's pipeline rows with their live progress: the fact strip and the episode status icons. */
 export class TitlePipeline {
-	rows = $state<PipelineRowResponse[]>([]);
-	status = $state(LoadStatus.LOADING);
-	error = $state('');
-	summary: PipelineSummary | undefined = $derived(summarize(this.rows));
-	/** A series' rows by episode ID, for the episode tables. */
-	byEpisode: Record<string, PipelineRowResponse> = $derived(
-		Object.fromEntries(this.rows.flatMap((row) => (row.episodeId ? [[row.episodeId, row]] : [])))
-	);
-
 	readonly titleId: string;
 	readonly #source: ActivitySource;
-	readonly #downloadPercents = new SvelteMap<string, number>();
-	readonly #jobs = new SvelteMap<string, LiveJob>();
-	#latest: Promise<PipelineRowResponse[]> | undefined;
+	readonly #live = new LiveProgressStore({ online: () => true });
+	readonly block = new DataBlock<PipelineRowResponse[]>({
+		fetch: async () => {
+			const rows = await this.#source.pipeline(this.titleId);
+			this.#live.track(rows);
+			return rows;
+		},
+		initial: [],
+		isEmpty: (rows) => rows.length === 0,
+		failure: 'Could not load the pipeline.'
+	});
+
+	/** The rows with the newest live progress in their running steps. */
+	liveRows: PipelineRowResponse[] = $derived(
+		this.block.data.map((row) => this.#live.withLive(row))
+	);
+	/** A series' rows by episode ID. */
+	readonly #byEpisode: Record<string, PipelineRowResponse> = $derived(
+		Object.fromEntries(
+			this.liveRows.flatMap((row) => (row.episodeId ? [[row.episodeId, row]] : []))
+		)
+	);
+	titleStatus: TitleStatus = $derived(titleStatus(this.liveRows));
+	/** How many episodes play now, for the series chip. */
+	watchableCount: number = $derived(
+		this.liveRows.filter((row) => row.episodeId && isWatchable(row)).length
+	);
 
 	constructor(titleId: string, source: ActivitySource) {
 		this.titleId = titleId;
 		this.#source = source;
 	}
 
-	/** How many of the episodes Jellyfin has confirmed. */
-	availableCount(episodeIds: string[]): number {
-		return episodeIds.filter((id) => this.byEpisode[id]?.stage === Stage.AVAILABLE).length;
+	/** The episode's row, or the movie's row when episodeId is undefined. */
+	row(episodeId?: string): PipelineRowResponse | undefined {
+		if (episodeId === undefined) return this.liveRows.find((row) => !row.episodeId);
+		return this.#byEpisode[episodeId];
 	}
 
-	get empty(): boolean {
-		return this.status === LoadStatus.READY && this.rows.length === 0;
+	episodeStatus(episodeId: string, facts: EpisodeFacts): EpisodeStatus {
+		return episodeStatus(this.#byEpisode[episodeId], facts);
 	}
 
-	/** The live download percent of the summary row, while it downloads. */
-	get downloadPercent(): number | undefined {
-		const download = this.summary?.row.downloadId;
-		return download ? this.#downloadPercents.get(download) : undefined;
-	}
-
-	/** The live progress of the running transcode the chip shows. */
-	get transcodeProgress(): LiveJob | undefined {
-		const job = this.summary?.transcode?.jobId;
-		return job ? this.#jobs.get(job) : undefined;
-	}
-
-	async load(): Promise<void> {
-		this.status = LoadStatus.LOADING;
-		await this.refresh();
-	}
-
-	retry(): Promise<void> {
-		return this.load();
-	}
-
-	async refresh(): Promise<void> {
-		const request = this.#source.pipeline(this.titleId);
-		this.#latest = request;
-		try {
-			const rows = await request;
-			if (this.#latest !== request) return;
-			this.rows = rows;
-			this.error = '';
-			this.status = LoadStatus.READY;
-		} catch (error) {
-			if (this.#latest !== request) return;
-			this.error = apiErrorMessage(error);
-			if (this.status === LoadStatus.LOADING || this.rows.length === 0) {
-				this.status = LoadStatus.ERROR;
-			}
-		}
+	load(): Promise<void> {
+		return this.block.load();
 	}
 
 	/** Follows the live socket until the returned function is called. */
@@ -92,22 +68,11 @@ export class TitlePipeline {
 			live.on(LiveEventType.PROJECTION_UPDATED, (message) => {
 				const update = message.data as ProjectionUpdated;
 				if (update.projection === Projection.PIPELINE && update.title === this.titleId) {
-					void this.refresh();
+					void this.block.refresh();
 				}
 			}),
-			live.on(LiveEventType.DOWNLOAD_PROGRESSED, (message) => {
-				const progress = message.data as DownloadProgressed;
-				if (this.rows.some((row) => row.downloadId === progress.download)) {
-					this.#downloadPercents.set(progress.download, percentOf(progress.progress));
-				}
-			}),
-			live.on(LiveEventType.JOB_PROGRESSED, (message) => {
-				const progress = message.data as JobProgressed;
-				if (this.rows.some((row) => row.transcode?.jobId === progress.job)) {
-					this.#jobs.set(progress.job, liveJob(progress));
-				}
-			}),
-			live.onReset(() => void this.refresh())
+			this.#live.connect(live),
+			live.onReset(() => void this.block.refresh())
 		];
 		return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
 	}

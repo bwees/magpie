@@ -21,6 +21,9 @@ const (
 
 	groupRoute            = "/identity"
 	setupAdminRoute       = "/setup/admin"
+	setupProgressRoute    = "/setup/progress"
+	setupStepRoute        = setupProgressRoute + "/steps/{" + pathStep + "}"
+	setupFinishRoute      = setupProgressRoute + "/finish"
 	signInRoutePrefix     = "/login/"
 	signInLocalRoute      = signInRoutePrefix + "local"
 	signInJellyfinRoute   = signInRoutePrefix + "jellyfin"
@@ -37,6 +40,7 @@ const (
 
 	pathHandle = "handle"
 	pathUserID = "id"
+	pathStep   = "step"
 )
 
 const (
@@ -55,6 +59,8 @@ const (
 	TypeLastAdmin            problem.Type = "urn:magpie:problem:last-admin"
 	TypeLocalAdminLocked     problem.Type = "urn:magpie:problem:local-admin-locked"
 	TypeOwnAccount           problem.Type = "urn:magpie:problem:own-account"
+	TypeSetupNotActive       problem.Type = "urn:magpie:problem:setup-not-active"
+	TypeSetupStepBlocked     problem.Type = "urn:magpie:problem:setup-step-blocked"
 )
 
 // QuickConnectStatus is the state of a Quick Connect sign-in as the browser polls it.
@@ -82,6 +88,8 @@ type MeResponse struct {
 	Role        api.Role           `json:"role" validate:"required"`
 	Permissions domain.Permissions `json:"permissions" validate:"required"`
 	LocalAdmin  bool               `json:"localAdmin" validate:"required"`
+	// SetupInProgress is true for an admin while the first-run wizard is not finished.
+	SetupInProgress bool `json:"setupInProgress" validate:"required"`
 }
 
 type SignedOutResponse struct {
@@ -134,12 +142,31 @@ type UpdateUserRequest struct {
 	Disabled           *bool     `json:"disabled,omitempty"`
 }
 
-type Controller struct {
-	service *Service
+// SetupStepResponse is one wizard step with its outcome.
+type SetupStepResponse struct {
+	Step     SetupStep   `json:"step" validate:"required"`
+	Required bool        `json:"required" validate:"required"`
+	Outcome  StepOutcome `json:"outcome" validate:"required"`
 }
 
-func NewController(s *Service) *Controller {
-	return &Controller{service: s}
+// SetupProgressResponse is the wizard state. Active is true until the admin finishes the wizard.
+type SetupProgressResponse struct {
+	Active bool                `json:"active" validate:"required"`
+	Steps  []SetupStepResponse `json:"steps" validate:"required"`
+}
+
+type SetupStepRequest struct {
+	// Outcome is DONE or SKIPPED.
+	Outcome StepOutcome `json:"outcome" validate:"required"`
+}
+
+type Controller struct {
+	service *Service
+	setup   *SetupService
+}
+
+func NewController(s *Service, setup *SetupService) *Controller {
+	return &Controller{service: s, setup: setup}
 }
 
 func (c *Controller) Register(server *fuego.Server) {
@@ -147,6 +174,22 @@ func (c *Controller) Register(server *fuego.Server) {
 	fuego.Post(group, setupAdminRoute, c.setupAdmin,
 		fuego.OptionOperationID("setupAdmin"),
 		fuego.OptionSummary("Create the local admin while no admin exists, and sign them in"),
+		fuego.OptionTags(tagIdentity),
+	)
+	fuego.Get(group, setupProgressRoute, c.setupProgress,
+		fuego.OptionOperationID("getSetupProgress"),
+		fuego.OptionSummary("The first-run wizard steps and what the admin did with each (admin)"),
+		fuego.OptionTags(tagIdentity),
+	)
+	fuego.Put(group, setupStepRoute, c.setSetupStep,
+		fuego.OptionOperationID("setSetupStep"),
+		fuego.OptionSummary("Mark a wizard step done or skipped; a connection step must pass a check of the saved values (admin)"),
+		fuego.OptionTags(tagIdentity),
+		fuego.OptionPath(pathStep, "Wizard step, for example TMDB"),
+	)
+	fuego.Post(group, setupFinishRoute, c.finishSetup,
+		fuego.OptionOperationID("finishSetup"),
+		fuego.OptionSummary("End the first-run wizard once every required step is done (admin)"),
 		fuego.OptionTags(tagIdentity),
 	)
 	fuego.Post(group, signInLocalRoute, c.signInLocal,
@@ -234,7 +277,7 @@ func (c *Controller) setupAdmin(ctx fuego.ContextWithBody[CredentialsRequest]) (
 		return MeResponse{}, toProblem(err)
 	}
 	setSessionCookie(ctx.Response(), ctx.Request(), issued.Token, issued.ExpiresAt)
-	return meResponse(user), nil
+	return c.meWithSetup(ctx.Context(), user)
 }
 
 func (c *Controller) signInLocal(ctx fuego.ContextWithBody[CredentialsRequest]) (MeResponse, error) {
@@ -247,7 +290,7 @@ func (c *Controller) signInLocal(ctx fuego.ContextWithBody[CredentialsRequest]) 
 		return MeResponse{}, toProblem(err)
 	}
 	setSessionCookie(ctx.Response(), ctx.Request(), issued.Token, issued.ExpiresAt)
-	return meResponse(user), nil
+	return c.meWithSetup(ctx.Context(), user)
 }
 
 func (c *Controller) signInMethods(ctx fuego.ContextNoBody) (SignInMethodsResponse, error) {
@@ -268,7 +311,7 @@ func (c *Controller) signInJellyfin(ctx fuego.ContextWithBody[CredentialsRequest
 		return MeResponse{}, toProblem(err)
 	}
 	setSessionCookie(ctx.Response(), ctx.Request(), issued.Token, issued.ExpiresAt)
-	return meResponse(user), nil
+	return c.meWithSetup(ctx.Context(), user)
 }
 
 func (c *Controller) startQuickConnect(ctx fuego.ContextNoBody) (QuickConnectStartResponse, error) {
@@ -289,7 +332,10 @@ func (c *Controller) pollQuickConnect(ctx fuego.ContextNoBody) (QuickConnectPoll
 		return QuickConnectPollResponse{}, toProblem(err)
 	}
 	setSessionCookie(ctx.Response(), ctx.Request(), issued.Token, issued.ExpiresAt)
-	me := meResponse(user)
+	me, err := c.meWithSetup(ctx.Context(), user)
+	if err != nil {
+		return QuickConnectPollResponse{}, err
+	}
 	return QuickConnectPollResponse{Status: QuickConnectApproved, User: &me}, nil
 }
 
@@ -312,7 +358,82 @@ func (c *Controller) me(ctx fuego.ContextNoBody) (MeResponse, error) {
 	if err != nil {
 		return MeResponse{}, err
 	}
-	return meResponse(user), nil
+	return c.meWithSetup(ctx.Context(), user)
+}
+
+// meWithSetup adds whether an admin must still finish the first-run wizard.
+func (c *Controller) meWithSetup(ctx context.Context, user api.User) (MeResponse, error) {
+	me := meResponse(user)
+	if user.Role != api.RoleAdmin {
+		return me, nil
+	}
+	progress, err := c.setup.Progress(ctx)
+	if err != nil {
+		return MeResponse{}, err
+	}
+	me.SetupInProgress = progress.Active
+	return me, nil
+}
+
+func (c *Controller) setupProgress(ctx fuego.ContextNoBody) (SetupProgressResponse, error) {
+	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
+		return SetupProgressResponse{}, err
+	}
+	progress, err := c.setup.Progress(ctx.Context())
+	if err != nil {
+		return SetupProgressResponse{}, err
+	}
+	return setupProgressResponse(progress), nil
+}
+
+func (c *Controller) setSetupStep(ctx fuego.ContextWithBody[SetupStepRequest]) (SetupProgressResponse, error) {
+	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
+		return SetupProgressResponse{}, err
+	}
+	body, err := ctx.Body()
+	if err != nil {
+		return SetupProgressResponse{}, err
+	}
+	progress, err := c.setup.SetStep(ctx.Context(), SetupStep(ctx.PathParam(pathStep)), body.Outcome)
+	if err != nil {
+		return SetupProgressResponse{}, setupProblem(err)
+	}
+	return setupProgressResponse(progress), nil
+}
+
+func (c *Controller) finishSetup(ctx fuego.ContextNoBody) (SetupProgressResponse, error) {
+	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
+		return SetupProgressResponse{}, err
+	}
+	progress, err := c.setup.Finish(ctx.Context())
+	if err != nil {
+		return SetupProgressResponse{}, setupProblem(err)
+	}
+	return setupProgressResponse(progress), nil
+}
+
+func setupProgressResponse(progress SetupProgress) SetupProgressResponse {
+	steps := make([]SetupStepResponse, 0, len(SetupSteps))
+	for _, spec := range SetupSteps {
+		steps = append(steps, SetupStepResponse{Step: spec.Step, Required: spec.Required, Outcome: progress.Outcome(spec.Step)})
+	}
+	return SetupProgressResponse{Active: progress.Active, Steps: steps}
+}
+
+func setupProblem(err error) error {
+	switch {
+	case errors.Is(err, ErrSetupNotActive):
+		return problem.New(TypeSetupNotActive, http.StatusConflict, "setup is already finished")
+	case errors.Is(err, ErrUnknownStep):
+		return problem.New(problem.TypeNotFound, http.StatusNotFound, err.Error())
+	case errors.Is(err, ErrInvalidOutcome):
+		return problem.New(problem.TypeBadRequest, http.StatusBadRequest, "outcome must be DONE or SKIPPED")
+	case errors.Is(err, ErrStepRequired), errors.Is(err, ErrConnectionCheck), errors.Is(err, ErrStepsOpen),
+		errors.Is(err, ErrNoRootFolder):
+		return problem.New(TypeSetupStepBlocked, http.StatusUnprocessableEntity, err.Error())
+	default:
+		return err
+	}
 }
 
 func (c *Controller) changeLocalPassword(ctx fuego.ContextWithBody[ChangePasswordRequest]) (PasswordChangedResponse, error) {

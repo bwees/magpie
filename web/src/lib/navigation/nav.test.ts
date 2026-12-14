@@ -4,10 +4,14 @@ import {
 	NAV_ITEMS,
 	NavRole,
 	NOTIFICATION_SETTINGS_PATH,
+	Route,
 	SEARCH_TAB,
 	SIDEBAR_GROUPS,
+	backTarget,
 	bottomTabsFor,
+	initials,
 	isActionTab,
+	phoneMenuItemsFor,
 	isAdminOnly,
 	navItemFor,
 	sidebarGroupsFor
@@ -55,14 +59,6 @@ describe('navItemFor', () => {
 });
 
 describe('navigation layout', () => {
-	it('groups the sidebar as Browse, Library, System', () => {
-		expect(SIDEBAR_GROUPS.map((group) => [group.label, group.items.map((i) => i.label)])).toEqual([
-			['Browse', ['Home', 'Requests']],
-			['Library', ['Movies', 'TV']],
-			['System', ['Activity', 'Storage', 'Settings']]
-		]);
-	});
-
 	it('gives requesters Home and Requests, with Search between them on phones', () => {
 		expect(
 			sidebarGroupsFor(NavRole.REQUESTER).flatMap((group) => group.items.map((i) => i.label))
@@ -88,14 +84,41 @@ describe('navigation layout', () => {
 			'Activity'
 		]);
 	});
+});
 
-	it('puts five tabs on phones and leaves Settings to the avatar menu', () => {
-		expect(BOTTOM_TABS.map((tab) => tab.label)).toEqual([
-			'Home',
-			'Movies',
-			'TV',
-			'Requests',
-			'Activity'
-		]);
+describe('backTarget', () => {
+	it('names the previous in-app page and links to it with its query', () => {
+		expect(backTarget('/tv?sort=NAME', Route.MOVIES)).toEqual({
+			href: '/tv?sort=NAME',
+			label: 'Back to TV'
+		});
+		expect(backTarget('/activity/history', Route.MOVIES)).toEqual({
+			href: '/activity/history',
+			label: 'Back to Activity'
+		});
+	});
+
+	it('uses the fallback on a direct visit', () => {
+		expect(backTarget(undefined, Route.TV)).toEqual({ href: Route.TV, label: 'Back to TV' });
+	});
+
+	it('says Back for a previous page outside the nav, such as another title', () => {
+		expect(backTarget('/titles/T2', Route.MOVIES)).toEqual({ href: '/titles/T2', label: 'Back' });
+	});
+});
+
+describe('phoneMenuItemsFor', () => {
+	it('gives an admin on a phone Storage and Settings, which the bottom tabs leave out', () => {
+		expect(phoneMenuItemsFor(NavRole.ADMIN)).toEqual([NAV_ITEMS.STORAGE, NAV_ITEMS.SETTINGS]);
+		expect(phoneMenuItemsFor(NavRole.REQUESTER)).toEqual([]);
+	});
+});
+
+describe('initials', () => {
+	it('takes the first letter of the first two words', () => {
+		expect(initials('Maya Lin')).toBe('ML');
+		expect(initials('brandon')).toBe('B');
+		expect(initials('  Ana  María  Ruiz ')).toBe('AM');
+		expect(initials('')).toBe('');
 	});
 });

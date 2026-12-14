@@ -32,6 +32,7 @@ var Module = fx.Module(string(owner.Activity),
 	db.ProvideMigrations(owner.Activity, Migrations().FS),
 	fx.Provide(
 		fx.Annotate(NewRepository, fx.As(fx.Self()), fx.As(new(api.Reader))),
+		NewLiveProgress,
 		NewService,
 		fx.Annotate(NewImporter, fx.As(new(api.Importer))),
 		NewPipelineRepair,

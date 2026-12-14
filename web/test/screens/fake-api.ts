@@ -1,6 +1,7 @@
-import type { Page, Route } from '@playwright/test';
-import type { SearchResponse, StartSearchRequest } from '../../src/lib/sdk';
+import type { Page } from '@playwright/test';
+import type { MeResponse, SearchResponse, StartSearchRequest } from '../../src/lib/sdk';
 import * as data from './fake-data';
+import * as settings from './fake-data-settings';
 
 enum Method {
 	GET = 'GET',
@@ -26,27 +27,103 @@ function searchById(id: string): SearchResponse {
 	return SEARCHES.find((search) => search.searchId === id) ?? data.SEARCH;
 }
 
+const OK = 200;
 const NOT_FOUND = 404;
 const SVG_TYPE = 'image/svg+xml';
+const JSON_TYPE = 'application/json';
+export const LIVE_PATH = /\/api\/live$/;
+
+export interface FakeResponse {
+	status: number;
+	contentType: string;
+	body: string;
+}
+
+function json(status: number, value: unknown): FakeResponse {
+	return { status, contentType: JSON_TYPE, body: JSON.stringify(value) ?? '' };
+}
 const POSTER_PATH = /^\/api\/catalog\/images\/([^/]+)\/poster$/;
+const ME_PATH = /^\/api\/identity\/me$/;
 
 function byIds<T>(items: T[], params: URLSearchParams, key: keyof T, param: string): T[] {
 	const ids = params.getAll(param).flatMap((value) => value.split(','));
 	return items.filter((item) => ids.includes(String(item[key])));
 }
 
-const ENDPOINTS: Endpoint[] = [
-	{ path: /^\/api\/identity\/me$/, respond: () => data.ME },
-	{ path: /^\/api\/access\/titles\/[^/]+$/, respond: () => data.TITLE_ACCESS },
-	{ path: /^\/api\/activity\/attention$/, respond: () => data.ATTENTION },
+const W1_ENDPOINTS: Endpoint[] = [
 	{
-		path: /^\/api\/activity\/notifications$/,
-		respond: () => data.NOTIFICATIONS
+		path: /^\/api\/library\/files$/,
+		when: (params) => params.get('title') === data.SERIES_ID,
+		respond: () => data.w1SeriesFiles()
 	},
+	{ path: /^\/api\/requests\/titles\/[^/]+\/seasons$/, respond: () => data.W1_REQUEST_SEASONS },
+	{ method: Method.POST, path: /^\/api\/requests$/, respond: () => data.TITLE_REQUEST }
+];
+
+/** A requester with no file permissions, in place of the admin. */
+const W1_REQUESTER_ENDPOINTS: Endpoint[] = [
+	{ path: /^\/api\/identity\/me$/, respond: () => data.W1_REQUESTER },
+	{ path: /^\/api\/access\/titles\/[^/]+$/, respond: () => data.W1_NO_FILE_ACCESS }
+];
+
+/** Settings and setup screens. */
+const SETTINGS_ENDPOINTS: Endpoint[] = [
+	{ path: /^\/api\/acquisition\/download-options$/, respond: () => settings.DOWNLOAD_OPTIONS },
+	{ path: /^\/api\/acquisition\/search-options$/, respond: () => settings.SEARCH_OPTIONS },
+	{ path: /^\/api\/platform\/connections$/, respond: () => settings.CONNECTIONS },
+	{
+		method: Method.POST,
+		path: /^\/api\/platform\/connections\/([^/]+)\/probe$/,
+		respond: (_url, match) => settings.probe(match[1])
+	},
+	{ path: /^\/api\/library\/hardlink-check$/, respond: () => settings.HARDLINK_CHECK },
+	{ path: /^\/api\/library\/scan$/, respond: () => settings.LIBRARY_SCAN },
+	{ path: /^\/api\/catalog\/scan-review$/, respond: () => [] },
+	{ path: /^\/api\/library\/storage\/thresholds$/, respond: () => settings.STORAGE_THRESHOLDS },
+	{ path: /^\/api\/identity\/setup\/progress$/, respond: () => settings.SETUP_PROGRESS }
+];
+
+const W5_QUEUED = 'QUEUED';
+
+const W5_REQUESTER_ENDPOINTS: Endpoint[] = [
+	{ path: /^\/api\/requests$/, respond: (url) => data.w5RequesterRequests(url.searchParams) }
+];
+
+const W5_ENDPOINTS: Endpoint[] = [
 	{
 		path: /^\/api\/activity\/pipeline$/,
 		when: (params) => params.has('active'),
-		respond: () => data.ACTIVE_PIPELINE
+		respond: () => data.W5_ACTIVE_PIPELINE
+	},
+	{
+		path: /^\/api\/activity\/pipeline$/,
+		when: (params) => params.has('requests'),
+		respond: (url) => data.w5RequestStages(url.searchParams)
+	},
+	{
+		path: /^\/api\/transcode\/jobs$/,
+		when: (params) => params.getAll('state').join(',').split(',').includes(W5_QUEUED),
+		respond: (url) => data.w5QueuePage(url.searchParams)
+	},
+	{ path: /^\/api\/transcode\/jobs$/, respond: () => data.JOBS },
+	{ path: /^\/api\/activity\/notification-kinds$/, respond: () => data.W5_NOTIFICATION_KINDS },
+	{ path: /^\/api\/activity\/notification-urls$/, respond: () => data.W5_NOTIFICATION_URLS }
+];
+
+const ENDPOINTS: Endpoint[] = [
+	...W1_ENDPOINTS,
+	...W5_ENDPOINTS,
+	{ path: /^\/api\/access\/titles\/[^/]+$/, respond: () => data.TITLE_ACCESS },
+	{ path: /^\/api\/activity\/attention$/, respond: () => data.ATTENTION },
+	{ path: /^\/api\/activity\/attention\/resolved$/, respond: () => data.RESOLVED_ATTENTION },
+	{
+		method: Method.POST,
+		path: /^\/api\/activity\/attention\/[^/]+\/(snooze|mute|dismiss|restore)$/,
+		respond: () => ({})
+	},
+	{
+		path: /^\/api\/activity\/notifications$/,
+		respond: (url) => data.bellPage(url.searchParams)
 	},
 	{
 		path: /^\/api\/activity\/pipeline$/,
@@ -63,7 +140,7 @@ const ENDPOINTS: Endpoint[] = [
 		respond: (url) => byIds(data.PIPELINE, url.searchParams, 'titleId', 'titles')
 	},
 	{ path: /^\/api\/activity\/timeline$/, respond: () => data.TIMELINE },
-	{ path: /^\/api\/activity\/history$/, respond: () => data.TIMELINE },
+	{ path: /^\/api\/activity\/history$/, respond: () => data.HISTORY },
 	{
 		path: /^\/api\/catalog\/titles\/([^/]+)$/,
 		respond: (_, match) => data.TITLES.find((title) => title.id === match[1])
@@ -128,10 +205,11 @@ const ENDPOINTS: Endpoint[] = [
 		respond: (_url, match) => searchById(match[1])
 	},
 	{ path: /^\/api\/transcode\/agents$/, respond: () => data.AGENTS },
-	{ path: /^\/api\/transcode\/jobs$/, respond: () => data.JOBS },
 	{ path: /^\/api\/transcode\/settings$/, respond: () => data.TRANSCODE_SETTINGS },
 	{ path: /^\/api\/transcode\/backlog$/, respond: () => data.TRANSCODE_BACKLOG },
-	{ path: /^\/api\/transcode\/exclusions$/, respond: () => [] }
+	{ path: /^\/api\/transcode\/exclusions$/, respond: () => [] },
+	{ path: /^\/api\/library\/storage$/, respond: () => data.STORAGE },
+	...SETTINGS_ENDPOINTS
 ];
 
 function posterSvg(id: string): string {
@@ -145,30 +223,42 @@ function posterSvg(id: string): string {
  */
 export class FakeApi {
 	readonly unhandled: string[] = [];
+	/** Endpoints that answer before the shared ones, such as another signed-in user. */
+	#overrides: Endpoint[] = [];
+	/** Who /api/identity/me says is signed in, when no override answers it. */
+	me: MeResponse = data.ME;
 
-	async install(page: Page): Promise<void> {
-		await page.routeWebSocket(/\/api\/live$/, () => {});
-		await page.route(/\/api\//, (route) => this.#answer(route));
+	/** Answers as a requester when requester is true, and as the admin when it is false. */
+	signIn(requester: boolean): void {
+		this.me = data.ME;
+		this.#overrides = requester ? [...W5_REQUESTER_ENDPOINTS, ...W1_REQUESTER_ENDPOINTS] : [];
 	}
 
-	async #answer(route: Route): Promise<void> {
-		const request = route.request();
-		const url = new URL(request.url());
+	async install(page: Page): Promise<void> {
+		await page.routeWebSocket(LIVE_PATH, () => {});
+		await page.route(/\/api\//, (route) => {
+			const request = route.request();
+			return route.fulfill(
+				this.answer(request.method(), new URL(request.url()), request.postDataJSON())
+			);
+		});
+	}
+
+	answer(method: string, url: URL, body: unknown): FakeResponse {
 		const poster = url.pathname.match(POSTER_PATH);
-		if (poster) {
-			return route.fulfill({ contentType: SVG_TYPE, body: posterSvg(poster[1]) });
-		}
-		for (const endpoint of ENDPOINTS) {
+		if (poster) return { status: OK, contentType: SVG_TYPE, body: posterSvg(poster[1]) };
+		const me: Endpoint = { path: ME_PATH, respond: () => this.me };
+		for (const endpoint of [...this.#overrides, me, ...ENDPOINTS]) {
 			const match = url.pathname.match(endpoint.path);
 			if (
 				match &&
-				(endpoint.method ?? Method.GET) === request.method() &&
+				(endpoint.method ?? Method.GET) === method &&
 				(endpoint.when?.(url.searchParams) ?? true)
 			) {
-				return route.fulfill({ json: endpoint.respond(url, match, request.postDataJSON()) });
+				return json(OK, endpoint.respond(url, match, body));
 			}
 		}
-		this.unhandled.push(`${request.method()} ${url.pathname}${url.search}`);
-		return route.fulfill({ status: NOT_FOUND, json: { title: 'Not in the fake API' } });
+		this.unhandled.push(`${method} ${url.pathname}${url.search}`);
+		return json(NOT_FOUND, { title: 'Not in the fake API' });
 	}
 }

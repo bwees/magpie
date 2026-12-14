@@ -34,9 +34,8 @@
 				<Label for={`${idPrefix}-enabled`} class="font-normal">Enabled</Label>
 				<Switch
 					id={`${idPrefix}-enabled`}
-					checked={!row.user.disabled}
+					bind:checked={() => !row.user.disabled, (value) => manager.requestEnabled(row, value)}
 					disabled={locked}
-					onCheckedChange={(value) => manager.setEnabled(row, value)}
 				/>
 			</div>
 		</div>

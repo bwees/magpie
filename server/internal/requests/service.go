@@ -572,18 +572,24 @@ func (s *Service) itemsInScope(ctx context.Context, row requestRow) ([]itemRow, 
 	if row.Kind == domain.MediaKindMovie {
 		return []itemRow{{RequestID: row.ID}}, nil
 	}
-	wanted, _, err := s.catalog.Wanted(ctx, *row.TitleID)
-	if errors.Is(err, catalogapi.ErrNotFound) {
-		return nil, nil
+	scope := catalogapi.WantedScope{Title: *row.TitleID}
+	if row.Scope != api.ScopeAllSeasons {
+		if len(row.Seasons) == 0 {
+			return []itemRow{}, nil
+		}
+		scope.Seasons = row.Seasons
 	}
+	wanted, err := s.catalog.WantedEpisodeIDs(ctx, []catalogapi.WantedScope{scope})
 	if err != nil {
 		return nil, err
 	}
+	episodes, known := wanted[*row.TitleID]
+	if !known {
+		return nil, nil
+	}
 	items := []itemRow{}
-	for _, e := range wanted {
-		if row.Scope == api.ScopeAllSeasons || slices.Contains(row.Seasons, e.Season) {
-			items = append(items, itemRow{RequestID: row.ID, EpisodeID: &e.ID})
-		}
+	for _, id := range episodes {
+		items = append(items, itemRow{RequestID: row.ID, EpisodeID: &id})
 	}
 	return items, nil
 }

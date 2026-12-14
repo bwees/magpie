@@ -1,15 +1,19 @@
 <script lang="ts">
+	import Captions from '@lucide/svelte/icons/captions';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-	import Search from '@lucide/svelte/icons/search';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
-	import HoverPopover from '$lib/components/HoverPopover.svelte';
+	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+	import DetailPopover from '$lib/components/DetailPopover.svelte';
 	import { Button } from '$lib/components/ui/button';
+	import { Checkbox } from '$lib/components/ui/checkbox';
+	import { Label } from '$lib/components/ui/label';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import * as Tooltip from '$lib/components/ui/tooltip';
 	import { FILE_SECTION_HEADING } from '$lib/library/library';
 	import { getLive } from '$lib/live/live-client.svelte';
 	import { LoadStatus } from '$lib/load-status';
 	import { cn } from '$lib/utils';
+	import { StatusTone, TONE_TEXT } from '$lib/components/status';
 	import CandidatePicker from './CandidatePicker.svelte';
 	import { FileSubtitles } from './file-subtitles.svelte';
 	import {
@@ -25,10 +29,17 @@
 		wantedLanguages
 	} from './subtitles';
 
-	let { fileId }: { fileId: string } = $props();
+	let {
+		fileId,
+		manageFiles
+	}: {
+		fileId: string;
+		/** Shows the search, pick and remove actions. The server allows them to file managers only. */
+		manageFiles: boolean;
+	} = $props();
 
-	const SEARCH_LABEL = 'Search subtitles now';
-	const FIND_LABEL = 'Pick a subtitle';
+	const SEARCH_LABEL = 'Find subtitles';
+	const FIND_LABEL = 'Choose subtitle';
 
 	const live = getLive();
 	const subs = $derived(new FileSubtitles(fileId));
@@ -40,51 +51,33 @@
 
 	const UNMET_TONES: Record<string, string> = {
 		[CoverageStatus.PENDING]: 'text-muted-foreground',
-		[CoverageStatus.MISSING]: 'text-amber-500'
+		[CoverageStatus.MISSING]: TONE_TEXT[StatusTone.WAITING]
 	};
+	const blockId = $derived(`block-provider-file-${fileId}`);
+	const removing = $derived(subs.confirmingRemove);
 </script>
 
 <section class="grid gap-2" aria-label="Subtitles">
 	<div class="flex flex-wrap items-center gap-2">
 		<h3 class="flex-1 {FILE_SECTION_HEADING}">Subtitles</h3>
-		<Tooltip.Provider>
-			<div class="flex gap-0.5">
-				<Tooltip.Root>
-					<Tooltip.Trigger>
-						{#snippet child({ props })}
-							<Button
-								{...props}
-								size="icon-sm"
-								variant="ghost"
-								aria-label={SEARCH_LABEL}
-								disabled={subs.searching || subs.status !== LoadStatus.READY}
-								onclick={() => subs.searchNow()}
-							>
-								<RefreshCw class={cn(subs.searching && 'animate-spin')} />
-							</Button>
-						{/snippet}
-					</Tooltip.Trigger>
-					<Tooltip.Content>{SEARCH_LABEL}</Tooltip.Content>
-				</Tooltip.Root>
-				<Tooltip.Root>
-					<Tooltip.Trigger>
-						{#snippet child({ props })}
-							<Button
-								{...props}
-								size="icon-sm"
-								variant="ghost"
-								aria-label={FIND_LABEL}
-								disabled={subs.status !== LoadStatus.READY}
-								onclick={() => subs.openPicker()}
-							>
-								<Search />
-							</Button>
-						{/snippet}
-					</Tooltip.Trigger>
-					<Tooltip.Content>{FIND_LABEL}</Tooltip.Content>
-				</Tooltip.Root>
-			</div>
-		</Tooltip.Provider>
+		<div class={cn('flex gap-1', !manageFiles && 'hidden')}>
+			<Button
+				size="sm"
+				variant="ghost"
+				disabled={subs.searching || subs.status !== LoadStatus.READY}
+				onclick={() => subs.searchNow()}
+			>
+				<RefreshCw class={cn(subs.searching && 'motion-safe:animate-spin')} />{SEARCH_LABEL}
+			</Button>
+			<Button
+				size="sm"
+				variant="outline"
+				disabled={subs.status !== LoadStatus.READY}
+				onclick={() => subs.openPicker()}
+			>
+				<Captions />{FIND_LABEL}
+			</Button>
+		</div>
 	</div>
 
 	{#if subs.status === LoadStatus.LOADING}
@@ -101,16 +94,30 @@
 			{#each subs.unmet as c (`${c.language}-${c.forced}`)}
 				<li class="flex items-center gap-2 py-1 pr-1 pl-3">
 					<span class="text-sm font-medium">{trackLabel(c)}</span>
-					<span class="flex-1 text-xs {UNMET_TONES[c.status]}">{coverageLabel(c)}</span>
-					<Button
-						size="icon-sm"
-						variant="ghost"
-						class="text-muted-foreground"
-						aria-label="Find {trackLabel(c)} subtitles"
-						onclick={() => subs.openPicker(c.language, c.forced)}
+					<span class="flex min-h-8 flex-1 items-center text-xs {UNMET_TONES[c.status]}"
+						>{coverageLabel(c)}</span
 					>
-						<Search />
-					</Button>
+					{#if manageFiles}
+						<Tooltip.Provider>
+							<Tooltip.Root>
+								<Tooltip.Trigger>
+									{#snippet child({ props })}
+										<Button
+											{...props}
+											size="icon-sm"
+											variant="ghost"
+											class="text-muted-foreground"
+											aria-label="Choose a {trackLabel(c)} subtitle"
+											onclick={() => subs.openPicker(c.language, c.forced)}
+										>
+											<Captions />
+										</Button>
+									{/snippet}
+								</Tooltip.Trigger>
+								<Tooltip.Content>Choose a {trackLabel(c)} subtitle</Tooltip.Content>
+							</Tooltip.Root>
+						</Tooltip.Provider>
+					{/if}
 				</li>
 			{/each}
 			{#each subs.added as sub (sub.id)}
@@ -134,22 +141,24 @@
 							>
 						{/if}
 					</div>
-					<Button
-						size="icon-sm"
-						variant="ghost"
-						class="text-muted-foreground hover:text-destructive"
-						aria-label="Remove {trackLabel(sub)} subtitle"
-						disabled={subs.removing === sub.id}
-						onclick={() => subs.remove(sub.id)}
-					>
-						<Trash2 />
-					</Button>
+					{#if manageFiles}
+						<Button
+							size="sm"
+							variant="ghost"
+							class="text-muted-foreground hover:text-destructive"
+							aria-label="Remove {trackLabel(sub)} subtitle"
+							disabled={subs.removing === sub.id}
+							onclick={() => subs.askRemove(sub)}
+						>
+							<Trash2 />Remove
+						</Button>
+					{/if}
 				</li>
 			{/each}
 			{#if subs.embedded.length > 0}
 				{@const summary = embeddedSummary(subs.embedded, wantedLanguages(subs.data.coverage))}
 				<li class="flex min-h-10 items-center gap-2 py-1 pr-1 pl-3">
-					<HoverPopover class="w-72 p-3" align="start">
+					<DetailPopover class="w-72 p-3" align="start">
 						{#snippet trigger(props)}
 							<button
 								{...props}
@@ -169,7 +178,7 @@
 								</li>
 							{/each}
 						</ul>
-					</HoverPopover>
+					</DetailPopover>
 					<span class="text-xs text-muted-foreground">{SOURCE_LABELS[SubtitleSource.EMBEDDED]}</span
 					>
 				</li>
@@ -179,3 +188,30 @@
 </section>
 
 <CandidatePicker {subs} />
+
+{#if removing}
+	<ConfirmDialog
+		open
+		title="Remove the {trackLabel(removing)} subtitle?"
+		effect="Magpie deletes {fileName(removing.path)} and searches for a new {languageName(
+			removing.language
+		)} subtitle."
+		confirmLabel="Remove subtitle"
+		onConfirm={() => subs.confirmRemove()}
+		onCancel={() => subs.cancelRemove()}
+	>
+		{#if removing.source === SubtitleSource.PROVIDER}
+			<div class="flex items-start gap-3">
+				<Checkbox
+					id={blockId}
+					checked={subs.blockProviderFile}
+					onCheckedChange={(on) => (subs.blockProviderFile = on === true)}
+				/>
+				<Label for={blockId} class="grid gap-1 font-normal">
+					<span>Block this file at OpenSubtitles</span>
+					<span class="type-meta">The new search will not pick this file again.</span>
+				</Label>
+			</div>
+		{/if}
+	</ConfirmDialog>
+{/if}

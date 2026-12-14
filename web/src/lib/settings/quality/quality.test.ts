@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProfileResponse, TrashStatusResponse } from '$lib/sdk';
 import { LoadStatus } from '$lib/load-status';
 import {
-	formatSyncedAt,
 	presetProfile,
 	profileDraft,
 	profileDraftError,
@@ -106,13 +105,6 @@ describe('quality helpers', () => {
 		draft.items[0].minMbPerMin = 3000;
 		expect(profileDraftError(draft)).toMatch(/min ≤ preferred ≤ max/);
 	});
-
-	it('words the last sync time', () => {
-		const now = new Date('2026-10-11T12:00:00Z');
-		expect(formatSyncedAt(undefined, now)).toBe('Never synced');
-		expect(formatSyncedAt('2026-10-11T11:30:00Z', now)).toBe('Synced 30 min ago');
-		expect(formatSyncedAt('2026-10-11T09:00:00Z', now)).toBe('Synced 3 h ago');
-	});
 });
 
 describe('QualitySettingsManager', () => {
@@ -168,11 +160,73 @@ describe('QualitySettingsManager', () => {
 		await manager.setUpgrades(true);
 		expect(manager.settings?.upgradesEnabled).toBe(false);
 		expect(manager.settingsError).toBe('down');
+	});
 
-		manager.settings!.settleWindowSeconds = null;
-		await manager.setUpgrades(true);
-		expect(manager.settings?.upgradesEnabled).toBe(false);
-		expect(sdk.updateAcquisitionSettings).toHaveBeenCalledTimes(2);
+	it('saves a switch alone and keeps the unsaved edits for the save bar', async () => {
+		sdk.updateAcquisitionSettings.mockImplementation(async (request) => request);
+		const manager = new QualitySettingsManager();
+		await manager.load();
+		manager.settings!.defaultDelayMinutes = 5;
+		expect(manager.dirtyCount).toBe(1);
+
+		await manager.setUpgrades(false);
+
+		expect(sdk.updateAcquisitionSettings).toHaveBeenCalledWith({
+			...SETTINGS,
+			upgradesEnabled: false
+		});
+		expect(manager.settings?.defaultDelayMinutes).toBe(5);
+		expect(manager.dirtyCount).toBe(1);
+
+		expect(await manager.save()).toBe(true);
+		expect(sdk.updateAcquisitionSettings).toHaveBeenLastCalledWith({
+			...SETTINGS,
+			upgradesEnabled: false,
+			defaultDelayMinutes: 5
+		});
+		expect(manager.dirtyCount).toBe(0);
+
+		manager.settings!.settleWindowSeconds = 31;
+		manager.discard();
+		expect(manager.dirtyCount).toBe(0);
+	});
+
+	it('deletes a format only after the confirm and shows its error next to it', async () => {
+		const format = { id: 'f1', name: 'Block: CAM', specs: [], includeWhenRenaming: false };
+		sdk.listCustomFormats.mockResolvedValue([format]);
+		sdk.deleteCustomFormat.mockRejectedValueOnce({ data: { detail: 'not found' } });
+		const manager = new QualitySettingsManager();
+		await manager.load();
+
+		manager.askRemoveFormat(format);
+		expect(sdk.deleteCustomFormat).not.toHaveBeenCalled();
+		await manager.confirmRemoveFormat();
+
+		expect(manager.formatErrors.get('f1')).toBe('not found');
+		expect(manager.blockError).toBeUndefined();
+		expect(manager.pendingFormat).toBeUndefined();
+
+		sdk.deleteCustomFormat.mockResolvedValueOnce(undefined);
+		manager.askRemoveFormat(format);
+		await manager.confirmRemoveFormat();
+		expect(manager.formats).toEqual([]);
+		expect(manager.formatErrors.has('f1')).toBe(false);
+	});
+
+	it('deletes a profile only after the confirm', async () => {
+		sdk.deleteProfile.mockResolvedValue(undefined);
+		const manager = new QualitySettingsManager();
+		await manager.load();
+
+		manager.askRemoveProfile(P720);
+		expect(manager.pendingProfile).toBe(P720);
+		manager.cancelRemoveProfile();
+		expect(sdk.deleteProfile).not.toHaveBeenCalled();
+
+		manager.askRemoveProfile(P720);
+		await manager.confirmRemoveProfile();
+		expect(sdk.deleteProfile).toHaveBeenCalledWith('p720');
+		expect(manager.pendingProfile).toBeUndefined();
 	});
 
 	it('waits for a newer sync attempt after Sync now', async () => {

@@ -50,6 +50,14 @@ export const SOURCE_LABELS: Record<UserSource, string> = {
 const LOCAL_ADMIN_LOCKED = "The local admin can't be changed.";
 const OWN_ACCOUNT_LOCKED = "You can't change your own role or permissions.";
 
+/** A change that waits for the admin to confirm it. */
+export interface PendingChange {
+	title: string;
+	effect: string;
+	confirmLabel: string;
+	run: () => Promise<void>;
+}
+
 /** One user as the table shows them, with the inline error of their last change. */
 export class UserRow {
 	user = $state() as UserResponse;
@@ -83,6 +91,8 @@ export class UsersManager {
 	defaultsError = $state<string>();
 	allowJellyfin = $state(true);
 	signInError = $state<string>();
+	/** The change in the confirm dialog. */
+	pending = $state<PendingChange>();
 
 	readonly #selfId: string;
 
@@ -131,6 +141,52 @@ export class UsersManager {
 			this.defaults = previous;
 			this.defaultsError = apiErrorMessage(error);
 		}
+	}
+
+	/** Grants admin access only after the confirm. Other role changes save at once. */
+	async requestRole(row: UserRow, role: Role): Promise<void> {
+		if (role !== Role.ADMIN || row.isAdmin) return this.setRole(row, role);
+		const name = row.user.displayName;
+		this.pending = {
+			title: `Make ${name} an admin?`,
+			effect: `${name} can change every setting, every user and every title.`,
+			confirmLabel: 'Make admin',
+			run: () => this.setRole(row, role)
+		};
+	}
+
+	/** Disables a user only after the confirm. Enabling saves at once. */
+	async requestEnabled(row: UserRow, enabled: boolean): Promise<void> {
+		if (enabled) return this.setEnabled(row, enabled);
+		const name = row.user.displayName;
+		this.pending = {
+			title: `Disable ${name}?`,
+			effect: `${name} is signed out on every device and cannot sign in until you enable the account again.`,
+			confirmLabel: 'Disable user',
+			run: () => this.setEnabled(row, enabled)
+		};
+	}
+
+	/** Turns off Jellyfin sign-in only after the confirm. Turning it on saves at once. */
+	async requestAllowJellyfin(allow: boolean): Promise<void> {
+		if (allow) return this.setAllowJellyfin(allow);
+		this.pending = {
+			title: 'Turn off Jellyfin sign-in?',
+			effect:
+				'No Jellyfin user can sign in until you turn it on again. Users who are signed in stay signed in. The local admin can always sign in.',
+			confirmLabel: 'Turn off',
+			run: () => this.setAllowJellyfin(allow)
+		};
+	}
+
+	async confirmPending(): Promise<void> {
+		const pending = this.pending;
+		this.pending = undefined;
+		await pending?.run();
+	}
+
+	cancelPending(): void {
+		this.pending = undefined;
 	}
 
 	async setAllowJellyfin(allow: boolean): Promise<void> {

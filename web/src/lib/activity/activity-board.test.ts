@@ -1,16 +1,24 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { AgentResponse, ImportResponse, JobListResponse, JobResponse } from '$lib/sdk';
+import type {
+	AgentResponse,
+	DownloadResponse,
+	ImportResponse,
+	JobListResponse,
+	JobResponse
+} from '$lib/sdk';
 import { BlocklistManager } from '$lib/downloads/blocklist-manager.svelte';
 import { DownloadsManager } from '$lib/downloads/downloads-manager.svelte';
+import { DownloadState } from '$lib/downloads/downloads';
 import { ImportStatus, MediaKind } from '$lib/library/library';
+import { download } from '$lib/testing/fixtures';
 import { ImportsManager } from '$lib/library/imports-manager.svelte';
 import { AgentsManager } from '$lib/transcode/agents-manager.svelte';
 import { GpuJobsManager } from '$lib/transcode/gpu-jobs-manager.svelte';
 import { JobState } from '$lib/transcode/gpu-jobs';
-import { SkipReason } from '$lib/transcode/transcode-settings';
-import { ActivityHistory } from './activity-history.svelte';
-import type { ActivitySource, LiveEvents } from './activity-source';
+import type { LiveEvents } from './activity-source';
 import { ActivityBoard, ActivitySheet, type BoardParts } from './activity-board.svelte';
+import { HistoryCategory } from './event-kinds';
+import { HistoryPage, type HistorySource } from './history-page.svelte';
 
 const AGENT = 'agent-1';
 const OTHER_AGENT = 'agent-2';
@@ -62,6 +70,7 @@ function job(id: string, change: Partial<JobResponse> = {}): JobResponse {
 	};
 }
 
+/** An agent whose GPUs allow these slots. usableSlots is what the server counts on the healthy GPUs. */
 function agent(slots: number[]): AgentResponse {
 	return {
 		id: AGENT,
@@ -76,6 +85,7 @@ function agent(slots: number[]): AgentResponse {
 		scratchFreeBytes: 0,
 		throughputBps: 0,
 		lifetimeSavedBytes: 0,
+		usableSlots: 0,
 		devices: slots.map((count, i) => ({
 			id: `cuda:${i}`,
 			name: 'RTX 3090',
@@ -91,23 +101,24 @@ function agent(slots: number[]): AgentResponse {
 
 function parts(
 	imports: ImportResponse[] = [],
-	jobs: JobListResponse = { jobs: [], counts: {}, backlog: 0, skipped: {} }
+	jobs: JobListResponse = { jobs: [], counts: {}, backlog: 0, skipped: {}, total: 0 }
 ) {
-	const source: ActivitySource = {
-		pipeline: vi.fn(async () => []),
-		timeline: vi.fn(async () => []),
-		history: vi.fn(async () => [])
-	};
+	const source: HistorySource = { history: vi.fn(async () => []) };
 	const api = {
-		downloads: { list: vi.fn(async () => []), remove: vi.fn() },
+		downloads: { list: vi.fn(async (): Promise<DownloadResponse[]> => []), remove: vi.fn() },
 		imports: { list: vi.fn(async () => imports), retry: vi.fn(), remove: vi.fn(), map: vi.fn() },
 		jobs: {
 			list: vi.fn(async () => jobs),
+			queue: vi.fn(async () => ({ ...jobs, jobs: [], total: 0 })),
 			cancel: vi.fn(),
 			retry: vi.fn(),
 			dismiss: vi.fn()
 		},
-		agents: { list: vi.fn(async () => []), update: vi.fn(), retest: vi.fn() },
+		agents: {
+			list: vi.fn(async (): Promise<AgentResponse[]> => []),
+			update: vi.fn(),
+			retest: vi.fn()
+		},
 		blocklist: { list: vi.fn(async () => []), remove: vi.fn() },
 		source
 	};
@@ -117,7 +128,7 @@ function parts(
 		jobs: new GpuJobsManager(api.jobs, notifier()),
 		agents: new AgentsManager(api.agents, notifier()),
 		blocklist: new BlocklistManager(api.blocklist, notifier()),
-		history: new ActivityHistory(source)
+		history: new HistoryPage(source, { category: HistoryCategory.ALL, search: '' })
 	};
 	return { api, board };
 }
@@ -148,17 +159,18 @@ describe('ActivityBoard', () => {
 		expect(api.blocklist.list).toHaveBeenCalled();
 	});
 
-	it('counts stopped imports, failed jobs and one row for files waiting on an agent', async () => {
-		const { board } = parts([importRow('d1', ImportStatus.MANUAL)], {
-			jobs: [job('j1', { state: JobState.FAILED }), job('j2')],
-			counts: {},
-			backlog: 0,
-			skipped: { [SkipReason.NO_CAPABLE_AGENT]: 4 }
-		});
+	it('opens the mapping and the Remove & blocklist confirm for a stopped import by its download', async () => {
+		const stopped = importRow('d1', ImportStatus.MANUAL);
+		const { board } = parts([stopped]);
 		const activity = new ActivityBoard(true, board);
-		await Promise.all([board.imports.load(), board.jobs.load()]);
+		await board.imports.load();
 
-		expect(activity.needsYouCount).toBe(3);
+		activity.importActions.mapFiles('d1');
+		activity.importActions.removeAndBlocklist('d1');
+		activity.importActions.mapFiles('unknown');
+
+		expect(board.imports.mapping).toEqual(stopped);
+		expect(board.imports.confirmingRemove).toEqual(stopped);
 	});
 
 	it('counts an agent’s busy slots the way the scheduler does', async () => {
@@ -172,14 +184,68 @@ describe('ActivityBoard', () => {
 			],
 			counts: {},
 			backlog: 0,
-			skipped: {}
+			skipped: {},
+			total: 0
 		});
 		const activity = new ActivityBoard(true, board);
 		await board.jobs.load();
-		const box = agent([2, 1]);
+		const box = agent([1]);
 
 		expect(activity.busySlots(box)).toBe(1);
-		expect(activity.totalSlots(box)).toBe(3);
+	});
+
+	it('shows the newest runs as recent activity', async () => {
+		const { board, api } = parts();
+		const step = (eventId: string, at: string) => ({
+			eventId,
+			at,
+			type: 'library.FileImported',
+			severity: 'INFO',
+			episodes: [],
+			text: 'Imported',
+			detail: '',
+			milestone: true,
+			titleId: 't1',
+			titleName: 'Dune',
+			topic: '',
+			topicName: ''
+		});
+		vi.mocked(api.source.history).mockResolvedValue([
+			step('E2', '2026-10-11T12:00:00Z'),
+			step('E1', '2026-10-11T11:30:00Z')
+		]);
+		const activity = new ActivityBoard(true, board);
+		await board.history.load();
+
+		expect(activity.recent).toHaveLength(1);
+	});
+
+	it('counts the live work once every count loads, and is empty when nothing runs (HA04)', async () => {
+		const { api, board } = parts([], {
+			jobs: [job('j1', { state: JobState.ENCODING }), job('j2', { state: JobState.QUEUED })],
+			counts: {},
+			backlog: 0,
+			skipped: {},
+			total: 0
+		});
+		vi.mocked(api.downloads.list).mockResolvedValue([
+			download('d1'),
+			download('d2', { state: DownloadState.SEEDING })
+		]);
+		vi.mocked(api.agents.list).mockResolvedValue([agent([1]), { ...agent([1]), online: false }]);
+		const activity = new ActivityBoard(true, board);
+		expect(activity.liveNow).toBeUndefined();
+
+		await Promise.all([board.downloads.load(), board.jobs.load(), board.agents.load()]);
+		expect(activity.liveNow?.map((count) => count.label)).toEqual([
+			'1 downloading',
+			'1 GPU job',
+			'1 agent online'
+		]);
+
+		board.downloads.downloads = [];
+		board.jobs.jobs = [];
+		expect(activity.liveNow).toEqual([]);
 	});
 
 	it('keeps the closed sheet so it slides out with its content', () => {

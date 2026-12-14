@@ -19,6 +19,7 @@ import (
 	"magpie/internal/platform/jobs"
 	"magpie/internal/platform/settings"
 	requestsapi "magpie/internal/requests/api"
+	transcodeapi "magpie/internal/transcode/api"
 
 	"go.uber.org/fx"
 	"gorm.io/gorm"
@@ -44,40 +45,47 @@ type ServiceParams struct {
 	Catalog    catalogapi.Reader
 	Requests   requestsapi.Reader
 	Identity   identityapi.Reader
+	Transcode  transcodeapi.Reader
 	Settings   *settings.Store
 	Sender     NotificationSender
 	Jobs       jobs.Enqueuer
 	Env        config.Env
+	// Live is optional: without it, pipeline reads leave the live values unset.
+	Live *LiveProgress `optional:"true"`
 }
 
 type Service struct {
-	repo     *Repository
-	db       *db.DB
-	bus      *bus.Bus
-	catalog  catalogapi.Reader
-	requests requestsapi.Reader
-	identity identityapi.Reader
-	settings *settings.Store
-	sender   NotificationSender
-	jobs     jobs.Enqueuer
+	repo      *Repository
+	db        *db.DB
+	bus       *bus.Bus
+	catalog   catalogapi.Reader
+	requests  requestsapi.Reader
+	identity  identityapi.Reader
+	transcode transcodeapi.Reader
+	settings  *settings.Store
+	sender    NotificationSender
+	jobs      jobs.Enqueuer
 	// baseURL makes external notification links absolute; nil leaves them out.
 	baseURL *url.URL
+	live    *LiveProgress
 	now     func() time.Time
 }
 
 func NewService(p ServiceParams) *Service {
 	return &Service{
-		repo:     p.Repository,
-		db:       p.DB,
-		bus:      p.Bus,
-		catalog:  p.Catalog,
-		requests: p.Requests,
-		identity: p.Identity,
-		settings: p.Settings,
-		sender:   p.Sender,
-		jobs:     p.Jobs,
-		baseURL:  p.Env.BaseURL,
-		now:      time.Now,
+		repo:      p.Repository,
+		db:        p.DB,
+		bus:       p.Bus,
+		catalog:   p.Catalog,
+		requests:  p.Requests,
+		identity:  p.Identity,
+		transcode: p.Transcode,
+		settings:  p.Settings,
+		sender:    p.Sender,
+		jobs:      p.Jobs,
+		baseURL:   p.Env.BaseURL,
+		live:      p.Live,
+		now:       time.Now,
 	}
 }
 
@@ -118,8 +126,11 @@ func (s *Service) RecordHistory(ctx context.Context, tx *gorm.DB, ev bus.Event) 
 	}
 	entry := entryOf(ev, d)
 	entry.Title = d.Title
-	if d.Title != nil {
-		title, err := s.catalog.Title(ctx, *d.Title)
+	if err := s.historyNames(ctx, tx, ev, &entry); err != nil {
+		return err
+	}
+	if entry.Title != nil {
+		title, err := s.catalog.Title(ctx, *entry.Title)
 		switch {
 		case errors.Is(err, catalogapi.ErrNotFound):
 		case err != nil:
@@ -145,7 +156,7 @@ func (s *Service) UpdatePipeline(ctx context.Context, tx *gorm.DB, ev bus.Event)
 	}
 	switch ev.Type {
 	case catalogapi.TypeTitleRemoved:
-		return s.removePipeline(tx, ev)
+		return s.removePipeline(ctx, tx, ev)
 	case catalogapi.TypeEpisodeGroupChanged:
 		return s.renumber(tx, ev)
 	}
@@ -180,7 +191,7 @@ func (s *Service) UpdatePipeline(ctx context.Context, tx *gorm.DB, ev bus.Event)
 		}
 	}
 	for _, title := range touched {
-		if err := s.pipelineChanged(tx, ev, title); err != nil {
+		if err := s.pipelineChanged(ctx, tx, ev, title); err != nil {
 			return err
 		}
 	}
@@ -188,19 +199,19 @@ func (s *Service) UpdatePipeline(ctx context.Context, tx *gorm.DB, ev bus.Event)
 }
 
 // pipelineChanged opens or clears the title's PIPELINE_FAILED item and announces its pipeline.
-func (s *Service) pipelineChanged(tx *gorm.DB, ev bus.Event, title domain.TitleID) error {
-	failed, err := s.repo.titleFailed(tx, title)
+func (s *Service) pipelineChanged(ctx context.Context, tx *gorm.DB, ev bus.Event, title domain.TitleID) error {
+	failed, err := s.repo.titleFailures(tx, title)
 	if err != nil {
 		return err
 	}
-	if err := s.applyAttention(tx, ev, pipelineAttention(title, failed)); err != nil {
+	if err := s.applyAttention(ctx, tx, ev, pipelineAttention(title, failed)); err != nil {
 		return err
 	}
 	return s.announce(tx, api.ProjectionPipeline, &title)
 }
 
 // UpdateAttention opens and clears attention items. PIPELINE_FAILED items follow the pipeline instead.
-func (s *Service) UpdateAttention(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+func (s *Service) UpdateAttention(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
 	if err := s.rememberRefs(tx, ev); err != nil {
 		return err
 	}
@@ -213,7 +224,7 @@ func (s *Service) UpdateAttention(_ context.Context, tx *gorm.DB, ev bus.Event) 
 		return err
 	}
 	for _, change := range changes {
-		if err := s.applyAttention(tx, ev, change); err != nil {
+		if err := s.applyAttention(ctx, tx, ev, change); err != nil {
 			return err
 		}
 	}
@@ -231,7 +242,7 @@ func (s *Service) PruneHistory(ctx context.Context) error {
 
 func entryOf(ev bus.Event, d description) api.TimelineEntry {
 	return api.TimelineEntry{
-		EventID: ev.ID, Type: ev.Type, Severity: d.Severity, Episodes: d.Episodes,
+		EventID: ev.ID, Type: ev.Type, Severity: d.Severity, Episodes: d.Episodes, Topic: d.Topic, TopicName: d.TopicName,
 		Text: d.Text, Detail: d.Detail, At: ev.OccurredAt,
 	}
 }
@@ -299,7 +310,7 @@ func (s *Service) rememberRefs(tx *gorm.DB, ev bus.Event) error {
 	return s.repo.remember(tx, kind, ref, *d.Title, d.Episodes)
 }
 
-func (s *Service) removePipeline(tx *gorm.DB, ev bus.Event) error {
+func (s *Service) removePipeline(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
 	removed, err := bus.Decode[catalogapi.TitleRemoved](ev)
 	if err != nil {
 		return err
@@ -310,7 +321,7 @@ func (s *Service) removePipeline(tx *gorm.DB, ev bus.Event) error {
 	if err := s.repo.deletePipeline(tx, removed.Title); err != nil {
 		return err
 	}
-	if err := s.applyAttention(tx, ev, pipelineAttention(removed.Title, nil)); err != nil {
+	if err := s.applyAttention(ctx, tx, ev, pipelineAttention(removed.Title, nil)); err != nil {
 		return err
 	}
 	return s.announce(tx, api.ProjectionPipeline, &removed.Title)
@@ -430,75 +441,13 @@ func applyChange(row *pipelineRow, change pipelineChange, ev bus.Event) (bool, e
 	if err != nil {
 		return false, err
 	}
+	f.At = ev.OccurredAt.UTC()
 	change.Apply(&f)
 	if err := row.setFacets(f); err != nil {
 		return false, err
 	}
 	row.LastEventID, row.UpdatedAt = ev.ID, ev.OccurredAt.UTC()
 	return true, nil
-}
-
-type attentionID string
-
-// applyAttention opens or clears one item and publishes AttentionChanged. An item of that kind already
-// opened or cleared by this event, an open item opened again, and a clear with nothing open change nothing.
-func (s *Service) applyAttention(tx *gorm.DB, ev bus.Event, change attentionChange) error {
-	seen, err := s.repo.attentionSeen(tx, change.Kind, ev.ID)
-	if err != nil || seen {
-		return err
-	}
-	open, err := s.repo.openAttention(tx, change.Kind, change.Ref)
-	if err != nil {
-		return err
-	}
-
-	var item *attentionRow
-	switch {
-	case change.Open && open == nil:
-		item = &attentionRow{
-			ID: string(domain.NewID[attentionID]()), Kind: change.Kind, Ref: change.Ref,
-			Text: change.Text, Action: change.Action, OpenedAt: ev.OccurredAt.UTC(), OpenedEventID: ev.ID,
-		}
-		if err := s.attentionTitle(tx, change, item); err != nil {
-			return err
-		}
-		if err := s.repo.addAttention(tx, item); err != nil {
-			return err
-		}
-	case !change.Open && open != nil && ev.ID > open.OpenedEventID:
-		item = open
-		if err := s.repo.clearAttention(tx, item, ev.ID, ev.OccurredAt); err != nil {
-			return err
-		}
-	default:
-		return nil
-	}
-
-	count, err := s.repo.openAttentionCount(tx)
-	if err != nil {
-		return err
-	}
-	return s.bus.Publish(tx, bus.EventOf(api.AttentionChanged{
-		Item: item.ID, Kind: item.Kind, Ref: item.Ref, Open: change.Open, Count: count,
-	}))
-}
-
-func (s *Service) attentionTitle(tx *gorm.DB, change attentionChange, item *attentionRow) error {
-	title := change.Title
-	if title == nil && change.File != "" {
-		found, _, ok, err := s.repo.lookup(tx, refMediaFile, string(change.File))
-		if err != nil {
-			return err
-		}
-		if ok {
-			title = &found
-		}
-	}
-	if title != nil {
-		id := string(*title)
-		item.TitleID = &id
-	}
-	return nil
 }
 
 // announce tells live views, once tx commits, that a projection changed.
@@ -521,7 +470,7 @@ func (s *Service) mayView(ctx context.Context, viewer domain.Principal, title do
 	return slices.Contains(requesters, viewer.User) || (viewer.Permissions.ViewOthersRequests && len(requesters) > 0), nil
 }
 
-// Timeline returns a title's timeline. Requesters don't see details such as release names.
+// Timeline returns a title's timeline. Requesters see only milestones, without details such as release names.
 func (s *Service) Timeline(ctx context.Context, viewer domain.Principal, title domain.TitleID, p api.Page) ([]api.TimelineEntry, error) {
 	allowed, err := s.mayView(ctx, viewer, title)
 	if err != nil {
@@ -530,7 +479,7 @@ func (s *Service) Timeline(ctx context.Context, viewer domain.Principal, title d
 	if !allowed {
 		return nil, ErrTitleHidden
 	}
-	entries, err := s.repo.Timeline(ctx, title, p)
+	entries, err := s.repo.timeline(ctx, title, !viewer.Admin, p)
 	if err != nil || viewer.Admin {
 		return entries, err
 	}
@@ -538,74 +487,6 @@ func (s *Service) Timeline(ctx context.Context, viewer domain.Principal, title d
 		entries[i].Detail = ""
 	}
 	return entries, nil
-}
-
-func (s *Service) Pipeline(ctx context.Context, viewer domain.Principal, title domain.TitleID) ([]api.PipelineRow, error) {
-	allowed, err := s.mayView(ctx, viewer, title)
-	if err != nil {
-		return nil, err
-	}
-	if !allowed {
-		return nil, ErrTitleHidden
-	}
-	return s.repo.Pipeline(ctx, title)
-}
-
-// TitleStages returns the summary row of each title the viewer may see.
-func (s *Service) TitleStages(ctx context.Context, viewer domain.Principal, titles []domain.TitleID) (map[domain.TitleID]api.PipelineRow, error) {
-	visible, err := s.visible(ctx, viewer, titles)
-	if err != nil {
-		return nil, err
-	}
-	return s.repo.TitleStages(ctx, visible)
-}
-
-// ActivePipeline returns the rows in "Live now" that the viewer may see.
-func (s *Service) ActivePipeline(ctx context.Context, viewer domain.Principal) ([]api.PipelineRow, error) {
-	rows, err := s.repo.ActivePipeline(ctx, api.MaxPageLimit)
-	if err != nil || viewer.Admin {
-		return rows, err
-	}
-	var titles []domain.TitleID
-	for _, row := range rows {
-		if !slices.Contains(titles, row.Title) {
-			titles = append(titles, row.Title)
-		}
-	}
-	visible, err := s.visible(ctx, viewer, titles)
-	if err != nil {
-		return nil, err
-	}
-	return slices.DeleteFunc(rows, func(row api.PipelineRow) bool { return !slices.Contains(visible, row.Title) }), nil
-}
-
-// RecentStages returns the summary row of up to limit titles the viewer may see, most recently changed
-// first. Requesters' titles are found among the latest scanLimit.
-func (s *Service) RecentStages(ctx context.Context, viewer domain.Principal, limit, scanLimit int) ([]api.PipelineRow, error) {
-	scan := limit
-	if !viewer.Admin {
-		scan = scanLimit
-	}
-	recent, err := s.repo.RecentTitles(ctx, scan)
-	if err != nil {
-		return nil, err
-	}
-	visible, err := s.visible(ctx, viewer, recent)
-	if err != nil {
-		return nil, err
-	}
-	visible = visible[:min(limit, len(visible))]
-	stages, err := s.repo.TitleStages(ctx, visible)
-	if err != nil {
-		return nil, err
-	}
-	rows := make([]api.PipelineRow, 0, len(visible))
-	for _, title := range visible {
-		if row, ok := stages[title]; ok {
-			rows = append(rows, row)
-		}
-	}
-	return rows, nil
 }
 
 func (s *Service) visible(ctx context.Context, viewer domain.Principal, titles []domain.TitleID) ([]domain.TitleID, error) {
@@ -622,33 +503,6 @@ func (s *Service) visible(ctx context.Context, viewer domain.Principal, titles [
 	return visible, nil
 }
 
-func (s *Service) History(ctx context.Context, minSeverity string, p api.Page) ([]api.TimelineEntry, error) {
-	return s.repo.History(ctx, minSeverity, p)
-}
-
-func (s *Service) Attention(ctx context.Context) ([]api.AttentionItem, error) {
-	return s.repo.Attention(ctx)
-}
-
-// ClearAttention dismisses every open item. A later event can open the same item again.
-func (s *Service) ClearAttention(ctx context.Context) error {
-	return s.db.Write(ctx, func(tx *gorm.DB) error {
-		dismissed, err := s.repo.dismissAttention(tx, s.now())
-		if err != nil || len(dismissed) == 0 {
-			return err
-		}
-		count, err := s.repo.openAttentionCount(tx)
-		if err != nil {
-			return err
-		}
-		for _, item := range dismissed {
-			err := s.bus.Publish(tx, bus.EventOf(api.AttentionChanged{
-				Item: item.ID, Kind: item.Kind, Ref: item.Ref, Open: false, Count: count,
-			}))
-			if err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+func (s *Service) History(ctx context.Context, f HistoryFilter, p api.Page) ([]api.TimelineEntry, error) {
+	return s.repo.History(ctx, f, p)
 }

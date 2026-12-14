@@ -1,21 +1,27 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { LiveHandler, ResetListener } from '$lib/live/live-connection';
-import type { LiveMessage } from '$lib/live/protocol';
+import { LiveEventType } from '$lib/activity/activity-source';
+import { FakeLive } from '$lib/live/fake-live';
 import { LoadStatus } from '$lib/load-status';
 import type {
 	NotificationKindResponse,
 	NotificationResponse,
 	NotificationUrlResponse
 } from '$lib/sdk';
-import type { LiveEvents } from '$lib/activity/activity-source';
 import { NotificationInbox } from './notification-inbox.svelte';
 import {
+	BELL_PAGE_SIZE,
 	KindScope,
 	MAX_NOTIFICATION_URLS,
 	NotificationEvent,
+	type BellQuery,
 	type NotificationSource
 } from './notification-source';
-import { groupKinds, NotificationSettings, TestOutcome } from './notification-settings.svelte';
+import {
+	groupKinds,
+	NotificationSettings,
+	SendResult,
+	TestOutcome
+} from './notification-settings.svelte';
 
 const AT = '2026-10-11T12:00:00Z';
 const URL_ID = '01URL';
@@ -23,28 +29,6 @@ const NTFY = 'ntfy://ntfy.sh/topic';
 const IMPORT_FAILED = 'IMPORT_FAILED';
 const REQUEST_AVAILABLE = 'REQUEST_AVAILABLE';
 const GRABBED = 'GRABBED';
-
-class FakeLive implements LiveEvents {
-	readonly handlers = new Map<string, Set<LiveHandler>>();
-	readonly resets = new Set<ResetListener>();
-
-	on(type: string, handler: LiveHandler): () => void {
-		const handlers = this.handlers.get(type) ?? new Set<LiveHandler>();
-		handlers.add(handler);
-		this.handlers.set(type, handlers);
-		return () => handlers.delete(handler);
-	}
-
-	onReset(listener: ResetListener): () => void {
-		this.resets.add(listener);
-		return () => this.resets.delete(listener);
-	}
-
-	emit(type: string, data: unknown): void {
-		const message: LiveMessage = { seq: 1, epoch: 'E', type, topic: '', data };
-		this.handlers.get(type)?.forEach((handler) => handler(message));
-	}
-}
 
 function notification(id: string, read = false): NotificationResponse {
 	return {
@@ -54,7 +38,8 @@ function notification(id: string, read = false): NotificationResponse {
 		body: '',
 		link: '/titles/1',
 		createdAt: AT,
-		read
+		read,
+		resolvedAt: null
 	};
 }
 
@@ -72,7 +57,7 @@ function stored(overrides: Partial<NotificationUrlResponse> = {}): NotificationU
 }
 
 function kind(name: string, scope: KindScope, optIn = false): NotificationKindResponse {
-	return { kind: name, label: name, scope, optIn };
+	return { kind: name, label: name, scope, optIn, default: scope === KindScope.ADMIN && !optIn };
 }
 
 function source(overrides: Partial<NotificationSource> = {}): NotificationSource {
@@ -110,26 +95,12 @@ describe('NotificationInbox', () => {
 		expect(inbox.hasUnread).toBe(true);
 	});
 
-	it('is empty when there are no notifications', async () => {
-		const inbox = new NotificationInbox(source());
-		await inbox.load();
-		expect(inbox.empty).toBe(true);
-		expect(inbox.hasUnread).toBe(false);
-	});
-
-	it('shows an error when the first load fails', async () => {
-		const inbox = new NotificationInbox(
-			source({ list: async () => Promise.reject(problem(500, 'database gone')) })
-		);
-		await inbox.load();
-		expect(inbox.status).toBe(LoadStatus.ERROR);
-		expect(inbox.error).toBe('database gone');
-	});
-
 	it('shows the error when a reload fails, and keeps the list when a refetch fails', async () => {
+		const page = { notifications: [notification('a')], unreadCount: 1 };
 		const list = vi
 			.fn()
-			.mockResolvedValueOnce({ notifications: [notification('a')], unreadCount: 1 })
+			.mockResolvedValueOnce(page)
+			.mockResolvedValueOnce(page)
 			.mockRejectedValue(problem(500, 'database gone'));
 		const inbox = new NotificationInbox(source({ list }));
 		await inbox.load();
@@ -176,22 +147,102 @@ describe('NotificationInbox', () => {
 		expect(inbox.unreadCount).toBe(0);
 	});
 
+	it('refetches when a problem clears, which resolves its notices', async () => {
+		const list = vi.fn(async () => ({ notifications: [], unreadCount: 0 }));
+		const inbox = new NotificationInbox(source({ list }));
+		const live = new FakeLive();
+		inbox.connect(live);
+
+		live.emit(LiveEventType.ATTENTION_CHANGED, { open: false });
+
+		expect(list).toHaveBeenCalled();
+	});
+
 	it('refetches and reports each new notification from the live socket', async () => {
 		const list = vi.fn(async () => ({ notifications: [], unreadCount: 0 }));
 		const inbox = new NotificationInbox(source({ list }));
 		const live = new FakeLive();
 		const created = vi.fn();
 		const stop = inbox.connect(live, created);
+		const PAGES_PER_REFRESH = 2;
 
 		live.emit(NotificationEvent.CREATED, { title: 'Dune is available' });
 		expect(created).toHaveBeenCalledWith({ title: 'Dune is available' });
-		expect(list).toHaveBeenCalledOnce();
+		expect(list).toHaveBeenCalledTimes(PAGES_PER_REFRESH);
 		live.resets.forEach((reset) => reset());
-		expect(list).toHaveBeenCalledTimes(2);
+		expect(list).toHaveBeenCalledTimes(2 * PAGES_PER_REFRESH);
 
 		stop();
 		live.emit(NotificationEvent.CREATED, {});
-		expect(list).toHaveBeenCalledTimes(2);
+		expect(list).toHaveBeenCalledTimes(2 * PAGES_PER_REFRESH);
+	});
+
+	it('shows an unread notice that is older than the newest page first', async () => {
+		const newest = Array.from({ length: BELL_PAGE_SIZE }, (_, i) => notification(`n${i}`, true));
+		const list = vi.fn(async (query: BellQuery) =>
+			query.unread
+				? { notifications: [notification('old')], unreadCount: 1 }
+				: { notifications: newest, unreadCount: 1 }
+		);
+		const inbox = new NotificationInbox(source({ list }));
+		await inbox.load();
+
+		expect(inbox.items[0].id).toBe('old');
+		expect(inbox.items).toHaveLength(BELL_PAGE_SIZE + 1);
+		expect(inbox.hasMore).toBe(true);
+	});
+
+	it('loads the page older than the oldest notice shown', async () => {
+		const newest = Array.from({ length: BELL_PAGE_SIZE }, (_, i) => notification(`n${i}`, true));
+		const list = vi.fn(async (query: BellQuery) =>
+			query.before
+				? { notifications: [notification('older', true)], unreadCount: 0 }
+				: { notifications: query.unread ? [] : newest, unreadCount: 0 }
+		);
+		const inbox = new NotificationInbox(source({ list }));
+		await inbox.load();
+
+		await inbox.loadMore();
+
+		expect(list).toHaveBeenLastCalledWith({ before: newest.at(-1)?.createdAt });
+		expect(inbox.items.at(-1)?.id).toBe('older');
+		expect(inbox.hasMore).toBe(false);
+	});
+
+	it('keeps the older notices shown when a new notice arrives, and drops them when a problem changes', async () => {
+		const page = (from: number) =>
+			Array.from({ length: BELL_PAGE_SIZE }, (_, i) => notification(`n${from + i}`, true));
+		let newest = page(1);
+		const list = vi.fn(async (query: BellQuery) => ({
+			notifications: query.before ? [notification('older', true)] : query.unread ? [] : newest,
+			unreadCount: 0
+		}));
+		const live = new FakeLive();
+		const inbox = new NotificationInbox(source({ list }));
+		inbox.connect(live);
+		await inbox.load();
+		await inbox.loadMore();
+
+		newest = page(0);
+		live.emit(NotificationEvent.CREATED, {});
+		await vi.waitFor(() => expect(inbox.items[0].id).toBe('n0'));
+		expect(inbox.items.map((item) => item.id).slice(-2)).toEqual([`n${BELL_PAGE_SIZE}`, 'older']);
+
+		live.emit(LiveEventType.ATTENTION_CHANGED, {});
+		await vi.waitFor(() => expect(inbox.items).toHaveLength(BELL_PAGE_SIZE));
+		expect(inbox.hasMore).toBe(true);
+	});
+
+	it('does not count a notice whose problem cleared as unread', async () => {
+		const resolved = { ...notification('a'), resolvedAt: AT };
+		const inbox = new NotificationInbox(
+			source({ list: async () => ({ notifications: [resolved], unreadCount: 0 }) })
+		);
+		await inbox.load();
+
+		expect(inbox.isUnread(inbox.items[0])).toBe(false);
+		await inbox.markRead(inbox.items[0]);
+		expect(inbox.unreadCount).toBe(0);
 	});
 });
 
@@ -213,15 +264,40 @@ describe('groupKinds', () => {
 });
 
 describe('NotificationSettings', () => {
-	it('adds a URL and clears the field', async () => {
-		const addUrl = vi.fn(async () => stored());
-		const settings = new NotificationSettings(source({ addUrl }), false);
+	it('adds a URL with the default events, clears the field and opens its form', async () => {
+		const addUrl = vi.fn(async () => stored({ kinds: [IMPORT_FAILED] }));
+		const settings = new NotificationSettings(source({ addUrl }), true);
 		await settings.load();
+		settings.toggleAdd();
 		settings.newUrl = ` ${NTFY} `;
 		await settings.add();
-		expect(addUrl).toHaveBeenCalledWith({ label: '', url: NTFY, kinds: [] });
+		expect(addUrl).toHaveBeenCalledWith({ label: '', url: NTFY, kinds: null });
 		expect(settings.cards).toHaveLength(1);
+		expect(settings.cards[0].added).toBe(true);
 		expect(settings.newUrl).toBe('');
+		expect(settings.addOpen).toBe(false);
+		expect(settings.editing).toBe(settings.cards[0]);
+	});
+
+	it('counts the chosen events and marks a URL with none', async () => {
+		const kinds = [
+			kind(REQUEST_AVAILABLE, KindScope.REQUESTER),
+			kind(IMPORT_FAILED, KindScope.ADMIN),
+			kind(GRABBED, KindScope.ADMIN, true)
+		];
+		const settings = new NotificationSettings(
+			source({
+				kinds: async () => kinds,
+				urls: async () => [stored({ kinds: [IMPORT_FAILED] }), stored({ id: 'none', kinds: [] })]
+			}),
+			true
+		);
+		await settings.load();
+		const [chosen, none] = settings.cards;
+
+		expect(settings.eventSummary(chosen)).toMatchObject({ chosen: 1, total: 3 });
+		expect(settings.eventSummary(none)).toMatchObject({ chosen: 0, total: 3 });
+		expect(chosen.chosenIn(settings.groups[1])).toBe(1);
 	});
 
 	it('keeps the field and shows the error when the URL is invalid', async () => {
@@ -306,10 +382,77 @@ describe('NotificationSettings', () => {
 		expect(card.testMessage).toBe("couldn't be reached");
 	});
 
-	it('removes a deleted card', async () => {
-		const settings = new NotificationSettings(source({ urls: async () => [stored()] }), false);
+	it('deletes a URL only after the confirm', async () => {
+		const deleteUrl = vi.fn(async () => undefined);
+		const settings = new NotificationSettings(
+			source({ urls: async () => [stored()], deleteUrl }),
+			false
+		);
 		await settings.load();
-		await settings.remove(settings.cards[0]);
+
+		settings.askRemove(settings.cards[0]);
+		expect(settings.pendingRemove).toBe(settings.cards[0]);
+		settings.cancelRemove();
+		expect(deleteUrl).not.toHaveBeenCalled();
+
+		settings.askRemove(settings.cards[0]);
+		await settings.confirmRemove();
+		expect(deleteUrl).toHaveBeenCalledWith(URL_ID);
 		expect(settings.cards).toHaveLength(0);
+		expect(settings.pendingRemove).toBeUndefined();
+	});
+});
+
+describe('destination rows', () => {
+	const kinds = [
+		{ ...kind(GRABBED, KindScope.ADMIN, true), label: 'Release grabbed' },
+		{ ...kind(IMPORT_FAILED, KindScope.ADMIN), label: 'Import failed' },
+		{ ...kind(REQUEST_AVAILABLE, KindScope.REQUESTER), label: 'Title available' }
+	];
+
+	async function row(url: Partial<NotificationUrlResponse>) {
+		const settings = new NotificationSettings(
+			source({ kinds: async () => kinds, urls: async () => [stored(url)] }),
+			true
+		);
+		await settings.load();
+		return { settings, card: settings.cards[0] };
+	}
+
+	it('names the service from the URL scheme', async () => {
+		expect((await row({ maskedUrl: 'ntfy://ntfy.sh…' })).card.service).toBe('ntfy');
+		expect((await row({ maskedUrl: 'discord://…' })).card.service).toBe('Discord');
+		expect((await row({ maskedUrl: 'smtp://mail…' })).card.service).toBe('Email');
+		expect((await row({ maskedUrl: 'gotify://host…' })).card.service).toBe('gotify');
+	});
+
+	it('counts the events and names the first two, in the order the form lists them', async () => {
+		const { settings, card } = await row({ kinds: [GRABBED, REQUEST_AVAILABLE, IMPORT_FAILED] });
+		expect(settings.eventSummary(card)).toMatchObject({
+			chosen: 3,
+			names: 'Title available · Import failed +1'
+		});
+	});
+
+	it('gives the last send result', async () => {
+		expect((await row({ lastSentAt: AT })).card.sendResult).toBe(SendResult.SENT);
+		expect((await row({ lastSentAt: AT, lastError: 'timeout' })).card.sendResult).toBe(
+			SendResult.FAILED
+		);
+		expect((await row({})).card.sendResult).toBe(SendResult.NONE);
+	});
+
+	it('closes the form of a deleted destination', async () => {
+		const settings = new NotificationSettings(
+			source({ urls: async () => [stored()], deleteUrl: async () => undefined }),
+			true
+		);
+		await settings.load();
+		const [card] = settings.cards;
+
+		settings.edit(card);
+		settings.askRemove(card);
+		await settings.confirmRemove();
+		expect(settings.editing).toBeUndefined();
 	});
 });

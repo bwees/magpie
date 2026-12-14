@@ -4,6 +4,7 @@
 	import * as Sidebar from '$lib/components/ui/sidebar';
 	import { ownsPath, Route, sidebarGroupsFor } from '$lib/navigation/nav';
 	import { getSession } from '$lib/session/session.svelte';
+	import NavBadge from './NavBadge.svelte';
 	import { getShell } from './shell-state.svelte';
 
 	const shell = getShell();
@@ -51,10 +52,10 @@
 									</a>
 								{/snippet}
 							</Sidebar.MenuButton>
-							{#if badge}
-								<Sidebar.MenuBadge class="bg-primary text-primary-foreground"
-									>{badge}</Sidebar.MenuBadge
-								>
+							{#if badge && item.badge}
+								<Sidebar.MenuBadge class="px-0">
+									<NavBadge source={item.badge} count={badge} label={shell.badgeLabel(item)} />
+								</Sidebar.MenuBadge>
 							{/if}
 						</Sidebar.MenuItem>
 					{/each}

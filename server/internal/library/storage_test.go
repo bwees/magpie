@@ -336,7 +336,8 @@ func TestKeepingAWholeSeriesKeepsEverySeason(t *testing.T) {
 	f.seedEpisode(t, 1, 1, 300*day)
 	f.seedEpisode(t, 2, 1, 300*day)
 	ctx := context.Background()
-	if err := f.service.SetKept(ctx, f.show.ID, nil, true); err != nil {
+	whole := domain.StorageScope{Title: f.show.ID, WholeSeries: true}
+	if err := f.service.SetKept(ctx, whole, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -345,7 +346,7 @@ func TestKeepingAWholeSeriesKeepsEverySeason(t *testing.T) {
 		t.Errorf("kept = %v / %v / %v, want the series and both seasons kept", show.Kept, show.Seasons[0].Kept, show.Seasons[1].Kept)
 	}
 
-	if err := f.service.SetKept(ctx, f.show.ID, nil, false); err != nil {
+	if err := f.service.SetKept(ctx, whole, false); err != nil {
 		t.Fatal(err)
 	}
 	if show := titleIn(t, f.storage(t), f.show.ID); show.Kept || show.Seasons[0].Kept {
@@ -357,8 +358,7 @@ func TestKeepingOneSeasonLeavesTheOthers(t *testing.T) {
 	f := newStorageFixture(t)
 	f.seedEpisode(t, 1, 1, 300*day)
 	f.seedEpisode(t, 2, 1, 300*day)
-	season := 2
-	if err := f.service.SetKept(context.Background(), f.show.ID, &season, true); err != nil {
+	if err := f.service.SetKept(context.Background(), domain.StorageScope{Title: f.show.ID, Seasons: []int{2}}, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -368,9 +368,42 @@ func TestKeepingOneSeasonLeavesTheOthers(t *testing.T) {
 	}
 }
 
+func TestShowingOneSeasonAgainKeepsTheOtherSeasons(t *testing.T) {
+	f := newStorageFixture(t)
+	f.seedEpisode(t, 1, 1, 300*day)
+	f.seedEpisode(t, 2, 1, 300*day)
+	ctx := context.Background()
+	if err := f.service.SetKept(ctx, domain.StorageScope{Title: f.show.ID, WholeSeries: true}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.service.SetKept(ctx, domain.StorageScope{Title: f.show.ID, Seasons: []int{1}}, false); err != nil {
+		t.Fatal(err)
+	}
+
+	show := titleIn(t, f.storage(t), f.show.ID)
+	if show.Kept || show.Seasons[0].Kept || !show.Seasons[1].Kept {
+		t.Errorf("kept = %v / %v / %v, want only season 2 kept", show.Kept, show.Seasons[0].Kept, show.Seasons[1].Kept)
+	}
+}
+
+func TestKeepAMovie(t *testing.T) {
+	f := newStorageFixture(t)
+	f.seedMovie(t, 4*gib, 2*time.Hour, 100*day)
+
+	if err := f.service.SetKept(context.Background(), domain.StorageScope{Title: f.movie.ID}, true); err != nil {
+		t.Fatal(err)
+	}
+	if !titleIn(t, f.storage(t), f.movie.ID).Kept {
+		t.Error("the movie is not kept")
+	}
+}
+
 func TestRootFoldersOnOneDiskShareItsUsage(t *testing.T) {
 	f := newStorageFixture(t)
-	f.disks.Set(f.layout.movies, library.DiskUsage{Total: 100 * gib, Free: 40 * gib})
+	for _, root := range []string{f.layout.movies, f.layout.tv} {
+		f.disks.Set(root, library.DiskUsage{Total: 100 * gib, Free: 40 * gib})
+	}
 	f.seedMovie(t, 4*gib, 2*time.Hour, day)
 	f.seedEpisode(t, 1, 1, day)
 
@@ -379,6 +412,7 @@ func TestRootFoldersOnOneDiskShareItsUsage(t *testing.T) {
 		t.Fatalf("disks = %+v, want one shared by both root folders", o.Disks)
 	}
 	d := o.Disks[0]
+	slices.Sort(d.Paths)
 	if !slices.Equal(d.Paths, []string{f.layout.movies, f.layout.tv}) || d.Magpie != 5*gib || d.Usage.Free != 40*gib {
 		t.Errorf("disk = %+v, want both roots, 5 GiB of Magpie files, 40 GiB free", d)
 	}
@@ -430,6 +464,24 @@ func post(h http.Handler, path, body string) *httptest.ResponseRecorder {
 	req.Header.Set("Content-Type", "application/json")
 	h.ServeHTTP(rec, req)
 	return rec
+}
+
+func put(h http.Handler, path, body string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestKeepWithAnEmptySeriesScopeIsABadRequest(t *testing.T) {
+	f := newStorageFixture(t)
+	f.seedEpisode(t, 1, 1, 300*day)
+	body := `{"scope":{"titleId":"` + string(f.show.ID) + `","seasons":[]},"kept":true}`
+
+	if rec := put(f.serveStorage(true), "/api/library/storage/keep", body); rec.Code != http.StatusBadRequest {
+		t.Fatalf("keep = %d %s, want 400", rec.Code, rec.Body)
+	}
 }
 
 func TestAnAdminDeletesSeveralFilesAtOnce(t *testing.T) {

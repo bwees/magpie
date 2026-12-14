@@ -1,10 +1,9 @@
 <script lang="ts">
-	import CircleCheck from '@lucide/svelte/icons/circle-check';
-	import CircleDashed from '@lucide/svelte/icons/circle-dashed';
-	import CircleX from '@lucide/svelte/icons/circle-x';
-	import CircleHelp from '@lucide/svelte/icons/circle-help';
+	import DetailPopover from '$lib/components/DetailPopover.svelte';
 	import { Badge } from '$lib/components/ui/badge';
+	import { StatusTone, TONE_DOT, TONE_SOFT } from '$lib/components/status';
 	import type { ServiceHealthResponse } from '$lib/sdk';
+	import { cn } from '$lib/utils';
 	import { HealthStatus } from './services';
 
 	let { health }: { health: ServiceHealthResponse } = $props();
@@ -13,26 +12,39 @@
 		[HealthStatus.HEALTHY]: 'Connected',
 		[HealthStatus.UNHEALTHY]: 'Unreachable',
 		[HealthStatus.NOT_CONFIGURED]: 'Not set up',
-		[HealthStatus.UNKNOWN]: 'Not checked'
+		[HealthStatus.UNKNOWN]: 'Not tested'
 	};
 
-	const status = $derived(health.status as HealthStatus);
+	const TONES: Record<HealthStatus, StatusTone> = {
+		[HealthStatus.HEALTHY]: StatusTone.DONE,
+		[HealthStatus.UNHEALTHY]: StatusTone.ACTION,
+		[HealthStatus.NOT_CONFIGURED]: StatusTone.INFO,
+		[HealthStatus.UNKNOWN]: StatusTone.INFO
+	};
+
+	const status = $derived(
+		(health.status as HealthStatus) in LABELS
+			? (health.status as HealthStatus)
+			: HealthStatus.UNKNOWN
+	);
+	const tone = $derived(TONES[status]);
 </script>
 
-{#if status === HealthStatus.HEALTHY}
-	<Badge class="gap-1 border-primary/40 bg-primary/15 text-primary" variant="outline">
-		<CircleCheck class="size-3" />{LABELS[status]}
+{#snippet badge()}
+	<Badge class={cn('gap-1.5 border-transparent font-medium', TONE_SOFT[tone])} variant="outline">
+		<span class={cn('size-1.5 rounded-full', TONE_DOT[tone])}></span>{LABELS[status]}
 	</Badge>
-{:else if status === HealthStatus.UNHEALTHY}
-	<Badge class="gap-1" variant="destructive" title={health.error}>
-		<CircleX class="size-3" />{LABELS[status]}
-	</Badge>
-{:else if status === HealthStatus.NOT_CONFIGURED}
-	<Badge class="gap-1" variant="secondary">
-		<CircleDashed class="size-3" />{LABELS[status]}
-	</Badge>
+{/snippet}
+
+{#if status === HealthStatus.UNHEALTHY && health.error}
+	<DetailPopover class="w-72" align="end">
+		{#snippet trigger(props)}
+			<button {...props} type="button" aria-label="{LABELS[status]}: {health.error}">
+				{@render badge()}
+			</button>
+		{/snippet}
+		<p class="type-meta break-words">{health.error}</p>
+	</DetailPopover>
 {:else}
-	<Badge class="gap-1" variant="outline">
-		<CircleHelp class="size-3" />{LABELS[HealthStatus.UNKNOWN]}
-	</Badge>
+	{@render badge()}
 {/if}

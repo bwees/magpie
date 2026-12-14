@@ -1,12 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CatalogEvent, type TitleLister } from '$lib/catalog/library-titles';
+import { CatalogEvent, TitleSort, type TitleLister } from '$lib/catalog/library-titles';
 import { MediaKind } from '$lib/catalog/title-page.svelte';
 import { LibraryEvent } from '$lib/library/library';
-import type { LibraryFeeds } from '$lib/library/library-feeds';
+import { CoverageSort, type LibraryFeeds } from '$lib/library/library-feeds';
 import { LoadStatus } from '$lib/load-status';
 import { FakeLive, settle } from '$lib/live/fake-live';
 import { coverage, title } from '$lib/testing/fixtures';
-import { SeriesStatus, TvFilter, TvPage, missingEpisodes } from './tv-page.svelte';
+import {
+	SeriesStatus,
+	TvFilter,
+	TvPage,
+	TvSort,
+	episodeCoverage,
+	missingEpisodes
+} from './tv-page.svelte';
 
 const EPISODE_SIZE = 1000;
 
@@ -27,12 +34,14 @@ const SERIES = [COMPLETE, BEHIND];
 const COVERAGE = [
 	coverage({
 		title: 'S1',
+		episodesWanted: 10,
 		episodesWithFile: 10,
 		episodesAvailable: 10,
 		sizeBytes: 10 * EPISODE_SIZE
 	}),
 	coverage({
 		title: 'S2',
+		episodesWanted: 19,
 		episodesWithFile: 14,
 		episodesAvailable: 12,
 		sizeBytes: 14 * EPISODE_SIZE
@@ -65,9 +74,70 @@ describe('TV page', () => {
 	it('never counts files of unwanted episodes as negative missing', () => {
 		const row = {
 			title: title({ wantedEpisodeCount: 2 }),
-			coverage: coverage({ episodesWithFile: 5 })
+			coverage: coverage({ episodesWanted: 2, episodesWithFile: 5 })
 		};
 		expect(missingEpisodes(row)).toBe(0);
+	});
+
+	// LB03: Catalog's count and Library's count disagree; the row and the filter use Library's wanted count.
+	it('counts missing episodes against the coverage wanted count', async () => {
+		const stale = title({ id: 'S3', kind: MediaKind.SERIES, wantedEpisodeCount: 4 });
+		const page = setup(
+			async () => [stale],
+			async () => [coverage({ title: 'S3', episodesWanted: 5, episodesWithFile: 4 })]
+		);
+		await page.load();
+		expect(missingEpisodes(page.rows[0])).toBe(1);
+		expect(episodeCoverage(page.rows[0])).toEqual({ have: 4, wanted: 5 });
+		expect(page.count(TvFilter.MISSING_EPISODES)).toBe(1);
+	});
+
+	// LB09: Missing episodes must not say "no match" while coverage loads.
+	it('shows a loading state for a filter until coverage arrives', async () => {
+		const page = setup(undefined, () => new Promise(() => {}));
+		void page.load();
+		await settle();
+
+		page.select(TvFilter.MISSING_EPISODES);
+		expect(page.results.status).toBe(LoadStatus.LOADING);
+		expect(page.results.empty).toBe(false);
+		page.select(TvFilter.ENDED);
+		expect(page.results.status).toBe(LoadStatus.READY);
+	});
+
+	it('sorts on the server by the chosen sort', async () => {
+		const lister = vi.fn<TitleLister>(async () => SERIES);
+		const page = setup(lister);
+		await page.load();
+		await page.sortBy(TvSort.NEXT_AIRING);
+		expect(lister).toHaveBeenLastCalledWith(MediaKind.SERIES, TitleSort.NEXT_AIRING);
+	});
+
+	it('puts the most missing episodes first with the Missing sort', async () => {
+		const read = vi.fn<LibraryFeeds['coverage']>(async () => [...COVERAGE].reverse());
+		const page = setup(undefined, read);
+		await page.load();
+		await page.sortBy(TvSort.MISSING);
+		expect(read).toHaveBeenLastCalledWith(['S1', 'S2'], CoverageSort.MISSING);
+		expect(page.shown.map((row) => row.title.id)).toEqual(['S2', 'S1']);
+		expect(page.results.status).toBe(LoadStatus.READY);
+	});
+
+	it('moves an updated series to its place with the Missing sort', async () => {
+		const read = vi.fn<LibraryFeeds['coverage']>(async () => [...COVERAGE].reverse());
+		const page = setup(undefined, read);
+		const live = new FakeLive();
+		await page.sortBy(TvSort.MISSING);
+		await page.load();
+		page.watch(live);
+
+		read.mockResolvedValueOnce([
+			coverage({ title: 'S1', episodesWanted: 10, episodesWithFile: 0 })
+		]);
+		live.emit(LibraryEvent.FILE_DELETED, { title: 'S1' });
+		await settle();
+
+		expect(page.shown.map((row) => row.title.id)).toEqual(['S1', 'S2']);
 	});
 
 	it('keeps the series when coverage fails, with its own error', async () => {
@@ -97,11 +167,16 @@ describe('TV page', () => {
 		page.watch(live);
 
 		read.mockResolvedValueOnce([
-			coverage({ title: 'S2', episodesWithFile: 15, sizeBytes: 15 * EPISODE_SIZE })
+			coverage({
+				title: 'S2',
+				episodesWanted: 19,
+				episodesWithFile: 15,
+				sizeBytes: 15 * EPISODE_SIZE
+			})
 		]);
 		live.emit(LibraryEvent.ITEM_AVAILABLE, { title: 'S2', episodes: ['E15'] });
 		await settle();
-		expect(read).toHaveBeenLastCalledWith(['S2']);
+		expect(read).toHaveBeenLastCalledWith(['S2'], undefined);
 		expect(missingEpisodes(page.rows[1])).toBe(4);
 
 		live.emit(CatalogEvent.EPISODES_ANNOUNCED, { title: 'S2' });

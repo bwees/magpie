@@ -136,6 +136,15 @@ export class GlobalLanguages {
 		}
 	}
 
+	/** The whole list counts as one setting. */
+	get dirtyCount(): number {
+		return this.list.dirty ? 1 : 0;
+	}
+
+	discard(): void {
+		this.list.discard();
+	}
+
 	/** Saves the list; true when the server accepted it. */
 	async save(): Promise<boolean> {
 		this.saving = true;

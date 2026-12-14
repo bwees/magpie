@@ -355,14 +355,77 @@ func (s *Service) DeleteFiles(ctx context.Context, ids []domain.MediaFileID) err
 	return nil
 }
 
-// SetKept hides a movie, season or whole series from the suggestions, or shows it again. A nil season
-// keeps the whole title.
-func (s *Service) SetKept(ctx context.Context, title domain.TitleID, season *int, kept bool) error {
-	key := keepKey{Title: title, Season: wholeTitle}
-	if season != nil {
-		key.Season = *season
+// SetKept hides the scope from the suggestions, or shows it again. It changes only the scope's seasons:
+// to show some seasons of a kept series again, it keeps the series' other seasons one by one.
+// ErrInvalidScope for an empty series scope.
+func (s *Service) SetKept(ctx context.Context, scope domain.StorageScope, kept bool) error {
+	title, err := s.deps.Catalog.Title(ctx, scope.Title)
+	if err != nil {
+		return err
 	}
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error { return setKeep(tx, key, kept, s.now().UTC()) })
+	if err := scope.Validate(title.Kind); err != nil {
+		return err
+	}
+	now := s.now().UTC()
+	if scope.Whole() {
+		return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+			if !kept {
+				if err := clearKeeps(tx, scope.Title); err != nil {
+					return err
+				}
+			}
+			return setKeep(tx, keepKey{Title: scope.Title, Season: wholeTitle}, kept, now)
+		})
+	}
+	others, err := s.otherSeasons(ctx, scope)
+	if err != nil {
+		return err
+	}
+	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+		seriesKept, err := isKept(tx, keepKey{Title: scope.Title, Season: wholeTitle})
+		if err != nil {
+			return err
+		}
+		if !kept && seriesKept {
+			if err := setKeep(tx, keepKey{Title: scope.Title, Season: wholeTitle}, false, now); err != nil {
+				return err
+			}
+			for _, season := range others {
+				if err := setKeep(tx, keepKey{Title: scope.Title, Season: season}, true, now); err != nil {
+					return err
+				}
+			}
+		}
+		for _, season := range scope.Seasons {
+			if err := setKeep(tx, keepKey{Title: scope.Title, Season: season}, kept, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// otherSeasons lists the series' seasons, from Catalog and from its files, that are not in the scope.
+func (s *Service) otherSeasons(ctx context.Context, scope domain.StorageScope) ([]int, error) {
+	seasons := map[int]bool{}
+	episodes, err := s.deps.Catalog.Episodes(ctx, scope.Title)
+	if err != nil && !errors.Is(err, catalogapi.ErrNotFound) {
+		return nil, err
+	}
+	for _, e := range episodes {
+		seasons[e.Season] = true
+	}
+	files, err := s.deps.Repo.files(ctx, keepTitle, scope.Title)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range files {
+		seasons[seasonOf(f)] = true
+	}
+	for _, season := range scope.Seasons {
+		delete(seasons, season)
+	}
+	return slices.Sorted(maps.Keys(seasons)), nil
 }
 
 func (s *Service) StorageThresholds(ctx context.Context) (StorageThresholds, error) {

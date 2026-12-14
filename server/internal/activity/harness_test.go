@@ -151,6 +151,7 @@ func newHarness(t *testing.T) *harness {
 		Catalog:    h.catalog,
 		Requests:   h.requests,
 		Identity:   h.identity,
+		Transcode:  h.transcode,
 		Settings:   settings.NewStore(d),
 		Sender:     h.sender,
 		Jobs:       h.jobs,
@@ -247,7 +248,7 @@ func (h *harness) timeline(title domain.TitleID) []api.TimelineEntry {
 
 func (h *harness) history() []api.TimelineEntry {
 	h.t.Helper()
-	entries, err := h.repo.History(context.Background(), "", api.Page{Limit: api.MaxPageLimit})
+	entries, err := h.repo.History(context.Background(), HistoryFilter{}, api.Page{Limit: api.MaxPageLimit})
 	if err != nil {
 		h.t.Fatal(err)
 	}

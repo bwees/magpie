@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 	"testing"
-	"time"
 
 	acquisitionapi "magpie/internal/acquisition/api"
 	"magpie/internal/activity/api"
@@ -21,15 +20,13 @@ import (
 )
 
 const (
-	releaseName  = "Dune.2021.2160p.WEB-DL.DDP5.1.HEVC-GROUP"
-	oldSize      = 10_000
-	newSize      = 3_800
-	savedPercent = 62
-	historyDays  = 90
-	staleDays    = historyDays + 1
-	freshDays    = historyDays - 1
-	day          = 24 * time.Hour
-	english      = domain.Language("en")
+	releaseName = "Dune.2021.2160p.WEB-DL.DDP5.1.HEVC-GROUP"
+	oldSize     = 10_000
+	newSize     = 3_800
+	historyDays = 90
+	staleDays   = historyDays + 1
+	freshDays   = historyDays - 1
+	english     = domain.Language("en")
 )
 
 func titleAdded(title domain.TitleID, kind domain.MediaKind, episodes ...domain.EpisodeID) catalogapi.TitleAdded {
@@ -141,7 +138,7 @@ func TestItemAvailableIsAvailableWhileSubtitlesArePending(t *testing.T) {
 }
 
 // Seed 5.
-func TestTranscodeChipFollowsTheJob(t *testing.T) {
+func TestTranscodeStepFollowsTheJob(t *testing.T) {
 	h := newHarness(t)
 	title := h.movie()
 	file := availableMovie(h, title)
@@ -149,33 +146,33 @@ func TestTranscodeChipFollowsTheJob(t *testing.T) {
 
 	h.deliver(transcodeapi.JobQueued{Job: job, Kind: transcodeapi.JobKindTranscode, MediaFile: file, Title: title})
 	row := h.row(title)
-	if row.Transcode == nil || row.Transcode.State != api.TranscodeQueued {
-		t.Fatalf("transcode chip = %+v, want QUEUED", row.Transcode)
+	if row.Steps.Transcode.State != api.StepQueued {
+		t.Fatalf("transcode step = %+v, want QUEUED", row.Steps.Transcode)
 	}
 
 	h.deliver(transcodeapi.JobStarted{Job: job, Kind: transcodeapi.JobKindTranscode, MediaFile: file})
 	row = h.row(title)
-	if row.Transcode == nil || row.Transcode.State != api.TranscodeRunning || row.Transcode.Job == nil || *row.Transcode.Job != job {
-		t.Fatalf("transcode chip = %+v, want RUNNING with job %s", row.Transcode, job)
+	if row.Steps.Transcode.State != api.StepRunning || row.Steps.Transcode.Job == nil || *row.Steps.Transcode.Job != job {
+		t.Fatalf("transcode step = %+v, want RUNNING with job %s", row.Steps.Transcode, job)
 	}
 
 	h.deliver(libraryapi.FileTranscoded{MediaFile: file, OldSize: oldSize, NewSize: newSize})
 	row = h.row(title)
 	assertStage(t, row, api.StageAvailable, false, "")
-	if row.Transcode == nil || row.Transcode.State != api.TranscodeDone || row.Transcode.Saved == nil || *row.Transcode.Saved != savedPercent {
-		t.Errorf("transcode chip = %+v, want DONE saving %d%%", row.Transcode, savedPercent)
+	if row.Steps.Transcode.State != api.StepDone {
+		t.Errorf("transcode step = %+v, want DONE", row.Steps.Transcode)
 	}
 }
 
-func TestWhisperJobsLeaveTheTranscodeChipAlone(t *testing.T) {
+func TestWhisperJobsLeaveTheTranscodeStepAlone(t *testing.T) {
 	h := newHarness(t)
 	title := h.movie()
 	file := availableMovie(h, title)
 
 	h.deliver(transcodeapi.JobQueued{Job: domain.NewID[domain.JobID](), Kind: transcodeapi.JobKindWhisper, MediaFile: file, Title: title})
 
-	if chip := h.row(title).Transcode; chip != nil {
-		t.Errorf("transcode chip = %+v, want none", chip)
+	if step := h.row(title).Steps.Transcode; step.State != api.StepNone {
+		t.Errorf("transcode step = %+v, want NONE", step)
 	}
 }
 
@@ -201,7 +198,7 @@ func TestNothingAcceptedIsAFailedSearch(t *testing.T) {
 	h.deliver(acquisitionapi.SearchCompleted{Search: search, Title: title, Outcome: acquisitionapi.OutcomeNothingAccepted})
 
 	assertStage(t, h.row(title), api.StageSearching, true, detailNoAcceptedRelease)
-	stages, err := h.repo.TitleStages(context.Background(), []domain.TitleID{title})
+	stages, err := h.service.TitleStages(context.Background(), admin, []domain.TitleID{title})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,8 +299,8 @@ func TestRemovedFileGoesBackToRequested(t *testing.T) {
 
 	row := h.row(title)
 	assertStage(t, row, api.StageRequested, false, "")
-	if row.Subs != nil || row.Transcode != nil {
-		t.Errorf("chips = %+v / %+v, want none", row.Subs, row.Transcode)
+	if row.Subs != nil || row.Steps.Transcode.State != api.StepNone {
+		t.Errorf("subs = %+v, transcode = %+v, want none", row.Subs, row.Steps.Transcode)
 	}
 }
 
@@ -325,7 +322,7 @@ func TestImportFailedFindsTheDownloadsTitle(t *testing.T) {
 
 func TestMonitoringChangesWantedRows(t *testing.T) {
 	h := newHarness(t)
-	title, episodes := h.series([2]int{1, 1}, [2]int{1, 2})
+	title, episodes := h.wantedSeries([2]int{1, 1}, [2]int{1, 2})
 	h.deliver(titleAdded(title, domain.MediaKindSeries, episodes[0]))
 	h.deliver(catalogapi.MonitoringChanged{Title: title, Added: episodes[1:]})
 	if got := h.pipeline(title); len(got) != 2 {
@@ -334,17 +331,18 @@ func TestMonitoringChangesWantedRows(t *testing.T) {
 
 	h.deliver(libraryapi.FileImported{MediaFile: domain.NewID[domain.MediaFileID](), Title: title, Episodes: []domain.EpisodeRef{{Episode: episodes[1], Season: 1, Number: 2}}})
 	h.deliver(libraryapi.ItemAvailable{Title: title, Episodes: episodes[1:]})
+	h.setEpisode(title, episodes[0], [2]int{1, 1}, false, true)
 	h.deliver(catalogapi.MonitoringChanged{Title: title, Removed: episodes[:1]})
 
-	stages, err := h.repo.TitleStages(context.Background(), []domain.TitleID{title})
+	stages, err := h.service.TitleStages(context.Background(), admin, []domain.TitleID{title})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := stages[title]; got.Stage != api.StageAvailable {
 		t.Errorf("summary stage = %s, want AVAILABLE once the requested episode is unmonitored", got.Stage)
 	}
-	if got := h.pipeline(title); len(got) != 2 {
-		t.Errorf("pipeline has %d rows, want 2: unmonitored rows are kept", len(got))
+	if got := h.pipeline(title); len(got) != 2 || got[0].Wanted {
+		t.Errorf("pipeline = %+v, want 2 rows with the first unwanted: unmonitored rows are kept", got)
 	}
 }
 
@@ -403,7 +401,7 @@ func TestSeverity(t *testing.T) {
 		event domain.Message
 		want  string
 	}{
-		{acquisitionapi.DownloadFailed{Title: title}, api.SeverityError},
+		{acquisitionapi.DownloadFailed{Title: title}, api.SeverityWarn},
 		{libraryapi.ImportFailed{}, api.SeverityError},
 		{transcodeapi.JobFailed{MediaFile: file, Final: true}, api.SeverityError},
 		{transcodeapi.JobFailed{MediaFile: file}, api.SeverityWarn},

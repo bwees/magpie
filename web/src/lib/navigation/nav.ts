@@ -7,6 +7,7 @@ import HardDrive from '@lucide/svelte/icons/hard-drive';
 import Activity from '@lucide/svelte/icons/activity';
 import Settings from '@lucide/svelte/icons/settings';
 import Search from '@lucide/svelte/icons/search';
+import { StatusTone } from '$lib/components/status';
 import { SettingsSection, settingsPath } from '$lib/settings/sections';
 
 export enum Route {
@@ -178,3 +179,67 @@ export function ownsPath(item: NavItem, pathname: string): boolean {
 export function navItemFor(pathname: string): NavItem | undefined {
 	return ALL_ITEMS.find((item) => ownsPath(item, pathname));
 }
+
+const BACK = 'Back';
+/** Any origin works: only the path of the URL is read. */
+const PATH_BASE = 'http://localhost';
+
+export interface BackLink {
+	href: string;
+	label: string;
+}
+
+/**
+ * The Back link of a page outside the nav: the previous in-app page, or fallback on a direct visit.
+ * previous is a path with its query, such as "/tv?sort=NAME".
+ */
+export function backTarget(previous: string | undefined, fallback: Route): BackLink {
+	const href = previous ?? fallback;
+	const item = navItemFor(new URL(href, PATH_BASE).pathname);
+	return { href, label: item ? `${BACK} to ${item.label}` : BACK };
+}
+
+/** Pages an admin on a phone opens from the account menu, because the bottom tabs leave them out. */
+const PHONE_MENU_ITEMS: Record<NavRole, NavItem[]> = {
+	[NavRole.ADMIN]: [NAV_ITEMS.STORAGE, NAV_ITEMS.SETTINGS],
+	[NavRole.FILE_MANAGER]: [],
+	[NavRole.REQUESTER]: []
+};
+
+export function phoneMenuItemsFor(role: NavRole): NavItem[] {
+	return PHONE_MENU_ITEMS[role];
+}
+
+export const ROLE_LABELS: Record<NavRole, string> = {
+	[NavRole.ADMIN]: 'Admin',
+	[NavRole.FILE_MANAGER]: 'File manager',
+	[NavRole.REQUESTER]: 'Requester'
+};
+
+const AVATAR_LETTERS = 2;
+
+/** "ML" for "Maya Lin": the avatar text. */
+export function initials(name: string): string {
+	return name
+		.trim()
+		.split(/\s+/)
+		.filter(Boolean)
+		.slice(0, AVATAR_LETTERS)
+		.map((word) => word[0].toUpperCase())
+		.join('');
+}
+
+export interface BadgeStyle {
+	tone: StatusTone;
+	/** A dot says "something runs" without a count. */
+	dot: boolean;
+	/** The solid fill for the one count that alerts. Other counts use a soft tint. */
+	solid: boolean;
+}
+
+/** One meaning per colour: red for problems, amber for pending requests, a teal dot for running work. */
+export const BADGE_STYLES: Record<BadgeSource, BadgeStyle> = {
+	[BadgeSource.ATTENTION]: { tone: StatusTone.ACTION, dot: false, solid: true },
+	[BadgeSource.PENDING_REQUESTS]: { tone: StatusTone.WAITING, dot: false, solid: false },
+	[BadgeSource.LIVE_JOBS]: { tone: StatusTone.PROCESSING, dot: true, solid: false }
+};

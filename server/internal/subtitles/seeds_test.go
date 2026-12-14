@@ -305,6 +305,25 @@ func TestFileDeletedRemovesSidecarsNotUsedByTheUpgrade(t *testing.T) {
 	}
 }
 
+func TestARemovedRootFolderKeepsTheSidecarsOnDisk(t *testing.T) {
+	h := newHarness(t, english)
+	const sidecar = "/tv/Show (2011)/Season 01/Show S01E02.en.srt"
+	h.sidecars.Put(sidecar, srt)
+	file := h.episodeFile()
+	h.imported(file, libraryapi.Sidecar{Path: sidecar, Language: english})
+	h.library.Remove(file.ID)
+
+	h.handle(subtitles.NewLibraryHandler(h.service), libraryapi.FileDeleted{MediaFile: file.ID, Title: file.Title, Path: file.Path, Reason: libraryapi.DeleteRootFolderRemoved})
+	h.runDue()
+
+	if got := h.sidecars.Paths(); !slices.Equal(got, []string{sidecar}) {
+		t.Errorf("sidecars = %v, want the sidecar kept", got)
+	}
+	if v := h.view(file.ID); len(v.Subtitles) != 0 {
+		t.Errorf("the file still has %+v", v)
+	}
+}
+
 // Seed 14.
 func TestRejectedLoginPausesWithoutHammering(t *testing.T) {
 	h := newHarness(t, english)
@@ -447,7 +466,7 @@ func TestManualDownloadAndDelete(t *testing.T) {
 		t.Errorf("coverage = %v, want English satisfied", got)
 	}
 
-	if err := h.service.DeleteSubtitle(h.ctx, view.Subtitles[0].ID); err != nil {
+	if err := h.service.DeleteSubtitle(h.ctx, view.Subtitles[0].ID, subtitles.KeepProviderFile); err != nil {
 		t.Fatal(err)
 	}
 	if paths := h.sidecars.Paths(); len(paths) != 0 {
@@ -455,6 +474,30 @@ func TestManualDownloadAndDelete(t *testing.T) {
 	}
 	if got := h.coverage(file.ID); got[string(english)] != api.CoveragePending {
 		t.Errorf("coverage = %v, want English searched again", got)
+	}
+	if cands, err := h.service.Candidates(h.ctx, file.ID, english, false); err != nil || len(cands) != 1 {
+		t.Errorf("Candidates after a delete = %+v, %v; want the provider file offered again", cands, err)
+	}
+}
+
+func TestDeleteSubtitleBlocksTheProviderFileOnlyWhenAsked(t *testing.T) {
+	h := newHarness(t, english)
+	h.setWhisper(false)
+	file := h.movieFile()
+	h.os.AddCandidates(h.movieQuery(english), movieCandidate(30, "Dune.2021.720p.HDTV-NOPE"))
+	h.os.SetContent(30, srt)
+	h.imported(file)
+	h.runDue()
+	view, err := h.service.Download(h.ctx, file.ID, english, false, 30)
+	if err != nil || len(view.Subtitles) != 1 {
+		t.Fatalf("Download = %+v, %v", view, err)
+	}
+
+	if err := h.service.DeleteSubtitle(h.ctx, view.Subtitles[0].ID, subtitles.BlockProviderFile); err != nil {
+		t.Fatal(err)
+	}
+	if cands, err := h.service.Candidates(h.ctx, file.ID, english, false); err != nil || len(cands) != 0 {
+		t.Errorf("Candidates after delete and block = %+v, %v; want the provider file blocked", cands, err)
 	}
 }
 

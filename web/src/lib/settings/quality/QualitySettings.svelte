@@ -3,8 +3,9 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
-	import X from '@lucide/svelte/icons/x';
 	import { toast } from 'svelte-sonner';
+	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import * as Alert from '$lib/components/ui/alert';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -16,15 +17,16 @@
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { Switch } from '$lib/components/ui/switch';
 	import { LoadStatus } from '$lib/load-status';
+	import { trackUnsaved } from '$lib/settings/form/settings-form.svelte';
 	import PresetCards from './PresetCards.svelte';
 	import ProfileMatrix from './ProfileMatrix.svelte';
-	import { BLOCK_SCORE, formatSyncedAt, LIMITS } from './quality';
+	import { BLOCK_SCORE, LIMITS } from './quality';
 	import { QualitySettingsManager } from './quality-manager.svelte';
 
 	const SKELETON_CARDS = ['720', '1080', '2160'];
 
 	const manager = new QualitySettingsManager((message) => toast.success(message));
-	const now = new Date();
+	trackUnsaved(manager);
 
 	const profileName = (id: string | undefined) =>
 		manager.profiles.find((profile) => profile.id === id)?.name ?? 'Pick a profile';
@@ -66,7 +68,7 @@
 			class="grid gap-4"
 			onsubmit={(event) => {
 				event.preventDefault();
-				manager.saveSettings().then((saved) => saved && toast.success('Quality settings saved'));
+				void manager.save();
 			}}
 		>
 			<h3 class="text-sm font-semibold">Defaults</h3>
@@ -121,12 +123,9 @@
 				The delay waits for a better release unless one meets the cutoff or reaches the profile's
 				top score. Automatic grabs wait the settle window for slower indexers.
 			</p>
-			<div class="flex items-center gap-3">
-				<Button type="submit" size="sm" disabled={manager.savingSettings}>Save</Button>
-				{#if manager.settingsError}
-					<span class="text-sm text-destructive" role="alert">{manager.settingsError}</span>
-				{/if}
-			</div>
+			{#if manager.settingsError}
+				<span class="text-sm text-destructive" role="alert">{manager.settingsError}</span>
+			{/if}
 		</form>
 
 		<Card.Root>
@@ -153,7 +152,13 @@
 					<div>
 						<div class="text-sm font-medium">TRaSH Guides sync</div>
 						<div class="text-xs text-muted-foreground">
-							Daily · {formatSyncedAt(manager.trash?.lastSyncedAt, now)} · your score changes are kept
+							Daily ·
+							{#if manager.trash?.lastSyncedAt}
+								Synced <RelativeTime at={manager.trash.lastSyncedAt} />
+							{:else}
+								Never synced
+							{/if}
+							· your score changes are kept
 						</div>
 					</div>
 					<div class="flex items-center gap-3">
@@ -242,7 +247,7 @@
 									<ProfileMatrix
 										{editor}
 										isDefault={editor.profile.id === manager.defaultProfileId}
-										onDelete={() => manager.removeProfile(editor.profile.id)}
+										onDelete={() => manager.askRemoveProfile(editor.profile)}
 									/>
 								{/key}
 							</Card.Content>
@@ -274,24 +279,30 @@
 					{:else}
 						<div class="max-h-96 divide-y overflow-y-auto rounded-lg border">
 							{#each manager.filteredFormats as format (format.id)}
-								<div class="flex items-center gap-2 px-3 py-2 text-sm">
-									<span class="min-w-0 flex-1 truncate">{format.name}</span>
-									{#if format.trashId}
-										<Badge variant="outline">TRaSH</Badge>
+								{@const formatError = manager.formatErrors.get(format.id)}
+								<div class="grid gap-1 px-3 py-2 text-sm">
+									<div class="flex items-center gap-2">
+										<span class="min-w-0 flex-1 truncate">{format.name}</span>
+										{#if format.trashId}
+											<Badge variant="outline">TRaSH</Badge>
+										{/if}
+										<span class="hidden text-xs text-muted-foreground sm:inline">
+											{format.specs.length}
+											{format.specs.length === 1 ? 'condition' : 'conditions'}
+										</span>
+										<Button
+											size="sm"
+											variant="ghost"
+											class="text-destructive hover:text-destructive"
+											aria-label="Delete {format.name}"
+											onclick={() => manager.askRemoveFormat(format)}
+										>
+											Delete
+										</Button>
+									</div>
+									{#if formatError}
+										<p class="text-sm text-destructive" role="alert">{formatError}</p>
 									{/if}
-									<span class="hidden text-xs text-muted-foreground sm:inline">
-										{format.specs.length}
-										{format.specs.length === 1 ? 'condition' : 'conditions'}
-									</span>
-									<Button
-										size="icon"
-										variant="ghost"
-										class="size-7"
-										aria-label="Delete {format.name}"
-										onclick={() => manager.removeFormat(format.id)}
-									>
-										<X />
-									</Button>
 								</div>
 							{/each}
 						</div>
@@ -301,3 +312,23 @@
 		</Collapsible.Root>
 	{/if}
 </div>
+
+<ConfirmDialog
+	open={manager.pendingFormat !== undefined}
+	title="Delete {manager.pendingFormat?.name}?"
+	effect={manager.pendingFormat?.trashId
+		? 'Magpie rescores every release and file without it. The next TRaSH Guides sync adds it back.'
+		: 'Magpie rescores every release and file without it.'}
+	confirmLabel="Delete format"
+	onConfirm={() => manager.confirmRemoveFormat()}
+	onCancel={() => manager.cancelRemoveFormat()}
+/>
+
+<ConfirmDialog
+	open={manager.pendingProfile !== undefined}
+	title="Delete the {manager.pendingProfile?.name} profile?"
+	effect="Titles that use it move to the default profile, {profileName(manager.defaultProfileId)}."
+	confirmLabel="Delete profile"
+	onConfirm={() => manager.confirmRemoveProfile()}
+	onCancel={() => manager.cancelRemoveProfile()}
+/>

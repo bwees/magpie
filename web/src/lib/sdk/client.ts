@@ -362,25 +362,40 @@ export type TrashStatusResponse = {
 };
 export type AttentionItemResponse = {
     action: string;
+    cause: string;
+    dismissible: boolean;
     id: string;
+    jobId: string | null;
     kind: string;
+    mutable: boolean;
     openedAt: string;
     ref: string;
+    resolvedAt: string | null;
+    scope: string;
+    subject: string;
     text: string;
+    tier: string;
     titleId: string | null;
+};
+export type SnoozeAttentionRequest = {
+    length: "DAY" | "WEEK";
 };
 export type HistoryEntryResponse = {
     at: string;
     detail: string;
     episodes: string[];
     eventId: string;
+    milestone: boolean;
     severity: string;
     text: string;
     titleId: string | null;
     titleName: string;
+    topic: string;
+    topicName: string;
     "type": string;
 };
 export type NotificationKindResponse = {
+    "default": boolean;
     kind: string;
     label: string;
     optIn: boolean;
@@ -411,21 +426,34 @@ export type NotificationResponse = {
     kind: string;
     link: string;
     read: boolean;
+    resolvedAt: string | null;
     title: string;
 };
 export type NotificationListResponse = {
     notifications: NotificationResponse[];
     unreadCount: number;
 };
+export type PipelineStepResponse = {
+    agentId: string | null;
+    at: string | null;
+    jobId: string | null;
+    percent: number | null;
+    phase: string;
+    reason: string;
+    release: string;
+    secondsLeft: number | null;
+    speedBps: number | null;
+    state: string;
+};
+export type PipelineStepsResponse = {
+    download: PipelineStepResponse;
+    "import": PipelineStepResponse;
+    subtitles: PipelineStepResponse;
+    transcode: PipelineStepResponse;
+};
 export type SubsChipResponse = {
     missing: string[];
     satisfied: string[];
-    state: string;
-};
-export type TranscodeChipResponse = {
-    jobId: string | null;
-    reason: string;
-    savedPercent: number | null;
     state: string;
 };
 export type PipelineRowResponse = {
@@ -434,18 +462,21 @@ export type PipelineRowResponse = {
     episodeId: string | null;
     failed: boolean;
     "number": number;
+    requestId: string | null;
     season: number;
     stage: string;
+    steps: PipelineStepsResponse;
     subs?: SubsChipResponse;
     titleId: string;
-    transcode?: TranscodeChipResponse;
     updatedAt: string;
+    wanted: boolean;
 };
 export type TimelineEntryResponse = {
     at: string;
     detail: string;
     episodes: string[];
     eventId: string;
+    milestone: boolean;
     severity: string;
     text: string;
     "type": string;
@@ -597,6 +628,15 @@ export type TitleResponse = {
     wantedEpisodeCount: number;
     year: number;
 };
+export type StorageScope = {
+    seasons: number[] | null;
+    titleId: string;
+    wholeSeries: boolean;
+};
+export type SetScopeMonitoredRequest = {
+    monitored: boolean;
+    scope: StorageScope;
+};
 export type RemoveTitleResponse = {
     deleteFiles: boolean;
     id: string;
@@ -653,6 +693,7 @@ export type MeResponse = {
     localAdmin: boolean;
     permissions: Permissions;
     role: string;
+    setupInProgress: boolean;
     username: string;
 };
 export type SignInMethodsResponse = {
@@ -671,6 +712,18 @@ export type QuickConnectPollResponse = {
 };
 export type SignedOutResponse = {
     signedOut: boolean;
+};
+export type SetupStepResponse = {
+    outcome: string;
+    required: boolean;
+    step: string;
+};
+export type SetupProgressResponse = {
+    active: boolean;
+    steps: SetupStepResponse[];
+};
+export type SetupStepRequest = {
+    outcome: string;
 };
 export type SignInSettings = {
     allowJellyfin: boolean;
@@ -698,6 +751,7 @@ export type UpdateUserRequest = {
 };
 export type TitleCoverageResponse = {
     episodesAvailable: number;
+    episodesWanted: number;
     episodesWithFile: number;
     sizeBytes: number;
     title: string;
@@ -750,6 +804,8 @@ export type RootFolderResponse = {
     kind: string;
     link: string;
     path: string;
+    reviewCount: number;
+    titleCount: number;
 };
 export type HardlinkCheckResponse = {
     downloadPath: string;
@@ -867,14 +923,17 @@ export type DeleteFilesRequest = {
 };
 export type StorageKeepRequest = {
     kept: boolean;
-    season: number | null;
-    title: string;
+    scope: StorageScope;
 };
 export type StorageThresholdsRequest = {
     finishedSeasonDays: number;
     largeGbPerHour: number;
     neverWatchedDays: number;
     staleDays: number;
+};
+export type AboutResponse = {
+    buildDate?: string;
+    version: string;
 };
 export type BackupResponse = {
     createdAt: string;
@@ -1216,6 +1275,14 @@ export type IssueActionRequest = {
 export type CommentIssueRequest = {
     body: string;
 };
+export type SeasonStateResponse = {
+    monitored: boolean;
+    "number": number;
+    requested: boolean;
+};
+export type TitleSeasonsResponse = {
+    seasons: SeasonStateResponse[];
+};
 export type ApproveRequestRequest = {
     profileId?: string;
 };
@@ -1314,6 +1381,7 @@ export type AgentResponse = {
     scratchFreeBytes: number;
     slotsOverride: number | null;
     throughputBps: number;
+    usableSlots: number;
     version: string;
 };
 export type UpdateAgentRequest = {
@@ -1367,6 +1435,7 @@ export type JobListResponse = {
     skipped: {
         [key: string]: number;
     };
+    total: number;
 };
 export type AgentSecretResponse = {
     configured: boolean;
@@ -2762,7 +2831,7 @@ export function syncTrash({ accept }: {
     }));
 }
 /**
- * Open attention items, oldest first (admin)
+ * Open attention items, oldest first, without snoozed items or muted titles (admin)
  */
 export function getAttention({ accept }: {
     accept?: string;
@@ -2784,9 +2853,33 @@ export function getAttention({ accept }: {
     }));
 }
 /**
- * Dismiss every open attention item (admin)
+ * Attention items that cleared on their own since a time, newest first (admin)
  */
-export function clearAttention({ accept }: {
+export function getResolvedAttention(since: string, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: AttentionItemResponse[];
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>(`/api/activity/attention/resolved${QS.query(QS.explode({
+        since
+    }))}`, {
+        ...opts,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
+ * Dismiss one problem; requests and issues cannot be dismissed (admin)
+ */
+export function dismissAttention(id: string, { accept }: {
     accept?: string;
 } = {}, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
@@ -2798,7 +2891,7 @@ export function clearAttention({ accept }: {
     } | {
         status: 500;
         data: HttpError;
-    }>("/api/activity/attention/clear", {
+    }>(`/api/activity/attention/${encodeURIComponent(id)}/dismiss`, {
         ...opts,
         method: "POST",
         headers: oazapfts.mergeHeaders(opts?.headers, {
@@ -2807,10 +2900,82 @@ export function clearAttention({ accept }: {
     }));
 }
 /**
+ * Hide the problems of the item's title until restored; not for requests and issues (admin)
+ */
+export function muteAttention(id: string, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 204;
+        data: UnknownInterface;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>(`/api/activity/attention/${encodeURIComponent(id)}/mute`, {
+        ...opts,
+        method: "POST",
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
+ * Undo a snooze, a dismissal or a mute (admin)
+ */
+export function restoreAttention(id: string, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 204;
+        data: UnknownInterface;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>(`/api/activity/attention/${encodeURIComponent(id)}/restore`, {
+        ...opts,
+        method: "POST",
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
+ * Hide an attention item for a day or a week (admin)
+ */
+export function snoozeAttention(id: string, snoozeAttentionRequest: SnoozeAttentionRequest, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 204;
+        data: UnknownInterface;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>(`/api/activity/attention/${encodeURIComponent(id)}/snooze`, oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: snoozeAttentionRequest,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    })));
+}
+/**
  * The global history, newest first (admin)
  */
-export function getHistory({ severity, before, limit, accept }: {
+export function getHistory({ severity, category, q, before, limit, accept }: {
     severity?: string;
+    category?: string;
+    q?: string;
     before?: string;
     limit?: number;
     accept?: string;
@@ -2826,6 +2991,8 @@ export function getHistory({ severity, before, limit, accept }: {
         data: HttpError;
     }>(`/api/activity/history${QS.query(QS.explode({
         severity,
+        category,
+        q,
         before,
         limit
     }))}`, {
@@ -3049,11 +3216,12 @@ export function markNotificationRead(id: string, { accept }: {
     }));
 }
 /**
- * Pipeline rows: one title's rows, each listed title's summary row, the active rows, or the recently active titles' summary rows
+ * Pipeline rows: one title's rows, each listed title's or request's summary row, the active rows, or the recently active titles' summary rows
  */
-export function getPipeline({ title, titles, active, recent, accept }: {
+export function getPipeline({ title, titles, requests, active, recent, accept }: {
     title?: string;
     titles?: string[];
+    requests?: string[];
     active?: boolean;
     recent?: boolean;
     accept?: string;
@@ -3070,6 +3238,7 @@ export function getPipeline({ title, titles, active, recent, accept }: {
     }>(`/api/activity/pipeline${QS.query(QS.explode({
         title,
         titles,
+        requests,
         active,
         recent
     }))}`, {
@@ -3392,6 +3561,30 @@ export function listTitles({ q, kind, monitored, released, ids, sort, accept }: 
             Accept: accept
         })
     }));
+}
+/**
+ * Monitor or unmonitor a movie, some seasons, or a whole series; an empty series scope is rejected (admin)
+ */
+export function setScopeMonitored(setScopeMonitoredRequest: SetScopeMonitoredRequest, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: TitleResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>("/api/catalog/titles/monitoring", oazapfts.json({
+        ...opts,
+        method: "PUT",
+        body: setScopeMonitoredRequest,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    })));
 }
 /**
  * Remove a Title from Magpie (admin)
@@ -3886,6 +4079,75 @@ export function setupAdmin(credentialsRequest: CredentialsRequest, { accept }: {
     })));
 }
 /**
+ * The first-run wizard steps and what the admin did with each (admin)
+ */
+export function getSetupProgress({ accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: SetupProgressResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>("/api/identity/setup/progress", {
+        ...opts,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
+ * End the first-run wizard once every required step is done (admin)
+ */
+export function finishSetup({ accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: SetupProgressResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>("/api/identity/setup/progress/finish", {
+        ...opts,
+        method: "POST",
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
+ * Mark a wizard step done or skipped; a connection step must pass a check of the saved values (admin)
+ */
+export function setSetupStep(step: string, setupStepRequest: SetupStepRequest, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: SetupProgressResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>(`/api/identity/setup/progress/steps/${encodeURIComponent(step)}`, oazapfts.json({
+        ...opts,
+        method: "PUT",
+        body: setupStepRequest,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    })));
+}
+/**
  * Whether Jellyfin users may sign in (admin)
  */
 export function getSignInSettings({ accept }: {
@@ -3978,10 +4240,11 @@ export function updateUser(id: string, updateUserRequest: UpdateUserRequest, { a
     })));
 }
 /**
- * Episodes with a file, episodes available and size per title, in input order (admin)
+ * Wanted episodes, those with a file and those available, and size per title, in input order or sorted (admin)
  */
-export function getCoverage({ titles, accept }: {
+export function getCoverage({ titles, sort, accept }: {
     titles?: string[];
+    sort?: string;
     accept?: string;
 } = {}, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
@@ -3994,7 +4257,8 @@ export function getCoverage({ titles, accept }: {
         status: 500;
         data: HttpError;
     }>(`/api/library/coverage${QS.query(QS.explode({
-        titles
+        titles,
+        sort
     }))}`, {
         ...opts,
         headers: oazapfts.mergeHeaders(opts?.headers, {
@@ -4239,7 +4503,7 @@ export function addRootFolder(addRootFolderRequest: AddRootFolderRequest, { acce
     })));
 }
 /**
- * Forget a root folder that holds no media files (admin)
+ * Forget a root folder and stop tracking its media files; the files stay on disk (admin)
  */
 export function removeRootFolder(id: string, { accept }: {
     accept?: string;
@@ -4470,6 +4734,28 @@ export function setStorageThresholds(storageThresholdsRequest: StorageThresholds
     })));
 }
 /**
+ * The Magpie version and build date
+ */
+export function getAbout({ accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: AboutResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>("/api/platform/about", {
+        ...opts,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
  * List database backups, newest first (admin)
  */
 export function listBackups({ accept }: {
@@ -4584,9 +4870,9 @@ export function updateConnections(updateConnectionsRequest: UpdateConnectionsReq
     })));
 }
 /**
- * Probe one stored connection now (admin)
+ * Probe unsaved values for one connection without saving them (admin)
  */
-export function testConnection(service: string, { accept }: {
+export function probeConnection(service: string, updateConnectionsRequest: UpdateConnectionsRequest, { accept }: {
     accept?: string;
 } = {}, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
@@ -4598,13 +4884,14 @@ export function testConnection(service: string, { accept }: {
     } | {
         status: 500;
         data: HttpError;
-    }>(`/api/platform/connections/${encodeURIComponent(service)}/test`, {
+    }>(`/api/platform/connections/${encodeURIComponent(service)}/probe`, oazapfts.json({
         ...opts,
         method: "POST",
+        body: updateConnectionsRequest,
         headers: oazapfts.mergeHeaders(opts?.headers, {
             Accept: accept
         })
-    }));
+    })));
 }
 /**
  * Forget the import to start over; anything committed stays (admin)
@@ -5140,6 +5427,28 @@ export function resolveIssue(id: string, { accept }: {
     }));
 }
 /**
+ * Each season of a tracked series: whether Magpie monitors it and whether an open request covers it
+ */
+export function getTitleRequestSeasons(titleId: string, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: TitleSeasonsResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>(`/api/requests/titles/${encodeURIComponent(titleId)}/seasons`, {
+        ...opts,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
  * Cancel your own pending request
  */
 export function cancelRequest(id: string, { accept }: {
@@ -5421,7 +5730,8 @@ export function setSubtitleSettings(subtitleSettingsBody: SubtitleSettingsBody, 
 /**
  * Remove a sidecar subtitle (file managers)
  */
-export function deleteSubtitle(subtitleId: string, { accept }: {
+export function deleteSubtitle(subtitleId: string, { block, accept }: {
+    block?: boolean;
     accept?: string;
 } = {}, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
@@ -5433,7 +5743,9 @@ export function deleteSubtitle(subtitleId: string, { accept }: {
     } | {
         status: 500;
         data: HttpError;
-    }>(`/api/subtitles/${encodeURIComponent(subtitleId)}`, {
+    }>(`/api/subtitles/${encodeURIComponent(subtitleId)}${QS.query(QS.explode({
+        block
+    }))}`, {
         ...opts,
         method: "DELETE",
         headers: oazapfts.mergeHeaders(opts?.headers, {
@@ -5626,10 +5938,11 @@ export function excludeFromTranscoding(scope: string, ref: string, { accept }: {
 /**
  * Jobs agents hold, then queued jobs in offer order, then finished ones (admin)
  */
-export function listTranscodeJobs({ state, kind, limit, accept }: {
+export function listTranscodeJobs({ state, kind, limit, offset, accept }: {
     state?: string[];
     kind?: string;
     limit?: number;
+    offset?: number;
     accept?: string;
 } = {}, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
@@ -5644,7 +5957,8 @@ export function listTranscodeJobs({ state, kind, limit, accept }: {
     }>(`/api/transcode/jobs${QS.query(QS.explode({
         state,
         kind,
-        limit
+        limit,
+        offset
     }))}`, {
         ...opts,
         headers: oazapfts.mergeHeaders(opts?.headers, {

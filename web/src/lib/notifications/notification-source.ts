@@ -36,9 +36,15 @@ export enum KindScope {
 	ADMIN = 'ADMIN'
 }
 
+/** One page of the bell: only unread notices, or notices older than before. */
+export interface BellQuery {
+	unread?: boolean;
+	before?: string;
+}
+
 /** Where the bell and Settings → Notifications read and write. The SDK in the app, a fake in tests. */
 export interface NotificationSource {
-	list(): Promise<NotificationListResponse>;
+	list(query: BellQuery): Promise<NotificationListResponse>;
 	markRead(id: string): Promise<unknown>;
 	markAllRead(): Promise<unknown>;
 	kinds(): Promise<NotificationKindResponse[]>;
@@ -50,7 +56,7 @@ export interface NotificationSource {
 }
 
 export const SDK_NOTIFICATIONS: NotificationSource = {
-	list: () => listNotifications({ limit: BELL_PAGE_SIZE }),
+	list: (query) => listNotifications({ ...query, limit: BELL_PAGE_SIZE }),
 	markRead: (id) => markNotificationRead(id),
 	markAllRead: () => markAllNotificationsRead(),
 	kinds: () => listNotificationKinds(),

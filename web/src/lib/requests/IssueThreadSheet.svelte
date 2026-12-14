@@ -1,5 +1,5 @@
 <script lang="ts">
-	import CircleAlert from '@lucide/svelte/icons/circle-alert';
+	import LoadError from '$lib/components/LoadError.svelte';
 	import * as Avatar from '$lib/components/ui/avatar';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
@@ -7,7 +7,7 @@
 	import * as Sheet from '$lib/components/ui/sheet';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { Textarea } from '$lib/components/ui/textarea';
-	import { formatWhen } from '$lib/activity/format';
+	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import { titlePath } from '$lib/catalog/images';
 	import { LoadStatus } from '$lib/load-status';
 	import { initials } from './requests';
@@ -47,9 +47,9 @@
 			<Sheet.Description>
 				{#if issue}
 					{KIND_LABELS[issue.kind as keyof typeof KIND_LABELS] ?? issue.kind} issue reported by
-					{issue.reporter.displayName || 'an unknown user'} · {formatWhen(issue.createdAt)}
+					{issue.reporter.displayName || 'an unknown user'} · <RelativeTime at={issue.createdAt} />
 				{:else}
-					Loading the thread
+					{tab.threadHeading}
 				{/if}
 			</Sheet.Description>
 		</Sheet.Header>
@@ -62,10 +62,7 @@
 					{/each}
 				</div>
 			{:else if tab.threadStatus === LoadStatus.ERROR || !issue}
-				<p class="flex items-center gap-2 text-sm text-destructive" role="alert">
-					<CircleAlert class="size-4" />
-					{tab.threadError}
-				</p>
+				<LoadError what="this issue" detail={tab.threadError} onRetry={() => tab.retryThread()} />
 			{:else}
 				<div class="flex flex-wrap items-center gap-2">
 					{#if issue.status === IssueStatus.ACTION_PENDING}
@@ -99,7 +96,7 @@
 									<span class="font-medium text-foreground">
 										{comment.author.displayName || 'Unknown user'}
 									</span>
-									· {formatWhen(comment.createdAt)}
+									· <RelativeTime at={comment.createdAt} />
 								</div>
 								<p class="whitespace-pre-wrap">{comment.body}</p>
 							</div>

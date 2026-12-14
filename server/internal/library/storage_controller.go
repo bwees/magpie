@@ -1,9 +1,11 @@
 package library
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
+	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	"magpie/internal/platform/httpserver"
 	"magpie/internal/platform/problem"
@@ -93,12 +95,10 @@ type StorageResponse struct {
 	Thresholds StorageThresholdsResponse `json:"thresholds" validate:"required"`
 }
 
-// StorageKeepRequest hides a movie, season or whole series from the suggestions, or shows it again.
+// StorageKeepRequest hides a movie, some seasons or a whole series from the suggestions, or shows them again.
 type StorageKeepRequest struct {
-	Title domain.TitleID `json:"title" validate:"required"`
-	// Season is null for a movie or a whole series.
-	Season *int `json:"season"`
-	Kept   bool `json:"kept"`
+	Scope domain.StorageScope `json:"scope" validate:"required"`
+	Kept  bool                `json:"kept"`
 }
 
 type DeleteFilesRequest struct {
@@ -166,7 +166,17 @@ func (c *StorageController) keep(ctx fuego.ContextWithBody[StorageKeepRequest]) 
 	if err != nil {
 		return nil, err
 	}
-	return nil, c.library.SetKept(ctx.Context(), body.Title, body.Season, body.Kept)
+	return nil, scopeProblem(c.library.SetKept(ctx.Context(), body.Scope, body.Kept))
+}
+
+func scopeProblem(err error) error {
+	switch {
+	case errors.Is(err, domain.ErrInvalidScope):
+		return problem.New(problem.TypeInvalidScope, http.StatusBadRequest, err.Error())
+	case errors.Is(err, catalogapi.ErrNotFound):
+		return problem.New(problem.TypeNotFound, http.StatusNotFound, "No such title")
+	}
+	return err
 }
 
 func (c *StorageController) deleteFiles(ctx fuego.ContextWithBody[DeleteFilesRequest]) (any, error) {

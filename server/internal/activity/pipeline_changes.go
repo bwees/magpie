@@ -1,6 +1,8 @@
 package activity
 
 import (
+	"cmp"
+
 	acquisitionapi "magpie/internal/acquisition/api"
 	"magpie/internal/activity/api"
 	catalogapi "magpie/internal/catalog/api"
@@ -55,8 +57,8 @@ func setWanted(wanted bool) func(*facets) {
 	return func(f *facets) { f.Wanted = wanted }
 }
 
-func setTranscode(chip api.TranscodeChip) func(*facets) {
-	return func(f *facets) { f.Transcode = &chip }
+func setTranscode(state api.StepState, reason string) func(*facets) {
+	return func(f *facets) { f.Steps.Transcode = reached(state, f.At, reason) }
 }
 
 func init() {
@@ -116,25 +118,36 @@ func init() {
 		// Dropped rows go first: a row takes one change per event, so the title's note-only change would claim them.
 		dropped := pipelineChange{Target: rowTarget{Downloading: *e.Download}, Apply: func(f *facets) {
 			f.Download, f.Note = downloadIdle, note
+			f.Steps.Download = withRelease(reached(api.StepFailed, f.At, note), f.Steps.Download.Release)
 		}}
 		return append([]pipelineChange{dropped}, changes...)
 	})
 	onPipeline(func(e acquisitionapi.ReleaseGrabbed) []pipelineChange {
 		return change(rowTarget{Title: e.Title, Episodes: e.Episodes}, func(f *facets) {
 			f.Download, f.DownloadID, f.Note = downloadActive, e.Download, ""
+			f.Steps = stepRecords{Download: withRelease(reached(api.StepRunning, f.At, ""), e.Release)}
 		})
 	})
 	onPipeline(func(e acquisitionapi.DownloadFailed) []pipelineChange {
 		return change(rowTarget{Downloading: e.Download}, func(f *facets) {
 			f.Download, f.Note = downloadFailed, e.Reason
+			f.Steps.Download = withRelease(reached(api.StepFailed, f.At, e.Reason), f.Steps.Download.Release)
 		})
 	})
 	onPipeline(func(e acquisitionapi.DownloadRemoved) []pipelineChange {
-		return change(rowTarget{Downloading: e.Download}, func(f *facets) { f.Download = downloadIdle })
+		return change(rowTarget{Downloading: e.Download}, func(f *facets) {
+			f.Download = downloadIdle
+			if f.Steps.Download.State == api.StepRunning {
+				f.Steps.Download = stepRecord{}
+			}
+		})
 	})
 	onPipeline(func(e acquisitionapi.DownloadCompleted) []pipelineChange {
 		return change(rowTarget{Title: e.Title, Episodes: e.Episodes}, func(f *facets) {
 			f.Download, f.Note = downloadDone, ""
+			release := cmp.Or(e.ReleaseName, f.Steps.Download.Release)
+			f.Steps.Download = withRelease(reached(api.StepDone, f.At, ""), release)
+			f.Steps.Import = withRelease(reached(api.StepRunning, f.At, ""), release)
 		})
 	})
 
@@ -143,21 +156,28 @@ func init() {
 			f.File, f.MediaFile, f.Jellyfin = filePresent, e.MediaFile, false
 			f.Download, f.Note = downloadIdle, ""
 			f.Subs = &api.SubsChip{State: api.SubsPending, Satisfied: []domain.Language{}, Missing: []domain.Language{}}
-			f.Transcode = nil
+			release := cmp.Or(e.ReleaseName, f.Steps.Download.Release)
+			if skipped, ok := skippedDownload(e.Origin); ok {
+				f.Steps.Download = skipped
+			} else if f.Steps.Download.State != api.StepDone {
+				f.Steps.Download = withRelease(reached(api.StepDone, f.At, ""), release)
+			}
+			f.Steps.Import = withRelease(reached(api.StepDone, f.At, ""), release)
+			f.Steps.Subtitles = reached(api.StepRunning, f.At, "")
+			f.Steps.Transcode = stepRecord{}
 		})
 	})
 	onPipeline(func(e libraryapi.ImportFailed) []pipelineChange {
 		return change(rowTarget{Download: e.Download}, func(f *facets) {
 			f.Download, f.Note = downloadFailed, e.Reason
+			f.Steps.Import = withRelease(reached(api.StepFailed, f.At, e.Reason), f.Steps.Download.Release)
 		})
 	})
 	onPipeline(func(e libraryapi.ItemAvailable) []pipelineChange {
 		return change(rowTarget{Title: e.Title, Episodes: e.Episodes}, func(f *facets) { f.Jellyfin = true })
 	})
 	onPipeline(func(e libraryapi.FileTranscoded) []pipelineChange {
-		return change(rowTarget{File: e.MediaFile}, setTranscode(api.TranscodeChip{
-			State: api.TranscodeDone, Saved: savedPercentOf(e.OldSize, e.NewSize),
-		}))
+		return change(rowTarget{File: e.MediaFile}, setTranscode(api.StepDone, ""))
 	})
 	onPipeline(func(e libraryapi.FileDeleted) []pipelineChange {
 		if e.Reason == libraryapi.DeleteUpgraded {
@@ -165,13 +185,15 @@ func init() {
 		}
 		return change(rowTarget{File: e.MediaFile}, func(f *facets) {
 			f.File, f.MediaFile, f.Jellyfin = fileNone, "", false
-			f.Subs, f.Transcode = nil, nil
+			f.Subs = nil
+			f.Steps = stepRecords{}
 		})
 	})
 
 	onPipeline(func(e subtitlesapi.CoverageSettled) []pipelineChange {
 		return change(rowTarget{File: e.MediaFile}, func(f *facets) {
 			f.Subs = &api.SubsChip{State: api.SubsSettled, Satisfied: nonNil(e.Satisfied), Missing: nonNil(e.Missing)}
+			f.Steps.Subtitles = subtitlesSettled(f.At, e.Missing)
 		})
 	})
 
@@ -179,29 +201,38 @@ func init() {
 		if e.Kind != transcodeapi.JobKindTranscode {
 			return nil
 		}
-		return change(rowTarget{File: e.MediaFile}, setTranscode(api.TranscodeChip{State: api.TranscodeQueued}))
+		return change(rowTarget{File: e.MediaFile}, setTranscode(api.StepQueued, ""))
 	})
 	onPipeline(func(e transcodeapi.JobStarted) []pipelineChange {
 		if e.Kind != transcodeapi.JobKindTranscode {
 			return nil
 		}
-		return change(rowTarget{File: e.MediaFile}, setTranscode(api.TranscodeChip{State: api.TranscodeRunning, Job: &e.Job}))
+		return change(rowTarget{File: e.MediaFile}, func(f *facets) {
+			f.Steps.Transcode = reached(api.StepRunning, f.At, "")
+			f.Steps.Transcode.Job, f.Steps.Transcode.Agent = &e.Job, &e.Agent
+		})
 	})
 	onPipeline(func(e transcodeapi.TranscodeSkipped) []pipelineChange {
-		return change(rowTarget{File: e.MediaFile}, setTranscode(api.TranscodeChip{State: api.TranscodeSkipped, Reason: skipDetail(e)}))
+		return change(rowTarget{File: e.MediaFile}, setTranscode(api.StepSkipped, skipDetail(e)))
 	})
 	onPipeline(func(e transcodeapi.JobFailed) []pipelineChange {
 		switch {
 		case e.Kind != transcodeapi.JobKindTranscode:
 			return nil
 		case !e.Final:
-			return change(rowTarget{File: e.MediaFile}, setTranscode(api.TranscodeChip{State: api.TranscodeQueued}))
+			return change(rowTarget{File: e.MediaFile}, setTranscode(api.StepQueued, e.Reason))
 		}
-		return change(rowTarget{File: e.MediaFile}, setTranscode(api.TranscodeChip{State: api.TranscodeFailed, Reason: e.Reason}))
+		return change(rowTarget{File: e.MediaFile}, setTranscode(api.StepFailed, e.Reason))
 	})
 	onPipeline(func(e transcodeapi.JobCancelled) []pipelineChange {
-		return change(rowTarget{File: e.MediaFile}, func(f *facets) { f.Transcode = nil })
+		return change(rowTarget{File: e.MediaFile}, func(f *facets) { f.Steps.Transcode = stepRecord{} })
 	})
+}
+
+// withRelease names the release a step worked on.
+func withRelease(step stepRecord, release string) stepRecord {
+	step.Release = release
+	return step
 }
 
 func nonNil[T any](items []T) []T {

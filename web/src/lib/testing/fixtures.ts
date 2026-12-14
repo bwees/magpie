@@ -1,6 +1,7 @@
 import type {
 	AttentionItemResponse,
 	DiscoverDetailResponse,
+	DownloadResponse,
 	IssueResponse,
 	MediaFileResponse,
 	PipelineRowResponse,
@@ -10,6 +11,8 @@ import type {
 	TranscodeSettingsResponse
 } from '$lib/sdk';
 import { Stage } from '$lib/activity/pipeline';
+import { DownloadState } from '$lib/downloads/downloads';
+import { stepsNotRun } from '$lib/activity/steps';
 import { MediaKind } from '$lib/catalog/title-page.svelte';
 import { Preset, ResolutionClass, TargetCodec } from '$lib/transcode/transcode-settings';
 
@@ -61,6 +64,9 @@ export function pipelineRow(overrides: Partial<PipelineRowResponse> = {}): Pipel
 		stage: Stage.REQUESTED,
 		failed: false,
 		detail: '',
+		wanted: true,
+		requestId: null,
+		steps: stepsNotRun(),
 		updatedAt: AT,
 		...overrides
 	};
@@ -94,7 +100,14 @@ export function mediaFile(overrides: Partial<MediaFileResponse> = {}): MediaFile
 }
 
 export function coverage(overrides: Partial<TitleCoverageResponse> = {}): TitleCoverageResponse {
-	return { title: 'T1', episodesWithFile: 0, episodesAvailable: 0, sizeBytes: 0, ...overrides };
+	return {
+		title: 'T1',
+		episodesWanted: 0,
+		episodesWithFile: 0,
+		episodesAvailable: 0,
+		sizeBytes: 0,
+		...overrides
+	};
 }
 
 export function attentionItem(
@@ -108,6 +121,14 @@ export function attentionItem(
 		text: 'No accepted release',
 		action: 'SEARCH_AGAIN',
 		openedAt: AT,
+		tier: 'NEEDS_YOU',
+		cause: 'NO_ACCEPTED_RELEASE',
+		scope: '',
+		subject: '',
+		jobId: null,
+		dismissible: true,
+		mutable: true,
+		resolvedAt: null,
 		...overrides
 	};
 }
@@ -216,5 +237,31 @@ export function transcodeSettings(
 			}
 		],
 		...overrides
+	};
+}
+
+export function download(id: string, change: Partial<DownloadResponse> = {}): DownloadResponse {
+	return {
+		id,
+		title: 't1',
+		titleName: 'Movie Title',
+		episodes: [],
+		releaseName: `Movie.Title.2024.1080p.WEB-DL-${id}`,
+		indexer: 'Nyaa',
+		infoHash: 'h',
+		quality: { id: 3, name: 'WEBDL-1080p', source: 'WEBDL', resolution: 1080, revision: 1 },
+		cfScore: 0,
+		state: DownloadState.DOWNLOADING,
+		progress: 0.1,
+		speedBps: 0,
+		uploadBps: 0,
+		etaSeconds: 0,
+		ratio: 0,
+		sizeBytes: 1024 ** 3,
+		seedingMode: 'SEED_UNTIL_GOALS',
+		trigger: 'INTERACTIVE',
+		override: false,
+		grabbedAt: '2026-10-11T12:00:00Z',
+		...change
 	};
 }

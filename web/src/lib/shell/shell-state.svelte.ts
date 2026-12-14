@@ -4,7 +4,17 @@ import { SIDEBAR_COOKIE_NAME } from '$lib/components/ui/sidebar/constants';
 import { TitleSearch } from '$lib/catalog/title-search.svelte';
 import { PendingRequests } from '$lib/requests/pending-requests.svelte';
 import { SearchRequests } from '$lib/requests/search-requests.svelte';
-import { BadgeSource, NavAction, navItemFor, type NavItem } from '$lib/navigation/nav';
+import {
+	BadgeSource,
+	NavAction,
+	NavRole,
+	Route,
+	backTarget,
+	mayOpen,
+	navItemFor,
+	type BackLink,
+	type NavItem
+} from '$lib/navigation/nav';
 import type { LiveEvents } from '$lib/activity/activity-source';
 import { AttentionList } from '$lib/activity/attention-list.svelte';
 import { LivePipeline } from '$lib/activity/live-pipeline.svelte';
@@ -15,6 +25,20 @@ export enum ToastPosition {
 }
 
 const SIDEBAR_EXPANDED = 'true';
+
+const BADGE_LABELS: Record<BadgeSource, (count: number) => string> = {
+	[BadgeSource.ATTENTION]: (count) =>
+		`${count} ${count === 1 ? 'problem needs' : 'problems need'} you`,
+	[BadgeSource.PENDING_REQUESTS]: (count) =>
+		`${count} pending ${count === 1 ? 'request' : 'requests'}`,
+	[BadgeSource.LIVE_JOBS]: () => 'Work is running'
+};
+
+const SEARCH_PLACEHOLDERS: Record<NavRole, string> = {
+	[NavRole.ADMIN]: 'Search or add titles',
+	[NavRole.FILE_MANAGER]: 'Search or request titles',
+	[NavRole.REQUESTER]: 'Search or request titles'
+};
 
 function readSidebarExpanded(): boolean {
 	return document.cookie
@@ -72,6 +96,41 @@ export class ShellState {
 
 	badgeFor(item: NavItem): number {
 		return item.badge ? this.badges[item.badge] : 0;
+	}
+
+	badgeLabel(item: NavItem): string {
+		return item.badge ? BADGE_LABELS[item.badge](this.badgeFor(item)) : '';
+	}
+
+	/** The previous in-app page, with its query. Undefined on a direct visit. */
+	previousPage = $state<string | undefined>();
+	/** Where Back goes on a direct visit. A title page sets Movies or TV from its kind. */
+	backFallback = $state(Route.HOME);
+
+	#role = NavRole.REQUESTER;
+
+	/** A requester cannot open Movies or TV, so Back goes Home for them on a direct visit. */
+	get back(): BackLink {
+		const fallback = mayOpen(this.backFallback, this.#role) ? this.backFallback : Route.HOME;
+		return backTarget(this.previousPage, fallback);
+	}
+
+	/** Records each in-app page change. from is undefined on the first page of a visit. */
+	navigated(from: URL | undefined, to: URL | undefined): void {
+		if (from && to && from.pathname !== to.pathname) {
+			this.previousPage = from.pathname + from.search;
+		}
+	}
+
+	/** Requesters get the icon rail only. */
+	applyRole(role: NavRole): void {
+		this.#role = role;
+		if (role === NavRole.REQUESTER) this.sidebarOpen = false;
+	}
+
+	/** The search placeholder names what the user can do with a result. */
+	searchPlaceholder(role: NavRole): string {
+		return SEARCH_PLACEHOLDERS[role];
 	}
 
 	pageFor(pathname: string): NavItem | undefined {

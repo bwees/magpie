@@ -1,7 +1,9 @@
 import { toast } from 'svelte-sonner';
+import { formatFullDate, formatSize } from '$lib/format';
 import {
 	apiErrorMessage,
 	createBackup,
+	getHealth,
 	listBackups,
 	restoreBackup,
 	type BackupResponse
@@ -23,19 +25,27 @@ export const BACKUP_KIND_LABELS: Record<BackupKind, string> = {
 	[BackupKind.MANUAL]: 'Manual'
 };
 
-const BYTES_PER_UNIT = 1024;
-const SIZE_UNITS = ['B', 'KB', 'MB', 'GB'];
+/** How often the page asks whether the restarted server answers, and for how long. */
+const RESTART_POLL_MS = 2_000;
+const RESTART_MAX_POLLS = 60;
 
-const ONE_DECIMAL_BELOW = 10;
+/** Waits for the server after a restore and reloads the page when it answers. */
+export interface RestartWatch {
+	ping: () => Promise<unknown>;
+	wait: (ms: number) => Promise<void>;
+	reload: () => void;
+}
 
-export function formatSize(bytes: number): string {
-	const unit =
-		bytes < BYTES_PER_UNIT
-			? 0
-			: Math.min(Math.floor(Math.log(bytes) / Math.log(BYTES_PER_UNIT)), SIZE_UNITS.length - 1);
-	const size = bytes / BYTES_PER_UNIT ** unit;
-	const shown = unit > 0 && size < ONE_DECIMAL_BELOW ? size.toFixed(1) : String(Math.round(size));
-	return `${shown} ${SIZE_UNITS[unit]}`;
+const browserRestart: RestartWatch = {
+	ping: () => getHealth(),
+	wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+	reload: () => location.reload()
+};
+
+/** "Daily backup from Tuesday, December 1, 2026 at 3:00 AM · 4.2 GB" */
+export function restoreSummary(backup: BackupResponse, timeZone?: string): string {
+	const kind = BACKUP_KIND_LABELS[backup.kind as BackupKind] ?? backup.kind;
+	return `${kind} backup from ${formatFullDate(backup.createdAt, timeZone)} · ${formatSize(backup.size)}`;
 }
 
 /** Settings → General: the backup list, "Back up now" and Restore. */
@@ -45,6 +55,16 @@ export class BackupsState {
 	backups = $state<BackupResponse[]>([]);
 	creating = $state(false);
 	restoring = $state<string | undefined>();
+	/** The server accepted a restore and restarts. The page reloads when it answers again. */
+	restarting = $state(false);
+	/** The backup whose restore waits for confirmation. */
+	confirming = $state<BackupResponse>();
+
+	readonly #restart: RestartWatch;
+
+	constructor(restart: RestartWatch = browserRestart) {
+		this.#restart = restart;
+	}
 
 	async load(): Promise<void> {
 		this.status = LoadStatus.LOADING;
@@ -72,11 +92,8 @@ export class BackupsState {
 		}
 	}
 
-	/** The backup whose restore waits for confirmation. */
-	confirming = $state<string | undefined>();
-
-	askToRestore(name: string): void {
-		this.confirming = name;
+	askToRestore(backup: BackupResponse): void {
+		this.confirming = backup;
 	}
 
 	cancelRestore(): void {
@@ -84,22 +101,39 @@ export class BackupsState {
 	}
 
 	async restoreConfirmed(): Promise<void> {
-		const name = this.confirming;
+		const backup = this.confirming;
 		this.confirming = undefined;
-		if (name) await this.#restore(name);
+		if (backup) await this.#restore(backup.name);
 	}
 
 	async #restore(name: string): Promise<void> {
 		this.restoring = name;
 		try {
 			await restoreBackup(name);
-			toast.success('Restoring backup', {
-				description: 'Magpie is restarting. Reload the page in a moment.'
-			});
 		} catch (error) {
 			toast.error('Restore failed', { description: apiErrorMessage(error) });
+			return;
 		} finally {
 			this.restoring = undefined;
 		}
+		this.restarting = true;
+		await this.#reloadAfterRestart();
+	}
+
+	async #reloadAfterRestart(): Promise<void> {
+		for (let poll = 0; poll < RESTART_MAX_POLLS; poll++) {
+			await this.#restart.wait(RESTART_POLL_MS);
+			try {
+				await this.#restart.ping();
+				this.#restart.reload();
+				return;
+			} catch {
+				// The server is still restarting.
+			}
+		}
+		this.restarting = false;
+		toast.error('Magpie did not come back', {
+			description: 'Reload the page when the server is running again.'
+		});
 	}
 }

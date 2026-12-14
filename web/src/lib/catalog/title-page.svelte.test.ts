@@ -218,4 +218,16 @@ describe('TitlePage', () => {
 		expect(api.removed).toEqual([true]);
 		expect(page.confirmingRemove).toBe(false);
 	});
+
+	it('closes the remove confirm without a removal on cancel', async () => {
+		const api = new FakeApi();
+		const page = new TitlePage(TITLE_ID, api);
+		await page.load();
+
+		page.askToRemove();
+		page.cancelRemove();
+
+		expect(page.confirmingRemove).toBe(false);
+		expect(api.removed).toEqual([]);
+	});
 });
