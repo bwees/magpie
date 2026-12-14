@@ -123,6 +123,23 @@ describe('TV page', () => {
 		expect(page.results.status).toBe(LoadStatus.READY);
 	});
 
+	it('moves an updated series to its place with the Missing sort', async () => {
+		const read = vi.fn<LibraryFeeds['coverage']>(async () => [...COVERAGE].reverse());
+		const page = setup(undefined, read);
+		const live = new FakeLive();
+		await page.sortBy(TvSort.MISSING);
+		await page.load();
+		page.watch(live);
+
+		read.mockResolvedValueOnce([
+			coverage({ title: 'S1', episodesWanted: 10, episodesWithFile: 0 })
+		]);
+		live.emit(LibraryEvent.FILE_DELETED, { title: 'S1' });
+		await settle();
+
+		expect(page.shown.map((row) => row.title.id)).toEqual(['S1', 'S2']);
+	});
+
 	it('keeps the series when coverage fails, with its own error', async () => {
 		const page = setup(undefined, async () => Promise.reject(new Error('down')));
 		await page.load();

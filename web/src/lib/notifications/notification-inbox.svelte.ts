@@ -1,5 +1,5 @@
 import { apiErrorMessage, type NotificationCreated, type NotificationResponse } from '$lib/sdk';
-import type { LiveEvents } from '$lib/activity/activity-source';
+import { LiveEventType, type LiveEvents } from '$lib/activity/activity-source';
 import { LoadStatus } from '$lib/load-status';
 import { BELL_PAGE_SIZE, NotificationEvent, type NotificationSource } from './notification-source';
 
@@ -116,14 +116,16 @@ export class NotificationInbox {
 		}
 	}
 
-	/** Refetches on every new notification and on a live reset. Calls onCreated with each new one. */
+	/** Refetches on a new notice, a live reset and a problem change, which can resolve notices. Calls onCreated with each new one. */
 	connect(live: LiveEvents, onCreated?: (created: NotificationCreated) => void): () => void {
+		const refresh = () => void this.refresh();
 		const stops = [
 			live.on(NotificationEvent.CREATED, (message) => {
 				onCreated?.(message.data as NotificationCreated);
-				void this.refresh();
+				refresh();
 			}),
-			live.onReset(() => void this.refresh())
+			live.on(LiveEventType.ATTENTION_CHANGED, refresh),
+			live.onReset(refresh)
 		];
 		return () => stops.forEach((stop) => stop());
 	}

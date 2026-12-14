@@ -30,6 +30,8 @@ type attentionRow struct {
 	ClearedEventID *string `gorm:"column:cleared_event_id"`
 	SnoozedUntil   *time.Time
 	DismissedAt    *time.Time
+	// ProblemClearedAt is when the problem of a dismissed item cleared.
+	ProblemClearedAt *time.Time
 }
 
 func (attentionRow) TableName() string { return "activity_attention" }
@@ -135,11 +137,13 @@ func (r *Repository) clearAttention(tx *gorm.DB, row *attentionRow, eventID stri
 	return tx.Save(row).Error
 }
 
-// clearDismissed records that the problem of a dismissed item cleared, so Undo does not show it again.
-func (r *Repository) clearDismissed(tx *gorm.DB, kind, ref, eventID string) error {
-	return tx.Model(&attentionRow{}).
-		Where("kind = ? AND ref = ? AND dismissed_at IS NOT NULL AND cleared_event_id IS NULL AND opened_event_id < ?", kind, ref, eventID).
-		Update("cleared_event_id", eventID).Error
+// clearDismissed records that the problem of the dismissed items cleared, so Undo does not show them
+// again. It returns how many items it changed.
+func (r *Repository) clearDismissed(tx *gorm.DB, kind, ref, eventID string, at time.Time) (int64, error) {
+	result := tx.Model(&attentionRow{}).
+		Where("kind = ? AND ref = ? AND dismissed_at IS NOT NULL AND problem_cleared_at IS NULL AND opened_event_id < ?", kind, ref, eventID).
+		Update("problem_cleared_at", at.UTC())
+	return result.RowsAffected, result.Error
 }
 
 func (r *Repository) openAttentionCount(tx *gorm.DB) (int, error) {

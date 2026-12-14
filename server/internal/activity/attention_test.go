@@ -293,11 +293,50 @@ func TestUndoKeepsADismissedItemClosedAfterItsProblemCleared(t *testing.T) {
 	}
 	h.deliver(transcodeapi.AgentOnline{Agent: agent})
 
-	if err := h.service.RestoreAttention(context.Background(), id); err != nil {
-		t.Fatal(err)
-	}
+	h.assertUndoShowsNothing(id)
+}
 
-	if items := h.visible(); len(items) != 0 {
-		t.Errorf("undo brought back %+v, want nothing after the agent came back", items)
+// dismissOnly dismisses the only visible item and returns its ID.
+func (h *harness) dismissOnly() string {
+	h.t.Helper()
+	id := h.only(h.visible()).ID
+	if err := h.service.DismissAttention(context.Background(), id); err != nil {
+		h.t.Fatal(err)
 	}
+	return id
+}
+
+func (h *harness) assertUndoShowsNothing(id string) {
+	h.t.Helper()
+	if err := h.service.RestoreAttention(context.Background(), id); err != nil {
+		h.t.Fatal(err)
+	}
+	if items := h.visible(); len(items) != 0 {
+		h.t.Errorf("undo brought back %+v, want nothing after the agent came back", items)
+	}
+}
+
+func TestRecoveryClearsTwoDismissedItemsOfOneProblem(t *testing.T) {
+	h := newHarness(t)
+	agent := domain.NewID[domain.AgentID]()
+	h.deliver(transcodeapi.AgentOffline{Agent: agent})
+	first := h.dismissOnly()
+	h.deliver(transcodeapi.AgentOffline{Agent: agent})
+	h.dismissOnly()
+
+	h.deliver(transcodeapi.AgentOnline{Agent: agent})
+
+	h.assertUndoShowsNothing(first)
+}
+
+func TestUndoKeepsAnOlderDismissedItemClosedAfterANewerItemCleared(t *testing.T) {
+	h := newHarness(t)
+	agent := domain.NewID[domain.AgentID]()
+	h.deliver(transcodeapi.AgentOffline{Agent: agent})
+	first := h.dismissOnly()
+	h.deliver(transcodeapi.AgentOffline{Agent: agent})
+
+	h.deliver(transcodeapi.AgentOnline{Agent: agent})
+
+	h.assertUndoShowsNothing(first)
 }

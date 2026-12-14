@@ -34,6 +34,11 @@ async function coverageOf(titles: string[], sort?: CoverageSort): Promise<TitleC
 	const rows = await batched(titles, (chunk) => getCoverage({ titles: chunk, sort }));
 	if (sort !== CoverageSort.MISSING) return rows;
 	// The server sorts each batch; a stable sort merges the batches in the same order.
+	return byMissing(rows);
+}
+
+/** Sorts the rows in place, the most missing first. */
+export function byMissing(rows: TitleCoverageResponse[]): TitleCoverageResponse[] {
 	return rows.sort((a, b) => missingOf(b) - missingOf(a));
 }
 

@@ -13,6 +13,7 @@ import { LibraryEvent } from '$lib/library/library';
 import {
 	CoverageSort,
 	SDK_LIBRARY_FEEDS,
+	byMissing,
 	missingOf,
 	type LibraryFeeds
 } from '$lib/library/library-feeds';
@@ -208,9 +209,10 @@ export class TvPage {
 		try {
 			const [fresh] = await this.#library.coverage([title], undefined);
 			if (!fresh) return;
-			this.coverage.data = this.coverage.data.some((c) => c.title === title)
+			const data = this.coverage.data.some((c) => c.title === title)
 				? this.coverage.data.map((c) => (c.title === title ? fresh : c))
 				: [...this.coverage.data, fresh];
+			this.coverage.data = this.sort === TvSort.MISSING ? byMissing(data) : data;
 		} catch {
 			// The row keeps its last coverage until the next update.
 		}
