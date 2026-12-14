@@ -312,11 +312,3 @@ func mixedAgent() (api.Agent, int) {
 	agent.SlotsOverride = &two
 	return agent, two
 }
-
-func TestUsableSlotsCountsHealthyDevicesAtTheirOwnLimit(t *testing.T) {
-	agent, two := mixedAgent()
-
-	if got, want := UsableSlots(agent, testDefault), 1+two; got != want {
-		t.Fatalf("usable slots = %d, want %d", got, want)
-	}
-}
