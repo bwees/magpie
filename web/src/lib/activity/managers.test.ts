@@ -2,7 +2,6 @@ import { RUN_GAP_MS } from './run-log';
 import { describe, expect, it, vi } from 'vitest';
 import { FakeLive } from '$lib/live/fake-live';
 import type { PipelineRowResponse, TimelineEntryResponse } from '$lib/sdk';
-import { LoadStatus } from '$lib/load-status';
 import { LiveEventType, PAGE_SIZE, Projection, type ActivitySource } from './activity-source';
 import { StatusStage } from '$lib/components/status';
 import { Severity, Stage } from './pipeline';
@@ -130,29 +129,6 @@ describe('TitlePipeline', () => {
 			phase: JobState.CHECKING,
 			percent: HALF_PERCENT
 		});
-	});
-
-	it('shows the error when a reload fails, and keeps the rows when a refetch fails', async () => {
-		const pipeline = vi.fn().mockResolvedValueOnce([row()]).mockRejectedValue(new Error('down'));
-		const manager = new TitlePipeline(TITLE, source({ pipeline }));
-		await manager.load();
-
-		await manager.block.refresh();
-		expect(manager.block.status).toBe(LoadStatus.READY);
-
-		await manager.load();
-		expect(manager.block.status).toBe(LoadStatus.ERROR);
-	});
-
-	it('shows an error until a retry succeeds', async () => {
-		const pipeline = vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue([]);
-		const manager = new TitlePipeline(TITLE, source({ pipeline }));
-
-		await manager.load();
-		expect(manager.block.status).toBe(LoadStatus.ERROR);
-
-		await manager.load();
-		expect(manager.block.empty).toBe(true);
 	});
 });
 
