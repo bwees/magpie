@@ -5,7 +5,6 @@ import {
 	dismissAttention,
 	getDiscoverDetail,
 	getRequest,
-	getResolvedAttention,
 	muteAttention,
 	restoreAttention,
 	retryImport,
@@ -18,7 +17,6 @@ import {
 import type { TitleDirectory } from '$lib/catalog/title-directory.svelte';
 import { titlePath } from '$lib/catalog/images';
 import { showUndoToast } from '$lib/components/undo-toast';
-import { startOfDay } from '$lib/format';
 import { Route } from '$lib/navigation/nav';
 import { AutomaticSearch } from '$lib/search/automatic-search.svelte';
 import { IssueFix } from '$lib/requests/issue-fix.svelte';
@@ -35,8 +33,6 @@ import {
 	needsYou
 } from './attention';
 import type { AttentionList } from './attention-list.svelte';
-import type { LiveEvents } from './activity-source';
-import { LiveEventType } from './activity-source';
 
 /** Where each row action goes. The SDK in the app, a fake in tests. */
 export interface NeedsYouApi {
@@ -48,8 +44,6 @@ export interface NeedsYouApi {
 	dismiss(id: string): Promise<unknown>;
 	/** Undoes a snooze, a dismissal or a mute. */
 	restore(id: string): Promise<unknown>;
-	/** Items that cleared on their own since the time. */
-	resolved(since: string): Promise<AttentionItemResponse[]>;
 	retryJob(jobId: string): Promise<unknown>;
 	retryImport(downloadId: string): Promise<unknown>;
 }
@@ -64,7 +58,6 @@ export const SDK_NEEDS_YOU_API: NeedsYouApi = {
 	mute: (id) => muteAttention(id),
 	dismiss: (id) => dismissAttention(id),
 	restore: (id) => restoreAttention(id),
-	resolved: (since) => getResolvedAttention(since),
 	retryJob: (jobId) => retryTranscodeJob(jobId),
 	retryImport: (downloadId) => retryImport(downloadId)
 };
@@ -100,7 +93,6 @@ export interface ProblemsInboxOptions {
 	api?: NeedsYouApi;
 	issues?: IssuesApi;
 	imports?: ImportActions;
-	now?: () => number;
 }
 
 /**
@@ -117,11 +109,9 @@ export class ProblemsInbox {
 	/** An issue's fix, with the warning for a download that still waits for mapping. */
 	readonly fix: IssueFix;
 	watchingOpen = $state(false);
-	resolvedItems = $state<AttentionItemResponse[]>([]);
 
 	readonly #api: NeedsYouApi;
 	readonly #imports?: ImportActions;
-	readonly #now: () => number;
 	/** Request IDs with a name lookup in progress. */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a change here must not run the caller's effect again
 	readonly #lookingUp = new Set<string>();
@@ -131,7 +121,6 @@ export class ProblemsInbox {
 		this.directory = options.directory;
 		this.#api = options.api ?? SDK_NEEDS_YOU_API;
 		this.#imports = options.imports;
-		this.#now = options.now ?? Date.now;
 		this.fix = new IssueFix(() => this.list.block.refresh(), options.issues ?? SDK_ISSUES_API);
 	}
 
@@ -168,27 +157,8 @@ export class ProblemsInbox {
 		return this.list.count;
 	}
 
-	get resolvedToday(): string[] {
-		return this.resolvedItems.map((item) => this.subject(item));
-	}
-
 	toggleWatching(): void {
 		this.watchingOpen = !this.watchingOpen;
-	}
-
-	/** Follows attention changes for the resolved line until the returned function is called. */
-	watch(live: LiveEvents): () => void {
-		void this.loadResolved();
-		return live.on(LiveEventType.ATTENTION_CHANGED, () => void this.loadResolved());
-	}
-
-	async loadResolved(): Promise<void> {
-		try {
-			this.resolvedItems = await this.#api.resolved(startOfDay(this.#now()));
-			await this.directory.ensure(this.#titles(this.resolvedItems));
-		} catch {
-			// The resolved line is extra information. The list stays without it.
-		}
 	}
 
 	/** Looks up the titles and requests that the rows name. */

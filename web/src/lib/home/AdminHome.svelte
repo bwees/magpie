@@ -22,8 +22,7 @@
 
 	onMount(() => {
 		void recent.load();
-		const stops = [recent.watch(live), inbox.watch(live)];
-		return () => stops.forEach((stop) => stop());
+		return recent.watch(live);
 	});
 </script>
 

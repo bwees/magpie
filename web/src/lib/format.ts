@@ -36,13 +36,6 @@ export function formatRelative(at: string, now = Date.now()): string {
 	return (sameYear ? THIS_YEAR : OTHER_YEAR).format(then);
 }
 
-/** The start of the local day of now, as an ISO time: "since" for what happened today. */
-export function startOfDay(now = Date.now()): string {
-	const day = new Date(now);
-	day.setHours(0, 0, 0, 0);
-	return day.toISOString();
-}
-
 const AGE_NOW = 'now';
 
 /** "now", "12 min", "12 h", "9 d": how long a problem has been open, for a narrow row. */

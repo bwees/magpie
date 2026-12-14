@@ -1,6 +1,5 @@
 <script lang="ts">
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
-	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import Eye from '@lucide/svelte/icons/eye';
 	import Inbox from '@lucide/svelte/icons/inbox';
 	import LoadState from '$lib/components/LoadState.svelte';
@@ -135,15 +134,6 @@
 			{/if}
 		</div>
 	</LoadState>
-	{#if inbox.resolvedToday.length > 0}
-		<p class="type-meta mt-2.5 flex items-start gap-2 px-1" data-slot="resolved-today">
-			<CircleCheck
-				class={cn('mt-0.5 size-3.5 shrink-0', TONE_TEXT[StatusTone.DONE])}
-				aria-hidden="true"
-			/>
-			<span>{inbox.resolvedToday.length} resolved today: {inbox.resolvedToday.join(', ')}</span>
-		</p>
-	{/if}
 </section>
 
 <RegrabWarningDialog fix={inbox.fix} />

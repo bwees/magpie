@@ -1441,20 +1441,6 @@ export function bellPage(params: URLSearchParams): NotificationListResponse {
 	};
 }
 
-export const RESOLVED_ATTENTION: AttentionItemResponse[] = [
-	attention({
-		id: 'X1',
-		kind: AttentionKind.SERVICE_DOWN,
-		ref: 'QBITTORRENT',
-		subject: 'qBittorrent',
-		cause: 'SERVICE_DOWN',
-		action: AttentionAction.OPEN_SETTINGS,
-		text: 'qBittorrent unreachable',
-		openedAt: ago(5 * HOUR_MS),
-		resolvedAt: ago(4 * HOUR_MS)
-	})
-];
-
 let historyEvent = 0;
 
 function step(
