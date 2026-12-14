@@ -28,7 +28,7 @@
 	{:else}
 		<Button
 			size="sm"
-			variant={button.primary ? 'default' : 'outline'}
+			variant="outline"
 			class={className}
 			disabled={busy}
 			onclick={() => button.run?.()}
