@@ -66,51 +66,15 @@ export interface StageStyle {
 }
 
 export const STAGE_STYLES: Record<StatusStage, StageStyle> = {
-	[StatusStage.REQUESTED]: {
-		tone: StatusTone.WAITING,
-		label: 'Requested',
-		running: false
-	},
-	[StatusStage.SEARCHING]: {
-		tone: StatusTone.WAITING,
-		label: 'Searching',
-		running: false
-	},
-	[StatusStage.DOWNLOADING]: {
-		tone: StatusTone.ACQUIRING,
-		label: 'Downloading',
-		running: false
-	},
-	[StatusStage.IMPORTING]: {
-		tone: StatusTone.ACQUIRING,
-		label: 'Importing',
-		running: false
-	},
-	[StatusStage.PROCESSING]: {
-		tone: StatusTone.PROCESSING,
-		label: 'Processing',
-		running: true
-	},
-	[StatusStage.AVAILABLE]: {
-		tone: StatusTone.DONE,
-		label: 'Available',
-		running: false
-	},
-	[StatusStage.FAILED]: {
-		tone: StatusTone.ACTION,
-		label: 'Failed',
-		running: false
-	},
-	[StatusStage.MISSING]: {
-		tone: StatusTone.INFO,
-		label: 'Missing',
-		running: false
-	},
-	[StatusStage.INCOMPLETE]: {
-		tone: StatusTone.WAITING,
-		label: 'Incomplete',
-		running: false
-	}
+	[StatusStage.REQUESTED]: { tone: StatusTone.WAITING, label: 'Requested', running: false },
+	[StatusStage.SEARCHING]: { tone: StatusTone.WAITING, label: 'Searching', running: false },
+	[StatusStage.DOWNLOADING]: { tone: StatusTone.ACQUIRING, label: 'Downloading', running: false },
+	[StatusStage.IMPORTING]: { tone: StatusTone.ACQUIRING, label: 'Importing', running: false },
+	[StatusStage.PROCESSING]: { tone: StatusTone.PROCESSING, label: 'Processing', running: true },
+	[StatusStage.AVAILABLE]: { tone: StatusTone.DONE, label: 'Available', running: false },
+	[StatusStage.FAILED]: { tone: StatusTone.ACTION, label: 'Failed', running: false },
+	[StatusStage.MISSING]: { tone: StatusTone.INFO, label: 'Missing', running: false },
+	[StatusStage.INCOMPLETE]: { tone: StatusTone.WAITING, label: 'Incomplete', running: false }
 };
 
 export enum StatusSize {
