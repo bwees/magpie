@@ -61,6 +61,24 @@ func TestNoticeWrittenAfterItsProblemClearedIsResolved(t *testing.T) {
 	}
 }
 
+func TestRecoveryAfterADismissalResolvesTheNoticeAndTellsTheBell(t *testing.T) {
+	h := newHarness(t)
+	admin := h.admin("ada")
+	agent := domain.NewID[domain.AgentID]()
+	h.deliver(transcodeapi.AgentOffline{Agent: agent})
+	h.dismissOnly()
+	h.attentionChanges()
+
+	h.deliver(transcodeapi.AgentOnline{Agent: agent})
+
+	if notices := h.notifications(admin); len(notices) != 1 || notices[0].ResolvedAt == nil {
+		t.Errorf("notices = %+v, want the notice resolved", notices)
+	}
+	if changes := h.attentionChanges(); len(changes) != 1 || changes[0].Open {
+		t.Errorf("changes = %+v, want one clear for the bell", changes)
+	}
+}
+
 func TestDownloadFailuresMagpieRetriesStayOutOfTheBell(t *testing.T) {
 	h := newHarness(t)
 	admin := h.admin("ada")
