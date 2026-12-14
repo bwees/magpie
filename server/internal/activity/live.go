@@ -61,22 +61,24 @@ func NewLiveProgress(lc fx.Lifecycle, b *bus.Bus) *LiveProgress {
 
 // observe keeps progress samples and forgets them when the download or job ends.
 func (l *LiveProgress) observe(ev bus.Event) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	switch ev.Type {
 	case acquisitionapi.TypeDownloadProgressed:
 		if p, err := bus.Decode[acquisitionapi.DownloadProgressed](ev); err == nil {
-			l.setDownload(p.Download, downloadSample{state: p.State, progress: p.Progress, speedBps: p.SpeedBps, eta: p.ETA})
+			l.downloads[p.Download] = downloadSample{state: p.State, progress: p.Progress, speedBps: p.SpeedBps, eta: p.ETA}
 		}
 	case acquisitionapi.TypeDownloadCompleted, acquisitionapi.TypeDownloadFailed, acquisitionapi.TypeDownloadRemoved:
 		if d, err := refOf[downloadRef](ev); err == nil {
-			l.forgetDownload(d.Download)
+			delete(l.downloads, d.Download)
 		}
 	case transcodeapi.TypeJobProgressed:
 		if p, err := bus.Decode[transcodeapi.JobProgressed](ev); err == nil {
-			l.setJob(p.Job, jobSample{phase: p.Stage, progress: p.Progress, eta: p.ETA})
+			l.jobs[p.Job] = jobSample{phase: p.Stage, progress: p.Progress, eta: p.ETA}
 		}
 	case transcodeapi.TypeTranscodeVerified, transcodeapi.TypeWhisperCompleted, transcodeapi.TypeJobFailed, transcodeapi.TypeJobCancelled:
 		if j, err := refOf[jobRef](ev); err == nil {
-			l.forgetJob(j.Job)
+			delete(l.jobs, j.Job)
 		}
 	}
 }
@@ -98,30 +100,6 @@ func refOf[T downloadRef | jobRef](ev bus.Event) (T, error) {
 		return ref, err
 	}
 	return ref, json.Unmarshal(raw, &ref)
-}
-
-func (l *LiveProgress) setDownload(id domain.DownloadID, s downloadSample) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.downloads[id] = s
-}
-
-func (l *LiveProgress) forgetDownload(id domain.DownloadID) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	delete(l.downloads, id)
-}
-
-func (l *LiveProgress) setJob(id domain.JobID, s jobSample) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.jobs[id] = s
-}
-
-func (l *LiveProgress) forgetJob(id domain.JobID) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	delete(l.jobs, id)
 }
 
 // overlay adds the live values to a row's running download and transcode steps. A nil LiveProgress adds
