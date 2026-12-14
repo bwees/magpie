@@ -57,6 +57,22 @@
 	}
 </script>
 
+{#snippet switchRow(
+	id: string,
+	label: string,
+	hint: string,
+	checked: boolean,
+	onCheckedChange: (checked: boolean) => void
+)}
+	<div class="flex items-center justify-between gap-4">
+		<div>
+			<label for={id} class="text-sm font-medium">{label}</label>
+			<p class="text-xs text-muted-foreground">{hint}</p>
+		</div>
+		<Switch {id} {checked} {onCheckedChange} />
+	</div>
+{/snippet}
+
 {#if page.title}
 	<div class="grid max-w-3xl gap-6">
 		<div class="divide-y rounded-xl border bg-card">
@@ -69,50 +85,28 @@
 						onChange={(profileId) => page.setProfile(profileId)}
 					/>
 				</div>
-				<div class="flex items-center justify-between gap-4">
-					<div>
-						<label for="title-monitored" class="text-sm font-medium">Monitored</label>
-						<p class="text-xs text-muted-foreground">
-							Search automatically for missing files and upgrades
-						</p>
-					</div>
-					<Switch
-						id="title-monitored"
-						checked={page.title.monitored}
-						onCheckedChange={(checked) => page.setMonitored(checked)}
-					/>
-				</div>
-
-				<div class="flex items-center justify-between gap-4">
-					<div>
-						<label for="title-allow-upgrades" class="text-sm font-medium">Always upgrade</label>
-						<p class="text-xs text-muted-foreground">
-							Keep upgrading this title when upgrades are off in Settings → Quality
-						</p>
-					</div>
-					<Switch
-						id="title-allow-upgrades"
-						checked={page.title.allowUpgrades}
-						onCheckedChange={setAllowUpgrades}
-					/>
-				</div>
-
+				{@render switchRow(
+					'title-monitored',
+					'Monitored',
+					'Search automatically for missing files and upgrades',
+					page.title.monitored,
+					(checked) => page.setMonitored(checked)
+				)}
+				{@render switchRow(
+					'title-allow-upgrades',
+					'Always upgrade',
+					'Keep upgrading this title when upgrades are off in Settings → Quality',
+					page.title.allowUpgrades,
+					setAllowUpgrades
+				)}
 				{#if page.isSeries}
-					<div class="flex items-center justify-between gap-4">
-						<div>
-							<label for="title-future-seasons" class="text-sm font-medium"
-								>Monitor new seasons</label
-							>
-							<p class="text-xs text-muted-foreground">
-								Seasons TMDB announces later start monitored
-							</p>
-						</div>
-						<Switch
-							id="title-future-seasons"
-							checked={page.title.monitorFutureSeasons}
-							onCheckedChange={(checked) => page.setMonitorFutureSeasons(checked)}
-						/>
-					</div>
+					{@render switchRow(
+						'title-future-seasons',
+						'Monitor new seasons',
+						'Seasons TMDB announces later start monitored',
+						page.title.monitorFutureSeasons,
+						(checked) => page.setMonitorFutureSeasons(checked)
+					)}
 				{/if}
 			</SettingsGroup>
 
