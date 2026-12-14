@@ -18,14 +18,16 @@ func (h *harness) deliverFileDeleted(m libraryapi.FileDeleted) {
 	}
 }
 
-func TestARemovedRootFolderUnmonitorsItsMovie(t *testing.T) {
-	h := newHarness(t)
-	title := addMovie(t, h, conclave())
+func TestOnlyARemovedRootFolderUnmonitorsItsMovie(t *testing.T) {
+	for reason, monitored := range map[libraryapi.DeleteReason]bool{libraryapi.DeleteRootFolderRemoved: false, libraryapi.DeleteRemoved: true} {
+		h := newHarness(t)
+		title := addMovie(t, h, conclave())
 
-	h.deliverFileDeleted(libraryapi.FileDeleted{Title: title.ID, Episodes: []domain.EpisodeRef{}, Reason: libraryapi.DeleteRootFolderRemoved})
+		h.deliverFileDeleted(libraryapi.FileDeleted{Title: title.ID, Episodes: []domain.EpisodeRef{}, Reason: reason})
 
-	if h.view(title.ID).Monitored {
-		t.Error("movie still monitored")
+		if h.view(title.ID).Monitored != monitored {
+			t.Errorf("%s: movie monitored = %v, want %v", reason, !monitored, monitored)
+		}
 	}
 }
 
@@ -45,16 +47,5 @@ func TestARemovedRootFolderUnmonitorsOnlyTheEpisodesOfItsFiles(t *testing.T) {
 	}
 	if !h.view(title.ID).Monitored {
 		t.Error("series unmonitored, want only the episode")
-	}
-}
-
-func TestOtherFileDeletionsKeepTheTitleMonitored(t *testing.T) {
-	h := newHarness(t)
-	title := addMovie(t, h, conclave())
-
-	h.deliverFileDeleted(libraryapi.FileDeleted{Title: title.ID, Episodes: []domain.EpisodeRef{}, Reason: libraryapi.DeleteRemoved})
-
-	if !h.view(title.ID).Monitored {
-		t.Error("movie unmonitored after an ordinary deletion")
 	}
 }
