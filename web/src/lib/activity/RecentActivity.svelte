@@ -31,8 +31,8 @@
 			{#each board.recent as run (run.key)}
 				<RunRow
 					{run}
-					open={board.openRuns.has(run.key)}
-					onToggle={() => board.toggleRun(run.key)}
+					open={board.history.isOpen(run.key)}
+					onToggle={() => board.history.toggle(run.key)}
 				/>
 			{/each}
 		</ul>

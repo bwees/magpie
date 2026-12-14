@@ -54,7 +54,6 @@ function source(overrides: Partial<ActivitySource> = {}): ActivitySource {
 	return {
 		pipeline: vi.fn(async () => []),
 		timeline: vi.fn(async () => []),
-		history: vi.fn(async () => []),
 		...overrides
 	};
 }
