@@ -18,6 +18,8 @@
 
 	const HISTORY_TITLE = 'History';
 	const SKELETON_ROWS = 6;
+	/** The server default for how long it keeps history. */
+	const HISTORY_DAYS = 90;
 
 	const live = getLive();
 	const history = new HistoryPage(SDK_HISTORY, historyQueryFrom(page.url.searchParams));
@@ -48,7 +50,7 @@
 	Back to {NAV_ITEMS.ACTIVITY.label}
 </a>
 
-<PageHeader title={HISTORY_TITLE} meta="The last 90 days" />
+<PageHeader title={HISTORY_TITLE} meta="The last {HISTORY_DAYS} days" />
 
 <div class="flex flex-col gap-4">
 	<div class="relative max-w-sm">
@@ -82,7 +84,7 @@
 	<LoadState
 		block={feed}
 		what="the history"
-		empty="Nothing matches. Magpie keeps 90 days of history."
+		empty="Nothing matches. Magpie keeps {HISTORY_DAYS} days of history."
 		onRetry={() => feed.retry()}
 		rows={SKELETON_ROWS}
 		rowClass="h-14"
