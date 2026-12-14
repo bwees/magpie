@@ -53,36 +53,35 @@ function workKey(kind: WorkKind, id: string): string {
 /** The work a row has running: its Download while it downloads, its transcode Job while that runs. */
 function worksOf(row: PipelineRowResponse): LiveWork[] {
 	const works: LiveWork[] = [];
-	const episodeIds = row.episodeId ? [row.episodeId] : [];
+	const base = {
+		titleId: row.titleId,
+		episodeIds: row.episodeId ? [row.episodeId] : [],
+		sampledAt: null,
+		stale: false
+	};
 	const { download, transcode } = row.steps;
 	if (row.downloadId && download.state === StepState.RUNNING) {
 		works.push({
+			...base,
 			kind: WorkKind.DOWNLOAD,
 			id: row.downloadId,
-			titleId: row.titleId,
-			episodeIds,
 			phase: download.phase,
 			phaseLabel: download.phase ? downloadPhaseLabel(download.phase) : '',
 			percent: download.percent,
 			speedBps: download.speedBps,
-			secondsLeft: download.secondsLeft,
-			sampledAt: null,
-			stale: false
+			secondsLeft: download.secondsLeft
 		});
 	}
 	if (transcode.jobId && transcode.state === StepState.RUNNING) {
 		works.push({
+			...base,
 			kind: WorkKind.JOB,
 			id: transcode.jobId,
-			titleId: row.titleId,
-			episodeIds,
 			phase: transcode.phase,
 			phaseLabel: transcode.phase ? jobPhaseLabel(transcode.phase) : '',
 			percent: transcode.percent,
 			speedBps: null,
-			secondsLeft: transcode.secondsLeft,
-			sampledAt: null,
-			stale: false
+			secondsLeft: transcode.secondsLeft
 		});
 	}
 	return works;
@@ -131,12 +130,6 @@ export class LiveProgressStore {
 			.sort((a, b) => a.kind.localeCompare(b.kind));
 	}
 
-	/** Every Title with running work, each once. */
-	get titles(): string[] {
-		const titles = [...this.#works.values()].map((work) => work.titleId);
-		return titles.filter((title, index) => titles.indexOf(title) === index);
-	}
-
 	get(kind: WorkKind, id: string): LiveWork | undefined {
 		return this.#works.get(workKey(kind, id));
 	}
@@ -178,12 +171,21 @@ export class LiveProgressStore {
 	/** Applies the progress events until the returned function is called. */
 	connect(live: LiveEvents): () => void {
 		const stops = [
-			live.on(LiveEventType.DOWNLOAD_PROGRESSED, (message) =>
-				this.#downloadProgressed(message.data as DownloadProgressed)
-			),
-			live.on(LiveEventType.JOB_PROGRESSED, (message) =>
-				this.#jobProgressed(message.data as JobProgressed)
-			)
+			live.on(LiveEventType.DOWNLOAD_PROGRESSED, (message) => {
+				const progress = message.data as DownloadProgressed;
+				this.#sample(WorkKind.DOWNLOAD, progress.download, progress, {
+					phase: progress.state,
+					phaseLabel: downloadPhaseLabel(progress.state),
+					speedBps: progress.speedBps
+				});
+			}),
+			live.on(LiveEventType.JOB_PROGRESSED, (message) => {
+				const progress = message.data as JobProgressed;
+				this.#sample(WorkKind.JOB, progress.job, progress, {
+					phase: progress.stage,
+					phaseLabel: jobPhaseLabel(progress.stage)
+				});
+			})
 		];
 		return () => stops.forEach((stop) => stop());
 	}
@@ -202,32 +204,20 @@ export class LiveProgressStore {
 		return () => clearInterval(timer);
 	}
 
-	#downloadProgressed(progress: DownloadProgressed): void {
-		const key = workKey(WorkKind.DOWNLOAD, progress.download);
+	#sample(
+		kind: WorkKind,
+		id: string,
+		{ progress, eta }: { progress: number; eta: number },
+		values: Partial<LiveWork>
+	): void {
+		const key = workKey(kind, id);
 		const work = this.#works.get(key);
 		if (!work) return;
 		this.#works.set(key, {
 			...work,
-			phase: progress.state,
-			phaseLabel: downloadPhaseLabel(progress.state),
-			percent: percentOf(progress.progress),
-			speedBps: progress.speedBps,
-			secondsLeft: nanosecondsToSeconds(progress.eta),
-			sampledAt: this.#now(),
-			stale: false
-		});
-	}
-
-	#jobProgressed(progress: JobProgressed): void {
-		const key = workKey(WorkKind.JOB, progress.job);
-		const work = this.#works.get(key);
-		if (!work) return;
-		this.#works.set(key, {
-			...work,
-			phase: progress.stage,
-			phaseLabel: jobPhaseLabel(progress.stage),
-			percent: percentOf(progress.progress),
-			secondsLeft: nanosecondsToSeconds(progress.eta),
+			...values,
+			percent: percentOf(progress),
+			secondsLeft: nanosecondsToSeconds(eta),
 			sampledAt: this.#now(),
 			stale: false
 		});

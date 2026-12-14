@@ -24,28 +24,24 @@ const ALMOST_NOTHING_PERCENT = 8;
 const START = 1_000;
 const STEP_MS = 2_000;
 
-function downloadingRow(
-	titleId: string,
-	episodeId: string,
-	downloadId = DOWNLOAD
-): PipelineRowResponse {
+function downloadingRow(titleId: string, episodeId: string): PipelineRowResponse {
 	const steps = stepsNotRun();
 	steps[StepName.DOWNLOAD].state = StepState.RUNNING;
-	return pipelineRow({ titleId, episodeId, downloadId, stage: Stage.DOWNLOADING, steps });
+	return pipelineRow({ titleId, episodeId, downloadId: DOWNLOAD, stage: Stage.DOWNLOADING, steps });
 }
 
-function transcodingRow(titleId: string, jobId = JOB): PipelineRowResponse {
+function transcodingRow(titleId: string): PipelineRowResponse {
 	const steps = stepsNotRun();
 	steps[StepName.TRANSCODE].state = StepState.RUNNING;
-	steps[StepName.TRANSCODE].jobId = jobId;
+	steps[StepName.TRANSCODE].jobId = JOB;
 	return pipelineRow({ titleId, stage: Stage.AVAILABLE, steps });
 }
 
-function downloadProgress(download: string, speedBps: number, progress = HALF): DownloadProgressed {
+function downloadProgress(download: string, speedBps: number): DownloadProgressed {
 	return {
 		download,
 		state: DownloadPhase.DOWNLOADING,
-		progress,
+		progress: HALF,
 		speedBps,
 		eta: SECONDS_LEFT * NANOS_PER_SECOND,
 		ratio: 0,
@@ -82,7 +78,6 @@ describe('LiveProgressStore', () => {
 			id: DOWNLOAD,
 			episodeIds: ['E1', 'E2', 'E3']
 		});
-		expect(store.titles).toEqual([TITLE, OTHER_TITLE]);
 	});
 
 	it('applies download progress with percent, speed and time left', () => {
