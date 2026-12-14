@@ -113,9 +113,10 @@ export class LiveProgressStore {
 				next[key] = { ...grouped, episodeIds: [...grouped.episodeIds, ...work.episodeIds] };
 				continue;
 			}
-			// A live sample is newer than the values the rows were read with.
+			// A fresh live sample is newer than the row values. A stale sample is older.
 			const known = this.#works.get(key);
-			next[key] = known?.sampledAt ? { ...known, episodeIds: work.episodeIds } : work;
+			const fresh = known?.sampledAt && !known.stale;
+			next[key] = fresh ? { ...known, episodeIds: work.episodeIds } : work;
 		}
 		for (const key of [...this.#works.keys()]) {
 			if (!(key in next)) this.#works.delete(key);

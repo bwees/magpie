@@ -115,6 +115,13 @@ describe('ProblemsInbox', () => {
 		expect(list.count).toBe(1);
 	});
 
+	it('looks up each request once while a lookup is in progress', async () => {
+		const { list, api, box } = inbox([pendingRequest('R-A', 'R1'), pendingRequest('R-B', 'R2')]);
+		await list.load();
+		await Promise.all([box.resolve(), box.resolve()]);
+		expect(api.request).toHaveBeenCalledTimes(2);
+	});
+
 	it('names each row by its title, its subject, or its kind', async () => {
 		const { list, box } = inbox([
 			attentionItem(),

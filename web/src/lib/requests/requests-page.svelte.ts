@@ -123,7 +123,7 @@ export class RequestsPage {
 
 	/**
 	 * Approves at once with no dialog: with the picked profile, or else with the default profile. The
-	 * approval goes to the server when the Undo time ends, or when the page closes.
+	 * approval goes to the server when the Undo time ends, when the page closes, or when the tab hides.
 	 */
 	async approveWith(request: RequestResponse, profileId?: string): Promise<void> {
 		if (this.busy.has(request.id)) return;
@@ -162,7 +162,8 @@ export class RequestsPage {
 		return this.#defaultProfile;
 	}
 
-	#sendWaiting(): void {
+	/** Sends the waiting approvals now. Call it when the tab hides, as the tab can close next. */
+	sendWaiting(): void {
 		for (const send of [...this.waiting.values()]) void send();
 	}
 
@@ -226,7 +227,7 @@ export class RequestsPage {
 		);
 		stops.push(
 			live.onReset(() => void this.refresh()),
-			() => this.#sendWaiting()
+			() => this.sendWaiting()
 		);
 		return () => stops.forEach((stop) => stop());
 	}

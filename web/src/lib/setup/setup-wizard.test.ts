@@ -148,6 +148,15 @@ describe('SetupWizard', () => {
 		expect(wizard.canVisit(indexOf(WizardStep.ARR_IMPORT))).toBe(true);
 	});
 
+	it('moves past the created admin and shows the error when the progress does not load', async () => {
+		sdk.getSetupProgress.mockRejectedValueOnce(new Error(REFUSED));
+		const wizard = await wizardPastAdmin();
+		expect(wizard.current.step).toBe(WizardStep.TMDB);
+		expect(wizard.adminCreated).toBe(true);
+		expect(wizard.stepError).not.toBe('');
+		expect(sdk.getConnections).toHaveBeenCalled();
+	});
+
 	it('resumes at the first open step from the server after a reload', async () => {
 		serverDone = [WizardStep.LOCAL_ADMIN, WizardStep.TMDB];
 		serverSkipped = [WizardStep.PROWLARR];

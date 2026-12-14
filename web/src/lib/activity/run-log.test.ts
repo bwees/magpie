@@ -102,6 +102,19 @@ describe('groupRuns', () => {
 		expect(run.headline).toBe('Import stopped');
 	});
 
+	it('takes a problem out of Needs you when a later step of that episode fixes it', () => {
+		const importFailed = (ago: number, episodes: string[]) =>
+			entry({ ago, type: EventType.IMPORT_FAILED, severity: Severity.ERROR, episodes });
+		const available = (ago: number, episodes: string[]) =>
+			entry({ ago, type: EventType.AVAILABLE, episodes, text: 'Available' });
+
+		const [fixed] = groupRuns([available(MINUTE_MS, ['e1']), importFailed(HOUR_MS, ['e1'])]);
+		expect(fixed.needsYou).toBe(false);
+
+		const [open] = groupRuns([available(MINUTE_MS, ['e2']), importFailed(HOUR_MS, ['e1'])]);
+		expect(open.needsYou).toBe(true);
+	});
+
 	it('merges a service failure and its recovery into one row', () => {
 		const service = {
 			titleId: null,

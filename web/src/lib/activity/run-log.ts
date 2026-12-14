@@ -131,6 +131,21 @@ function uniqueEpisodes<T extends LogEntry>(entries: T[]): string[] {
 	return [...new Set([...entries].reverse().flatMap((e) => e.episodes))];
 }
 
+/** The scope of an entry that names no episode. */
+const WHOLE_TITLE = '';
+
+/** True when the newest entry for an episode, or for the whole title, is an error. */
+function leftProblem(entries: LogEntry[]): boolean {
+	const settled = new Set<string>();
+	for (const entry of entries) {
+		const scopes = entry.episodes.length > 0 ? entry.episodes : [WHOLE_TITLE];
+		const open = scopes.filter((scope) => !settled.has(scope));
+		if (open.length > 0 && entry.severity === Severity.ERROR) return true;
+		open.forEach((scope) => settled.add(scope));
+	}
+	return false;
+}
+
 function runKey(entry: LogEntry): string {
 	if (STANDALONE_CATEGORIES.includes(categoryOf(entry.type))) return `event:${entry.eventId}`;
 	if (entry.titleId) return `title:${entry.titleId}`;
@@ -191,7 +206,7 @@ function summarize<T extends LogEntry>(key: string, entries: T[]): Run<T> {
 		category,
 		facts,
 		handled,
-		needsYou: failed && !recovered,
+		needsYou: leftProblem(entries),
 		steps: entries.length,
 		episodes: uniqueEpisodes(entries)
 	};

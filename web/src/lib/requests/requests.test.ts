@@ -8,7 +8,7 @@ import type {
 } from '$lib/sdk';
 import { LoadStatus } from '$lib/load-status';
 import { FakeLive } from '$lib/live/fake-live';
-import type { RequestsApi } from './requests-api';
+import { SDK_REQUESTS_API, type RequestsApi } from './requests-api';
 import { PendingRequests } from './pending-requests.svelte';
 import { RequestsPage } from './requests-page.svelte';
 import { UNDO_TOAST_MS } from '$lib/components/undo-toast';
@@ -275,6 +275,25 @@ describe('RequestsPage', () => {
 
 			expect(api.approved).toEqual([{ id: 'p1', profileId: '1080p' }]);
 		});
+
+		it('sends a waiting approval at once when the tab hides', async () => {
+			const page = new RequestsPage(ADMIN, api, vi.fn());
+			await page.load();
+			await page.approveWith(page.items[0], '1080p');
+
+			page.sendWaiting();
+			await vi.advanceTimersByTimeAsync(0);
+
+			expect(api.approved).toEqual([{ id: 'p1', profileId: '1080p' }]);
+		});
+	});
+
+	it('sends an approval with keepalive, so it reaches the server after the tab closes', async () => {
+		const fetch = vi.fn(async () => Response.json(request('p1', RequestStatus.APPROVED)));
+		vi.stubGlobal('fetch', fetch);
+		await SDK_REQUESTS_API.approve('p1');
+		vi.unstubAllGlobals();
+		expect(fetch.mock.calls[0]).toMatchObject([expect.anything(), { keepalive: true }]);
 	});
 
 	it('declines with the trimmed reason', async () => {
