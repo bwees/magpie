@@ -70,7 +70,7 @@ func (r *Repository) Attention(ctx context.Context) ([]api.AttentionItem, error)
 // resolvedAttention returns the items a clearing event closed at or after since, newest first.
 func (r *Repository) resolvedAttention(ctx context.Context, since time.Time) ([]api.AttentionItem, error) {
 	var rows []attentionRow
-	err := r.db.Read(ctx).Where("cleared_event_id IS NOT NULL AND cleared_at >= ?", since.UTC()).
+	err := r.db.Read(ctx).Where("cleared_event_id IS NOT NULL AND dismissed_at IS NULL AND cleared_at >= ?", since.UTC()).
 		Order("cleared_at DESC, id").Find(&rows).Error
 	if err != nil {
 		return nil, err
@@ -135,6 +135,13 @@ func (r *Repository) clearAttention(tx *gorm.DB, row *attentionRow, eventID stri
 	at = at.UTC()
 	row.ClearedAt, row.ClearedEventID = &at, &eventID
 	return tx.Save(row).Error
+}
+
+// clearDismissed records that the problem of a dismissed item cleared, so Undo does not show it again.
+func (r *Repository) clearDismissed(tx *gorm.DB, kind, ref, eventID string) error {
+	return tx.Model(&attentionRow{}).
+		Where("kind = ? AND ref = ? AND dismissed_at IS NOT NULL AND cleared_event_id IS NULL AND opened_event_id < ?", kind, ref, eventID).
+		Update("cleared_event_id", eventID).Error
 }
 
 func (r *Repository) openAttentionCount(tx *gorm.DB) (int, error) {

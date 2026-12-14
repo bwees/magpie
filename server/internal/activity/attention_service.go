@@ -93,8 +93,8 @@ func (s *Service) agentName(ctx context.Context, agent domain.AgentID) (string, 
 type attentionID string
 
 // applyAttention opens or clears one item and publishes AttentionChanged. An item of that kind already
-// opened or cleared by this event and a clear with nothing open change nothing. An item opened again
-// takes the newest text and scope.
+// opened or cleared by this event changes nothing. A clear with nothing open only marks dismissed items
+// cleared. An item opened again takes the newest text and scope.
 func (s *Service) applyAttention(ctx context.Context, tx *gorm.DB, ev bus.Event, change attentionChange) error {
 	seen, err := s.repo.attentionSeen(tx, change.Kind, ev.ID)
 	if err != nil || seen {
@@ -128,6 +128,8 @@ func (s *Service) applyAttention(ctx context.Context, tx *gorm.DB, ev bus.Event,
 		if err := s.repo.resolveNotifications(tx, item.Kind, item.Ref, ev.ID, ev.OccurredAt); err != nil {
 			return err
 		}
+	case !change.Open && open == nil:
+		return s.repo.clearDismissed(tx, change.Kind, change.Ref, ev.ID)
 	default:
 		return nil
 	}
@@ -263,7 +265,7 @@ func (s *Service) MuteAttention(ctx context.Context, id string) error {
 }
 
 // RestoreAttention undoes a snooze, a dismissal or a mute of the item's title. A dismissed item comes back
-// only while no newer item of the same kind and ref is open.
+// only while its problem has not cleared and no newer item of the same kind and ref is open.
 func (s *Service) RestoreAttention(ctx context.Context, id string) error {
 	return s.changeAttention(ctx, id, func(tx *gorm.DB, row *attentionRow) (bool, error) {
 		if row.TitleID != nil {
@@ -272,7 +274,7 @@ func (s *Service) RestoreAttention(ctx context.Context, id string) error {
 			}
 		}
 		row.SnoozedUntil = nil
-		if row.DismissedAt != nil {
+		if row.DismissedAt != nil && row.ClearedEventID == nil {
 			open, err := s.repo.openAttention(tx, row.Kind, row.Ref)
 			if err != nil {
 				return false, err
