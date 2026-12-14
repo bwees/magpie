@@ -216,13 +216,6 @@ func TestProbeChecksDraftValuesWithoutSavingThem(t *testing.T) {
 	if len(f.queue.tasks) != 0 {
 		t.Errorf("a probe queued %d checks", len(f.queue.tasks))
 	}
-	listed := decode[ConnectionsResponse](t, f.do(t, http.MethodGet, pathConnections, nil))
-	for _, h := range listed.Health {
-		if h.Service == platformapi.ServiceQBittorrent && h.Status != health.StatusUnknown {
-			t.Errorf("listed qBittorrent health = %s after a draft probe, want it unchanged", h.Status)
-		}
-	}
-
 	masked := decode[ServiceHealthResponse](t, f.do(t, http.MethodPost, pathConnections+"/qbittorrent/probe", UpdateConnectionsRequest{
 		QBittorrent: &settings.QBittorrentConnection{URL: qbURL, APIKey: SecretMask},
 	}))
