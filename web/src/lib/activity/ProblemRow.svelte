@@ -4,9 +4,9 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
-	import { StatusTone, TONE_SOFT } from '$lib/components/status';
+	import { StatusTone } from '$lib/components/status';
+	import ToneIcon from '$lib/components/ToneIcon.svelte';
 	import { formatAge, formatFullDate } from '$lib/format';
-	import { cn } from '$lib/utils';
 	import { SNOOZE_LABELS, SnoozeLength, needsYou } from './attention';
 	import { DEFAULT_KIND_ICON, KIND_ICONS } from './attention-icons';
 	import type { ProblemsInbox } from './problems-inbox.svelte';
@@ -18,7 +18,6 @@
 	const button = $derived(inbox.button(item));
 	const busy = $derived(inbox.busy.has(item.id));
 	const tone = $derived(needsYou(item) ? StatusTone.ACTION : StatusTone.WAITING);
-	const Icon = $derived(KIND_ICONS[item.kind] ?? DEFAULT_KIND_ICON);
 	const menuLabel = $derived(`More for ${subject}`);
 </script>
 
@@ -39,14 +38,7 @@
 {/snippet}
 
 <li class="flex gap-3 px-4 py-3" data-slot="problem-row">
-	<span
-		class={cn(
-			'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full',
-			TONE_SOFT[tone]
-		)}
-	>
-		<span aria-hidden="true"><Icon class="size-3.5" /></span>
-	</span>
+	<ToneIcon icon={KIND_ICONS[item.kind] ?? DEFAULT_KIND_ICON} {tone} />
 	<div class="min-w-0 flex-1">
 		<div class="flex min-w-0 items-center gap-2">
 			{#if subjectHref}

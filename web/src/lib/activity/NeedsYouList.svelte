@@ -6,7 +6,8 @@
 	import LoadState from '$lib/components/LoadState.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Skeleton } from '$lib/components/ui/skeleton';
-	import { StatusTone, TONE_SOFT, TONE_TEXT } from '$lib/components/status';
+	import { StatusTone, TONE_TEXT } from '$lib/components/status';
+	import ToneIcon from '$lib/components/ToneIcon.svelte';
 	import RegrabWarningDialog from '$lib/requests/RegrabWarningDialog.svelte';
 	import { cn } from '$lib/utils';
 	import ProblemRow from './ProblemRow.svelte';
@@ -91,14 +92,7 @@
 			{/if}
 			{#if requests}
 				<div class="flex gap-3 px-4 py-3" data-slot="requests-row">
-					<span
-						class={cn(
-							'mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full',
-							TONE_SOFT[StatusTone.WAITING]
-						)}
-					>
-						<Inbox class="size-3.5" aria-hidden="true" />
-					</span>
+					<ToneIcon icon={Inbox} tone={StatusTone.WAITING} />
 					<div class="min-w-0 flex-1">
 						<div class="type-row">
 							{requests.count}
