@@ -53,6 +53,8 @@
 	});
 </script>
 
+<svelte:window onpagehide={() => requests.sendWaiting()} />
+
 <PageHeader
 	title={NAV_ITEMS.REQUESTS.label}
 	meta={viewer.admin && pending ? `${pending} waiting for you` : undefined}
