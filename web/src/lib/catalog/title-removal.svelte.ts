@@ -83,7 +83,10 @@ export class TitleRemoval {
 			case RemovalKind.NOT_OWNED:
 				return {
 					title: `${name} is not in your library`,
-					effect: `${others} ${verb} it. To delete it for everyone, use Storage.`,
+					effect:
+						this.others.length > 0
+							? `${others} ${verb} it. To delete it for everyone, use Storage.`
+							: 'It is in nobody’s library. To delete it, use Storage.',
 					confirmLabel: 'Open Storage'
 				};
 		}

@@ -47,5 +47,15 @@ describe('TitleRemoval', () => {
 
 		expect(r.kind).toBe(RemovalKind.NOT_OWNED);
 		expect(r.dialog('Dune').confirmLabel).toBe('Open Storage');
+		expect(r.dialog('Dune').effect).toBe('Bo has it. To delete it for everyone, use Storage.');
+	});
+
+	it('says when nobody has the title', async () => {
+		const { removal: r } = removal([]);
+
+		await r.ask();
+
+		expect(r.kind).toBe(RemovalKind.NOT_OWNED);
+		expect(r.dialog('Dune').effect).toBe('It is in nobody’s library. To delete it, use Storage.');
 	});
 });
