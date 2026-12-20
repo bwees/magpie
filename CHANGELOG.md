@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/bwees/magpie/compare/v0.12.1...v0.13.0) (2026-12-20)
+
+
+### Features
+
+* let each user see only their own titles in Jellyfin, with one copy per title ([#29](https://github.com/bwees/magpie/issues/29)) ([1331e96](https://github.com/bwees/magpie/commit/1331e9683201457769ad1c9e23014f1eb93d5bfb))
+
 ## [0.12.1](https://github.com/bwees/magpie/compare/v0.12.0...v0.12.1) (2026-12-14)
 
 
