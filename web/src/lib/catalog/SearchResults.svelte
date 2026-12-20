@@ -5,6 +5,7 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import { CardState, type SearchRequests } from '$lib/requests/search-requests.svelte';
+	import { getSession } from '$lib/session/session.svelte';
 	import { cn } from '$lib/utils';
 	import { ImageWidth, sizedImage, titlePath } from './images';
 	import PosterImage from './PosterImage.svelte';
@@ -22,8 +23,10 @@
 		actionLabel: string;
 	} = $props();
 
+	const session = getSession();
+
 	onMount(() => {
-		void requests.load();
+		void requests.load(session.user?.id ?? '');
 	});
 
 	const GRID_COLUMNS: Record<SearchLayout, string> = {

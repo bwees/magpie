@@ -438,10 +438,13 @@ describe('SearchRequests', () => {
 
 	it('marks open requests and the titles in the viewer’s library', async () => {
 		const api = new FakeApi();
-		api.rows = [request('p1', RequestStatus.PENDING, ALICE.id, 1)];
+		api.rows = [
+			request('p1', RequestStatus.PENDING, ALICE.id, 1),
+			request('p2', RequestStatus.PENDING, 'bob', 2)
+		];
 		api.owned = ['T2'];
 		const search = new SearchRequests(api);
-		await search.load();
+		await search.load(ALICE.id);
 
 		expect(search.stateOf(dune)).toBe(CardState.REQUESTED);
 		expect(search.stateOf(severance)).toBe(CardState.REQUESTABLE);

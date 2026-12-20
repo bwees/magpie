@@ -99,9 +99,17 @@ func (s *Service) adminIDs(ctx context.Context) ([]domain.UserID, error) {
 	return ids, err
 }
 
-// RemoveFromLibrary removes the Title from the user's library and deletes the user's requests for it. When
-// no other user has the Title, LastOwnerRemoved makes Catalog remove it and Library delete its files.
+// RemoveFromLibrary removes the Title from the user's library and deletes the user's requests for it, the
+// pending ones too, so no later approval puts it back. When no other user has the Title, LastOwnerRemoved
+// makes Catalog remove it and Library delete its files.
 func (s *Service) RemoveFromLibrary(ctx context.Context, user domain.UserID, title domain.TitleID) error {
+	tracked, err := s.catalog.Title(ctx, title)
+	if errors.Is(err, catalogapi.ErrNotFound) {
+		return ErrNotOwner
+	}
+	if err != nil {
+		return err
+	}
 	return s.db.Write(ctx, func(tx *gorm.DB) error {
 		removed, err := s.repo.removeOwner(tx, title, user)
 		if err != nil {
@@ -110,8 +118,17 @@ func (s *Service) RemoveFromLibrary(ctx context.Context, user domain.UserID, tit
 		if !removed {
 			return ErrNotOwner
 		}
-		if err := s.repo.deleteUserRequests(tx, title, user); err != nil {
+		deleted, err := s.repo.deleteUserRequests(tx, user, tracked)
+		if err != nil {
 			return err
+		}
+		for _, row := range deleted {
+			if row.Status != api.StatusPending {
+				continue
+			}
+			if err := s.publish(tx, api.RequestCancelled{Request: row.ID, User: user}); err != nil {
+				return err
+			}
 		}
 		left, err := s.repo.owners(tx, title)
 		if err != nil {

@@ -100,15 +100,21 @@ export class SearchRequests {
 		this.#api = api;
 	}
 
-	/** Remembers the viewer's open requests and library, so their cards read Requested or In library. */
-	async load(): Promise<void> {
+	/**
+	 * Remembers the viewer's open requests and library, so their cards read Requested or In library. Other
+	 * users' requests, which admins also see, leave a card requestable.
+	 */
+	async load(viewer: string): Promise<void> {
 		try {
 			const [open, owned] = await Promise.all([
 				this.#api.list(OPEN_STATUSES),
 				this.#api.myLibrary()
 			]);
 			this.requested.clear();
-			for (const request of open.items) this.requested.add(mediaKey(request.kind, request.tmdbId));
+			for (const request of open.items) {
+				if (request.requester.id === viewer)
+					this.requested.add(mediaKey(request.kind, request.tmdbId));
+			}
 			this.owned.clear();
 			for (const titleId of owned) this.owned.add(titleId);
 		} catch {

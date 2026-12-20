@@ -218,11 +218,11 @@ func (s *Service) monitoredTitle(ctx context.Context, in NewRequest) (*domain.Ti
 	if errors.Is(err, catalogapi.ErrNotFound) {
 		return nil, nil
 	}
-	if err != nil {
+	if err != nil || !title.Monitored {
 		return nil, err
 	}
 	if in.Kind == domain.MediaKindMovie {
-		return monitoredIf(title.Monitored, title.ID), nil
+		return &title.ID, nil
 	}
 	episodes, err := s.catalog.Episodes(ctx, title.ID)
 	if err != nil {
@@ -230,7 +230,10 @@ func (s *Service) monitoredTitle(ctx context.Context, in NewRequest) (*domain.Ti
 	}
 	if in.Scope == api.ScopeAllSeasons {
 		regular := slices.DeleteFunc(episodes, func(e catalogapi.Episode) bool { return e.Season == specialsSeason })
-		return monitoredIf(title.MonitorFutureSeasons && allMonitored(regular), title.ID), nil
+		if !title.MonitorFutureSeasons || !allMonitored(regular) {
+			return nil, nil
+		}
+		return &title.ID, nil
 	}
 	for _, season := range in.Seasons {
 		inSeason := slices.DeleteFunc(slices.Clone(episodes), func(e catalogapi.Episode) bool { return e.Season != season })
@@ -239,13 +242,6 @@ func (s *Service) monitoredTitle(ctx context.Context, in NewRequest) (*domain.Ti
 		}
 	}
 	return &title.ID, nil
-}
-
-func monitoredIf(monitored bool, title domain.TitleID) *domain.TitleID {
-	if !monitored {
-		return nil
-	}
-	return &title
 }
 
 // checkNotOwned rejects a request for a monitored Title that is already in the user's library.

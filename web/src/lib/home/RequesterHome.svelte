@@ -30,7 +30,7 @@
 
 	onMount(() => {
 		void trending.load();
-		void requests.load();
+		void requests.load(userId);
 	});
 
 	$effect(() => {

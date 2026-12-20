@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	"magpie/internal/platform/db"
 	"magpie/internal/requests/api"
@@ -196,9 +197,15 @@ func (r *Repository) forgetOwners(tx *gorm.DB, title domain.TitleID) error {
 	return tx.Where("title_id = ?", title).Delete(&ownerRow{}).Error
 }
 
-// deleteUserRequests deletes the user's requests linked to the Title.
-func (r *Repository) deleteUserRequests(tx *gorm.DB, title domain.TitleID, user domain.UserID) error {
-	return tx.Where("title_id = ? AND user_id = ?", title, user).Delete(&requestRow{}).Error
+// deleteUserRequests deletes the user's requests for the Title: the ones linked to it, and the ones still
+// waiting for it by TMDB ID. It returns the deleted rows.
+func (r *Repository) deleteUserRequests(tx *gorm.DB, user domain.UserID, title catalogapi.Title) ([]requestRow, error) {
+	var rows []requestRow
+	query := tx.Where("user_id = ? AND (title_id = ? OR (kind = ? AND tmdb_id = ?))", user, title.ID, title.Kind, title.External.Tmdb)
+	if err := query.Find(&rows).Error; err != nil || len(rows) == 0 {
+		return rows, err
+	}
+	return rows, tx.Delete(&rows).Error
 }
 
 func (r *Repository) request(conn *gorm.DB, id domain.RequestID) (requestRow, error) {

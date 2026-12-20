@@ -228,3 +228,38 @@ func TestARemovedTitleForgetsItsOwners(t *testing.T) {
 		t.Errorf("owners = %v, want none", got)
 	}
 }
+
+func TestRemovingATitleAlsoDeletesTheUsersPendingRequestsForIt(t *testing.T) {
+	h := newHarness(t)
+	title, _ := h.series(severanceTmdb, [2]int{1, 1})
+	h.catalog.PutEpisode(catalogapi.Episode{ID: domain.NewID[domain.EpisodeID](), Title: title, Season: 2, Number: 1, Released: true})
+	h.own(title, h.requester.User)
+	pending := h.create(h.requester, seasons(severanceTmdb, 2))
+
+	if rec := h.do(http.MethodDelete, libraryPath+string(title), nil, h.requester); rec.Code != http.StatusNoContent {
+		t.Fatalf("remove = %d: %s", rec.Code, rec.Body)
+	}
+
+	if _, err := h.repo.Request(context.Background(), pending.ID); !errors.Is(err, api.ErrNotFound) {
+		t.Errorf("the pending request is still there: %v", err)
+	}
+	cancelled := events[api.RequestCancelled](h)
+	if len(cancelled) != 1 || cancelled[0].Request != pending.ID {
+		t.Errorf("RequestCancelled = %+v, want one for the pending request", cancelled)
+	}
+}
+
+func TestASeriesAnAdminStoppedMonitoringStillNeedsApproval(t *testing.T) {
+	h := newHarness(t)
+	title, _ := h.series(severanceTmdb, [2]int{1, 1})
+	stopped, err := h.catalog.Title(context.Background(), title)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopped.Monitored = false
+	h.catalog.PutTitle(stopped)
+
+	if got := h.create(h.requester, seasons(severanceTmdb, 1)); got.Status != api.StatusPending {
+		t.Errorf("request for an unmonitored series = %+v, want it to wait for an admin", got)
+	}
+}
