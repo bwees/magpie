@@ -138,6 +138,14 @@ export const OPEN_STATUSES: RequestStatus[] = [
 	RequestStatus.AVAILABLE
 ];
 
+/** The approved statuses: the request's Title is in the library or on its way. */
+export const TRACKING_STATUSES: RequestStatus[] = [
+	RequestStatus.APPROVED,
+	RequestStatus.PROCESSING,
+	RequestStatus.PARTIALLY_AVAILABLE,
+	RequestStatus.AVAILABLE
+];
+
 /** How many requests a chip holds. ALL counts every status. */
 export function filterCount(counts: StatusCountResponse[], filter: StatusFilter): number {
 	const statuses = FILTER_STATUSES[filter];

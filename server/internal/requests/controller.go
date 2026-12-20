@@ -35,6 +35,7 @@ const (
 	TypeWrongStatus      problem.Type = "urn:magpie:problem:request-status"
 	TypeUnknownProfile   problem.Type = "urn:magpie:problem:unknown-profile"
 	TypeTitleNotFound    problem.Type = "urn:magpie:problem:title-not-found"
+	TypeNotInLibrary     problem.Type = "urn:magpie:problem:not-in-library"
 
 	pathTitleID = "titleId"
 )
@@ -112,6 +113,14 @@ type TitleSeasonsResponse struct {
 	Seasons []SeasonStateResponse `json:"seasons" validate:"required"`
 }
 
+type TitleOwnersResponse struct {
+	Owners []RequesterResponse `json:"owners" validate:"required"`
+}
+
+type MyLibraryResponse struct {
+	TitleIDs []domain.TitleID `json:"titleIds" validate:"required"`
+}
+
 type Controller struct {
 	service *Service
 }
@@ -143,6 +152,24 @@ func (c *Controller) Register(server *fuego.Server) {
 		fuego.OptionSummary("Each season of a tracked series: whether Magpie monitors it and whether an open request covers it"),
 		fuego.OptionTags(tagRequests),
 		fuego.OptionPath(pathTitleID, "Title ID"),
+	)
+	fuego.Get(server, root+"/titles/{titleId}/owners", c.titleOwners,
+		fuego.OptionOperationID("getTitleOwners"),
+		fuego.OptionSummary("The users who have the Title in their library (admin)"),
+		fuego.OptionTags(tagRequests),
+		fuego.OptionPath(pathTitleID, "Title ID"),
+	)
+	fuego.Get(server, root+"/library", c.myLibrary,
+		fuego.OptionOperationID("getMyLibrary"),
+		fuego.OptionSummary("The Titles in the viewer's library"),
+		fuego.OptionTags(tagRequests),
+	)
+	fuego.Delete(server, root+"/library/{titleId}", c.removeFromLibrary,
+		fuego.OptionOperationID("removeFromMyLibrary"),
+		fuego.OptionSummary("Remove a Title from the viewer's library and delete their requests for it; the last owner's removal deletes the Title and its files"),
+		fuego.OptionTags(tagRequests),
+		fuego.OptionPath(pathTitleID, "Title ID"),
+		fuego.OptionDefaultStatusCode(http.StatusNoContent),
 	)
 	fuego.Get(server, root+"/{id}", c.get,
 		fuego.OptionOperationID("getRequest"),
@@ -326,6 +353,38 @@ func (c *Controller) titleSeasons(ctx fuego.ContextNoBody) (TitleSeasonsResponse
 	return TitleSeasonsResponse{Seasons: seasons}, nil
 }
 
+func (c *Controller) titleOwners(ctx fuego.ContextNoBody) (TitleOwnersResponse, error) {
+	if _, err := admin(ctx.Context()); err != nil {
+		return TitleOwnersResponse{}, err
+	}
+	owners, err := c.service.TitleOwners(ctx.Context(), domain.TitleID(ctx.PathParam(pathTitleID)))
+	if err != nil {
+		return TitleOwnersResponse{}, err
+	}
+	response := TitleOwnersResponse{Owners: make([]RequesterResponse, 0, len(owners))}
+	for _, owner := range owners {
+		response.Owners = append(response.Owners, RequesterResponse{ID: owner.ID, DisplayName: owner.Name})
+	}
+	return response, nil
+}
+
+func (c *Controller) myLibrary(ctx fuego.ContextNoBody) (MyLibraryResponse, error) {
+	principal, err := viewer(ctx.Context())
+	if err != nil {
+		return MyLibraryResponse{}, err
+	}
+	titles, err := c.service.MyLibrary(ctx.Context(), principal.User)
+	return MyLibraryResponse{TitleIDs: titles}, err
+}
+
+func (c *Controller) removeFromLibrary(ctx fuego.ContextNoBody) (any, error) {
+	principal, err := viewer(ctx.Context())
+	if err != nil {
+		return nil, err
+	}
+	return nil, requestProblem(c.service.RemoveFromLibrary(ctx.Context(), principal.User, domain.TitleID(ctx.PathParam(pathTitleID))))
+}
+
 func viewer(ctx context.Context) (domain.Principal, error) {
 	principal, ok := domain.PrincipalFrom(ctx)
 	if !ok {
@@ -380,6 +439,8 @@ func requestProblem(err error) error {
 		return problem.New(TypeAlreadyMonitored, http.StatusConflict, "already in the library and monitored")
 	case errors.Is(err, api.ErrNotFound):
 		return problem.New(TypeRequestNotFound, http.StatusNotFound, "no such request")
+	case errors.Is(err, ErrNotOwner):
+		return problem.New(TypeNotInLibrary, http.StatusNotFound, "the title is not in your library")
 	case errors.Is(err, ErrTitleNotFound):
 		return problem.New(TypeTitleNotFound, http.StatusNotFound, "no such title")
 	case errors.Is(err, ErrWrongStatus):

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	"magpie/internal/platform/db"
 	"magpie/internal/requests/api"
@@ -67,6 +68,14 @@ type itemRow struct {
 }
 
 func (itemRow) TableName() string { return "requests_request_items" }
+
+// ownerRow says that a user has a Title in their library.
+type ownerRow struct {
+	TitleID domain.TitleID `gorm:"primaryKey"`
+	UserID  domain.UserID  `gorm:"primaryKey"`
+}
+
+func (ownerRow) TableName() string { return "requests_owners" }
 
 // requestFilter fields that are nil or empty don't filter.
 type requestFilter struct {
@@ -133,6 +142,70 @@ func (r *Repository) Requesters(ctx context.Context, title domain.TitleID) ([]do
 	err := r.db.Read(ctx).Model(&requestRow{}).Distinct("user_id").
 		Where("title_id = ? AND status <> ?", title, api.StatusDeclined).Pluck("user_id", &users).Error
 	return users, err
+}
+
+func (r *Repository) Owners(ctx context.Context, title domain.TitleID) ([]domain.UserID, error) {
+	return r.owners(r.db.Read(ctx), title)
+}
+
+func (r *Repository) owners(conn *gorm.DB, title domain.TitleID) ([]domain.UserID, error) {
+	users := []domain.UserID{}
+	err := conn.Model(&ownerRow{}).Where("title_id = ?", title).Pluck("user_id", &users).Error
+	return users, err
+}
+
+// ownedTitles returns the Titles in the user's library.
+func (r *Repository) ownedTitles(conn *gorm.DB, user domain.UserID) ([]domain.TitleID, error) {
+	titles := []domain.TitleID{}
+	err := conn.Model(&ownerRow{}).Where("user_id = ?", user).Pluck("title_id", &titles).Error
+	return titles, err
+}
+
+// ownersByTitle returns the owners of every Title that has one.
+func (r *Repository) ownersByTitle(conn *gorm.DB) (map[domain.TitleID][]domain.UserID, error) {
+	var rows []ownerRow
+	if err := conn.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	owners := map[domain.TitleID][]domain.UserID{}
+	for _, row := range rows {
+		owners[row.TitleID] = append(owners[row.TitleID], row.UserID)
+	}
+	return owners, nil
+}
+
+// addOwners adds the users to the Title's owners and reports whether any of them were new.
+func (r *Repository) addOwners(tx *gorm.DB, title domain.TitleID, users []domain.UserID) (bool, error) {
+	if len(users) == 0 {
+		return false, nil
+	}
+	rows := make([]ownerRow, 0, len(users))
+	for _, user := range users {
+		rows = append(rows, ownerRow{TitleID: title, UserID: user})
+	}
+	result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows)
+	return result.RowsAffected > 0, result.Error
+}
+
+// removeOwner removes the user from the Title's owners and reports whether they were one.
+func (r *Repository) removeOwner(tx *gorm.DB, title domain.TitleID, user domain.UserID) (bool, error) {
+	result := tx.Where("title_id = ? AND user_id = ?", title, user).Delete(&ownerRow{})
+	return result.RowsAffected > 0, result.Error
+}
+
+func (r *Repository) forgetOwners(tx *gorm.DB, title domain.TitleID) error {
+	return tx.Where("title_id = ?", title).Delete(&ownerRow{}).Error
+}
+
+// deleteUserRequests deletes the user's requests for the Title: the ones linked to it, and the ones still
+// waiting for it by TMDB ID. It returns the deleted rows.
+func (r *Repository) deleteUserRequests(tx *gorm.DB, user domain.UserID, title catalogapi.Title) ([]requestRow, error) {
+	var rows []requestRow
+	query := tx.Where("user_id = ? AND (title_id = ? OR (kind = ? AND tmdb_id = ?))", user, title.ID, title.Kind, title.External.Tmdb)
+	if err := query.Find(&rows).Error; err != nil || len(rows) == 0 {
+		return rows, err
+	}
+	return rows, tx.Delete(&rows).Error
 }
 
 func (r *Repository) request(conn *gorm.DB, id domain.RequestID) (requestRow, error) {

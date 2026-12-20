@@ -18,6 +18,7 @@ import {
 	REQUEST_EVENTS,
 	RequestStatus,
 	StatusFilter,
+	TRACKING_STATUSES,
 	filterCount
 } from './requests';
 
@@ -45,6 +46,8 @@ export class RequestsPage {
 	defaultProfileId = $state<string>();
 	declining = $state<RequestResponse>();
 	declineReason = $state('');
+	/** The request whose Title waits for the confirm to leave the viewer's library. */
+	removing = $state<RequestResponse>();
 
 	readonly viewer: Viewer;
 	readonly #api: RequestsApi;
@@ -119,6 +122,32 @@ export class RequestsPage {
 
 	canCancel(request: RequestResponse): boolean {
 		return request.requester.id === this.viewer.id && request.status === RequestStatus.PENDING;
+	}
+
+	/** The viewer's own request whose Title is in the library can leave their library. */
+	canRemove(request: RequestResponse): boolean {
+		return (
+			request.requester.id === this.viewer.id &&
+			request.titleId !== null &&
+			TRACKING_STATUSES.includes(request.status as RequestStatus)
+		);
+	}
+
+	askToRemove(request: RequestResponse): void {
+		this.removing = request;
+	}
+
+	/** Removes the request's Title from the viewer's library, with the viewer's requests for it. */
+	async removeFromLibrary(): Promise<void> {
+		const request = this.removing;
+		if (!request?.titleId) return;
+		const titleId = request.titleId;
+		const done = await this.#act(
+			request,
+			() => this.#api.removeFromLibrary(titleId),
+			'Removed from your library'
+		);
+		if (done) this.removing = undefined;
 	}
 
 	/**

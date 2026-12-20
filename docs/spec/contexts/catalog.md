@@ -4,7 +4,7 @@ Knows what exists (from TMDB) and what is wanted: Titles, seasons, episodes, the
 
 - **Depends on (Readers):** none.
 - **Publishes:** `TitleAdded`, `TitleAddFailed`, `MonitoringChanged`, `ProfileChanged`, `LanguagesChanged`, `ScanFolderMatched`, `EpisodesAnnounced`, `WantedReleased`, `EpisodeGroupChanged`, `TitleRemoved`.
-- **Consumes:** `requests.RequestApproved`, `library.FolderFound`, `acquisition.ProfileDeleted`, `library.FileDeleted` (`ROOT_FOLDER_REMOVED` only), `platform.ServiceHealthChanged` (TMDB healthy → resume refresh).
+- **Consumes:** `requests.RequestApproved`, `requests.LastOwnerRemoved`, `library.FolderFound`, `acquisition.ProfileDeleted`, `library.FileDeleted` (`ROOT_FOLDER_REMOVED` only), `platform.ServiceHealthChanged` (TMDB healthy → resume refresh).
 - **Importer entrypoint:** `api.Importer` (migration job only, see [11-migration.md](../11-migration.md)).
 
 ## Owns / Must not
@@ -281,7 +281,7 @@ Routes under `/api/catalog`. Schemas come from fuego's OpenAPI.
 - `GET /titles/{id}/episode-groups` list TMDB episode groups for a series.
 - `PUT /titles/{id}/episode-group` select a group, or `""` for aired order (admin).
 - `POST /titles/{id}/refresh` refresh metadata now (admin).
-- `DELETE /titles/{id}?deleteFiles=bool` remove a Title (admin).
+- `DELETE /titles/{id}` remove a Title for every user and delete its files (admin). The Storage page uses it. Removing a Title from one user's library is `DELETE /api/requests/library/{titleId}`.
 - `GET /images/{titleId}/{kind}?w=` serve a cached image, resized. `w` rounds up to 92, 154, 185, 342, 500, 780 or 1280; no `w`, or one wider than the image, serves the cached file.
 - `GET /discover?q=` TMDB search, each item marked `inLibrary` (with its `titleId`); an empty `q` returns TMDB trending this week (`trending: true`). TMDB failures answer `503` with problem type `tmdb-unavailable`.
 - `GET /discover/{kind}/{tmdbId}` one movie or series as a discover item plus its `seasons` (`number`, `episodeCount`, `monitored`), for request rows and the request scope picker. A tracked Title is read from the library (cached poster, its seasons); anything else from TMDB (`404` if TMDB has no such ID).
@@ -367,7 +367,7 @@ Adding a Title from the top-bar search goes through Requests (`POST /api/request
 - `MANUAL`: reserved for admin adds outside Requests; no v1 screen creates it.
 
 **Removal**
-- `DELETE /titles/{id}` deletes Catalog rows and cached images, then publishes `TitleRemoved{DeleteFiles}`. Other contexts clean up their own data.
+- `DELETE /titles/{id}`, and `requests.LastOwnerRemoved` through the `catalog.remove-title` job, delete Catalog rows and cached images, then publish `TitleRemoved{DeleteFiles: true}`. Other contexts clean up their own data. Magpie never keeps files of a Title it no longer tracks, so `DeleteFiles` is always true.
 
 ## Test seeds
 
@@ -386,7 +386,7 @@ Adding a Title from the top-bar search goes through Requests (`POST /api/request
 13. **Given** an unknown TitleID, **then** `Reader.Title` and `Reader.Episodes` return `ErrNotFound`.
 14. **Given** a cached image with `fetchedAt` 5 months and 1 day ago, **when** the refresh job runs, **then** the image is re-downloaded.
 15. **Given** an invalid TMDB key, **when** any TMDB call returns 401, **then** refresh jobs pause, the connection status is failed, and Readers keep serving stored data.
-16. **Given** a Title, **when** `DELETE ?deleteFiles=true`, **then** Catalog rows and images are gone and `TitleRemoved{DeleteFiles: true}` is published.
+16. **Given** a Title, **when** `DELETE /titles/{id}`, or `requests.LastOwnerRemoved` for it arrives, **then** Catalog rows and images are gone and `TitleRemoved{DeleteFiles: true}` is published.
 17. **Given** `FolderFound{Folder: ".../Dune Part Two (2024) [tmdbid-693134]"}` and no such Title, **then** a Title is created and `TitleAdded{Origin: LIBRARY_SCAN, ScanFolder}` then `ScanFolderMatched{Folder, Title}` are published; redelivery publishes nothing new.
 18. **Given** `FolderFound{Folder: ".../Dune"}` with no tag and two TMDB candidates scoring < 0.9, **then** one `catalog_scan_review` row exists and no event is published; **when** the admin matches it, **then** `ScanFolderMatched` is published.
 19. **Given** an existing Title and a `FolderFound` that matches it exactly, **then** no `TitleAdded` is published but `ScanFolderMatched` is.

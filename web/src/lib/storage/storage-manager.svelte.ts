@@ -52,7 +52,7 @@ const sdkApi: StorageApi = {
 	keep: (scope, kept) => setStorageKeep({ scope, kept }),
 	deleteFiles: (files) => deleteMediaFiles({ files }),
 	unmonitor: (scope) => setScopeMonitored({ scope, monitored: false }),
-	removeTitle: (title) => removeTitle(title, { deleteFiles: true })
+	removeTitle: (title) => removeTitle(title)
 };
 
 export type StorageLive = Pick<LiveConnection, 'on' | 'onReset'>;

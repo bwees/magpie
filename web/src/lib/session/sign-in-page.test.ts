@@ -34,6 +34,7 @@ const USER: MeResponse = {
 	role: 'REQUESTER',
 	setupInProgress: false,
 	localAdmin: false,
+	onlyOwnTitles: false,
 	permissions: {
 		autoApproveMovies: false,
 		autoApproveTv: false,

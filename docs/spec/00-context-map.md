@@ -48,7 +48,7 @@ Identity    ← (none)
 Catalog     ← (none)
 Library     → Catalog
 Acquisition → Catalog, Library
-Requests    → Catalog, Identity, Acquisition
+Requests    → Catalog, Identity, Acquisition, Library
 Subtitles   → Catalog, Library
 Transcode   → Catalog, Library
 Activity    → Catalog, Identity, Requests, Acquisition, Transcode
@@ -150,6 +150,7 @@ type Event struct {
 | `requests.RequestDeclined` | Requests | request, user, reason | Activity → notify, clear attention |
 | `requests.RequestCancelled` | Requests | request, user (pending request withdrawn by its requester) | Activity → clear attention |
 | `requests.RequestAvailable` | Requests | request, user, title | Activity → notify |
+| `requests.LastOwnerRemoved` | Requests | title, user (the last owner removed the Title from their library) | Catalog → remove the Title, publishing `TitleRemoved{deleteFiles: true}` |
 | `requests.IssueReported` | Requests | issue, title, episode?, kind, user | Activity → notify admins, attention item |
 | `requests.IssueCommented` | Requests | issue, author, reporter | Activity → notify reporter/admins |
 | `requests.IssueActionRequested` | Requests | issue, title, episode?, action `REGRAB` \| `RERUN_SUBTITLES` | Acquisition → resolve file via `library.Reader`, blocklist + search (REGRAB); Subtitles → redo (RERUN_SUBTITLES) |

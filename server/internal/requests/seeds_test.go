@@ -151,7 +151,7 @@ func TestDuplicateRequestIsAConflictNamingTheExistingRequest(t *testing.T) {
 	h := newHarness(t)
 	existing := h.create(h.requester, movie(duneTmdb))
 
-	rec := h.do(http.MethodPost, requestsPath, movie(duneTmdb), h.other)
+	rec := h.do(http.MethodPost, requestsPath, movie(duneTmdb), h.requester)
 
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409", rec.Code)
@@ -160,38 +160,48 @@ func TestDuplicateRequestIsAConflictNamingTheExistingRequest(t *testing.T) {
 	if problem.Type != string(TypeAlreadyRequested) || problem.Instance != requestsPath+"/"+string(existing.ID) {
 		t.Errorf("problem = %+v, want the existing request %s", problem, existing.ID)
 	}
+	if got := h.create(h.other, movie(duneTmdb)); got.Status != api.StatusPending || got.ID == existing.ID {
+		t.Errorf("another user's request = %+v, want a new pending request", got)
+	}
 }
 
 func TestSeasonRequestsOnlyConflictWhenCovered(t *testing.T) {
 	h := newHarness(t)
 	h.create(h.requester, seasons(severanceTmdb, 1, 2))
 
-	if rec := h.do(http.MethodPost, requestsPath, seasons(severanceTmdb, 2), h.other); rec.Code != http.StatusConflict {
+	if rec := h.do(http.MethodPost, requestsPath, seasons(severanceTmdb, 2), h.requester); rec.Code != http.StatusConflict {
 		t.Errorf("season 2 again = %d, want 409", rec.Code)
 	}
-	if got := h.create(h.other, seasons(severanceTmdb, 2, 3)); got.Status != api.StatusPending {
+	if got := h.create(h.other, seasons(severanceTmdb, 2)); got.Status != api.StatusPending {
+		t.Errorf("season 2 by another user = %+v, want a new request", got)
+	}
+	if got := h.create(h.requester, seasons(severanceTmdb, 2, 3)); got.Status != api.StatusPending {
 		t.Errorf("seasons 2 and 3 = %+v, want a new request", got)
 	}
 	if got := h.create(h.other, wholeSeries(severanceTmdb)); got.Status != api.StatusPending {
 		t.Errorf("whole series = %+v, want a new request", got)
 	}
-	if rec := h.do(http.MethodPost, requestsPath, seasons(severanceTmdb, 7), h.requester); rec.Code != http.StatusConflict {
+	if rec := h.do(http.MethodPost, requestsPath, seasons(severanceTmdb, 7), h.other); rec.Code != http.StatusConflict {
 		t.Errorf("any season after a whole-series request = %d, want 409", rec.Code)
 	}
 }
 
-func TestMonitoredScopeIsAConflict(t *testing.T) {
+func TestAMonitoredScopeJoinsAtOnceAndConflictsForAnOwner(t *testing.T) {
 	h := newHarness(t)
-	h.movieTitle(duneTmdb, true)
+	dune := h.movieTitle(duneTmdb, true)
 	h.series(severanceTmdb, [2]int{1, 1}, [2]int{1, 2})
+	h.own(dune, h.other.User)
 
-	if rec := h.do(http.MethodPost, requestsPath, movie(duneTmdb), h.requester); rec.Code != http.StatusConflict || decodeProblem(t, rec).Type != string(TypeAlreadyMonitored) {
-		t.Errorf("monitored movie = %d: %s", rec.Code, rec.Body)
+	if got := h.create(h.requester, movie(duneTmdb)); got.Status != api.StatusApproved {
+		t.Errorf("monitored movie for a new owner = %+v, want approved at once", got)
 	}
-	if rec := h.do(http.MethodPost, requestsPath, seasons(severanceTmdb, 1), h.requester); rec.Code != http.StatusConflict {
-		t.Errorf("monitored season = %d, want 409", rec.Code)
+	if rec := h.do(http.MethodPost, requestsPath, movie(duneTmdb), h.other); rec.Code != http.StatusConflict || decodeProblem(t, rec).Type != string(TypeAlreadyMonitored) {
+		t.Errorf("monitored movie for its owner = %d: %s", rec.Code, rec.Body)
 	}
-	if got := h.create(h.requester, seasons(severanceTmdb, 2)); got.Status != api.StatusPending {
+	if got := h.create(h.requester, seasons(severanceTmdb, 1)); got.Status != api.StatusApproved {
+		t.Errorf("monitored season = %+v, want approved at once", got)
+	}
+	if got := h.create(h.other, seasons(severanceTmdb, 2)); got.Status != api.StatusPending {
 		t.Errorf("a season Catalog doesn't monitor yet = %+v", got)
 	}
 }
@@ -210,9 +220,8 @@ func TestWholeSeriesIsMonitoredWithoutItsSpecials(t *testing.T) {
 	}
 	tracked.MonitorFutureSeasons = true
 	h.catalog.PutTitle(tracked)
-	rec := h.do(http.MethodPost, requestsPath, wholeSeries(severanceTmdb), h.other)
-	if rec.Code != http.StatusConflict || decodeProblem(t, rec).Type != string(TypeAlreadyMonitored) {
-		t.Errorf("whole series already monitored = %d: %s", rec.Code, rec.Body)
+	if got := h.create(h.other, wholeSeries(severanceTmdb)); got.Status != api.StatusApproved {
+		t.Errorf("whole series already monitored = %+v, want approved at once", got)
 	}
 }
 

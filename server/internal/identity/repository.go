@@ -42,6 +42,7 @@ type userRow struct {
 	ViewOthersRequests bool
 	ReportIssues       bool
 	ManageFiles        bool
+	OnlyOwnTitles      bool
 	Disabled           bool
 	CreatedAt          time.Time
 	LastLoginAt        *time.Time
@@ -58,6 +59,7 @@ func (r userRow) user() api.User {
 		JellyfinUserID: r.JellyfinUserID,
 		LocalAdmin:     r.IsLocalAdmin,
 		Disabled:       r.Disabled,
+		OnlyOwnTitles:  r.OnlyOwnTitles,
 		Permissions: api.Permissions{
 			AutoApproveMovies:  r.AutoApproveMovies,
 			AutoApproveTV:      r.AutoApproveTV,
@@ -114,6 +116,7 @@ func rowFromUser(u api.User) userRow {
 		ViewOthersRequests: u.Permissions.ViewOthersRequests,
 		ReportIssues:       u.Permissions.ReportIssues,
 		ManageFiles:        u.Permissions.ManageFiles,
+		OnlyOwnTitles:      u.OnlyOwnTitles,
 		Disabled:           u.Disabled,
 	}
 }
@@ -282,6 +285,10 @@ func (r *Repository) saveAccess(tx *gorm.DB, row userRow) error {
 		"manage_files":         row.ManageFiles,
 		"disabled":             row.Disabled,
 	}).Error
+}
+
+func (r *Repository) setOnlyOwnTitles(tx *gorm.DB, id domain.UserID, on bool) error {
+	return tx.Model(&userRow{}).Where(byID, id).Update("only_own_titles", on).Error
 }
 
 func (r *Repository) deleteUserSessions(tx *gorm.DB, user domain.UserID) error {

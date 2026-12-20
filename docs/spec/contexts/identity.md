@@ -21,7 +21,7 @@ Who the user is and what they may do. Sign-in goes through Jellyfin, with one lo
 
 | Table | Key columns |
 |---|---|
-| `identity_users` | `id` (UserID), `username` (unique, case-insensitive), `display_name`, `role` (`ADMIN` \| `REQUESTER`), `jellyfin_user_id` (unique, nullable), `is_local_admin` (bool, at most one row true), `password_hash` (argon2id; local admin only), `auto_approve_movies`, `auto_approve_tv`, `view_others_requests`, `report_issues`, `disabled`, `created_at`, `last_login_at` |
+| `identity_users` | `id` (UserID), `username` (unique, case-insensitive), `display_name`, `role` (`ADMIN` \| `REQUESTER`), `jellyfin_user_id` (unique, nullable), `is_local_admin` (bool, at most one row true), `password_hash` (argon2id; local admin only), `auto_approve_movies`, `auto_approve_tv`, `view_others_requests`, `report_issues`, `only_own_titles` (the user's own choice, default false), `disabled`, `created_at`, `last_login_at` |
 | `identity_sessions` | `token_hash` (PK, SHA-256 of the cookie value), `user_id`, `created_at`, `expires_at`, `last_seen_at`, `user_agent` |
 | `platform_settings` keys | `identity.defaults` → `Permissions` for new users; `identity.signIn` → `{AllowJellyfin}` (default true) |
 
@@ -49,6 +49,7 @@ type User struct {
     JellyfinUserID *string
     LocalAdmin     bool
     Disabled       bool
+    OnlyOwnTitles  bool // the user sees only the Titles in their library, in Jellyfin and in notifications
 }
 
 func (u User) IsAdmin() bool { return u.Role == RoleAdmin }
@@ -115,6 +116,11 @@ type QuickConnect struct{ Code, Secret string; ExpiresAt time.Time }
 type JellyfinUser struct{ ID, Name string; IsAdministrator, IsDisabled bool }
 
 var ErrInvalidCredentials, ErrUnavailable, ErrExpired error
+
+// JellyfinFilter limits a Jellyfin user to the items tagged for their Magpie user (only my titles).
+type JellyfinFilter interface {
+    ShowOnlyOwnTitles(ctx context.Context, jellyfinUser string, user domain.UserID, on bool) error
+}
 ```
 
 - The adapter sends `Authorization: MediaBrowser Client="Magpie", Device=…, DeviceId=…, Version=…`. `DeviceId` is fixed, so Jellyfin keeps one device entry per user.
@@ -134,6 +140,7 @@ var ErrInvalidCredentials, ErrUnavailable, ErrExpired error
 | `GET /api/identity/login/quick-connect/{handle}` | anyone | Poll: `202 {status: PENDING}`; `200 {status: APPROVED, user}` plus the session cookie; `410` once expired |
 | `POST /api/identity/logout` | signed in | Delete the session |
 | `GET /api/identity/me` | signed in | Current user + permissions |
+| `PUT /api/identity/me/preferences` | signed in | Save the user's own choices: `{onlyOwnTitles}`. Turning it on adds the user's owner tag to their Jellyfin account's `AllowedTags`; turning it off removes it. The Jellyfin call runs first, so a failure (`503 jellyfin-unavailable`) leaves the choice as it was. A user without a Jellyfin account (the local admin) changes only their notifications. |
 | `GET /api/identity/users` | admin | List users |
 | `PATCH /api/identity/users/{id}` | admin | Role, toggles, disabled |
 | `GET/PUT /api/identity/defaults` | admin | Default permissions for new users |

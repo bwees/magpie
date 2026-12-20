@@ -82,7 +82,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	repo := NewRepository(d)
 	env := &testEnv{t: t, db: d, repo: repo, clock: startOfTest}
 	store := settings.NewStore(d)
-	env.service = NewService(d, bus.New(), repo, nil, store, nil)
+	env.service = NewService(d, bus.New(), repo, nil, nil, store, nil)
 	env.service.now = func() time.Time { return env.clock }
 	env.service.limiter.now = env.service.now
 	setup := NewSetupService(store, nil, nil)

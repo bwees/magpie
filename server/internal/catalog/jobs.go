@@ -24,6 +24,7 @@ const (
 	seriesRefreshQueueName = "catalog.refresh-series"
 	releaseClockQueueName  = "catalog.release-clock"
 	matchFolderQueueName   = "catalog.match-folder"
+	removeTitleQueueName   = "catalog.remove-title"
 
 	periodicNameSeparator = "."
 
@@ -61,6 +62,25 @@ type refreshTitleTask struct {
 
 func (refreshTitleTask) Config() backlite.QueueConfig {
 	return backlite.QueueConfig{Name: refreshTitleQueueName, MaxAttempts: queueAttempts, Backoff: queueBackoff}
+}
+
+// removeTitleTask removes a Title whose last owner removed it from their library.
+type removeTitleTask struct {
+	Title domain.TitleID `json:"title"`
+}
+
+func (removeTitleTask) Config() backlite.QueueConfig {
+	return backlite.QueueConfig{Name: removeTitleQueueName, MaxAttempts: queueAttempts, Backoff: queueBackoff}
+}
+
+func newRemoveTitleQueue(s *Service) backlite.Queue {
+	return backlite.NewQueue(func(ctx context.Context, task removeTitleTask) error {
+		err := s.RemoveTitle(ctx, task.Title)
+		if errors.Is(err, api.ErrNotFound) {
+			return nil
+		}
+		return err
+	})
 }
 
 type movieRefreshTask struct{}

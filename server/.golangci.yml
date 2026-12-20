@@ -110,8 +110,8 @@ linters:
           list-mode: lax
           files: ["**/internal/requests/**", "**/internal/lintfixture/requests/**"]
           deny:
-            - { pkg: magpie/internal/transcode/api, desc: Requests reads only Catalog, Identity and Acquisition }
-            - { pkg: magpie/internal/activity/api, desc: Requests reads only Catalog, Identity and Acquisition }
+            - { pkg: magpie/internal/transcode/api, desc: Requests reads only Catalog, Identity, Acquisition and Library }
+            - { pkg: magpie/internal/activity/api, desc: Requests reads only Catalog, Identity, Acquisition and Library }
         library-dependencies:
           list-mode: lax
           files: ["**/internal/library/**", "**/internal/lintfixture/library/**"]

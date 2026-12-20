@@ -109,6 +109,16 @@ func (s *Service) recipients(ctx context.Context, n notice) ([]identityapi.User,
 	return []identityapi.User{user}, nil
 }
 
+// wants reports whether the user gets the notice. A user who sees only their own titles gets a notice
+// about a Title only when it is in their library.
+func (s *Service) wants(ctx context.Context, user identityapi.User, n notice) (bool, error) {
+	if !user.OnlyOwnTitles || n.About == nil {
+		return true, nil
+	}
+	owners, err := s.requests.Owners(ctx, *n.About)
+	return slices.Contains(owners, user.ID), err
+}
+
 type notificationID string
 
 func (s *Service) notifyInApp(ctx context.Context, tx *gorm.DB, ev bus.Event, n notice) error {
@@ -125,6 +135,13 @@ func (s *Service) notifyInApp(ctx context.Context, tx *gorm.DB, ev bus.Event, n 
 		}
 	}
 	for _, user := range recipients {
+		wanted, err := s.wants(ctx, user, n)
+		if err != nil {
+			return err
+		}
+		if !wanted {
+			continue
+		}
 		row := notificationRow{
 			ID: string(domain.NewID[notificationID]()), UserID: string(user.ID), EventID: ev.ID, Kind: n.Kind,
 			Title: n.Title, Body: n.Body, Link: n.Link, CreatedAt: ev.OccurredAt.UTC(),
@@ -166,6 +183,13 @@ func (s *Service) queueSends(ctx context.Context, tx *gorm.DB, n notice, spec Ki
 		}
 		own := n.To == toUser && n.User == owner.ID
 		if !owner.IsAdmin() && (spec.Scope != ScopeRequester || !own) {
+			continue
+		}
+		wanted, err := s.wants(ctx, owner, n)
+		if err != nil {
+			return err
+		}
+		if !wanted {
 			continue
 		}
 		if err := s.jobs.EnqueueTx(tx, newSendTask(row.ID, n.Kind, message)); err != nil {

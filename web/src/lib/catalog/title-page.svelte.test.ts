@@ -45,7 +45,6 @@ function severance(): TitleResponse {
 class FakeApi implements TitleApi {
 	stored = conclave();
 	failUpdate = false;
-	removed: boolean[] = [];
 
 	get = vi.fn(async (id: string) => {
 		if (id !== TITLE_ID) {
@@ -86,11 +85,6 @@ class FakeApi implements TitleApi {
 		this.stored = { ...this.stored, seasons };
 		return this.stored;
 	});
-
-	async remove(_id: string, deleteFiles: boolean): Promise<unknown> {
-		this.removed.push(deleteFiles);
-		return {};
-	}
 
 	tint = vi.fn(async () => TINT);
 }
@@ -204,30 +198,5 @@ describe('TitlePage', () => {
 
 		expect(page.title?.seasons[0].episodes[0].monitored).toBe(false);
 		expect(page.title?.seasons[0].monitored).toBe(true);
-	});
-
-	it('removes the title with the chosen deleteFiles flag', async () => {
-		const api = new FakeApi();
-		const page = new TitlePage(TITLE_ID, api);
-		await page.load();
-
-		page.askToRemove();
-		page.deleteFiles = true;
-		expect(await page.remove()).toBe(true);
-
-		expect(api.removed).toEqual([true]);
-		expect(page.confirmingRemove).toBe(false);
-	});
-
-	it('closes the remove confirm without a removal on cancel', async () => {
-		const api = new FakeApi();
-		const page = new TitlePage(TITLE_ID, api);
-		await page.load();
-
-		page.askToRemove();
-		page.cancelRemove();
-
-		expect(page.confirmingRemove).toBe(false);
-		expect(api.removed).toEqual([]);
 	});
 });

@@ -59,6 +59,9 @@ type notice struct {
 	Attention *attentionKey
 	// ExternalOnly keeps the notice out of the bell: Magpie handles the problem on its own.
 	ExternalOnly bool
+	// About is the Title a pipeline notice is about. A user who sees only their own titles gets the notice
+	// only when the Title is in their library.
+	About *domain.TitleID
 }
 
 type attentionKey struct{ Kind, Ref string }
@@ -176,7 +179,7 @@ func (l lookup) failure(ctx context.Context, kind string, what string, ref refKi
 	if err != nil {
 		return nil, err
 	}
-	n := notice{Kind: kind, To: toAdmins, Title: what, Body: reason, Link: linkActivity, Attention: attention}
+	n := notice{Kind: kind, To: toAdmins, Title: what, Body: reason, Link: linkActivity, Attention: attention, About: title}
 	if title != nil {
 		n.Title, n.Link = what+": "+name, titleLink(*title)
 	}
@@ -257,6 +260,7 @@ func init() {
 		name, err := l.titleName(ctx, e.Title)
 		return []notice{{
 			Kind: api.KindDownloadFailed, To: toAdmins, Title: "Download failed: " + name, Body: e.Reason, Link: titleLink(e.Title), ExternalOnly: true,
+			About: &e.Title,
 		}}, err
 	})
 	onNotice(func(ctx context.Context, l lookup, e transcodeapi.JobFailed) ([]notice, error) {
@@ -289,18 +293,18 @@ func init() {
 
 	onNotice(func(ctx context.Context, l lookup, e acquisitionapi.ReleaseGrabbed) ([]notice, error) {
 		name, err := l.titleName(ctx, e.Title)
-		return []notice{{Kind: api.KindGrabbed, Title: "Grabbed " + name, Body: e.Release, Link: titleLink(e.Title)}}, err
+		return []notice{{Kind: api.KindGrabbed, Title: "Grabbed " + name, Body: e.Release, Link: titleLink(e.Title), About: &e.Title}}, err
 	})
 	onNotice(func(ctx context.Context, l lookup, e libraryapi.FileImported) ([]notice, error) {
 		name, err := l.titleName(ctx, e.Title)
-		return []notice{{Kind: api.KindImported, Title: "Imported " + name, Body: e.ReleaseName, Link: titleLink(e.Title)}}, err
+		return []notice{{Kind: api.KindImported, Title: "Imported " + name, Body: e.ReleaseName, Link: titleLink(e.Title), About: &e.Title}}, err
 	})
 	onNotice(func(ctx context.Context, l lookup, e libraryapi.FileTranscoded) ([]notice, error) {
 		name, title, err := l.refTitle(ctx, refMediaFile, string(e.MediaFile))
 		if err != nil || title == nil {
 			return nil, err
 		}
-		n := notice{Kind: api.KindTranscoded, Title: "Transcoded " + name, Link: titleLink(*title)}
+		n := notice{Kind: api.KindTranscoded, Title: "Transcoded " + name, Link: titleLink(*title), About: title}
 		if saved := savedPercentOf(e.OldSize, e.NewSize); saved != nil {
 			n.Body = fmt.Sprintf("Saved %d%%.", *saved)
 		}
@@ -313,7 +317,7 @@ func init() {
 		name, err := l.titleName(ctx, e.Title)
 		return []notice{{
 			Kind: api.KindBlockedFileRejected, Title: "Rejected a release for " + name,
-			Body: e.Release + ": blocked file " + *e.BlockedFile, Link: titleLink(e.Title),
+			Body: e.Release + ": blocked file " + *e.BlockedFile, Link: titleLink(e.Title), About: &e.Title,
 		}}, err
 	})
 }

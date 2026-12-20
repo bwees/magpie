@@ -365,7 +365,7 @@ func TestRemovingATitleDeletesItsImageFiles(t *testing.T) {
 	title := addMovie(t, h, conclave())
 	poster := h.image(title.ID, api.ImageKindPoster).LocalPath
 
-	if err := h.service.RemoveTitle(context.Background(), title.ID, false); err != nil {
+	if err := h.service.RemoveTitle(context.Background(), title.ID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(poster); !errors.Is(err, os.ErrNotExist) {

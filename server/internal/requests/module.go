@@ -4,6 +4,7 @@ import (
 	"magpie/internal/platform/bus"
 	"magpie/internal/platform/db"
 	"magpie/internal/platform/httpserver"
+	"magpie/internal/platform/jobs"
 	"magpie/internal/platform/owner"
 	"magpie/internal/requests/api"
 
@@ -24,5 +25,10 @@ var Module = fx.Module(string(owner.Requests),
 		bus.AsHandler(newRegrabDoneHandler),
 		bus.AsHandler(newSubtitlesDoneHandler),
 		bus.AsHandler(newTitleRemovedHandler),
+		bus.AsHandler(newRetagHandler),
+		jobs.AsQueue(newTagTitleQueue),
+		jobs.AsQueue(newTagLibraryQueue),
+		jobs.AsPeriodic(newTagLibraryPeriodic),
 	),
+	fx.Invoke(tagLibraryOnStart),
 )

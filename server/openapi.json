@@ -3163,6 +3163,22 @@
 				],
 				"type": "object"
 			},
+			"LastOwnerRemoved": {
+				"description": "LastOwnerRemoved schema",
+				"properties": {
+					"title": {
+						"type": "string"
+					},
+					"user": {
+						"type": "string"
+					}
+				},
+				"required": [
+					"title",
+					"user"
+				],
+				"type": "object"
+			},
 			"LibraryScanResponse": {
 				"description": "LibraryScanResponse schema",
 				"properties": {
@@ -3250,6 +3266,9 @@
 					"localAdmin": {
 						"type": "boolean"
 					},
+					"onlyOwnTitles": {
+						"type": "boolean"
+					},
 					"permissions": {
 						"$ref": "#/components/schemas/Permissions"
 					},
@@ -3267,6 +3286,7 @@
 					"displayName",
 					"id",
 					"localAdmin",
+					"onlyOwnTitles",
 					"permissions",
 					"role",
 					"setupInProgress",
@@ -4292,6 +4312,21 @@
 				],
 				"type": "object"
 			},
+			"MyLibraryResponse": {
+				"description": "MyLibraryResponse schema",
+				"properties": {
+					"titleIds": {
+						"items": {
+							"type": "string"
+						},
+						"type": "array"
+					}
+				},
+				"required": [
+					"titleIds"
+				],
+				"type": "object"
+			},
 			"NextEpisodeResponse": {
 				"properties": {
 					"airDate": {
@@ -4747,6 +4782,18 @@
 					"import",
 					"subtitles",
 					"transcode"
+				],
+				"type": "object"
+			},
+			"PreferencesRequest": {
+				"description": "PreferencesRequest schema",
+				"properties": {
+					"onlyOwnTitles": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"onlyOwnTitles"
 				],
 				"type": "object"
 			},
@@ -5449,15 +5496,11 @@
 			"RemoveTitleResponse": {
 				"description": "RemoveTitleResponse schema",
 				"properties": {
-					"deleteFiles": {
-						"type": "boolean"
-					},
 					"id": {
 						"type": "string"
 					}
 				},
 				"required": [
-					"deleteFiles",
 					"id"
 				],
 				"type": "object"
@@ -7312,6 +7355,21 @@
 					"backdrop",
 					"logo",
 					"poster"
+				],
+				"type": "object"
+			},
+			"TitleOwnersResponse": {
+				"description": "TitleOwnersResponse schema",
+				"properties": {
+					"owners": {
+						"items": {
+							"$ref": "#/components/schemas/RequesterResponse"
+						},
+						"type": "array"
+					}
+				},
+				"required": [
+					"owners"
 				],
 				"type": "object"
 			},
@@ -13254,14 +13312,6 @@
 						}
 					},
 					{
-						"description": "Also delete its files from disk",
-						"in": "query",
-						"name": "deleteFiles",
-						"schema": {
-							"type": "boolean"
-						}
-					},
-					{
 						"in": "header",
 						"name": "Accept",
 						"schema": {
@@ -13311,7 +13361,7 @@
 						"description": "Internal Server Error _(panics)_"
 					}
 				},
-				"summary": "Remove a Title from Magpie (admin)",
+				"summary": "Remove a Title from Magpie for every user and delete its files from disk (admin)",
 				"tags": [
 					"api",
 					"catalog"
@@ -14700,6 +14750,79 @@
 					}
 				},
 				"summary": "The signed-in user and their permissions",
+				"tags": [
+					"api",
+					"identity"
+				]
+			}
+		},
+		"/api/identity/me/preferences": {
+			"put": {
+				"description": "#### Controller: \n\n`magpie/internal/identity.(*Controller).setPreferences`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "setMyPreferences",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"requestBody": {
+					"content": {
+						"application/json": {
+							"schema": {
+								"$ref": "#/components/schemas/PreferencesRequest"
+							}
+						}
+					},
+					"description": "Request body for identity.PreferencesRequest",
+					"required": true
+				},
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MeResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Save the signed-in user's choices; onlyOwnTitles also changes their Jellyfin account",
 				"tags": [
 					"api",
 					"identity"
@@ -18839,6 +18962,210 @@
 				"tags": [
 					"api",
 					"issues"
+				]
+			}
+		},
+		"/api/requests/library": {
+			"get": {
+				"description": "#### Controller: \n\n`magpie/internal/requests.(*Controller).myLibrary`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "getMyLibrary",
+				"parameters": [
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/MyLibraryResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "The Titles in the viewer's library",
+				"tags": [
+					"api",
+					"requests"
+				]
+			}
+		},
+		"/api/requests/library/{titleId}": {
+			"delete": {
+				"description": "#### Controller: \n\n`magpie/internal/requests.(*Controller).removeFromLibrary`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "removeFromMyLibrary",
+				"parameters": [
+					{
+						"description": "Title ID",
+						"in": "path",
+						"name": "titleId",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"204": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/unknown-interface"
+								}
+							}
+						},
+						"description": "No Content"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "Remove a Title from the viewer's library and delete their requests for it; the last owner's removal deletes the Title and its files",
+				"tags": [
+					"api",
+					"requests"
+				]
+			}
+		},
+		"/api/requests/titles/{titleId}/owners": {
+			"get": {
+				"description": "#### Controller: \n\n`magpie/internal/requests.(*Controller).titleOwners`\n\n#### Middlewares:\n\n- `magpie/internal/platform/httpserver.holdStatus`\n- `magpie/internal/identity.(*Service).Middleware`\n\n---\n\n",
+				"operationId": "getTitleOwners",
+				"parameters": [
+					{
+						"description": "Title ID",
+						"in": "path",
+						"name": "titleId",
+						"required": true,
+						"schema": {
+							"type": "string"
+						}
+					},
+					{
+						"in": "header",
+						"name": "Accept",
+						"schema": {
+							"type": "string"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/TitleOwnersResponse"
+								}
+							}
+						},
+						"description": "OK"
+					},
+					"400": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Bad Request _(validation or deserialization error)_"
+					},
+					"500": {
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							},
+							"application/xml": {
+								"schema": {
+									"$ref": "#/components/schemas/HTTPError"
+								}
+							}
+						},
+						"description": "Internal Server Error _(panics)_"
+					}
+				},
+				"summary": "The users who have the Title in their library (admin)",
+				"tags": [
+					"api",
+					"requests"
 				]
 			}
 		},

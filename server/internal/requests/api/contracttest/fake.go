@@ -16,6 +16,7 @@ const (
 	ReaderRequest          scripted.Method = "requests.Reader.Request"
 	ReaderRequestsForTitle scripted.Method = "requests.Reader.RequestsForTitle"
 	ReaderRequesters       scripted.Method = "requests.Reader.Requesters"
+	ReaderOwners           scripted.Method = "requests.Reader.Owners"
 	ReaderOpenIssues       scripted.Method = "requests.Reader.OpenIssues"
 	ReaderIssue            scripted.Method = "requests.Reader.Issue"
 )
@@ -27,12 +28,16 @@ type Fake struct {
 	mu       sync.RWMutex
 	requests map[domain.RequestID]api.Request
 	issues   map[domain.IssueID]api.Issue
+	owners   map[domain.TitleID][]domain.UserID
 }
 
 var _ api.Reader = (*Fake)(nil)
 
 func NewFake(f Fixture) *Fake {
-	fake := &Fake{requests: map[domain.RequestID]api.Request{}, issues: map[domain.IssueID]api.Issue{}}
+	fake := &Fake{requests: map[domain.RequestID]api.Request{}, issues: map[domain.IssueID]api.Issue{}, owners: map[domain.TitleID][]domain.UserID{}}
+	for title, users := range f.Owners {
+		fake.PutOwners(title, users)
+	}
 	for _, r := range f.Requests {
 		fake.PutRequest(r)
 	}
@@ -98,6 +103,22 @@ func (f *Fake) Requesters(ctx context.Context, title domain.TitleID) ([]domain.U
 		}
 	}
 	return users, nil
+}
+
+// PutOwners replaces the Title's owners.
+func (f *Fake) PutOwners(title domain.TitleID, users []domain.UserID) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.owners[title] = slices.Clone(users)
+}
+
+func (f *Fake) Owners(ctx context.Context, title domain.TitleID) ([]domain.UserID, error) {
+	if err := f.Enter(ctx, ReaderOwners); err != nil {
+		return nil, err
+	}
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return append([]domain.UserID{}, f.owners[title]...), nil
 }
 
 func (f *Fake) OpenIssues(ctx context.Context, title *domain.TitleID) ([]api.Issue, error) {

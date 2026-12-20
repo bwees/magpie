@@ -19,6 +19,7 @@ const ADMIN: MeResponse = {
 	displayName: 'admin',
 	role: 'ADMIN',
 	localAdmin: true,
+	onlyOwnTitles: false,
 	setupInProgress: true,
 	permissions: {
 		autoApproveMovies: true,

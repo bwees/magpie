@@ -638,7 +638,6 @@ export type SetScopeMonitoredRequest = {
     scope: StorageScope;
 };
 export type RemoveTitleResponse = {
-    deleteFiles: boolean;
     id: string;
 };
 export type UpdateTitleRequest = {
@@ -691,6 +690,7 @@ export type MeResponse = {
     displayName: string;
     id: string;
     localAdmin: boolean;
+    onlyOwnTitles: boolean;
     permissions: Permissions;
     role: string;
     setupInProgress: boolean;
@@ -712,6 +712,9 @@ export type QuickConnectPollResponse = {
 };
 export type SignedOutResponse = {
     signedOut: boolean;
+};
+export type PreferencesRequest = {
+    onlyOwnTitles: boolean;
 };
 export type SetupStepResponse = {
     outcome: string;
@@ -1275,6 +1278,12 @@ export type IssueActionRequest = {
 export type CommentIssueRequest = {
     body: string;
 };
+export type MyLibraryResponse = {
+    titleIds: string[];
+};
+export type TitleOwnersResponse = {
+    owners: RequesterResponse[];
+};
 export type SeasonStateResponse = {
     monitored: boolean;
     "number": number;
@@ -1741,6 +1750,10 @@ export type WantedLanguage = {
 export type LanguagesChanged = {
     languages: WantedLanguage[] | null;
     title: string | null;
+};
+export type LastOwnerRemoved = {
+    title: string;
+    user: string;
 };
 export type MigrationProgressed = {
     done: number;
@@ -3588,10 +3601,9 @@ export function setScopeMonitored(setScopeMonitoredRequest: SetScopeMonitoredReq
     })));
 }
 /**
- * Remove a Title from Magpie (admin)
+ * Remove a Title from Magpie for every user and delete its files from disk (admin)
  */
-export function removeTitle(id: string, { deleteFiles, accept }: {
-    deleteFiles?: boolean;
+export function removeTitle(id: string, { accept }: {
     accept?: string;
 } = {}, opts?: Oazapfts.RequestOpts) {
     return oazapfts.ok(oazapfts.fetchJson<{
@@ -3603,9 +3615,7 @@ export function removeTitle(id: string, { deleteFiles, accept }: {
     } | {
         status: 500;
         data: HttpError;
-    }>(`/api/catalog/titles/${encodeURIComponent(id)}${QS.query(QS.explode({
-        deleteFiles
-    }))}`, {
+    }>(`/api/catalog/titles/${encodeURIComponent(id)}`, {
         ...opts,
         method: "DELETE",
         headers: oazapfts.mergeHeaders(opts?.headers, {
@@ -4054,6 +4064,30 @@ export function getMe({ accept }: {
             Accept: accept
         })
     }));
+}
+/**
+ * Save the signed-in user's choices; onlyOwnTitles also changes their Jellyfin account
+ */
+export function setMyPreferences(preferencesRequest: PreferencesRequest, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: MeResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>("/api/identity/me/preferences", oazapfts.json({
+        ...opts,
+        method: "PUT",
+        body: preferencesRequest,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    })));
 }
 /**
  * Create the local admin while no admin exists, and sign them in
@@ -5422,6 +5456,73 @@ export function resolveIssue(id: string, { accept }: {
     }>(`/api/requests/issues/${encodeURIComponent(id)}/resolve`, {
         ...opts,
         method: "POST",
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
+ * The Titles in the viewer's library
+ */
+export function getMyLibrary({ accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: MyLibraryResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>("/api/requests/library", {
+        ...opts,
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
+ * Remove a Title from the viewer's library and delete their requests for it; the last owner's removal deletes the Title and its files
+ */
+export function removeFromMyLibrary(titleId: string, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 204;
+        data: UnknownInterface;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>(`/api/requests/library/${encodeURIComponent(titleId)}`, {
+        ...opts,
+        method: "DELETE",
+        headers: oazapfts.mergeHeaders(opts?.headers, {
+            Accept: accept
+        })
+    }));
+}
+/**
+ * The users who have the Title in their library (admin)
+ */
+export function getTitleOwners(titleId: string, { accept }: {
+    accept?: string;
+} = {}, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: TitleOwnersResponse;
+    } | {
+        status: 400;
+        data: HttpError;
+    } | {
+        status: 500;
+        data: HttpError;
+    }>(`/api/requests/titles/${encodeURIComponent(titleId)}/owners`, {
+        ...opts,
         headers: oazapfts.mergeHeaders(opts?.headers, {
             Accept: accept
         })

@@ -11,7 +11,11 @@
 	import { TitleExclusion } from '$lib/transcode/title-exclusion.svelte';
 	import SettingsGroup from './SettingsGroup.svelte';
 	import WantedLanguagesEditor from './WantedLanguagesEditor.svelte';
+	import { goto } from '$app/navigation';
+	import { Route } from '$lib/navigation/nav';
+	import { getSession } from '$lib/session/session.svelte';
 	import type { TitlePage } from './title-page.svelte';
+	import { RemovalKind, TitleRemoval } from './title-removal.svelte';
 	import {
 		AIRED_ORDER,
 		EPISODE_GROUP_TYPE_LABELS,
@@ -50,8 +54,16 @@
 		});
 	});
 
+	// svelte-ignore state_referenced_locally
+	const removal = new TitleRemoval(page.id, getSession().user?.id ?? '');
+	const dialog = $derived(removal.dialog(page.title?.name ?? ''));
+
 	async function confirmRemove() {
-		if (await page.remove()) {
+		if (removal.kind === RemovalKind.NOT_OWNED) {
+			await goto(Route.STORAGE);
+			return;
+		}
+		if (await removal.remove(page.title?.name ?? 'Title')) {
 			onRemoved();
 		}
 	}
@@ -239,26 +251,24 @@
 		>
 			<div>
 				<h3 class="type-section">Danger zone</h3>
-				<p class="type-meta">Remove this title from Magpie. You can also delete its files.</p>
+				<p class="type-meta">
+					Remove this title from your library. Its files go when nobody else has it.
+				</p>
 			</div>
-			<Button variant="destructive" onclick={() => page.askToRemove()}>
-				<Trash2 />Delete title…
+			<Button variant="destructive" onclick={() => removal.ask()}>
+				<Trash2 />Remove title…
 			</Button>
 		</section>
 	</div>
 
 	<ConfirmDialog
-		open={page.confirmingRemove}
-		title="Delete {page.title.name}?"
-		effect="Magpie stops tracking this title. Files stay on disk unless you choose to delete them."
-		confirmLabel={page.deleteFiles ? 'Delete title and files' : 'Delete title'}
-		busy={page.removing}
+		open={removal.confirming}
+		title={dialog.title}
+		effect={dialog.effect}
+		confirmLabel={dialog.confirmLabel}
+		destructive={removal.kind !== RemovalKind.NOT_OWNED}
+		busy={removal.removing}
 		onConfirm={confirmRemove}
-		onCancel={() => page.cancelRemove()}
-	>
-		<div class="flex items-center justify-between gap-4">
-			<label for="delete-files" class="text-sm">Also delete its files from disk</label>
-			<Switch id="delete-files" bind:checked={page.deleteFiles} />
-		</div>
-	</ConfirmDialog>
+		onCancel={() => removal.cancel()}
+	/>
 {/if}

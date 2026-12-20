@@ -107,6 +107,19 @@ class FakeApi implements RequestsApi {
 		return undefined;
 	}
 
+	removedTitles: string[] = [];
+	owned: string[] = [];
+
+	async removeFromLibrary(titleId: string): Promise<unknown> {
+		this.removedTitles.push(titleId);
+		this.rows = this.rows.filter((r) => r.titleId !== titleId);
+		return undefined;
+	}
+
+	async myLibrary(): Promise<string[]> {
+		return this.owned;
+	}
+
 	async defaultProfile(): Promise<string> {
 		return '2160p';
 	}
@@ -328,6 +341,23 @@ describe('RequestsPage', () => {
 		expect(alice.canRetry(failed)).toBe(false);
 	});
 
+	it('removes the viewer’s own available title from their library', async () => {
+		const alice = new RequestsPage(ALICE, api);
+		const available = { ...request('a1', RequestStatus.AVAILABLE), titleId: 'T1' };
+		const unlinked = request('a2', RequestStatus.APPROVED);
+		const bobs = { ...request('b1', RequestStatus.AVAILABLE, 'bob'), titleId: 'T1' };
+
+		expect(alice.canRemove(available)).toBe(true);
+		expect(alice.canRemove(unlinked)).toBe(false);
+		expect(alice.canRemove(bobs)).toBe(false);
+
+		alice.askToRemove(available);
+		await alice.removeFromLibrary();
+
+		expect(api.removedTitles).toEqual(['T1']);
+		expect(alice.removing).toBeUndefined();
+	});
+
 	it('refetches on request events', async () => {
 		const page = new RequestsPage(ADMIN, api);
 		const live = new FakeLive();
@@ -406,15 +436,24 @@ describe('SearchRequests', () => {
 	};
 	const severance: DiscoverItemResponse = { ...dune, kind: 'SERIES', tmdbId: 2, name: 'Severance' };
 
-	it('marks open requests and library titles', async () => {
+	it('marks open requests and the titles in the viewer’s library', async () => {
 		const api = new FakeApi();
-		api.rows = [request('p1', RequestStatus.PENDING, ALICE.id, 1)];
+		api.rows = [
+			request('p1', RequestStatus.PENDING, ALICE.id, 1),
+			request('p2', RequestStatus.PENDING, 'bob', 2)
+		];
+		api.owned = ['T2'];
 		const search = new SearchRequests(api);
-		await search.load();
+		await search.load(ALICE.id);
 
 		expect(search.stateOf(dune)).toBe(CardState.REQUESTED);
 		expect(search.stateOf(severance)).toBe(CardState.REQUESTABLE);
-		expect(search.stateOf({ ...severance, inLibrary: true })).toBe(CardState.IN_LIBRARY);
+		expect(search.stateOf({ ...severance, inLibrary: true, titleId: 'T2' })).toBe(
+			CardState.IN_LIBRARY
+		);
+		expect(search.stateOf({ ...severance, inLibrary: true, titleId: 'T3' })).toBe(
+			CardState.REQUESTABLE
+		);
 	});
 
 	it('requests a movie at once and marks it requested', async () => {
