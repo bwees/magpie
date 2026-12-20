@@ -35,9 +35,8 @@ const (
 	querySort      = "sort"
 	queryIDs       = "ids"
 	// maxTitleIDs bounds one lookup by ID.
-	maxTitleIDs      = 500
-	queryDeleteFiles = "deleteFiles"
-	queryWidth       = "w"
+	maxTitleIDs = 500
+	queryWidth  = "w"
 
 	imagesRoute       = httpserver.APIPrefix + "/catalog/images/"
 	headerCache       = "Cache-Control"
@@ -238,8 +237,7 @@ type RefreshTitleResponse struct {
 }
 
 type RemoveTitleResponse struct {
-	ID          domain.TitleID `json:"id" validate:"required"`
-	DeleteFiles bool           `json:"deleteFiles" validate:"required"`
+	ID domain.TitleID `json:"id" validate:"required"`
 }
 
 type DiscoverItemResponse struct {
@@ -380,10 +378,9 @@ func (c *Controller) Register(server *fuego.Server) {
 	)
 	fuego.Delete(api, "/titles/{id}", c.removeTitle,
 		fuego.OptionOperationID("removeTitle"),
-		fuego.OptionSummary("Remove a Title from Magpie (admin)"),
+		fuego.OptionSummary("Remove a Title from Magpie for every user and delete its files from disk (admin)"),
 		fuego.OptionTags(tagCatalog),
 		fuego.OptionPath(pathTitleID, "Title ID"),
-		fuego.OptionQueryBool(queryDeleteFiles, "Also delete its files from disk"),
 	)
 	fuego.GetStd(api, "/images/{titleId}/{kind}", c.serveImage,
 		fuego.OptionOperationID("getTitleImage"),
@@ -662,19 +659,11 @@ func (c *Controller) removeTitle(ctx fuego.ContextNoBody) (RemoveTitleResponse, 
 	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
 		return RemoveTitleResponse{}, err
 	}
-	deleteFiles := false
-	if ctx.QueryParam(queryDeleteFiles) != "" {
-		value, err := ctx.QueryParamBoolErr(queryDeleteFiles)
-		if err != nil {
-			return RemoveTitleResponse{}, badRequest("deleteFiles must be true or false")
-		}
-		deleteFiles = value
-	}
 	id := domain.TitleID(ctx.PathParam(pathTitleID))
-	if err := c.service.RemoveTitle(ctx.Context(), id, deleteFiles); err != nil {
+	if err := c.service.RemoveTitle(ctx.Context(), id); err != nil {
 		return RemoveTitleResponse{}, titleError(err)
 	}
-	return RemoveTitleResponse{ID: id, DeleteFiles: deleteFiles}, nil
+	return RemoveTitleResponse{ID: id}, nil
 }
 
 func (c *Controller) serveImage(w http.ResponseWriter, r *http.Request) {

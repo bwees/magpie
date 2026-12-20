@@ -222,6 +222,7 @@ export const ME: MeResponse = {
 	displayName: 'Brandon',
 	username: 'admin',
 	localAdmin: true,
+	onlyOwnTitles: false,
 	setupInProgress: false,
 	role: ADMIN_ROLE,
 	permissions: {
@@ -551,6 +552,7 @@ export const W1_REQUESTER: MeResponse = {
 	displayName: 'Maya Lin',
 	username: 'maya',
 	localAdmin: false,
+	onlyOwnTitles: false,
 	role: W1_REQUESTER_ROLE,
 	setupInProgress: false,
 	permissions: {

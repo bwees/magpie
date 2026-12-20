@@ -639,8 +639,8 @@ func (s *Service) ReplaceProfile(tx *gorm.DB, deleted acquisitionapi.ProfileDele
 }
 
 // RemoveTitle deletes the Title's rows and cached images and publishes TitleRemoved. Other contexts
-// clean up their own data, including files when deleteFiles is set.
-func (s *Service) RemoveTitle(ctx context.Context, id domain.TitleID, deleteFiles bool) error {
+// clean up their own data, and Library deletes the files: Magpie knows every file in the library.
+func (s *Service) RemoveTitle(ctx context.Context, id domain.TitleID) error {
 	err := s.db.Write(ctx, func(tx *gorm.DB) error {
 		if _, err := s.repo.title(tx, id); err != nil {
 			return err
@@ -651,7 +651,7 @@ func (s *Service) RemoveTitle(ctx context.Context, id domain.TitleID, deleteFile
 		if err := s.repo.forgetScanMatches(tx, id); err != nil {
 			return err
 		}
-		return s.publish(tx, api.TitleRemoved{Title: id, DeleteFiles: deleteFiles})
+		return s.publish(tx, api.TitleRemoved{Title: id, DeleteFiles: true})
 	})
 	if err != nil {
 		return err

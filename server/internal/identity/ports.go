@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"magpie/internal/domain"
 )
 
 // JellyfinAuth is implemented by internal/adapters/jellyfin. The Jellyfin access token returned at
@@ -20,6 +22,13 @@ type JellyfinAuth interface {
 	QuickConnectPoll(ctx context.Context, secret string) (authenticated bool, err error)
 	// AuthenticateWithQuickConnect calls POST /Users/AuthenticateWithQuickConnect.
 	AuthenticateWithQuickConnect(ctx context.Context, secret string) (JellyfinUser, error)
+}
+
+// JellyfinFilter is implemented by internal/adapters/jellyfin.
+type JellyfinFilter interface {
+	// ShowOnlyOwnTitles limits the Jellyfin user to the items tagged for the Magpie user when on, and removes
+	// that limit when off. ErrUnavailable on network/5xx.
+	ShowOnlyOwnTitles(ctx context.Context, jellyfinUser string, user domain.UserID, on bool) error
 }
 
 type QuickConnect struct {

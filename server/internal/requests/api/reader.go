@@ -82,6 +82,9 @@ type Reader interface {
 	// Requesters returns the distinct users with a non-declined request for the Title, in no particular
 	// order. Empty slice if none. Activity uses it to route "available" notifications.
 	Requesters(ctx context.Context, title domain.TitleID) ([]domain.UserID, error)
+	// Owners returns the users who have the Title in their library, in no particular order. Empty slice if
+	// none.
+	Owners(ctx context.Context, title domain.TitleID) ([]domain.UserID, error)
 	// OpenIssues returns OPEN and ACTION_PENDING issues, newest first. A nil title means all Titles.
 	OpenIssues(ctx context.Context, title *domain.TitleID) ([]Issue, error)
 	// Issue returns one issue. ErrNotFound if unknown.

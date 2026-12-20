@@ -29,6 +29,9 @@ type User struct {
 	JellyfinUserID *string
 	LocalAdmin     bool
 	Disabled       bool
+	// OnlyOwnTitles is the user's choice to see only the titles in their own library, in Jellyfin and in
+	// their notifications.
+	OnlyOwnTitles bool
 }
 
 func (u User) IsAdmin() bool { return u.Role == RoleAdmin }

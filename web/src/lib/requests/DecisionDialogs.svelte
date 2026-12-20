@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Input } from '$lib/components/ui/input';
@@ -8,7 +9,18 @@
 	let { page }: { page: RequestsPage } = $props();
 
 	const declineBusy = $derived(page.declining ? page.busy.has(page.declining.id) : false);
+	const removeBusy = $derived(page.removing ? page.busy.has(page.removing.id) : false);
 </script>
+
+<ConfirmDialog
+	open={page.removing !== undefined}
+	title="Remove {page.removing ? page.titleOf(page.removing) : 'this title'} from your library?"
+	effect="Your requests for it go too. When nobody else has the title, Magpie deletes its files."
+	confirmLabel="Remove from my library"
+	busy={removeBusy}
+	onConfirm={() => page.removeFromLibrary()}
+	onCancel={() => (page.removing = undefined)}
+/>
 
 <Dialog.Root
 	open={page.declining !== undefined}

@@ -25,6 +25,10 @@ How a Title or Media file entered Magpie: a request, a manual add, a library sca
 **Request**:
 A user asking for a movie, a whole series, or chosen seasons. Needs admin approval unless the user is auto-approved.
 
+**Owner**:
+A user who has a Title in their library: they requested it, or they are an admin and it came from a library scan or a migration. A Title stays, with one copy of its files, until its last owner removes it.
+_Avoid_: follower, subscriber
+
 **Issue**:
 A user's report that something is wrong with a Title's media (video, audio, subtitle, other).
 _Avoid_: ticket, problem

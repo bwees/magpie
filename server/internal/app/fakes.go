@@ -16,6 +16,7 @@ import (
 	"magpie/internal/catalog"
 	"magpie/internal/identity"
 	"magpie/internal/library"
+	"magpie/internal/requests"
 	"magpie/internal/subtitles"
 	"magpie/internal/transcode"
 
@@ -36,6 +37,7 @@ var PortFakes = fx.Provide(
 	fx.Annotate(ffprobe.New, fx.As(new(library.MediaProber)), fx.As(new(transcode.MediaProber))),
 	fx.Annotate(disk.NewHasher, fx.As(new(library.Hasher))),
 	fx.Annotate(jellyfin.NewLibrary, fx.As(new(library.JellyfinLibrary))),
+	fx.Annotate(jellyfin.NewAccess, fx.As(new(requests.JellyfinTags)), fx.As(new(identity.JellyfinFilter))),
 	fx.Annotate(opensubtitles.New, fx.As(new(subtitles.OpenSubtitles))),
 	fx.Annotate(func() *subsync.Syncer { return subsync.New(subsync.FFmpeg{}) }, fx.As(new(subtitles.Syncer))),
 	fx.Annotate(disk.NewSidecarFiles, fx.As(new(subtitles.SidecarFiles))),

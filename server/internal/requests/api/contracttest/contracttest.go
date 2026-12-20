@@ -17,6 +17,7 @@ import (
 type Fixture struct {
 	Requests []api.Request
 	Issues   []api.Issue
+	Owners   map[domain.TitleID][]domain.UserID
 }
 
 // Factory returns a Reader holding exactly the fixture's state.
@@ -106,6 +107,26 @@ func RunRequests(t *testing.T, newReader Factory) {
 		}
 		if len(none) != 0 {
 			t.Errorf("Requesters without requests = %v", none)
+		}
+	})
+
+	t.Run("Owners lists the users who have the Title in their library", func(t *testing.T) {
+		r := newReader(t, Fixture{Owners: map[domain.TitleID][]domain.UserID{dune: {alice, bob}}})
+		got, err := r.Owners(ctx, dune)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(got)
+		want := []domain.UserID{alice, bob}
+		slices.Sort(want)
+		assertIDs(t, got, want)
+
+		none, err := r.Owners(ctx, other)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if none == nil || len(none) != 0 {
+			t.Errorf("Owners without owners = %#v, want an empty slice", none)
 		}
 	})
 }

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync"
 	"testing"
 
 	acquisitionapi "magpie/internal/acquisition/api"
@@ -17,6 +18,7 @@ import (
 	"magpie/internal/domain"
 	identityapi "magpie/internal/identity/api"
 	identitytest "magpie/internal/identity/api/contracttest"
+	librarytest "magpie/internal/library/api/contracttest"
 	"magpie/internal/platform/bus"
 	"magpie/internal/platform/config"
 	"magpie/internal/platform/db"
@@ -25,6 +27,7 @@ import (
 	"magpie/internal/requests/api"
 
 	"github.com/go-fuego/fuego"
+	"github.com/mikestefanello/backlite"
 	"gorm.io/gorm"
 )
 
@@ -51,6 +54,9 @@ type harness struct {
 	identity    *identitytest.Fake
 	catalog     *catalogtest.Fake
 	acquisition *acquisitiontest.Fake
+	library     *librarytest.Fake
+	jobs        *queue
+	jellyfin    *fakeJellyfin
 	server      *fuego.Server
 	handlers    []bus.Handler
 
@@ -70,6 +76,9 @@ func newHarness(t *testing.T) *harness {
 			Profiles:       []acquisitionapi.Profile{{ID: defaultProfile, Name: string(defaultProfile)}, {ID: otherProfile, Name: string(otherProfile)}},
 			DefaultProfile: defaultProfile,
 		}),
+		library:   librarytest.NewFake(librarytest.Fixture{}),
+		jobs:      &queue{},
+		jellyfin:  &fakeJellyfin{},
 		admin:     domain.Principal{User: domain.NewID[domain.UserID](), Admin: true},
 		requester: domain.Principal{User: domain.NewID[domain.UserID]()},
 		other:     domain.Principal{User: domain.NewID[domain.UserID]()},
@@ -84,6 +93,9 @@ func newHarness(t *testing.T) *harness {
 		Identity:    h.identity,
 		Catalog:     h.catalog,
 		Acquisition: h.acquisition,
+		Library:     h.library,
+		Jobs:        h.jobs,
+		Jellyfin:    h.jellyfin,
 	})
 	h.handlers = []bus.Handler{
 		newTitleAddedHandler(h.service),
@@ -94,6 +106,7 @@ func newHarness(t *testing.T) *harness {
 		newRegrabDoneHandler(h.service),
 		newSubtitlesDoneHandler(h.service),
 		newTitleRemovedHandler(h.service),
+		newRetagHandler(h.service),
 	}
 	h.server = httpserver.Build(config.Env{}, httpserver.ModeServe, []httpserver.Controller{NewController(h.service)})
 	return h
@@ -155,6 +168,61 @@ func wholeSeries(tmdb domain.TmdbID) CreateRequestRequest {
 	return CreateRequestRequest{Kind: domain.MediaKindSeries, TmdbID: tmdb, Scope: api.ScopeAllSeasons}
 }
 
+// queue records the tasks the service enqueues.
+type queue struct {
+	mu    sync.Mutex
+	tasks []backlite.Task
+}
+
+func (q *queue) Enqueue(_ context.Context, task backlite.Task) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.tasks = append(q.tasks, task)
+	return nil
+}
+
+func (q *queue) EnqueueTx(_ *gorm.DB, task backlite.Task) error {
+	return q.Enqueue(context.Background(), task)
+}
+
+// tagged lists the Titles of the queued tag tasks, in order.
+func (q *queue) tagged() []domain.TitleID {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	titles := []domain.TitleID{}
+	for _, task := range q.tasks {
+		if t, ok := task.(tagTitleTask); ok {
+			titles = append(titles, t.Title)
+		}
+	}
+	return titles
+}
+
+// fakeJellyfin keeps the last tags each call set, by TMDB ID.
+type fakeJellyfin struct {
+	mu      sync.Mutex
+	tags    map[domain.TmdbID][]domain.UserID
+	library []TitleTags
+	err     error
+}
+
+func (f *fakeJellyfin) TagTitle(_ context.Context, t TitleTags) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.tags == nil {
+		f.tags = map[domain.TmdbID][]domain.UserID{}
+	}
+	f.tags[t.Tmdb] = slices.Sorted(slices.Values(t.Owners))
+	return f.err
+}
+
+func (f *fakeJellyfin) TagLibrary(_ context.Context, titles []TitleTags) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.library = titles
+	return f.err
+}
+
 // deliver hands an event to every handler subscribed to its type, as the dispatcher would.
 func (h *harness) deliver(m domain.Message) bus.Event {
 	h.t.Helper()
@@ -195,6 +263,27 @@ func (h *harness) movieTitle(tmdb domain.TmdbID, monitored bool) domain.TitleID 
 	id := domain.NewID[domain.TitleID]()
 	h.catalog.PutTitle(catalogapi.Title{ID: id, Kind: domain.MediaKindMovie, External: domain.ExternalIDs{Tmdb: tmdb}, Monitored: monitored, Released: true})
 	return id
+}
+
+// own puts the Title in the users' libraries.
+func (h *harness) own(title domain.TitleID, users ...domain.UserID) {
+	h.t.Helper()
+	err := h.db.Write(context.Background(), func(tx *gorm.DB) error {
+		_, err := h.repo.addOwners(tx, title, users)
+		return err
+	})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *harness) owners(title domain.TitleID) []domain.UserID {
+	h.t.Helper()
+	owners, err := h.repo.Owners(context.Background(), title)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return slices.Sorted(slices.Values(owners))
 }
 
 func (h *harness) request(id domain.RequestID) api.Request {

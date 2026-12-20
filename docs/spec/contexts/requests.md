@@ -2,9 +2,9 @@
 
 Handles users asking for Titles, admin approval, tracking each request until Jellyfin has it, and user-reported Issues.
 
-- **Depends on (Readers):** `catalog.Reader`, `identity.Reader`, `acquisition.Reader` (`DefaultProfile` for new requests; `DownloadsForTitle` to find a download waiting for mapping before a REGRAB).
-- **Publishes:** `RequestCreated`, `RequestApproved`, `RequestDeclined`, `RequestCancelled`, `RequestAvailable`, `IssueReported`, `IssueCommented`, `IssueActionRequested`, `IssueResolved`.
-- **Consumes:** `catalog.TitleAdded`, `catalog.MonitoringChanged`, `catalog.TitleAddFailed`, `catalog.WantedReleased`, `catalog.EpisodesAnnounced`, `catalog.TitleRemoved`, `library.ItemAvailable`, `library.FileImported`, `subtitles.SubtitleAdded`.
+- **Depends on (Readers):** `catalog.Reader`, `identity.Reader`, `acquisition.Reader` (`DefaultProfile` for new requests; `DownloadsForTitle` to find a download waiting for mapping before a REGRAB), `library.Reader` (`FilesForTitle` and `AvailableEpisodes`: the items already in the library when a user joins a Title, and the file paths for Jellyfin tags).
+- **Publishes:** `RequestCreated`, `RequestApproved`, `RequestDeclined`, `RequestCancelled`, `RequestAvailable`, `IssueReported`, `IssueCommented`, `IssueActionRequested`, `IssueResolved`, `LastOwnerRemoved`.
+- **Consumes:** `catalog.TitleAdded`, `catalog.MonitoringChanged`, `catalog.TitleAddFailed`, `catalog.WantedReleased`, `catalog.EpisodesAnnounced`, `catalog.TitleRemoved`, `library.ItemAvailable`, `library.FileImported`, `library.FileRenamed`, `library.FileTranscoded`, `subtitles.SubtitleAdded`.
 - **Read by:** the platform live gateway (role filter) and Activity.
 
 ## Owns / Must not
@@ -14,6 +14,7 @@ Handles users asking for Titles, admin approval, tracking each request until Jel
 | Requests, their scope, status and per-item availability | Add Titles or change monitoring itself (it publishes `RequestApproved`; Catalog acts) |
 | Approval decisions and decline reasons | Choose releases, profiles' contents or files |
 | Issues, Issue comments, Issue actions and resolution | Blocklist or re-run subtitles itself (it publishes `IssueActionRequested`) |
+| Owners: the users who have each Title in their library, and the owner tags on the Title's Jellyfin items | Delete Titles or files itself (it publishes `LastOwnerRemoved`; Catalog acts) |
 | | Store user permissions (it reads them from Identity) |
 
 ## Data model
@@ -24,6 +25,7 @@ Handles users asking for Titles, admin approval, tracking each request until Jel
 | `requests_request_items` | `requestId`, `episodeId?` (null for a movie), `availableAt?` — one row per requested movie or released episode in scope, unique on `(requestId, episodeId)` |
 | `issues` | `id`, `userId`, `titleId`, `episodeId?`, `kind` (`VIDEO` \| `AUDIO` \| `SUBTITLE` \| `OTHER`), `text`, `status` (`OPEN` \| `ACTION_PENDING` \| `RESOLVED`), `pendingAction?` (the action last asked for; kept after it resolves), `createdAt`, `resolvedAt?`, `resolvedBy?` (`ACTION` \| `TITLE_REMOVED` \| user ID) |
 | `issue_comments` | `id`, `issueId`, `userId`, `body`, `createdAt` |
+| `requests_owners` | `title_id`, `user_id` — primary key on both; one row per user who has the Title in their library |
 
 ## Query port
 
@@ -68,6 +70,9 @@ type Reader interface {
     // Requesters returns the distinct users with a non-declined request for the Title, in no particular
     // order. Empty slice if none. Activity uses it to route "available" notifications.
     Requesters(ctx context.Context, title domain.TitleID) ([]domain.UserID, error)
+    // Owners returns the users who have the Title in their library. Empty slice if none. Activity uses it
+    // for users who see only their own titles.
+    Owners(ctx context.Context, title domain.TitleID) ([]domain.UserID, error)
     // OpenIssues returns OPEN and ACTION_PENDING issues, newest first. A nil title means all Titles.
     OpenIssues(ctx context.Context, title *domain.TitleID) ([]Issue, error)
     // Issue returns one issue. ErrNotFound if unknown.
@@ -151,6 +156,13 @@ type IssueActionRequested struct {
     RemovedDownloads []domain.DownloadID
 }
 
+// LastOwnerRemoved: the last owner removed the Title from their library. Catalog removes the Title, and
+// Library deletes its files.
+type LastOwnerRemoved struct {
+    Title domain.TitleID
+    User  domain.UserID
+}
+
 // IssueResolved: the Issue was closed, by a completed action, by a person, or because its Title was removed.
 type IssueResolved struct {
     Issue    domain.IssueID
@@ -163,24 +175,38 @@ type IssueResolved struct {
 
 | Message | From | Reaction | Idempotency | Failure |
 |---|---|---|---|---|
-| `catalog.TitleAdded{RequestID}` | Catalog | Link `titleId`; status → `PROCESSING`; build `request_items` from `catalog.Reader.Wanted` limited to the scope | Event ID; item rows keyed by `(requestId, episodeId)` | Unknown `RequestID` → ignore |
+| `catalog.TitleAdded{RequestID}` | Catalog | Link `titleId`; status → `PROCESSING`; the request's user becomes an owner; build `request_items` from `catalog.Reader.Wanted` limited to the scope, the ones already in the library available at once. Without `RequestID`: every enabled admin becomes an owner | Event ID; item rows keyed by `(requestId, episodeId)` | Unknown `RequestID` → ignore |
 | `catalog.MonitoringChanged{RequestID}` | Catalog | Same as `TitleAdded` for a Title that already existed | Same | Same |
 | `catalog.MonitoringChanged` (no RequestID), `catalog.WantedReleased`, `catalog.EpisodesAnnounced` | Catalog | For non-terminal requests on that Title, add `request_items` for newly released episodes in scope | Keyed rows | — |
 | `catalog.TitleAddFailed{RequestID}` | Catalog | Status → `FAILED` with the reason. Admin can retry. | Event ID | — |
-| `catalog.TitleRemoved` | Catalog | Requests on that Title stay as history (`titleId` kept); open Issues → `RESOLVED` + `IssueResolved{By: "TITLE_REMOVED"}` | Event ID | — |
+| `catalog.TitleRemoved` | Catalog | The Title's owners are forgotten; requests on that Title stay as history (`titleId` kept); open Issues → `RESOLVED` + `IssueResolved{By: "TITLE_REMOVED"}` | Event ID | — |
 | `library.ItemAvailable` | Library | Set `availableAt` on matching items, then recompute status: some → `PARTIALLY_AVAILABLE`, all → `AVAILABLE` + `RequestAvailable` (first time only) | Event ID; `availableAt` set once | — |
 | `library.FileImported` (`Origin = DOWNLOAD`) | Library | Issues in `ACTION_PENDING` with `REGRAB` for that Title whose episode is in `Episodes` (an issue on the whole Title, or a movie, always matches) → `RESOLVED` + `IssueResolved{By: "ACTION"}` | Event ID; a resolved issue doesn't change | — |
 | `subtitles.SubtitleAdded` | Subtitles | Issues in `ACTION_PENDING` with `RERUN_SUBTITLES` matched the same way by the payload's `Title` and `Episodes` → `RESOLVED` + `IssueResolved{By: "ACTION"}` | Event ID; a resolved issue doesn't change | — |
+| `library.FileImported`, `library.FileRenamed`, `library.FileTranscoded` | Library | Queue `requests.tag-title` for the file's Title | Setting the same tags twice changes nothing | A Title or file that is gone needs nothing |
 
 ## External ports
 
-None. Requests reads Identity and Catalog only through their Readers.
+```go
+// JellyfinTags is implemented by internal/adapters/jellyfin.
+type JellyfinTags interface {
+    // TagTitle sets the owner tags on the Title's Jellyfin items. ErrNotInJellyfin while Jellyfin has no item.
+    TagTitle(ctx context.Context, title TitleTags) error
+    // TagLibrary sets the owner tags on every Jellyfin movie and series.
+    TagLibrary(ctx context.Context, titles []TitleTags) error
+}
+type TitleTags struct { Kind domain.MediaKind; Tmdb domain.TmdbID; Owners []domain.UserID; Paths []string }
+var ErrNotInJellyfin, ErrJellyfinOff error
+```
 
 ## HTTP surface
 
 Routes under `/api/requests`: requests at the root (`POST /api/requests`), issues under `/api/requests/issues`.
 
-- `POST /api/requests` create `{kind, tmdbId, scope, seasons?}`. The profile is the default profile (`acquisition.Reader.DefaultProfile`; `1080p` on a fresh install). `409` problems: `already-requested` with `instance` = `/api/requests/{existingId}`, or `already-monitored`.
+- `POST /api/requests` create `{kind, tmdbId, scope, seasons?}`. The profile is the default profile (`acquisition.Reader.DefaultProfile`; `1080p` on a fresh install). `409` problems: `already-requested` (the same user's open request covers it) with `instance` = `/api/requests/{existingId}`, or `already-monitored` (the Title is already in the user's library).
+- `GET /api/requests/library` the IDs of the Titles in the caller's library: `{titleIds}`.
+- `DELETE /api/requests/library/{titleId}` remove a Title from the caller's library (`204`); `404 not-in-library` when it isn't there.
+- `GET /api/requests/titles/{titleId}/owners` the Title's owners with their names: `{owners}` (admin).
 - `GET /api/requests` list, newest first: `{items, total, counts}`. Requesters see their own unless they have the "view others' requests" toggle (asking for another `userId` without it is `403`). Filters: `status` (repeatable), `userId`, `titleId`. `count=true` leaves `items` empty. `counts` has every status, counted over the visible requests ignoring `status`, for the status chips.
 - `GET /api/requests/{id}` one request with item progress. Another user's request is `404` without the toggle.
 - `POST /api/requests/{id}/approve` `{profileId?}` (admin). An unknown profile is `400`; a request that isn't `PENDING` is `409`.
@@ -204,8 +230,22 @@ Routes under `/api/requests`: requests at the root (`POST /api/requests`), issue
 - On `POST /requests`, Requests reads `identity.Reader` for the user's role and toggles:
   - Admin, or the toggle matching the kind (`autoApproveMovies` / `autoApproveTv`): approved at once, publishing `RequestApproved{Auto: true}`.
   - Otherwise status `PENDING` and `RequestCreated` is published (admins are notified).
-- Duplicate guard: if a non-terminal request (not `DECLINED`/`FAILED`) already covers the same `(kind, tmdbId)` and every requested season, the API returns `409` with the existing request ID. A request whose Title was since removed from Catalog is history and covers nothing.
-- Also rejected with `409`: a request whose scope is already fully monitored in Catalog (`catalog.Reader.TitleByTmdb` + monitoring).
+- Duplicate guard: if a non-terminal request (not `DECLINED`/`FAILED`) of the same user already covers the same `(kind, tmdbId)` and every requested season, the API returns `409` with the existing request ID. A request whose Title was since removed from Catalog is history and covers nothing. Another user's request never blocks: each user asks for a Title for their own library.
+- A request whose scope Catalog already monitors (`catalog.Reader.TitleByTmdb` + monitoring) is a user joining a Title that is already wanted. It is approved at once, as nothing new downloads, unless the Title is already in the user's library: then `409 already-monitored`.
+
+**Owners** (owner decision: each user sees only their own titles; one copy of each file)
+- An owner is a user who has the Title in their library. Owners come from:
+  - a request that links to the Title (`TitleAdded{RequestID}`, `MonitoringChanged{RequestID}`): its user;
+  - a Title that entered without a request (`TitleAdded` without `RequestID`: library scan, migration): every enabled admin.
+- When a request links, items whose files Library already has (`library.Reader`) count as available at once. A user who joins a Title in the library gets `RequestAvailable` right away.
+- `DELETE /api/requests/library/{titleId}` removes the Title from the caller's library and deletes their requests for it. When no owner is left, `LastOwnerRemoved` makes Catalog remove the Title, and Library deletes its files. The Storage page's `DELETE /api/catalog/titles/{id}` deletes a Title for everyone.
+- `catalog.TitleRemoved` forgets the Title's owners.
+- **Jellyfin tags:** each owner has the tag `magpie-user-<user ID, lower case>` on the Title's Jellyfin movie or series (episodes inherit the series' tags). A user who shows only their own titles (Identity) has their tag as their only allowed tag in Jellyfin, so Jellyfin shows them only the items tagged for them.
+  - The `requests.tag-title` job sets a Title's tags after its owners change and after `FileImported`, `FileRenamed` or `FileTranscoded`: a movie file with a new name is a new Jellyfin item. It retries every minute, 10 times in all, while Jellyfin has no item for the Title yet, or no movie item at one of the Title's file paths.
+  - The `requests.tag-library` job runs at start and daily. It gives each Title without an owner to the admins (this is how an upgraded server gets its owners), then sets the tags on every Jellyfin movie and series and removes owner tags from items that match no Title.
+  - The adapter locks the item's `Tags` field, so a metadata refresh keeps the tags, even "Replace all metadata". Jellyfin 12 saves its own NFO by default and skips it on "Replace all metadata", so an NFO alone does not keep them.
+  - A new file gets its tags before Jellyfin scans it: while Jellyfin has no item, the adapter writes them into the NFO Jellyfin reads first (`movie.nfo`, or the movie file's own `.nfo` when one exists; `tvshow.nfo` above a `Season` folder) and keeps the rest of the file. Jellyfin creates the item with the tags, so no write races its first metadata fetch. Magpie imports well within Jellyfin's scan delay (60 s by default). The next run of the job locks the tags.
+  - Jellyfin finds items by TMDB ID (its `ProviderIds`); its `AnyProviderIdEquals` filter does nothing in 12.4, so the adapter lists every movie and series. A Jellyfin connection that is not set up needs no tags.
 - Approving lets the admin override the profile.
 
 **State machine**
@@ -239,7 +279,7 @@ DECLINED              FAILED ──retry──▶ APPROVED          PARTIALLY_AV
 2. **Given** a Requester with `autoApproveMovies`, **when** they request a movie, **then** status is `APPROVED` and `RequestApproved{Auto: true}` is published.
 3. **Given** a Requester with `autoApproveMovies` only, **when** they request a series, **then** status is `PENDING`.
 4. **Given** a `PENDING` request, **when** an admin approves with profile Q, **then** `RequestApproved{Profile: Q, ApprovedBy: admin}` is published.
-5. **Given** a non-terminal request for TMDB 974576, **when** another user requests the same movie, **then** the API returns `409` with the existing request ID.
+5. **Given** a non-terminal request for TMDB 974576, **when** the same user requests the same movie, **then** the API returns `409` with the existing request ID; **when** another user requests it, **then** a new request is created.
 6. **Given** `RequestApproved`, **when** `TitleAdded{RequestID}` arrives, **then** the request is `PROCESSING` with `titleId` set and one item per released episode in scope.
 7. **Given** the same `TitleAdded` delivered twice, **then** item rows are not duplicated.
 8. **Given** a `SEASONS [2]` request in `PROCESSING` with 10 items, **when** `ItemAvailable` arrives for 4 episodes of season 2 and 3 of season 1, **then** 4 items are available and status is `PARTIALLY_AVAILABLE`.
@@ -252,3 +292,7 @@ DECLINED              FAILED ──retry──▶ APPROVED          PARTIALLY_AV
 15. **Given** an `ACTION_PENDING` `REGRAB` issue on episode E, **when** `library.FileImported` for E arrives, **then** the issue is `RESOLVED` and `IssueResolved{By: "ACTION"}` is published once.
 16. **Given** a comment by an admin, **then** `IssueCommented{Reporter}` is published.
 17. **Given** an `OPEN` issue on episode E and a download for E in `IMPORT_PENDING_USER`, **when** an admin requests `REGRAB`, **then** the API returns `409 import-waiting` naming the download and nothing is published; **when** the admin repeats it with `waitingRemoved`, **then** `IssueActionRequested{RemovedDownloads: [that download]}` is published.
+18. **Given** a monitored movie whose file is in the library and owned by A, **when** B requests it, **then** B's request is approved at once, becomes `AVAILABLE` when it links, `RequestAvailable` goes to B, and B is an owner; **when** A requests it, **then** `409 already-monitored`.
+19. **Given** a Title owned by A and B, **when** B removes it from their library, **then** B is no longer an owner, B's requests for it are gone, the Title's tags are queued again, and `LastOwnerRemoved` is not published; **when** A removes it too, **then** `LastOwnerRemoved{Title, A}` is published.
+20. **Given** `TitleAdded{Origin: LIBRARY_SCAN}`, **then** every enabled admin owns the Title and its tags are queued.
+21. **Given** Titles without an owner (a server upgraded from a release without owners), **when** the library tag job runs, **then** the admins own them and every Jellyfin movie and series gets its owner tags.

@@ -115,6 +115,11 @@ description = "Run the Go server tests"
 dir = "server"
 run = "go test -race ./..."
 
+[tasks."test:jellyfin"]
+description = "Run the live tests against a real Jellyfin in a container (needs Docker, or Podman with DOCKER_HOST set; see internal/adapters/jellyfin/jellyfintest)"
+dir = "server"
+run = "go test -tags jellyfin -count=1 -timeout 30m ./internal/adapters/jellyfin/... ./internal/flows_test/..."
+
 [tasks."test:web"]
 description = "Run the web unit tests"
 dir = "web"

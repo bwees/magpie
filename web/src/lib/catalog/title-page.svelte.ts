@@ -3,7 +3,6 @@ import { HttpError } from '@oazapfts/runtime';
 import {
 	apiErrorMessage,
 	getTitle,
-	removeTitle,
 	updateEpisode,
 	updateSeason,
 	updateTitle,
@@ -60,7 +59,6 @@ export interface TitleApi {
 	update(id: string, change: UpdateTitleRequest): Promise<TitleResponse>;
 	updateSeason(id: string, season: number, monitored: boolean): Promise<TitleResponse>;
 	updateEpisode(id: string, episodeId: string, monitored: boolean): Promise<TitleResponse>;
-	remove(id: string, deleteFiles: boolean): Promise<unknown>;
 	tint(posterUrl: string): Promise<string | undefined>;
 }
 
@@ -69,7 +67,6 @@ export const CATALOG_TITLE_API: TitleApi = {
 	update: (id, change) => updateTitle(id, change),
 	updateSeason: (id, season, monitored) => updateSeason(id, String(season), { monitored }),
 	updateEpisode: (id, episodeId, monitored) => updateEpisode(id, episodeId, { monitored }),
-	remove: (id, deleteFiles) => removeTitle(id, { deleteFiles }),
 	tint: posterTint
 };
 
@@ -81,15 +78,12 @@ function monitoringOf(seasons: SeasonResponse[]): Map<Monitorable, boolean> {
 
 type Monitorable = SeasonResponse | EpisodeResponse;
 
-/** One Title's page: loading, the optimistic Monitored switches and removal. */
+/** One Title's page: loading and the optimistic Monitored switches. */
 export class TitlePage {
 	status = $state(PageStatus.LOADING);
 	title = $state<TitleResponse | undefined>();
 	error = $state('');
 	tint = $state<string | undefined>();
-	confirmingRemove = $state(false);
-	deleteFiles = $state(false);
-	removing = $state(false);
 
 	readonly id: string;
 	readonly #api: TitleApi;
@@ -225,30 +219,5 @@ export class TitlePage {
 		const stops = TITLE_CHANGE_EVENTS.map((type) => live.on(type, refetchIfMine));
 		stops.push(live.onReset(() => void this.load()));
 		return () => stops.forEach((stop) => stop());
-	}
-
-	askToRemove(): void {
-		this.deleteFiles = false;
-		this.confirmingRemove = true;
-	}
-
-	cancelRemove(): void {
-		this.confirmingRemove = false;
-	}
-
-	/** Removes the Title; true when it is gone and the page should leave. */
-	async remove(): Promise<boolean> {
-		this.removing = true;
-		try {
-			await this.#api.remove(this.id, this.deleteFiles);
-			toast.success(`${this.title?.name ?? 'Title'} removed`);
-			this.confirmingRemove = false;
-			return true;
-		} catch (error) {
-			toast.error(apiErrorMessage(error, 'Could not remove the title.'));
-			return false;
-		} finally {
-			this.removing = false;
-		}
 	}
 }

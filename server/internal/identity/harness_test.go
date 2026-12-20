@@ -49,6 +49,7 @@ type env struct {
 	db       *db.DB
 	repo     *identity.Repository
 	jellyfin *fakes.JellyfinAuth
+	filter   *fakes.JellyfinFilter
 	checker  *fakes.ConnectionChecker
 	folders  *fakes.RootFolders
 	handler  http.Handler
@@ -63,7 +64,8 @@ func newEnv(t *testing.T) *env {
 	store := settings.NewStore(d)
 	checker := fakes.NewConnectionChecker()
 	folders := fakes.NewRootFolders()
-	service := identity.NewService(d, bus.New(), repo, jellyfin, store, nil)
+	filter := fakes.NewJellyfinFilter()
+	service := identity.NewService(d, bus.New(), repo, jellyfin, filter, store, nil)
 	setup := identity.NewSetupService(store, checker, folders)
 	controllers := []httpserver.Controller{identity.NewController(service, setup)}
 	e := &env{
@@ -71,6 +73,7 @@ func newEnv(t *testing.T) *env {
 		db:       d,
 		repo:     repo,
 		jellyfin: jellyfin,
+		filter:   filter,
 		checker:  checker,
 		folders:  folders,
 		handler:  httpserver.Build(config.Env{}, httpserver.ModeServe, controllers, service.Middleware).Mux,

@@ -2,6 +2,7 @@ package requests
 
 import (
 	"context"
+	"errors"
 
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
@@ -22,21 +23,63 @@ const (
 	handlerRegrabDone     = "requests.resolve-regrab-on-file-imported"
 	handlerSubtitlesDone  = "requests.resolve-rerun-on-subtitle-added"
 	handlerTitleRemoved   = "requests.close-issues-on-title-removed"
+	handlerRetag          = "requests.tag-on-file-changed"
 )
 
-// newTitleAddedHandler links the request a Title was added for.
+// newTitleAddedHandler links the request a Title was added for. A Title added without a request goes to
+// the admins.
 func newTitleAddedHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerTitleAdded,
 		EventTypes: []string{catalogapi.TypeTitleAdded},
 		Handle: func(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
 			added, err := bus.Decode[catalogapi.TitleAdded](ev)
-			if err != nil || added.RequestID == nil {
+			if err != nil {
 				return err
+			}
+			if added.RequestID == nil {
+				return s.AdoptTitle(ctx, tx, added.Title)
 			}
 			return s.LinkTitle(ctx, tx, *added.RequestID, added.Title)
 		},
 	}
+}
+
+// newRetagHandler tags the Title's Jellyfin items again after a file change. A movie whose file changed
+// name is a new Jellyfin item without tags.
+func newRetagHandler(s *Service) bus.Handler {
+	return bus.Handler{
+		Name:       handlerRetag,
+		EventTypes: []string{libraryapi.TypeFileImported, libraryapi.TypeFileRenamed, libraryapi.TypeFileTranscoded},
+		Handle: func(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
+			title, err := s.changedTitle(ctx, ev)
+			if err != nil || title == "" {
+				return err
+			}
+			return s.jobs.EnqueueTx(tx, tagTitleTask{Title: title})
+		},
+	}
+}
+
+// changedTitle is the Title of a changed file, or "" when Library no longer has the file.
+func (s *Service) changedTitle(ctx context.Context, ev bus.Event) (domain.TitleID, error) {
+	switch ev.Type {
+	case libraryapi.TypeFileImported:
+		imported, err := bus.Decode[libraryapi.FileImported](ev)
+		return imported.Title, err
+	case libraryapi.TypeFileRenamed:
+		renamed, err := bus.Decode[libraryapi.FileRenamed](ev)
+		return renamed.Title, err
+	}
+	transcoded, err := bus.Decode[libraryapi.FileTranscoded](ev)
+	if err != nil {
+		return "", err
+	}
+	file, err := s.library.File(ctx, transcoded.MediaFile)
+	if errors.Is(err, libraryapi.ErrNotFound) {
+		return "", nil
+	}
+	return file.Title, err
 }
 
 // newMonitoringHandler links a request to a Title that already existed, and otherwise picks up episodes
@@ -139,6 +182,9 @@ func newTitleRemovedHandler(s *Service) bus.Handler {
 		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
 			removed, err := bus.Decode[catalogapi.TitleRemoved](ev)
 			if err != nil {
+				return err
+			}
+			if err := s.repo.forgetOwners(tx, removed.Title); err != nil {
 				return err
 			}
 			return s.CloseForRemovedTitle(tx, removed.Title)

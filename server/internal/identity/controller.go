@@ -32,6 +32,7 @@ const (
 	quickConnectPollRoute = quickConnectRoute + "/{" + pathHandle + "}"
 	signOutRoute          = "/logout"
 	meRoute               = "/me"
+	preferencesRoute      = meRoute + "/preferences"
 	localPasswordRoute    = "/local-admin/password"
 	usersRoute            = "/users"
 	userRoute             = usersRoute + "/{" + pathUserID + "}"
@@ -88,8 +89,15 @@ type MeResponse struct {
 	Role        api.Role           `json:"role" validate:"required"`
 	Permissions domain.Permissions `json:"permissions" validate:"required"`
 	LocalAdmin  bool               `json:"localAdmin" validate:"required"`
+	// OnlyOwnTitles is true when the user sees only the titles in their library, in Jellyfin and in their
+	// notifications.
+	OnlyOwnTitles bool `json:"onlyOwnTitles" validate:"required"`
 	// SetupInProgress is true for an admin while the first-run wizard is not finished.
 	SetupInProgress bool `json:"setupInProgress" validate:"required"`
+}
+
+type PreferencesRequest struct {
+	OnlyOwnTitles bool `json:"onlyOwnTitles"`
 }
 
 type SignedOutResponse struct {
@@ -229,6 +237,11 @@ func (c *Controller) Register(server *fuego.Server) {
 		fuego.OptionSummary("The signed-in user and their permissions"),
 		fuego.OptionTags(tagIdentity),
 	)
+	fuego.Put(group, preferencesRoute, c.setPreferences,
+		fuego.OptionOperationID("setMyPreferences"),
+		fuego.OptionSummary("Save the signed-in user's choices; onlyOwnTitles also changes their Jellyfin account"),
+		fuego.OptionTags(tagIdentity),
+	)
 	fuego.Put(group, localPasswordRoute, c.changeLocalPassword,
 		fuego.OptionOperationID("changeLocalAdminPassword"),
 		fuego.OptionSummary("Change the local admin's password (local admin)"),
@@ -357,6 +370,22 @@ func (c *Controller) me(ctx fuego.ContextNoBody) (MeResponse, error) {
 	user, err := c.service.Me(ctx.Context(), principal)
 	if err != nil {
 		return MeResponse{}, err
+	}
+	return c.meWithSetup(ctx.Context(), user)
+}
+
+func (c *Controller) setPreferences(ctx fuego.ContextWithBody[PreferencesRequest]) (MeResponse, error) {
+	principal, err := signedIn(ctx.Context())
+	if err != nil {
+		return MeResponse{}, err
+	}
+	body, err := ctx.Body()
+	if err != nil {
+		return MeResponse{}, err
+	}
+	user, err := c.service.SetOnlyOwnTitles(ctx.Context(), principal, body.OnlyOwnTitles)
+	if err != nil {
+		return MeResponse{}, toProblem(err)
 	}
 	return c.meWithSetup(ctx.Context(), user)
 }
@@ -554,12 +583,13 @@ func signedIn(ctx context.Context) (domain.Principal, error) {
 
 func meResponse(u api.User) MeResponse {
 	return MeResponse{
-		ID:          u.ID,
-		Username:    u.Username,
-		DisplayName: u.DisplayName,
-		Role:        u.Role,
-		Permissions: u.Permissions,
-		LocalAdmin:  u.LocalAdmin,
+		ID:            u.ID,
+		Username:      u.Username,
+		DisplayName:   u.DisplayName,
+		Role:          u.Role,
+		Permissions:   u.Permissions,
+		LocalAdmin:    u.LocalAdmin,
+		OnlyOwnTitles: u.OnlyOwnTitles,
 	}
 }
 

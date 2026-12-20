@@ -5,7 +5,9 @@ import {
 	declineRequest,
 	getAcquisitionSettings,
 	getDiscoverDetail,
+	getMyLibrary,
 	listRequests,
+	removeFromMyLibrary,
 	retryRequest,
 	type CreateRequestRequest,
 	type DiscoverDetailResponse,
@@ -25,6 +27,10 @@ export interface RequestsApi {
 	decline(id: string, reason: string): Promise<RequestResponse>;
 	retry(id: string): Promise<RequestResponse>;
 	cancel(id: string): Promise<unknown>;
+	/** Removes a Title from the viewer's library; its files go when nobody else has it. */
+	removeFromLibrary(titleId: string): Promise<unknown>;
+	/** The IDs of the Titles in the viewer's library. */
+	myLibrary(): Promise<string[]>;
 	/** The default profile for new requests, from the admin-only acquisition settings. */
 	defaultProfile(): Promise<string>;
 	/** Name, year, poster and seasons of a movie or series, from Catalog. */
@@ -38,6 +44,8 @@ export const SDK_REQUESTS_API: RequestsApi = {
 	decline: (id, reason) => declineRequest(id, { reason }),
 	retry: (id) => retryRequest(id),
 	cancel: (id) => cancelRequest(id),
+	removeFromLibrary: (titleId) => removeFromMyLibrary(titleId),
+	myLibrary: async () => (await getMyLibrary()).titleIds,
 	defaultProfile: async () => (await getAcquisitionSettings()).defaultProfileId,
 	media: (kind, tmdbId) => getDiscoverDetail(kind, String(tmdbId))
 };

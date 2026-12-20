@@ -36,7 +36,10 @@
 	);
 	const note = $derived(request.declineReason || request.failureReason);
 	const hasActions = $derived(
-		page.canDecide(request) || page.canRetry(request) || page.canCancel(request)
+		page.canDecide(request) ||
+			page.canRetry(request) ||
+			page.canCancel(request) ||
+			page.canRemove(request)
 	);
 </script>
 
@@ -130,6 +133,16 @@
 					onclick={() => page.cancel(request)}
 				>
 					Cancel request
+				</Button>
+			{:else if page.canRemove(request)}
+				<Button
+					size="sm"
+					variant="outline"
+					class="col-span-2"
+					disabled={busy}
+					onclick={() => page.askToRemove(request)}
+				>
+					Remove from my library
 				</Button>
 			{/if}
 		</div>

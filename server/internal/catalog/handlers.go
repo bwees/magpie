@@ -14,11 +14,12 @@ import (
 )
 
 const (
-	handlerRequestApproved = "catalog.add-title-on-request-approved"
-	handlerTmdbHealth      = "catalog.resume-refresh-on-tmdb-healthy"
-	handlerFolderFound     = "catalog.match-on-folder-found"
-	handlerProfileDeleted  = "catalog.reassign-titles-on-profile-deleted"
-	handlerFileDeleted     = "catalog.unmonitor-on-root-folder-removed"
+	handlerRequestApproved  = "catalog.add-title-on-request-approved"
+	handlerTmdbHealth       = "catalog.resume-refresh-on-tmdb-healthy"
+	handlerFolderFound      = "catalog.match-on-folder-found"
+	handlerProfileDeleted   = "catalog.reassign-titles-on-profile-deleted"
+	handlerFileDeleted      = "catalog.unmonitor-on-root-folder-removed"
+	handlerLastOwnerRemoved = "catalog.remove-on-last-owner-removed"
 )
 
 // newFileDeletedHandler unmonitors what a removed root folder held, so Magpie does not download it again.
@@ -67,6 +68,22 @@ func newRequestApprovedHandler(s *Service, queue jobs.Enqueuer) bus.Handler {
 				return err
 			}
 			return queue.EnqueueTx(tx, addTitleTask{Request: req, Retries: addTitleRetries})
+		},
+	}
+}
+
+// newLastOwnerRemovedHandler queues the removal of a Title that no user keeps in their library. Removing
+// deletes cached images, which a handler can't do inside its transaction.
+func newLastOwnerRemovedHandler(queue jobs.Enqueuer) bus.Handler {
+	return bus.Handler{
+		Name:       handlerLastOwnerRemoved,
+		EventTypes: []string{requestsapi.TypeLastOwnerRemoved},
+		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+			removed, err := bus.Decode[requestsapi.LastOwnerRemoved](ev)
+			if err != nil {
+				return err
+			}
+			return queue.EnqueueTx(tx, removeTitleTask{Title: removed.Title})
 		},
 	}
 }

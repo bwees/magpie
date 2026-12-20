@@ -12,6 +12,7 @@ const (
 	TypeIssueCommented       = "requests.IssueCommented"
 	TypeIssueActionRequested = "requests.IssueActionRequested"
 	TypeIssueResolved        = "requests.IssueResolved"
+	TypeLastOwnerRemoved     = "requests.LastOwnerRemoved"
 )
 
 // IssueActionRequested.Action values.
@@ -80,6 +81,17 @@ type RequestCancelled struct {
 func (RequestCancelled) Type() string          { return TypeRequestCancelled }
 func (e RequestCancelled) AggregateID() string { return string(e.Request) }
 func (RequestCancelled) Durable() bool         { return true }
+
+// LastOwnerRemoved is durable: the last owner removed the Title from their library. Catalog removes the
+// Title, and Library deletes its files.
+type LastOwnerRemoved struct {
+	Title domain.TitleID `json:"title"`
+	User  domain.UserID  `json:"user"`
+}
+
+func (LastOwnerRemoved) Type() string          { return TypeLastOwnerRemoved }
+func (e LastOwnerRemoved) AggregateID() string { return string(e.Title) }
+func (LastOwnerRemoved) Durable() bool         { return true }
 
 // RequestAvailable is durable: every item in scope is available. Published once per request.
 type RequestAvailable struct {
@@ -156,5 +168,6 @@ func Messages() []domain.Message {
 		IssueCommented{},
 		IssueActionRequested{},
 		IssueResolved{},
+		LastOwnerRemoved{},
 	}
 }

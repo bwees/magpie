@@ -28,6 +28,11 @@ func TestRepositoryMeetsTheRequestsContract(t *testing.T) {
 					return err
 				}
 			}
+			for title, users := range f.Owners {
+				if _, err := repo.addOwners(tx, title, users); err != nil {
+					return err
+				}
+			}
 			for _, i := range f.Issues {
 				if err := repo.saveIssue(tx, fixtureIssue(i)); err != nil {
 					return err

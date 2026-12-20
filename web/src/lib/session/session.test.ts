@@ -17,6 +17,7 @@ function adminMe(setupInProgress: boolean): MeResponse {
 		displayName: 'admin',
 		role: 'ADMIN',
 		localAdmin: true,
+		onlyOwnTitles: false,
 		setupInProgress,
 		permissions: {
 			autoApproveMovies: true,
@@ -124,6 +125,7 @@ describe('title capabilities', () => {
 			username: 'user',
 			displayName: 'User',
 			localAdmin: false,
+			onlyOwnTitles: false,
 			role,
 			setupInProgress: false,
 			permissions: NO_PERMISSIONS

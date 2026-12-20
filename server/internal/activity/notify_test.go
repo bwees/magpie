@@ -173,6 +173,35 @@ func TestImportFailedNotifiesEnabledAdminsAndTheirSubscribedURLs(t *testing.T) {
 	}
 }
 
+func TestAnAdminWhoSeesOnlyTheirTitlesGetsNoticesOnlyForThem(t *testing.T) {
+	h := newHarness(t)
+	owner, other := h.admin("owner"), h.admin("other")
+	h.identity.Put(identityapi.User{ID: other.User, Username: "other", Role: identityapi.RoleAdmin, OnlyOwnTitles: true})
+	h.subscribe(other, api.KindImportFailed)
+	title := h.movie()
+	h.requests.PutOwners(title, []domain.UserID{owner.User})
+	h.jobs.sends()
+
+	importFailed(h, title)
+	h.deliver(requestsapi.RequestCreated{Request: domain.NewID[domain.RequestID](), User: owner.User, Kind: domain.MediaKindMovie})
+
+	if got := kindsOf(h.notifications(owner)); !slices.Equal(got, []string{api.KindRequestPending, api.KindImportFailed}) {
+		t.Errorf("the owner's notifications = %v, want the request and the failure", got)
+	}
+	if got := kindsOf(h.notifications(other)); !slices.Equal(got, []string{api.KindRequestPending}) {
+		t.Errorf("the other admin's notifications = %v, want only the request", got)
+	}
+	if sends := h.jobs.sends(); len(sends) != 0 {
+		t.Errorf("sends = %+v, want none to the other admin's URL", sends)
+	}
+
+	h.requests.PutOwners(title, []domain.UserID{owner.User, other.User})
+	importFailed(h, title)
+	if sends := h.jobs.sends(); len(sends) != 1 {
+		t.Errorf("sends = %+v, want one once the title is in the other admin's library", sends)
+	}
+}
+
 // Seed 13.
 func TestOptInKindsNeverGoInApp(t *testing.T) {
 	h := newHarness(t)

@@ -87,6 +87,8 @@ export class ScopePicker {
  */
 export class SearchRequests {
 	readonly requested = new SvelteSet<string>();
+	/** The Titles in the viewer's library. */
+	readonly owned = new SvelteSet<string>();
 	/** Cards with a request in flight. */
 	readonly sending = new SvelteSet<string>();
 	picker = $state<ScopePicker>();
@@ -98,19 +100,25 @@ export class SearchRequests {
 		this.#api = api;
 	}
 
-	/** Remembers the viewer's open requests, so their cards read Requested. */
+	/** Remembers the viewer's open requests and library, so their cards read Requested or In library. */
 	async load(): Promise<void> {
 		try {
-			const open = await this.#api.list(OPEN_STATUSES);
+			const [open, owned] = await Promise.all([
+				this.#api.list(OPEN_STATUSES),
+				this.#api.myLibrary()
+			]);
 			this.requested.clear();
 			for (const request of open.items) this.requested.add(mediaKey(request.kind, request.tmdbId));
+			this.owned.clear();
+			for (const titleId of owned) this.owned.add(titleId);
 		} catch {
 			// Cards stay requestable; a duplicate request answers 409 and is marked then.
 		}
 	}
 
+	/** A title in another user's library stays requestable, so the viewer can add it to their own. */
 	stateOf(item: DiscoverItemResponse): CardState {
-		if (item.inLibrary) return CardState.IN_LIBRARY;
+		if (item.inLibrary && item.titleId && this.owned.has(item.titleId)) return CardState.IN_LIBRARY;
 		return this.requested.has(mediaKey(item.kind, item.tmdbId))
 			? CardState.REQUESTED
 			: CardState.REQUESTABLE;
@@ -163,7 +171,7 @@ export class SearchRequests {
 					toast.info(`${item.name} is already requested`);
 					return true;
 				case RequestProblem.ALREADY_MONITORED:
-					toast.info(`${item.name} is already in the library`);
+					toast.info(`${item.name} is already in your library`);
 					return true;
 				default:
 					toast.error(apiErrorMessage(error, `Could not request ${item.name}.`));

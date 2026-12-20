@@ -221,6 +221,8 @@ describe('Requester home', () => {
 			decline: vi.fn(),
 			retry: vi.fn(),
 			cancel: vi.fn(),
+			removeFromLibrary: vi.fn(),
+			myLibrary: vi.fn(async () => []),
 			defaultProfile: vi.fn(),
 			media: vi.fn(async () => media({ name: 'Dune' }))
 		};

@@ -64,6 +64,7 @@ type Service struct {
 	bus           *bus.Bus
 	repo          *Repository
 	jellyfin      JellyfinAuth
+	filter        JellyfinFilter
 	store         *settings.Store
 	limiter       *signInLimiter
 	quickConnects *quickConnects
@@ -79,6 +80,7 @@ func NewService(
 	b *bus.Bus,
 	repo *Repository,
 	jellyfin JellyfinAuth,
+	filter JellyfinFilter,
 	store *settings.Store,
 	selfAuthenticated []httpserver.SelfAuthenticated,
 ) *Service {
@@ -87,6 +89,7 @@ func NewService(
 		bus:               b,
 		repo:              repo,
 		jellyfin:          jellyfin,
+		filter:            filter,
 		store:             store,
 		limiter:           newSignInLimiter(),
 		quickConnects:     newQuickConnects(),
@@ -268,6 +271,25 @@ func (s *Service) sessionWrite(ctx context.Context, fn func(tx *gorm.DB) error) 
 // Me returns the signed-in user with effective permissions.
 func (s *Service) Me(ctx context.Context, principal domain.Principal) (api.User, error) {
 	return s.repo.User(ctx, principal.User)
+}
+
+// SetOnlyOwnTitles saves the user's choice to see only the titles in their library. Their Jellyfin account
+// changes first, so a Jellyfin error leaves the choice as it was.
+func (s *Service) SetOnlyOwnTitles(ctx context.Context, principal domain.Principal, on bool) (api.User, error) {
+	user, err := s.repo.User(ctx, principal.User)
+	if err != nil {
+		return api.User{}, err
+	}
+	if user.JellyfinUserID != nil {
+		if err := s.filter.ShowOnlyOwnTitles(ctx, *user.JellyfinUserID, user.ID, on); err != nil {
+			return api.User{}, err
+		}
+	}
+	if err := s.db.Write(ctx, func(tx *gorm.DB) error { return s.repo.setOnlyOwnTitles(tx, user.ID, on) }); err != nil {
+		return api.User{}, err
+	}
+	user.OnlyOwnTitles = on
+	return user, nil
 }
 
 // ChangeLocalAdminPassword replaces the local admin's password and signs out their other sessions.

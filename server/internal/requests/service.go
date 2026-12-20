@@ -11,8 +11,10 @@ import (
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	identityapi "magpie/internal/identity/api"
+	libraryapi "magpie/internal/library/api"
 	"magpie/internal/platform/bus"
 	"magpie/internal/platform/db"
+	"magpie/internal/platform/jobs"
 	"magpie/internal/requests/api"
 
 	"go.uber.org/fx"
@@ -92,6 +94,9 @@ type ServiceParams struct {
 	Identity    identityapi.Reader
 	Catalog     catalogapi.Reader
 	Acquisition acquisitionapi.Reader
+	Library     libraryapi.Reader
+	Jobs        jobs.Enqueuer
+	Jellyfin    JellyfinTags
 }
 
 // Service owns every change to requests and the events that go with them.
@@ -102,6 +107,9 @@ type Service struct {
 	identity    identityapi.Reader
 	catalog     catalogapi.Reader
 	acquisition acquisitionapi.Reader
+	library     libraryapi.Reader
+	jobs        jobs.Enqueuer
+	jellyfin    JellyfinTags
 	now         func() time.Time
 }
 
@@ -113,12 +121,15 @@ func NewService(p ServiceParams) *Service {
 		identity:    p.Identity,
 		catalog:     p.Catalog,
 		acquisition: p.Acquisition,
+		library:     p.Library,
+		jobs:        p.Jobs,
+		jellyfin:    p.Jellyfin,
 		now:         time.Now,
 	}
 }
 
-// Create stores a request. Admins and users with the kind's auto-approve toggle are approved at once;
-// everyone else waits for an admin.
+// Create stores a request. Admins, users with the kind's auto-approve toggle, and users who ask for a scope
+// that Catalog already monitors for someone else are approved at once; everyone else waits for an admin.
 func (s *Service) Create(ctx context.Context, user domain.UserID, in NewRequest) (RequestView, error) {
 	in, err := in.normalized()
 	if err != nil {
@@ -128,7 +139,8 @@ func (s *Service) Create(ctx context.Context, user domain.UserID, in NewRequest)
 	if err != nil {
 		return RequestView{}, err
 	}
-	if err := s.checkNotMonitored(ctx, in); err != nil {
+	monitored, err := s.monitoredTitle(ctx, in)
+	if err != nil {
 		return RequestView{}, err
 	}
 	profile, err := s.acquisition.DefaultProfile(ctx)
@@ -148,12 +160,15 @@ func (s *Service) Create(ctx context.Context, user domain.UserID, in NewRequest)
 		Status:    api.StatusPending,
 		CreatedAt: now,
 	}
-	auto := requester.IsAdmin() || autoApproves(requester.Permissions, in.Kind)
+	auto := monitored != nil || requester.IsAdmin() || autoApproves(requester.Permissions, in.Kind)
 	if auto {
 		row.Status, row.DecidedBy, row.DecidedAt = api.StatusApproved, &user, &now
 	}
 	err = s.db.Write(ctx, func(tx *gorm.DB) error {
-		if err := s.checkNotRequested(ctx, tx, in); err != nil {
+		if err := s.checkNotOwned(tx, monitored, user); err != nil {
+			return err
+		}
+		if err := s.checkNotRequested(ctx, tx, user, in); err != nil {
 			return err
 		}
 		if err := s.repo.create(tx, row); err != nil {
@@ -197,49 +212,65 @@ func (in NewRequest) normalized() (NewRequest, error) {
 	return in, nil
 }
 
-// checkNotMonitored rejects a request whose whole scope Catalog already monitors.
-func (s *Service) checkNotMonitored(ctx context.Context, in NewRequest) error {
+// monitoredTitle returns the Title when Catalog already monitors the request's whole scope, else nil.
+func (s *Service) monitoredTitle(ctx context.Context, in NewRequest) (*domain.TitleID, error) {
 	title, err := s.catalog.TitleByTmdb(ctx, in.Kind, in.Tmdb)
 	if errors.Is(err, catalogapi.ErrNotFound) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if in.Kind == domain.MediaKindMovie {
-		if title.Monitored {
-			return ErrAlreadyMonitored
-		}
-		return nil
+		return monitoredIf(title.Monitored, title.ID), nil
 	}
 	episodes, err := s.catalog.Episodes(ctx, title.ID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if in.Scope == api.ScopeAllSeasons {
 		regular := slices.DeleteFunc(episodes, func(e catalogapi.Episode) bool { return e.Season == specialsSeason })
-		if title.MonitorFutureSeasons && allMonitored(regular) {
-			return ErrAlreadyMonitored
-		}
-		return nil
+		return monitoredIf(title.MonitorFutureSeasons && allMonitored(regular), title.ID), nil
 	}
 	for _, season := range in.Seasons {
 		inSeason := slices.DeleteFunc(slices.Clone(episodes), func(e catalogapi.Episode) bool { return e.Season != season })
 		if !allMonitored(inSeason) {
-			return nil
+			return nil, nil
 		}
 	}
-	return ErrAlreadyMonitored
+	return &title.ID, nil
+}
+
+func monitoredIf(monitored bool, title domain.TitleID) *domain.TitleID {
+	if !monitored {
+		return nil
+	}
+	return &title
+}
+
+// checkNotOwned rejects a request for a monitored Title that is already in the user's library.
+func (s *Service) checkNotOwned(tx *gorm.DB, monitored *domain.TitleID, user domain.UserID) error {
+	if monitored == nil {
+		return nil
+	}
+	owners, err := s.repo.owners(tx, *monitored)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(owners, user) {
+		return ErrAlreadyMonitored
+	}
+	return nil
 }
 
 func allMonitored(episodes []catalogapi.Episode) bool {
 	return len(episodes) > 0 && !slices.ContainsFunc(episodes, func(e catalogapi.Episode) bool { return !e.Monitored })
 }
 
-// checkNotRequested rejects a request an open one already covers. A request whose Title was removed from
-// Catalog is history and covers nothing.
-func (s *Service) checkNotRequested(ctx context.Context, tx *gorm.DB, in NewRequest) error {
-	candidates, err := s.repo.requests(tx, requestFilter{Statuses: openStatuses, Kind: &in.Kind, Tmdb: &in.Tmdb})
+// checkNotRequested rejects a request that an open request of the same user already covers. A request
+// whose Title was removed from Catalog is history and covers nothing.
+func (s *Service) checkNotRequested(ctx context.Context, tx *gorm.DB, user domain.UserID, in NewRequest) error {
+	candidates, err := s.repo.requests(tx, requestFilter{Statuses: openStatuses, User: &user, Kind: &in.Kind, Tmdb: &in.Tmdb})
 	if err != nil {
 		return err
 	}
@@ -483,6 +514,9 @@ func (s *Service) LinkTitle(ctx context.Context, tx *gorm.DB, id domain.RequestI
 	if row.Status == api.StatusApproved {
 		row.Status = api.StatusProcessing
 	}
+	if err := s.own(tx, title, []domain.UserID{row.UserID}); err != nil {
+		return err
+	}
 	return s.track(ctx, tx, row)
 }
 
@@ -501,6 +535,7 @@ func (s *Service) ExtendItems(ctx context.Context, tx *gorm.DB, title domain.Tit
 }
 
 // track stores the request's items in scope and saves it. A new item makes an AVAILABLE request partial again.
+// Items whose files are already in the library count as available at once.
 func (s *Service) track(ctx context.Context, tx *gorm.DB, row requestRow) error {
 	items, err := s.itemsInScope(ctx, row)
 	if err != nil {
@@ -513,7 +548,38 @@ func (s *Service) track(ctx context.Context, tx *gorm.DB, row requestRow) error 
 	if added && row.Status == api.StatusAvailable {
 		row.Status = api.StatusPartiallyAvailable
 	}
-	return s.repo.save(tx, row)
+	if err := s.repo.save(tx, row); err != nil {
+		return err
+	}
+	return s.markInLibrary(ctx, tx, row)
+}
+
+// markInLibrary marks the request's items whose files Library already has, then settles the request.
+func (s *Service) markInLibrary(ctx context.Context, tx *gorm.DB, row requestRow) error {
+	var episodes []domain.EpisodeID
+	if row.Kind == domain.MediaKindSeries {
+		found, err := s.library.AvailableEpisodes(ctx, *row.TitleID)
+		if err != nil || len(found) == 0 {
+			return err
+		}
+		episodes = found
+	} else if files, err := s.library.FilesForTitle(ctx, *row.TitleID); err != nil || len(files) == 0 {
+		return err
+	}
+	return s.markItems(tx, row.ID, episodes, s.now().UTC())
+}
+
+// markItems sets availableAt on the request's movie item when episodes is nil, else on those episodes'
+// items, then settles the request.
+func (s *Service) markItems(tx *gorm.DB, id domain.RequestID, episodes []domain.EpisodeID, now time.Time) error {
+	if err := s.repo.markItemsAvailable(tx, id, episodes, now); err != nil {
+		return err
+	}
+	counted, err := s.repo.request(tx, id)
+	if err != nil {
+		return err
+	}
+	return s.settle(tx, counted, now)
 }
 
 // MarkAvailable records that a Title's movie or episodes are available, then moves each approved
@@ -530,14 +596,7 @@ func (s *Service) MarkAvailable(tx *gorm.DB, title domain.TitleID, episodes []do
 		if row.Kind == domain.MediaKindSeries {
 			confirmed = append([]domain.EpisodeID{}, episodes...)
 		}
-		if err := s.repo.markItemsAvailable(tx, row.ID, confirmed, now); err != nil {
-			return err
-		}
-		counted, err := s.repo.request(tx, row.ID)
-		if err != nil {
-			return err
-		}
-		if err := s.settle(tx, counted, now); err != nil {
+		if err := s.markItems(tx, row.ID, confirmed, now); err != nil {
 			return err
 		}
 	}
