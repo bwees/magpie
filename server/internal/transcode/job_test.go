@@ -342,8 +342,6 @@ func TestVerifiedUploadPublishesTranscodeVerified(t *testing.T) {
 	}
 }
 
-// A subtitle the spec drops can run past the video and make the source's container longer than the
-// output's.
 func TestASourceFFprobeCantReadFailsTheAttempt(t *testing.T) {
 	f := newFixture(t)
 	file := f.addFile(h264Movie(0))
@@ -361,19 +359,19 @@ func TestASourceFFprobeCantReadFailsTheAttempt(t *testing.T) {
 	}
 }
 
-func TestVerifyComparesTheVideoDurations(t *testing.T) {
+// A subtitle the spec drops can run past the video and make the source's container longer than the
+// output's.
+func TestVerifyComparesTheVideoEnds(t *testing.T) {
 	f := newFixture(t)
 	info := h264Movie(0)
 	info.Duration = movieLength + 6*time.Second
-	info.Streams[0].Duration = movieLength
 	file := f.addFile(info)
 	f.cutoff(file, domain.OriginDownload)
 	a, _ := f.connect(capableHello("gpu-a"))
 	spec := f.lease(a)
 	f.uploadAndReport(a, spec, []byte("hevc output"))
-	output := hevcOutput()
-	output.Streams[0].Duration = movieLength
-	f.prober.set(f.job(spec.Job).StagingPath, output)
+	f.prober.set(f.job(spec.Job).StagingPath, hevcOutput())
+	f.prober.videoEnds[file.Path] = movieLength
 
 	f.runVerify()
 

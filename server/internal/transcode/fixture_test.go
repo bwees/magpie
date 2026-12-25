@@ -89,7 +89,7 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{
 		t: t, db: d, clock: clock, bus: b, store: store, service: service, hub: hub, gate: gate, lifetime: lifetime,
 		library: librarytest.NewFake(librarytest.Fixture{}), catalog: catalogtest.NewFake(catalogtest.Fixture{}),
-		prober: &testProber{infos: map[string]libraryapi.MediaInfo{}}, queue: queue, root: t.TempDir(),
+		prober: &testProber{infos: map[string]libraryapi.MediaInfo{}, videoEnds: map[string]time.Duration{}}, queue: queue, root: t.TempDir(),
 	}
 	f.knownEncoder(agentproto.CapEncHEVC10)
 	f.jobs = NewJobService(JobDeps{
@@ -137,6 +137,8 @@ func (osFileStat) Stat(path string) (FileInfo, error) {
 type testProber struct {
 	mu    sync.Mutex
 	infos map[string]libraryapi.MediaInfo
+	// videoEnds holds the files whose video ends before the file does.
+	videoEnds map[string]time.Duration
 }
 
 func (p *testProber) set(path string, info libraryapi.MediaInfo) {
@@ -159,6 +161,16 @@ func (p *testProber) Probe(_ context.Context, path string) (libraryapi.MediaInfo
 		return libraryapi.MediaInfo{}, fmt.Errorf("probe %s: %w", path, fs.ErrNotExist)
 	}
 	return info, nil
+}
+
+func (p *testProber) VideoEnd(ctx context.Context, path string) (time.Duration, error) {
+	info, err := p.Probe(ctx, path)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if end, ok := p.videoEnds[path]; ok {
+		return end, err
+	}
+	return info.Duration, err
 }
 
 type testQueue struct {

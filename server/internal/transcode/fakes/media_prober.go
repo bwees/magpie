@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	libraryapi "magpie/internal/library/api"
 	"magpie/internal/platform/scripted"
@@ -45,4 +46,10 @@ func (p *MediaProber) Probe(ctx context.Context, path string) (libraryapi.MediaI
 		return libraryapi.MediaInfo{}, ErrUnreadable
 	}
 	return info, nil
+}
+
+// VideoEnd ends each file's video with the file.
+func (p *MediaProber) VideoEnd(ctx context.Context, path string) (time.Duration, error) {
+	info, err := p.Probe(ctx, path)
+	return info.Duration, err
 }

@@ -42,7 +42,9 @@ func (e *Encoder) Verify(ctx context.Context, job Job) (agentproto.VerifyReport,
 	if err != nil {
 		return report, nil
 	}
-	report.DurationDelta = out.VideoDuration() - job.Source.VideoDuration()
+	if report.DurationDelta, err = e.durationDelta(ctx, job, output); err != nil {
+		return report, err
+	}
 	report.StreamMapOK = streamMapOK(job, out)
 	if report.FrameDelta, err = e.frameDelta(ctx, job, output); err != nil {
 		return report, err
@@ -139,6 +141,16 @@ func matroskaCodec(codec string) string {
 		return "subrip"
 	}
 	return codec
+}
+
+// durationDelta is how many seconds later the output's video ends than the source's.
+func (e *Encoder) durationDelta(ctx context.Context, job Job, output Input) (float64, error) {
+	source, err := e.videoEnd(ctx, job.Input)
+	if err != nil {
+		return 0, err
+	}
+	encoded, err := e.videoEnd(ctx, output)
+	return (encoded - source).Seconds(), err
 }
 
 // frameDelta compares the video frame counts, for constant-rate sources only.

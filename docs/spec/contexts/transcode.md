@@ -479,7 +479,7 @@ The agent runs these on start and on `Retest` (`agent/probe`). It never trusts `
      - It runs on the GPU (`-hwaccel X -hwaccel_output_format X`, frames never leave the device) when the device passed the decode test for the output's codec (`DEC_HEVC_10` for HEVC 10-bit); otherwise, and for AV1, on the CPU.
      - A GPU check that fails before ffmpeg writes its first frame runs again on the CPU: the device or its decoder didn't open, which says nothing about the file. One that fails after a frame found an error in the file and fails the check.
      - A server whose `Welcome` doesn't list `CHECKING` in `Stages` would cancel a job in a stage it doesn't know, so the agent reports the check to it as `ENCODING` at 100%.
-   - Video stream duration within ±1 s. A dropped subtitle can run past the video, so the container duration is only the fallback.
+   - The video ends within ±1 s of the source's, by its last packet. A subtitle can run past the video and make the container longer, and some files carry no duration per stream.
    - Frame count within ±1 for CFR sources.
    - Stream map matches the spec.
    - `streamhash` of copied streams equals the source.
@@ -637,7 +637,7 @@ CHECKING → NOT_WORTH_IT    (agent outcome; recorded as skip, TranscodeSkipped{
 These checks run as the backlite job `transcode.verify-upload`, queued in the transaction that moves the job to `VERIFYING`.
 
 1. The upload digest matches `VerifyReport.SHA256`.
-2. ffprobe on the staged file and the source: codec and bit depth as specified, video stream duration within ±1 s of the source.
+2. ffprobe on the staged file and the source: codec and bit depth as specified, and the last video packet ends within ±1 s of the source's.
 3. The source ETag now (from `FileStat` on the `library.Reader` path) equals the leased `source_etag`. A mismatch fails with `SOURCE_CHANGED`: no retry, the job is re-evaluated later if `CutoffMet` arrives again.
 4. Publish `TranscodeVerified`. Library re-checks the ETag, swaps atomically, and publishes `FileTranscoded` (job → `SWAPPED`) or `TranscodeSwapRejected` (job → `FAILED`, see consumed events).
 5. Whisper: the upload digest matches, and the staged SRT parses and has ≥ 1 cue. Then publish `WhisperCompleted` and mark the job `COMPLETED`; the staged file stays for Subtitles to move. An invalid or empty SRT fails the job without a retry (Whisper would hear the same audio again). A file without audio fails at offer time.

@@ -28,8 +28,6 @@ const (
 
 	// transcodedExtension is the container every transcode produces.
 	transcodedExtension = ".mkv"
-	// maxDurationDrift is how far the staged file's runtime may stray from the original's.
-	maxDurationDrift = time.Second
 )
 
 // swapTask swaps one verified transcode into the library.
@@ -146,9 +144,6 @@ func (s *Service) checkSwap(ctx context.Context, file storedFile, v transcodeapi
 	}
 	if err != nil {
 		return fail(err)
-	}
-	if drift := staged.Duration - file.MediaInfo.Duration; drift.Abs() > maxDurationDrift {
-		return fail(reject(api.SwapProbeFailed, "the transcode runs "+drift.String()+" off the original"))
 	}
 	if !keptStreams(file.MediaInfo, staged, v.Stats) {
 		return fail(reject(api.SwapProbeFailed, "the transcode doesn't have the streams the job kept"))

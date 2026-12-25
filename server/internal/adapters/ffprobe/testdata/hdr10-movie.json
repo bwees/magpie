@@ -10,7 +10,7 @@
             "color_transfer": "smpte2084",
             "start_time": "0.000000",
             "disposition": { "default": 1, "forced": 0 },
-            "tags": { "language": "eng", "BPS": "24000000", "DURATION": "02:35:10.000000000" }
+            "tags": { "language": "eng", "BPS": "24000000" }
         },
         {
             "index": 1,

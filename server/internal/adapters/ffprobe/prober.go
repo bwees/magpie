@@ -85,19 +85,36 @@ func (p *Prober) Probe(ctx context.Context, path string) (api.MediaInfo, error) 
 	return out.mediaInfo(), nil
 }
 
+// VideoEnd is when the file's video ends, whatever its other streams and tags say.
+func (p *Prober) VideoEnd(ctx context.Context, path string) (time.Duration, error) {
+	raw, err := p.output(ctx, path, streamtime.VideoEndArgs())
+	if err != nil {
+		return 0, err
+	}
+	return streamtime.VideoEnd(raw)
+}
+
 func (p *Prober) run(ctx context.Context, path, probeSize string, extra ...string) (probeOutput, error) {
 	args := append([]string{"-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-probesize", probeSize}, extra...)
+	raw, err := p.output(ctx, path, args)
+	if err != nil {
+		return probeOutput{}, err
+	}
+	return decode(raw)
+}
+
+func (p *Prober) output(ctx context.Context, path string, args []string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, p.binary, append(args, path)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	raw, err := cmd.Output()
 	if errors.Is(err, exec.ErrNotFound) {
-		return probeOutput{}, fmt.Errorf("%w: %w", ErrNotInstalled, err)
+		return nil, fmt.Errorf("%w: %w", ErrNotInstalled, err)
 	}
 	if err != nil {
-		return probeOutput{}, fmt.Errorf("%w: %s: %w: %s", library.ErrProbeFailed, path, err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("%w: %s: %w: %s", library.ErrProbeFailed, path, err, strings.TrimSpace(stderr.String()))
 	}
-	return decode(raw)
+	return raw, nil
 }
 
 func decode(raw []byte) (probeOutput, error) {
@@ -131,7 +148,6 @@ type probeStream struct {
 	BitRate          string            `json:"bit_rate"`
 	ColorTransfer    string            `json:"color_transfer"`
 	StartTime        string            `json:"start_time"`
-	Duration         string            `json:"duration"`
 	Disposition      map[string]int    `json:"disposition"`
 	Tags             map[string]string `json:"tags"`
 	SideData         []struct {
@@ -157,7 +173,7 @@ func (o probeOutput) mediaInfo() api.MediaInfo {
 			Forced: s.Disposition["forced"] > 0, Default: s.Disposition["default"] > 0,
 			Image:    kind == api.StreamSubtitle && slices.Contains(imageSubtitleCodecs, s.CodecName),
 			Channels: s.Channels, BitDepth: s.bitDepth(), BitrateKbps: kilobits(cmp.Or(s.BitRate, s.Tags[bitrateTag])),
-			StartTime: seconds(s.StartTime), Duration: streamtime.Of(s.Duration, s.Tags),
+			StartTime: seconds(s.StartTime),
 		}
 		info.Streams = append(info.Streams, stream)
 		if kind == api.StreamVideo && info.Width == 0 {
