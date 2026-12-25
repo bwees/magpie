@@ -252,10 +252,10 @@ func (s *RequestService) Approve(ctx context.Context, admin domain.UserID, id do
 	if err != nil {
 		return RequestView{}, err
 	}
-	return s.decide(ctx, id, domain.StatusPending, func(ctx context.Context, row *models.RequestRow) error {
+	return s.decide(ctx, id, domain.StatusPending, func(row *models.RequestRow) domain.Message {
 		now := s.clock.Now().UTC()
 		row.Status, row.ProfileID, row.DecidedBy, row.DecidedAt = domain.StatusApproved, chosen, &admin, &now
-		return s.publish(ctx, approved(*row, admin, false))
+		return approved(*row, admin, false)
 	})
 }
 
@@ -272,27 +272,28 @@ func (s *RequestService) profileFor(ctx context.Context, profile *domain.Profile
 
 // Decline declines a pending request.
 func (s *RequestService) Decline(ctx context.Context, admin domain.UserID, id domain.RequestID, reason string) (RequestView, error) {
-	return s.decide(ctx, id, domain.StatusPending, func(ctx context.Context, row *models.RequestRow) error {
+	return s.decide(ctx, id, domain.StatusPending, func(row *models.RequestRow) domain.Message {
 		now := s.clock.Now().UTC()
 		row.Status, row.DecidedBy, row.DecidedAt = domain.StatusDeclined, &admin, &now
 		if reason != "" {
 			row.DeclineReason = &reason
 		}
-		return s.publish(ctx, events.RequestDeclined{Request: row.ID, User: row.UserID, Reason: reason})
+		return events.RequestDeclined{Request: row.ID, User: row.UserID, Reason: reason}
 	})
 }
 
 // Retry approves a failed request again, so Catalog tries to add its Title once more.
 func (s *RequestService) Retry(ctx context.Context, admin domain.UserID, id domain.RequestID) (RequestView, error) {
-	return s.decide(ctx, id, domain.StatusFailed, func(ctx context.Context, row *models.RequestRow) error {
+	return s.decide(ctx, id, domain.StatusFailed, func(row *models.RequestRow) domain.Message {
 		now := s.clock.Now().UTC()
 		row.Status, row.DecidedBy, row.DecidedAt, row.FailureReason = domain.StatusApproved, &admin, &now, nil
-		return s.publish(ctx, approved(*row, admin, false))
+		return approved(*row, admin, false)
 	})
 }
 
-// decide changes a request that must be in status from, then saves it.
-func (s *RequestService) decide(ctx context.Context, id domain.RequestID, from domain.RequestStatus, change func(ctx context.Context, row *models.RequestRow) error) (RequestView, error) {
+// decide changes a request that must be in status from, saves it, and publishes the event of the change. The save
+// comes first, because a handler can link the request to its Title at once.
+func (s *RequestService) decide(ctx context.Context, id domain.RequestID, from domain.RequestStatus, change func(row *models.RequestRow) domain.Message) (RequestView, error) {
 	err := s.db.Write(ctx, func(ctx context.Context) error {
 		row, err := s.requests.RequestRow(ctx, id)
 		if err != nil {
@@ -301,10 +302,11 @@ func (s *RequestService) decide(ctx context.Context, id domain.RequestID, from d
 		if row.Status != from {
 			return domain.ErrWrongStatus.With("request is %s", row.Status)
 		}
-		if err := change(ctx, &row); err != nil {
+		decided := change(&row)
+		if err := s.requests.Save(ctx, row); err != nil {
 			return err
 		}
-		return s.requests.Save(ctx, row)
+		return s.publish(ctx, decided)
 	})
 	if err != nil {
 		return RequestView{}, err

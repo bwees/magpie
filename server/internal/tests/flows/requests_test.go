@@ -76,18 +76,21 @@ func TestRequesterSocketGetsOnlyTheirOwnRequestEvents(t *testing.T) {
 	}
 }
 
-func TestApprovedRequestFollowsCatalogToProcessing(t *testing.T) {
+// Catalog fetches the Title for the first request, and already has it for the second one.
+func TestApprovedRequestsFollowCatalogToProcessing(t *testing.T) {
 	f := newRequestFlow(t)
-	pending := f.request(f.alice, duneTmdb)
-	if pending.Status != domain.StatusPending {
-		t.Fatalf("status = %s, want PENDING", pending.Status)
-	}
+	pending := []dtos.RequestResponse{f.request(f.alice, duneTmdb), f.request(f.bob, duneTmdb)}
 
-	f.approve(pending.ID)
-	f.Settle()
+	for _, request := range pending {
+		if request.Status != domain.StatusPending {
+			t.Fatalf("status = %s, want PENDING", request.Status)
+		}
+		f.approve(request.ID)
+		f.Settle()
 
-	got := f.alice.Get[dtos.RequestResponse](requestsPath+"/"+string(pending.ID), nil)
-	if got.Status != domain.StatusProcessing || got.TitleID == nil || got.TotalItems != 1 {
-		t.Errorf("request = %+v, want PROCESSING with its Title linked", got)
+		got := f.admin.Get[dtos.RequestResponse](requestsPath+"/"+string(request.ID), nil)
+		if got.Status != domain.StatusProcessing || got.TitleID == nil || got.TotalItems != 1 {
+			t.Errorf("request = %+v, want PROCESSING with its Title linked", got)
+		}
 	}
 }

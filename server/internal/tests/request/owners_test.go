@@ -191,6 +191,7 @@ func TestTagTitleSendsTheOwnersAndIgnoresAGoneTitle(t *testing.T) {
 	}
 
 	h.catalog.RemoveTitle(title)
+	h.app.Settle() // the library also gets its tags at the start
 	h.jellyfin.err = clients.ErrNotInJellyfin
 	if err := h.service.TagTitle(context.Background(), services.TagTitle{Title: title}); err != nil {
 		t.Errorf("a removed title = %v, want nothing to do", err)
@@ -202,6 +203,7 @@ func TestTagLibraryGivesTitlesWithoutAnOwnerToTheAdmins(t *testing.T) {
 	orphan := h.movieTitle(duneTmdb, true)
 	owned, _ := h.series(severanceTmdb, [2]int{1, 1})
 	h.own(owned, h.requester.User)
+	h.app.Settle() // the library also gets its tags at the start
 	h.jellyfin.err = clients.ErrJellyfinOff
 
 	if err := h.service.TagLibrary(context.Background()); err != nil {
