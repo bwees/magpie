@@ -113,7 +113,8 @@ run = "pnpm check"
 [tasks."test:server"]
 description = "Run the Go server tests"
 dir = "server"
-run = "go test -race ./..."
+# SQLite is one large translated program, and the race detector makes it too slow for the time limits of the flow tests.
+run = "go test -race -gcflags='github.com/ncruces/go-sqlite3-wasm/...=-race=false' ./..."
 
 [tasks."test:jellyfin"]
 description = "Run the live tests against a real Jellyfin in a container (needs Docker, or Podman with DOCKER_HOST set; see internal/adapters/jellyfin/jellyfintest)"
