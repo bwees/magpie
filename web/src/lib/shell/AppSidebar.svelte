@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import Bird from '@lucide/svelte/icons/bird';
+	import Logo from '$lib/components/Logo.svelte';
 	import * as Sidebar from '$lib/components/ui/sidebar';
 	import { ownsPath, Route, sidebarGroupsFor } from '$lib/navigation/nav';
 	import { getSession } from '$lib/session/session.svelte';
@@ -19,11 +19,7 @@
 				<Sidebar.MenuButton size="lg">
 					{#snippet child({ props })}
 						<a href={Route.HOME} {...props}>
-							<span
-								class="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground"
-							>
-								<Bird class="size-4" />
-							</span>
+							<Logo class="size-8!" />
 							<span class="font-semibold">Magpie</span>
 						</a>
 					{/snippet}
