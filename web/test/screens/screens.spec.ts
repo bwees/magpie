@@ -88,6 +88,7 @@ async function openProblemMenu(page: Page): Promise<void> {
 	await settleAnimations(menu);
 }
 
+const FIRST_AIR_DATE = 'Sep 19, 2026';
 const FAILED_EPISODE_STATUS = 'S02E01: Subtitles failed';
 
 /** Opens the step details of the episode whose Spanish subtitle search failed. */
@@ -403,14 +404,17 @@ const REQUESTS_PATH = '/api/requests';
 const SEASON_REQUEST_MONITORED = 1;
 const SEASON_REQUEST_FREE = 2;
 
-test('a phone puts the episode facts and status under the episode title', async ({
+test('a phone puts the air date under the episode title and the status beside it', async ({
 	page
 }, info) => {
 	test.skip(!isPhone(info), 'phone layout only');
 	await visit(page, `/titles/${SERIES_ID}`);
 	const title = await page.getByText('Good News About Hell').first().boundingBox();
+	const date = await page.getByText(FIRST_AIR_DATE).first().boundingBox();
 	const icon = await page.getByRole('button', { name: FAILED_EPISODE_STATUS }).boundingBox();
-	expect(icon?.y ?? 0).toBeGreaterThan((title?.y ?? 0) + (title?.height ?? 0));
+	const titleBottom = (title?.y ?? 0) + (title?.height ?? 0);
+	expect(date?.y ?? 0).toBeGreaterThanOrEqual(titleBottom);
+	expect(icon?.y ?? Infinity).toBeLessThan(titleBottom);
 });
 
 test('a requester sees no admin or file controls on a title (LB05)', async ({ page }) => {

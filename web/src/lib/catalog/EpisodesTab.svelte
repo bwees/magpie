@@ -15,7 +15,7 @@
 	import type { EpisodeResponse, MediaFileResponse, SeasonResponse } from '$lib/sdk';
 	import type { SearchTarget } from '$lib/search/search-target';
 	import { cn } from '$lib/utils';
-	import { episodeCode, newestSeasonsFirst, seasonLabel } from './episodes';
+	import { airDateLabel, episodeCode, newestSeasonsFirst, seasonLabel } from './episodes';
 	import { EpisodeList } from './episode-list.svelte';
 	import PipelineStatusIcon from './PipelineStatusIcon.svelte';
 	import RowMenu from './RowMenu.svelte';
@@ -68,12 +68,13 @@
 		};
 	}
 
-	/** A phone puts the name on the first line and the facts with the status on the second. */
+	/** On a phone, a season puts its name on the first line and the facts with the status on the second. */
 	const ROW =
 		'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 px-2 py-2 sm:flex sm:px-3';
 	const TOGGLE = 'flex min-w-0 items-center gap-2 text-left sm:flex-1';
-	const FACTS = 'col-start-1 flex min-w-0 items-center gap-2 sm:justify-end';
+	const FACTS = 'col-start-1 flex min-w-0 items-center gap-2 pl-6 sm:justify-end sm:pl-0';
 	const MENU = 'col-start-2 row-span-2 row-start-1';
+	const AIR_DATE = 'shrink-0 text-xs text-muted-foreground/75 tabular-nums sm:mr-6 sm:w-24';
 	const CHEVRON = 'size-4 shrink-0 text-muted-foreground transition-transform';
 </script>
 
@@ -102,10 +103,6 @@
 						pipeline.episodeStatus(episode.id, facts(episode))
 					)}
 					{@const summary = seasonStatus(statuses)}
-					{@const seasonFacts = fileFacts(
-						seasonFiles(season),
-						season.episodes.map((episode) => pipeline.row(episode.id))
-					)}
 					<section aria-label={label}>
 						<div class={cn(ROW, 'bg-muted/30')}>
 							<button
@@ -117,15 +114,15 @@
 								<ChevronRight class={cn(CHEVRON, open && 'rotate-90')} />
 								<span class="type-section">{label}</span>
 							</button>
-							<div class={cn(FACTS, 'pl-6 sm:pl-0')}>
-								<span class="type-meta truncate">{seasonFacts}</span>
+							<div class={FACTS}>
+								<span class="type-meta truncate">{fileFacts(seasonFiles(season))}</span>
 								{#if loading}
 									<Skeleton class="h-5 w-24" />
 								{:else if season.episodes.length > 0}
-									<span class="flex shrink-0 items-center gap-1.5">
-										<PipelineStatusIcon stage={summary.stage} label={summary.label} name={label} />
-										<span class="type-meta tabular-nums">{summary.label}</span>
-									</span>
+									<span class="type-meta ml-auto shrink-0 tabular-nums sm:ml-4"
+										>{summary.label}</span
+									>
+									<PipelineStatusIcon stage={summary.stage} label={summary.label} name={label} />
 								{/if}
 							</div>
 							{#if (manageFiles && season.episodes.length > 0) || canManageTitle}
@@ -155,35 +152,34 @@
 										{@const expanded = list.isEpisodeOpen(episode.id)}
 										{@const episodeFiles = files.forEpisode(episode.id)}
 										<li>
-											<div class={cn(ROW, 'pl-4 sm:pl-6')}>
+											<div class="flex items-center gap-2 py-2 pr-2 pl-4 sm:pr-3 sm:pl-6">
 												<button
 													type="button"
-													class={TOGGLE}
+													class={cn(TOGGLE, 'flex-1')}
 													aria-expanded={expanded}
 													aria-label="Files of {code}"
 													onclick={() => list.toggleEpisode(episode.id)}
 												>
 													<ChevronRight class={cn(CHEVRON, expanded && 'rotate-90')} />
 													<span class="type-meta w-5 shrink-0 tabular-nums">{episode.number}</span>
-													<span class="type-row truncate">{episode.name || 'TBA'}</span>
-												</button>
-												<div class={cn(FACTS, 'pl-13 sm:pl-0')}>
-													<span class="type-meta truncate">
-														{fileFacts(episodeFiles, pipeline.row(episode.id))}
+													<span class="grid min-w-0 flex-1 sm:flex sm:items-center sm:gap-6">
+														<span class="type-row truncate sm:flex-1">{episode.name || 'TBA'}</span>
+														<span class={AIR_DATE}>{airDateLabel(episode.airDate)}</span>
 													</span>
-													{#if loading}
-														<Skeleton class="size-6 rounded-full" />
-													{:else}
-														<PipelineStatusIcon
-															stage={status.stage}
-															label={status.label}
-															name={code}
-															row={pipeline.row(episode.id)}
-														/>
-													{/if}
-												</div>
+												</button>
+												{#if loading}
+													<Skeleton class="size-5 rounded-full sm:size-6" />
+												{:else}
+													<PipelineStatusIcon
+														stage={status.stage}
+														label={status.label}
+														name={code}
+														row={pipeline.row(episode.id)}
+														files={episodeFiles}
+													/>
+												{/if}
 												{#if manageFiles || canManageTitle || canReportIssues}
-													<RowMenu label="Actions for {code}" class={MENU}>
+													<RowMenu label="Actions for {code}">
 														{#if manageFiles}
 															{@render searchItems(target([episode], code))}
 														{/if}

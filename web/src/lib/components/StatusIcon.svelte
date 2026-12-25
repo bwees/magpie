@@ -15,6 +15,7 @@
 	let {
 		stage,
 		label,
+		name,
 		detail,
 		size = StatusSize.DEFAULT,
 		class: className
@@ -22,7 +23,9 @@
 		stage: StatusStage;
 		/** The tooltip and screen reader text, such as "Downloading 42%". The stage name by default. */
 		label?: string;
-		/** More lines under the label, such as the release or the reason for a failure. */
+		/** What the icon is for, "S04E02". It starts the screen reader text only. */
+		name?: string;
+		/** Replaces the label in the popover, such as the steps of an episode. */
 		detail?: Snippet;
 		size?: StatusSize;
 		class?: string;
@@ -33,12 +36,12 @@
 	const text = $derived(label ?? style.label);
 </script>
 
-<DetailPopover class="w-auto max-w-72 px-3 py-2" align="center" side="top">
+<DetailPopover class={detail ? 'w-80 p-4' : 'w-auto max-w-72 px-3 py-2'} align="center" side="top">
 	{#snippet trigger(props)}
 		<button
 			{...props}
 			type="button"
-			aria-label={text}
+			aria-label={name ? `${name}: ${text}` : text}
 			data-slot="status-icon"
 			data-stage={stage}
 			class={cn(
@@ -51,8 +54,9 @@
 			<Icon class={cn(GLYPH_SIZE_CLASSES[size], style.running && 'motion-safe:animate-spin')} />
 		</button>
 	{/snippet}
-	<p class="type-row">{text}</p>
 	{#if detail}
 		<div class="type-meta">{@render detail()}</div>
+	{:else}
+		<p class="type-row">{text}</p>
 	{/if}
 </DetailPopover>

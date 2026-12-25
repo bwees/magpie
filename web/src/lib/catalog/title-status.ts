@@ -29,11 +29,16 @@ export const STEP_STATE_LABELS: Record<StepState, string> = {
 	[StepState.SKIPPED]: 'Skipped'
 };
 
-/** What the status icon of a step in the details shows. */
-export const STEP_STATE_STAGES: Record<StepState, StatusStage> = {
+const RUNNING_STAGES: Record<StepName, StatusStage> = {
+	[StepName.DOWNLOAD]: StatusStage.DOWNLOADING,
+	[StepName.IMPORT]: StatusStage.IMPORTING,
+	[StepName.SUBTITLES]: StatusStage.PROCESSING,
+	[StepName.TRANSCODE]: StatusStage.PROCESSING
+};
+
+const SETTLED_STAGES: Record<Exclude<StepState, StepState.RUNNING>, StatusStage> = {
 	[StepState.NONE]: StatusStage.MISSING,
 	[StepState.QUEUED]: StatusStage.MISSING,
-	[StepState.RUNNING]: StatusStage.PROCESSING,
 	[StepState.DONE]: StatusStage.AVAILABLE,
 	[StepState.FAILED]: StatusStage.FAILED,
 	[StepState.SKIPPED]: StatusStage.MISSING
@@ -237,9 +242,31 @@ export interface StepDetail {
 	stateLabel: string;
 	stage: StatusStage;
 	at: string | null;
-	reason: string;
-	agentId: string | null;
-	release: string;
+	/** Why the step did not finish: the reason for a failure, "Skipped. …" or "Queued". */
+	note: string;
+}
+
+function stepStage(name: StepName, state: StepState): StatusStage {
+	if (state === StepState.RUNNING) return RUNNING_STAGES[name];
+	return SETTLED_STAGES[state] ?? StatusStage.MISSING;
+}
+
+function stepNote(state: StepState, reason: string): string {
+	switch (state) {
+		case StepState.FAILED:
+			return reason || STEP_STATE_LABELS[state];
+		case StepState.SKIPPED:
+		case StepState.QUEUED:
+			return [STEP_STATE_LABELS[state], reason].filter(Boolean).join('. ');
+		default:
+			return '';
+	}
+}
+
+/** False when no step ran, or when the row failed outside its steps: only the label tells why. */
+export function stepsExplain(row: PipelineRowResponse): boolean {
+	const started = STEP_NAMES.some((name) => row.steps[name].state !== StepState.NONE);
+	return started && (!row.failed || failedStep(row) !== undefined);
 }
 
 /** The four steps of one movie or episode, in order, for the step details popover. */
@@ -252,17 +279,9 @@ export function stepDetails(row: PipelineRowResponse): StepDetail[] {
 			label: STEP_LABELS[name],
 			state,
 			stateLabel: STEP_STATE_LABELS[state] ?? step.state,
-			stage: STEP_STATE_STAGES[state] ?? StatusStage.MISSING,
+			stage: stepStage(name, state),
 			at: step.at,
-			reason: step.reason,
-			agentId: step.agentId,
-			release: step.release
+			note: stepNote(state, step.reason)
 		};
 	});
-}
-
-/** The release when every step that names one names the same one; then the details show it once. */
-export function sharedRelease(row: PipelineRowResponse): string | undefined {
-	const releases = new Set(STEP_NAMES.map((name) => row.steps[name].release).filter(Boolean));
-	return releases.size === 1 ? [...releases][0] : undefined;
 }

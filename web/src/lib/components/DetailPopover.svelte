@@ -23,6 +23,7 @@
 
 	const HOVER_OPEN_MS = 80;
 	const HOVER_CLOSE_MS = 120;
+	const SCREEN_EDGE_GAP_PX = 8;
 </script>
 
 <Popover.Root>
@@ -34,6 +35,7 @@
 		class={className}
 		{align}
 		{side}
+		collisionPadding={SCREEN_EDGE_GAP_PX}
 		onOpenAutoFocus={(event) => event.preventDefault()}
 	>
 		{@render children()}

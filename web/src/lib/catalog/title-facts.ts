@@ -74,14 +74,11 @@ export function subtitleFact(rows: (PipelineRowResponse | undefined)[]): ToneFac
 	};
 }
 
-/** One line for a season or episode row: "4K HDR10 · 4.2 GB · 3/3 subs", or "No file". */
-export function fileFacts(
-	files: MediaFileResponse[],
-	rows: PipelineRowResponse | (PipelineRowResponse | undefined)[] | undefined
-): string {
+/** One line for a season, "4K HDR10 · 16.8 GB", or for an episode with its row, "4K HDR10 · 4.2 GB · 3/3 subs". */
+export function fileFacts(files: MediaFileResponse[], row?: PipelineRowResponse): string {
 	if (files.length === 0) return NO_FILE;
 	const parts = [commonFact(files, qualityOf), sizeFact(files)];
-	const { found, total } = subtitleCount(Array.isArray(rows) ? rows : [rows]);
+	const { found, total } = subtitleCount([row]);
 	if (total > 0) parts.push(`${found}/${total} subs`);
 	return parts.join(FACT_SEPARATOR);
 }

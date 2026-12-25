@@ -304,6 +304,9 @@ const EPISODE_NAMES = [
 	'The We We Are'
 ];
 
+const WEEK_MS = 7 * DAY_MS;
+const DAYS_TO_NEXT_EPISODE = 6;
+
 function episodes(
 	seriesId: string,
 	season: number,
@@ -317,7 +320,7 @@ function episodes(
 		season,
 		airedNumber: index + 1,
 		airedSeason: season,
-		airDate: ago((count - index) * 7 * DAY_MS),
+		airDate: ago((released - index) * WEEK_MS - DAYS_TO_NEXT_EPISODE * DAY_MS),
 		monitored: true,
 		released: index < released,
 		runtimeMinutes: 55

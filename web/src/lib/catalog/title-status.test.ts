@@ -7,8 +7,8 @@ import { pipelineRow } from '$lib/testing/fixtures';
 import {
 	episodeStatus,
 	seasonStatus,
-	sharedRelease,
 	stepDetails,
+	stepsExplain,
 	titleStatus,
 	type EpisodeFacts
 } from './title-status';
@@ -182,28 +182,36 @@ describe('titleStatus', () => {
 });
 
 describe('stepDetails', () => {
-	it('lists the four steps in order with state, time, reason and agent', () => {
-		const transcode = {
-			state: StepState.SKIPPED,
-			at: '2026-10-11T11:53:00Z',
-			reason: 'The file already uses AV1.',
-			agentId: 'gpu-1'
-		};
-		const details = stepDetails(available({ transcode }));
-		expect(details.map((detail) => detail.label)).toEqual([
-			'Download',
-			'Import',
-			'Subtitles',
-			'Transcode'
+	it('lists the four steps in order with their state, time and note', () => {
+		const at = '2026-10-11T11:53:00Z';
+		const details = stepDetails(
+			available({
+				subtitles: { ...FAILED, reason: 'No subtitle met the score limit.' },
+				transcode: { state: StepState.SKIPPED, at, reason: 'The file already uses AV1.' }
+			})
+		);
+		expect(details.map(({ label, stateLabel, note }) => [label, stateLabel, note])).toEqual([
+			['Download', 'Done', ''],
+			['Import', 'Done', ''],
+			['Subtitles', 'Failed', 'No subtitle met the score limit.'],
+			['Transcode', 'Skipped', 'Skipped. The file already uses AV1.']
 		]);
-		expect(details[3]).toMatchObject({ ...transcode, stateLabel: 'Skipped' });
+		expect(details[3].at).toBe(at);
 	});
 
-	it('shows the release once when every step shares it', () => {
-		const release = 'Slow.Horses.S04E02.2160p';
-		expect(sharedRelease(withSteps({ download: { release }, import: { release } }))).toBe(release);
-		expect(sharedRelease(withSteps({ download: { release }, import: { release: 'other' } }))).toBe(
-			undefined
-		);
+	it('shows a running download as acquisition and a running transcode as processing', () => {
+		const details = stepDetails(withSteps({ download: RUNNING, transcode: RUNNING }));
+		expect(details[0].stage).toBe(StatusStage.DOWNLOADING);
+		expect(details[3].stage).toBe(StatusStage.PROCESSING);
+	});
+});
+
+describe('stepsExplain', () => {
+	it.each([
+		['no step ran', withSteps({}), false],
+		['a step failed', withSteps({ download: FAILED }, { failed: true }), true],
+		['the row failed outside its steps', withSteps({ download: DONE }, { failed: true }), false]
+	])('%s', (_, row, explained) => {
+		expect(stepsExplain(row)).toBe(explained);
 	});
 });
