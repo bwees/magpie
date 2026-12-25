@@ -10,32 +10,30 @@ import (
 	"magpie/internal/platform/db"
 	"magpie/internal/platform/db/dbtest"
 	"magpie/internal/platform/parse"
-
-	"gorm.io/gorm"
 )
 
 func TestReaderMeetsTheContract(t *testing.T) {
 	contracttest.Run(t, func(t *testing.T, f contracttest.Fixture) api.Reader {
 		d := dbtest.Open(t, Migrations())
 		now := time.Now()
-		err := d.Write(context.Background(), func(tx *gorm.DB) error {
+		err := d.Write(context.Background(), func(ctx context.Context) error {
 			for _, p := range f.Profiles {
 				for _, s := range p.FormatScores {
-					if err := saveFormat(tx, CustomFormat{ID: s.Format, Name: s.Name}, now); err != nil {
+					if err := saveFormat(d.Conn(ctx), CustomFormat{ID: s.Format, Name: s.Name}, now); err != nil {
 						return err
 					}
 				}
-				if err := saveProfile(tx, p, now); err != nil {
+				if err := saveProfile(d.Conn(ctx), p, now); err != nil {
 					return err
 				}
 			}
 			for _, dl := range f.Downloads {
-				if err := insertDownload(tx, download{Download: dl}); err != nil {
+				if err := insertDownload(d.Conn(ctx), download{Download: dl}); err != nil {
 					return err
 				}
 			}
 			for _, e := range f.Blocklist {
-				if _, err := insertBlocklistEntry(tx, e); err != nil {
+				if _, err := insertBlocklistEntry(d.Conn(ctx), e); err != nil {
 					return err
 				}
 			}
@@ -44,14 +42,14 @@ func TestReaderMeetsTheContract(t *testing.T) {
 					File: s.File, Title: s.Title, Quality: s.Quality, CFScore: s.CFScore, Profile: s.Profile,
 					CutoffMet: s.CutoffMet, Transcoded: s.Transcoded, Origin: s.Origin,
 				}
-				if err := saveFileScore(tx, score, now); err != nil {
+				if err := saveFileScore(d.Conn(ctx), score, now); err != nil {
 					return err
 				}
 			}
 			if f.DefaultProfile == "" {
 				return nil
 			}
-			return DefaultProfileKey.SetTx(tx, f.DefaultProfile)
+			return DefaultProfileKey.SetTx(ctx, f.DefaultProfile)
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -71,7 +69,7 @@ type qualityTableRow struct {
 func TestQualitiesTableHoldsRadarrsThirtyIDs(t *testing.T) {
 	d := dbtest.Open(t, Migrations())
 	var rows []qualityTableRow
-	if err := d.Read(context.Background()).Table("acquisition_qualities").Order("id").Find(&rows).Error; err != nil {
+	if err := d.Conn(context.Background()).Table("acquisition_qualities").Order("id").Find(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
 	catalogue := parse.Qualities()

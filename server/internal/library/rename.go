@@ -15,8 +15,6 @@ import (
 	"magpie/internal/domain"
 	"magpie/internal/library/api"
 	"magpie/internal/platform/bus"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -286,12 +284,12 @@ func (s *Service) alreadyMoved(m fileMove) bool {
 // then asks Jellyfin to rescan the folders on both sides.
 func (s *Service) commitRenames(ctx context.Context, plans []renumbered, results []moveResult) error {
 	var touched []string
-	err := s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+	err := s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		touched = touched[:0]
 		for i, p := range plans {
 			if err := results[i].err; err != nil {
 				slog.WarnContext(ctx, "library: a file kept its name after an episode-group change", "path", p.file.Path, "want", p.target, "error", err)
-				if err := flagRenameProblem(tx, p.file.ID, renameProblem(p.target, err)); err != nil {
+				if err := flagRenameProblem(s.deps.DB.Conn(ctx), p.file.ID, renameProblem(p.target, err)); err != nil {
 					return err
 				}
 				continue
@@ -300,7 +298,7 @@ func (s *Service) commitRenames(ctx context.Context, plans []renumbered, results
 			if info, err := s.deps.Files.Stat(p.target); err == nil {
 				etag = etagOf(info)
 			}
-			if err := moveMediaFile(tx, p.file.ID, p.target, etag, p.episodes); err != nil {
+			if err := moveMediaFile(s.deps.DB.Conn(ctx), p.file.ID, p.target, etag, p.episodes); err != nil {
 				return err
 			}
 			touched = append(touched, p.file.Path, p.target)
@@ -311,7 +309,7 @@ func (s *Service) commitRenames(ctx context.Context, plans []renumbered, results
 				MediaFile: p.file.ID, Title: p.file.Title, Episodes: p.episodes,
 				OldPath: p.file.Path, NewPath: p.target, Sidecars: results[i].sidecars,
 			}
-			if err := s.deps.Bus.Publish(tx, bus.EventOf(renamed)); err != nil {
+			if err := s.deps.Bus.Publish(ctx, bus.EventOf(renamed)); err != nil {
 				return err
 			}
 		}

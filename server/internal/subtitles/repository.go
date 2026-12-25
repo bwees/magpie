@@ -186,7 +186,7 @@ const (
 )
 
 func (r *Repository) ForFile(ctx context.Context, file domain.MediaFileID) ([]api.Subtitle, error) {
-	rows, err := subtitlesOf(r.db.Read(ctx), file)
+	rows, err := subtitlesOf(r.db.Conn(ctx), file)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +198,7 @@ func (r *Repository) ForFile(ctx context.Context, file domain.MediaFileID) ([]ap
 }
 
 func (r *Repository) Coverage(ctx context.Context, file domain.MediaFileID) ([]api.LanguageCoverage, error) {
-	rows, err := wantedOf(r.db.Read(ctx), file)
+	rows, err := wantedOf(r.db.Conn(ctx), file)
 	if err != nil {
 		return nil, err
 	}
@@ -210,7 +210,7 @@ func (r *Repository) Coverage(ctx context.Context, file domain.MediaFileID) ([]a
 }
 
 func (r *Repository) Quota(ctx context.Context) (api.Quota, error) {
-	s, err := session(r.db.Read(ctx))
+	s, err := session(r.db.Conn(ctx))
 	if err != nil {
 		return api.Quota{}, err
 	}
@@ -225,7 +225,7 @@ func (r *Repository) Quota(ctx context.Context) (api.Quota, error) {
 }
 
 func (r *Repository) state(ctx context.Context, file domain.MediaFileID) (fileState, bool, error) {
-	return loadState(r.db.Read(ctx), file)
+	return loadState(r.db.Conn(ctx), file)
 }
 
 func loadState(conn *gorm.DB, file domain.MediaFileID) (fileState, bool, error) {

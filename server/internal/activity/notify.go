@@ -15,8 +15,6 @@ import (
 	"magpie/internal/platform/bus"
 	requestsapi "magpie/internal/requests/api"
 	transcodeapi "magpie/internal/transcode/api"
-
-	"gorm.io/gorm"
 )
 
 // audience is who gets a notice in-app.
@@ -68,8 +66,7 @@ type attentionKey struct{ Kind, Ref string }
 
 // lookup finds names and titles for notice text, inside the handler's transaction.
 type lookup struct {
-	s  *Service
-	tx *gorm.DB
+	s *Service
 }
 
 var noticeBuilders = map[string]func(context.Context, lookup, bus.Event) ([]notice, error){}
@@ -152,7 +149,7 @@ func (l lookup) issueTitle(ctx context.Context, issue domain.IssueID) (string, e
 
 // refTitle finds the title a download or media file belongs to.
 func (l lookup) refTitle(ctx context.Context, kind refKind, ref string) (string, *domain.TitleID, error) {
-	title, _, found, err := l.s.repo.lookup(l.tx, kind, ref)
+	title, _, found, err := l.s.repo.lookup(ctx, kind, ref)
 	if err != nil || !found {
 		return "", nil, err
 	}

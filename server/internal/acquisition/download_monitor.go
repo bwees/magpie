@@ -11,8 +11,6 @@ import (
 	"magpie/internal/domain"
 	"magpie/internal/platform/bus"
 	"magpie/internal/platform/jobs"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -318,8 +316,8 @@ func (s *DownloadService) checkMetadata(ctx context.Context, d download, cfg gra
 	if err := s.deps.QBittorrent.Start(ctx, d.QbitHash); err != nil {
 		return err
 	}
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		_, err := moveDownload(tx, d.ID, []api.DownloadState{api.StateAwaitingMetadata}, map[string]any{"state": api.StateDownloading})
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		_, err := moveDownload(s.deps.DB.Conn(ctx), d.ID, []api.DownloadState{api.StateAwaitingMetadata}, map[string]any{"state": api.StateDownloading})
 		return err
 	})
 }
@@ -342,14 +340,14 @@ func (s *DownloadService) complete(ctx context.Context, d download, t Torrent, c
 	for _, f := range wanted {
 		completed.Files = append(completed.Files, api.DownloadFile{Path: f.Path, Size: f.Size})
 	}
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		moved, err := moveDownload(tx, d.ID, []api.DownloadState{api.StateDownloading}, map[string]any{
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		moved, err := moveDownload(s.deps.DB.Conn(ctx), d.ID, []api.DownloadState{api.StateDownloading}, map[string]any{
 			"state": api.StateCompleted, "progress": t.Progress, "completed_at": s.now().UTC(),
 		})
 		if err != nil || !moved {
 			return err
 		}
-		return s.deps.Bus.Publish(tx, bus.EventOf(completed))
+		return s.deps.Bus.Publish(ctx, bus.EventOf(completed))
 	})
 }
 
@@ -370,13 +368,13 @@ func (s *DownloadService) drop(ctx context.Context, d download, r rejection, cfg
 
 // markRemoved records a download that left qBittorrent, removed by the user here or in qBittorrent.
 func (s *DownloadService) markRemoved(ctx context.Context, d download) error {
-	err := s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		result := tx.Model(&downloadRow{}).Where("id = ? AND removed_at IS NULL", d.ID).
+	err := s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		result := s.deps.DB.Conn(ctx).Model(&downloadRow{}).Where("id = ? AND removed_at IS NULL", d.ID).
 			Updates(map[string]any{"state": api.StateRemoved, "removed_at": s.now().UTC()})
 		if result.Error != nil || result.RowsAffected == 0 {
 			return result.Error
 		}
-		return s.deps.Bus.Publish(tx, bus.EventOf(api.DownloadRemoved{Download: d.ID, Title: d.Title}))
+		return s.deps.Bus.Publish(ctx, bus.EventOf(api.DownloadRemoved{Download: d.ID, Title: d.Title}))
 	})
 	s.forget(d.ID)
 	return err

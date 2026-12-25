@@ -19,7 +19,6 @@ import (
 	"magpie/internal/platform/settings"
 
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 // recordingQueue keeps every task instead of running it. Searches enqueue from their own goroutines.
@@ -41,11 +40,11 @@ func (q *recordingQueue) Enqueue(_ context.Context, task backlite.Task) error {
 	return nil
 }
 
-func (q *recordingQueue) EnqueueTx(_ *gorm.DB, task backlite.Task) error {
+func (q *recordingQueue) EnqueueTx(ctx context.Context, task backlite.Task) error {
 	return q.Enqueue(context.Background(), task)
 }
 
-func (q *recordingQueue) EnqueueTxAt(_ *gorm.DB, task backlite.Task, at time.Time) error {
+func (q *recordingQueue) EnqueueTxAt(ctx context.Context, task backlite.Task, at time.Time) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	q.tasks = append(q.tasks, task)

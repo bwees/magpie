@@ -13,8 +13,6 @@ import (
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
 	"magpie/internal/subtitles/api"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -215,14 +213,14 @@ func retryTime(err error, now time.Time) (time.Time, bool) {
 
 // retryLater keeps the rows' status and books another search at until.
 func (s *Service) retryLater(ctx context.Context, file domain.MediaFileID, rows []wantedRow, priority Priority, until time.Time) error {
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		for _, row := range rows {
 			row.NextAttemptAt = &until
-			if err := saveWanted(tx, []wantedRow{row}); err != nil {
+			if err := saveWanted(s.deps.DB.Conn(ctx), []wantedRow{row}); err != nil {
 				return err
 			}
 		}
-		return s.queueSearch(tx, file, priority, until)
+		return s.queueSearch(ctx, file, priority, until)
 	})
 }
 
@@ -265,22 +263,22 @@ func nextMissingAttempt(cfg Settings, created, now time.Time) time.Time {
 
 // markMissing moves a track to MISSING. SubtitleMissing is published only when it wasn't missing already.
 func (s *Service) markMissing(ctx context.Context, t target, row wantedRow, cfg Settings) error {
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		now := s.now()
 		next := nextMissingAttempt(cfg, row.CreatedAt, now)
 		reason := missingReason(cfg, row, t.Title.OriginalLanguage)
 		wasMissing := row.Status == StatusMissing
 		row.Status, row.Reason, row.NextAttemptAt, row.Source, row.Candidate = StatusMissing, reason, &next, nil, nil
-		if err := saveWanted(tx, []wantedRow{row}); err != nil {
+		if err := saveWanted(s.deps.DB.Conn(ctx), []wantedRow{row}); err != nil {
 			return err
 		}
 		if !wasMissing {
 			missing := api.SubtitleMissing{MediaFile: row.MediaFileID, Language: row.Language, Forced: row.Forced, Reason: reason}
-			if err := s.publish(tx, missing); err != nil {
+			if err := s.publish(ctx, missing); err != nil {
 				return err
 			}
 		}
-		return s.settle(tx, row.MediaFileID)
+		return s.settle(ctx, row.MediaFileID)
 	})
 }
 
@@ -300,8 +298,8 @@ func (s *Service) fetchAndStore(ctx context.Context, t target, row wantedRow, pi
 
 // waitForQuota keeps the accepted candidate on the row and books the waiting downloads for the reset.
 func (s *Service) waitForQuota(ctx context.Context, row wantedRow, pick pendingDownload, priority Priority, until time.Time) error {
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		current, err := wantedOf(tx, row.MediaFileID)
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		current, err := wantedOf(s.deps.DB.Conn(ctx), row.MediaFileID)
 		if err != nil {
 			return err
 		}
@@ -316,14 +314,14 @@ func (s *Service) waitForQuota(ctx context.Context, row wantedRow, pick pendingD
 			if r.Status != StatusSatisfied {
 				r.Status = StatusPending
 			}
-			if err := saveWanted(tx, []wantedRow{r}); err != nil {
+			if err := saveWanted(s.deps.DB.Conn(ctx), []wantedRow{r}); err != nil {
 				return err
 			}
 		}
-		if err := s.deps.Jobs.EnqueueTxAt(tx, downloadsTask{}, until); err != nil {
+		if err := s.deps.Jobs.EnqueueTxAt(ctx, downloadsTask{}, until); err != nil {
 			return err
 		}
-		return s.settle(tx, row.MediaFileID)
+		return s.settle(ctx, row.MediaFileID)
 	})
 }
 
@@ -361,8 +359,8 @@ func (s *Service) store(ctx context.Context, t target, track wantedTrack, pick p
 	if err != nil {
 		return err
 	}
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		st, known, err := loadState(tx, t.File.ID)
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		st, known, err := loadState(s.deps.DB.Conn(ctx), t.File.ID)
 		if err != nil || !known {
 			return err
 		}
@@ -383,13 +381,13 @@ func (s *Service) store(ctx context.Context, t target, track wantedTrack, pick p
 			until := now.Add(window)
 			row.UpgradeUntil = &until
 		}
-		return s.keep(tx, st, row, func() error { return s.deps.Sidecars.Write(path, got.Content) })
+		return s.keep(ctx, st, row, func() error { return s.deps.Sidecars.Write(path, got.Content) })
 	})
 }
 
 // keep stores sub as its track's sidecar, replacing the track's provider or Whisper subtitle and anything
 // else at its path, and publishes SubtitleAdded. write puts the file at sub.Path.
-func (s *Service) keep(tx *gorm.DB, st fileState, sub subtitleRow, write func() error) error {
+func (s *Service) keep(ctx context.Context, st fileState, sub subtitleRow, write func() error) error {
 	track := wantedTrack{Language: sub.Language, Forced: sub.Forced}
 	var replaced []SubtitleID
 	var stalePaths []string
@@ -406,20 +404,20 @@ func (s *Service) keep(tx *gorm.DB, st fileState, sub subtitleRow, write func() 
 			stalePaths = append(stalePaths, old.Path)
 		}
 	}
-	if err := deleteSubtitles(tx, replaced); err != nil {
+	if err := deleteSubtitles(s.deps.DB.Conn(ctx), replaced); err != nil {
 		return err
 	}
-	if err := saveSubtitle(tx, sub); err != nil {
+	if err := saveSubtitle(s.deps.DB.Conn(ctx), sub); err != nil {
 		return err
 	}
-	if err := s.markSatisfied(tx, st.Wanted, track, sub.Source); err != nil {
+	if err := s.markSatisfied(ctx, st.Wanted, track, sub.Source); err != nil {
 		return err
 	}
 	if err := write(); err != nil {
 		return err
 	}
 	for _, stale := range stalePaths {
-		used, err := pathInUse(tx, stale)
+		used, err := pathInUse(s.deps.DB.Conn(ctx), stale)
 		if err != nil {
 			return err
 		}
@@ -435,18 +433,18 @@ func (s *Service) keep(tx *gorm.DB, st fileState, sub subtitleRow, write func() 
 		Language: sub.Language, Forced: sub.Forced, SDH: sub.SDH,
 		Source: sub.Source, Synced: sub.Synced, Replaces: replaces,
 	}
-	if err := s.publish(tx, added); err != nil {
+	if err := s.publish(ctx, added); err != nil {
 		return err
 	}
-	return s.settle(tx, sub.MediaFileID)
+	return s.settle(ctx, sub.MediaFileID)
 }
 
 // markSatisfied closes the wanted row of a track, if the track is wanted.
-func (s *Service) markSatisfied(tx *gorm.DB, rows []wantedRow, track wantedTrack, source api.Source) error {
+func (s *Service) markSatisfied(ctx context.Context, rows []wantedRow, track wantedTrack, source api.Source) error {
 	for _, row := range rows {
 		if row.Language == track.Language && row.Forced == track.Forced {
 			row.satisfy(source)
-			return saveWanted(tx, []wantedRow{row})
+			return saveWanted(s.deps.DB.Conn(ctx), []wantedRow{row})
 		}
 	}
 	return nil
@@ -455,7 +453,7 @@ func (s *Service) markSatisfied(tx *gorm.DB, rows []wantedRow, track wantedTrack
 // download spends one download of the daily quota. Without quota it returns a *quotaWaitError and makes
 // no call.
 func (s *Service) download(ctx context.Context, fileID int64) ([]byte, error) {
-	sess, err := session(s.deps.DB.Read(ctx))
+	sess, err := session(s.deps.DB.Conn(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -492,20 +490,20 @@ func (s *Service) recordQuota(ctx context.Context, remaining int, resetAt time.T
 }
 
 func (s *Service) updateSession(ctx context.Context, change func(*sessionRow)) error {
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		sess, err := session(tx)
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		sess, err := session(s.deps.DB.Conn(ctx))
 		if err != nil {
 			return err
 		}
 		change(&sess)
-		return saveSession(tx, sess)
+		return saveSession(s.deps.DB.Conn(ctx), sess)
 	})
 }
 
 // withLogin runs an OpenSubtitles call. On ErrAuth it logs in once and retries; a second rejection pauses
 // every call for authPause and is shown on the quota badge.
 func (s *Service) withLogin(ctx context.Context, call func() error) error {
-	sess, err := session(s.deps.DB.Read(ctx))
+	sess, err := session(s.deps.DB.Conn(ctx))
 	if err != nil {
 		return err
 	}

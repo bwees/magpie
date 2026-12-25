@@ -65,7 +65,7 @@ func (s *JobService) Jobs(ctx context.Context, filter JobFilter) (JobList, error
 	if err != nil {
 		return JobList{}, err
 	}
-	agents, err := s.deps.Agents.agents(s.deps.DB.Read(ctx), nil)
+	agents, err := s.deps.Agents.agents(ctx, nil)
 	if err != nil {
 		return JobList{}, err
 	}
@@ -87,13 +87,13 @@ func (s *JobService) Jobs(ctx context.Context, filter JobFilter) (JobList, error
 
 // Job returns one job as the list shows it.
 func (s *JobService) Job(ctx context.Context, id domain.JobID) (JobView, error) {
-	row, err := jobIn(s.deps.DB.Read(ctx), id)
+	row, err := jobIn(s.deps.DB.Conn(ctx), id)
 	if err != nil {
 		return JobView{}, err
 	}
 	hostnames := map[domain.AgentID]string{}
 	if agent := displayedAgent(row); agent != nil {
-		if a, err := s.deps.Agents.row(s.deps.DB.Read(ctx), *agent); err == nil {
+		if a, err := s.deps.Agents.row(ctx, *agent); err == nil {
 			hostnames[*agent] = a.Hostname
 		}
 	}

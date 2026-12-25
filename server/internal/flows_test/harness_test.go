@@ -22,7 +22,6 @@ import (
 	"github.com/go-fuego/fuego"
 	"go.uber.org/fx"
 	"go.uber.org/fx/fxtest"
-	"gorm.io/gorm"
 )
 
 const (
@@ -115,7 +114,7 @@ func (h *harness) signInAsAdmin() {
 // publish stores m in the outbox, as the context that owns it would.
 func (h *harness) publish(m domain.Message) {
 	h.t.Helper()
-	if err := h.DB.Write(context.Background(), func(tx *gorm.DB) error { return h.Bus.Publish(tx, bus.EventOf(m)) }); err != nil {
+	if err := h.DB.Write(context.Background(), func(ctx context.Context) error { return h.Bus.Publish(ctx, bus.EventOf(m)) }); err != nil {
 		h.t.Fatal(err)
 	}
 }
@@ -124,7 +123,7 @@ func (h *harness) publish(m domain.Message) {
 func (h *harness) outbox(eventType string) []string {
 	h.t.Helper()
 	var payloads []string
-	err := h.DB.Read(context.Background()).Table(outboxTable).Where("type = ?", eventType).Order("seq").Pluck("payload", &payloads).Error
+	err := h.DB.Conn(context.Background()).Table(outboxTable).Where("type = ?", eventType).Order("seq").Pluck("payload", &payloads).Error
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -165,12 +164,12 @@ func (h *harness) redeliverAll() {
 	h.t.Helper()
 	ctx := context.Background()
 	var latest int64
-	if err := h.DB.Read(ctx).Table(outboxTable).Select("COALESCE(MAX(seq), 0)").Scan(&latest).Error; err != nil {
+	if err := h.DB.Conn(ctx).Table(outboxTable).Select("COALESCE(MAX(seq), 0)").Scan(&latest).Error; err != nil {
 		h.t.Fatal(err)
 	}
-	err := h.DB.Write(ctx, func(tx *gorm.DB) error {
-		retrying := tx.Table(handlerQueueTable).Select("handler")
-		return tx.Table(subscriptionsTable).Where("handler NOT IN (?)", retrying).Update("cursor", 0).Error
+	err := h.DB.Write(ctx, func(ctx context.Context) error {
+		retrying := h.DB.Conn(ctx).Table(handlerQueueTable).Select("handler")
+		return h.DB.Conn(ctx).Table(subscriptionsTable).Where("handler NOT IN (?)", retrying).Update("cursor", 0).Error
 	})
 	if err != nil {
 		h.t.Fatal(err)
@@ -178,7 +177,7 @@ func (h *harness) redeliverAll() {
 	h.dispatcher.Notify()
 	eventually(h.t, "every handler caught up with the outbox again", func() bool {
 		var behind int64
-		err := h.DB.Read(ctx).Table(subscriptionsTable).Where("cursor < ?", latest).Count(&behind).Error
+		err := h.DB.Conn(ctx).Table(subscriptionsTable).Where("cursor < ?", latest).Count(&behind).Error
 		if err != nil {
 			h.t.Fatal(err)
 		}

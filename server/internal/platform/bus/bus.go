@@ -1,14 +1,13 @@
 package bus
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"sync"
 	"time"
 
 	"magpie/internal/platform/db"
-
-	"gorm.io/gorm"
 )
 
 type outboxRow struct {
@@ -48,9 +47,9 @@ func New() *Bus {
 	return &Bus{subscribers: map[*subscriber]struct{}{}}
 }
 
-// Publish writes ev to the outbox in tx, so the event exists only if the caller's change commits.
-// tx must come from db.Write.
-func (b *Bus) Publish(tx *gorm.DB, ev Event) error {
+// Publish writes ev to the outbox in the transaction of ctx, so the event exists only if the caller's
+// change commits.
+func (b *Bus) Publish(ctx context.Context, ev Event) error {
 	payload, err := json.Marshal(ev.Payload)
 	if err != nil {
 		return fmt.Errorf("encoding %s payload: %w", ev.Type, err)
@@ -62,10 +61,10 @@ func (b *Bus) Publish(tx *gorm.DB, ev Event) error {
 		Payload:     string(payload),
 		OccurredAt:  ev.OccurredAt,
 	}
-	if err := db.AfterCommit(tx, func() { b.committed(ev) }); err != nil {
+	if err := db.AfterCommit(ctx, func() { b.committed(ev) }); err != nil {
 		return err
 	}
-	return tx.Create(&row).Error
+	return db.Tx(ctx).Create(&row).Error
 }
 
 // Emit sends an ephemeral event to in-process subscribers only. It is never stored, so no state may depend on it.

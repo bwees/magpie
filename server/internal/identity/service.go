@@ -103,7 +103,7 @@ func (s *Service) SetupRequired(ctx context.Context) (bool, error) {
 	if s.adminExists.Load() {
 		return false, nil
 	}
-	exists, err := s.repo.adminExists(s.db.Read(ctx))
+	exists, err := s.repo.adminExists(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -140,25 +140,25 @@ func (s *Service) SetupAdmin(ctx context.Context, username, password, userAgent 
 		LastLoginAt:  &now,
 	}
 	var issued issuedSession
-	err = s.db.Write(ctx, func(tx *gorm.DB) error {
-		exists, err := s.repo.adminExists(tx)
+	err = s.db.Write(ctx, func(ctx context.Context) error {
+		exists, err := s.repo.adminExists(ctx)
 		if err != nil {
 			return err
 		}
 		if exists {
 			return ErrSetupComplete
 		}
-		if err := s.repo.insertUser(tx, row); err != nil {
+		if err := s.repo.insertUser(ctx, row); err != nil {
 			return err
 		}
 		created := api.UserCreated{User: row.ID, Role: row.Role, Source: api.UserSourceLocal}
-		if err := s.bus.Publish(tx, bus.EventOf(created)); err != nil {
+		if err := s.bus.Publish(ctx, bus.EventOf(created)); err != nil {
 			return err
 		}
-		if err := setupProgressKey.SetTx(tx, startedSetup()); err != nil {
+		if err := setupProgressKey.SetTx(ctx, startedSetup()); err != nil {
 			return err
 		}
-		issued, err = s.startSession(tx, row.ID, userAgent)
+		issued, err = s.startSession(ctx, row.ID, userAgent)
 		return err
 	})
 	if err != nil {
@@ -173,7 +173,7 @@ func (s *Service) SignInLocal(ctx context.Context, clientIP, username, password,
 	if !s.limiter.Allowed(clientIP) {
 		return api.User{}, issuedSession{}, ErrTooManySignIns
 	}
-	row, err := s.repo.localAdminByUsername(s.db.Read(ctx), strings.TrimSpace(username))
+	row, err := s.repo.localAdminByUsername(ctx, strings.TrimSpace(username))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		s.limiter.Failed(clientIP)
 		return api.User{}, issuedSession{}, ErrWrongCredentials
@@ -189,11 +189,11 @@ func (s *Service) SignInLocal(ctx context.Context, clientIP, username, password,
 	}
 
 	var issued issuedSession
-	err = s.db.Write(ctx, func(tx *gorm.DB) error {
-		if err := s.repo.setLastLogin(tx, row.ID, s.now()); err != nil {
+	err = s.db.Write(ctx, func(ctx context.Context) error {
+		if err := s.repo.setLastLogin(ctx, row.ID, s.now()); err != nil {
 			return err
 		}
-		issued, err = s.startSession(tx, row.ID, userAgent)
+		issued, err = s.startSession(ctx, row.ID, userAgent)
 		return err
 	})
 	return row.user(), issued, err
@@ -201,8 +201,8 @@ func (s *Service) SignInLocal(ctx context.Context, clientIP, username, password,
 
 // SignOut deletes the session behind token. Unknown tokens are ignored.
 func (s *Service) SignOut(ctx context.Context, token string) error {
-	return s.db.Write(ctx, func(tx *gorm.DB) error {
-		return s.repo.deleteSession(tx, hashToken(token))
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		return s.repo.deleteSession(ctx, hashToken(token))
 	})
 }
 
@@ -211,7 +211,7 @@ func (s *Service) SignOut(ctx context.Context, token string) error {
 // within SessionWriteWait.
 func (s *Service) Authenticate(ctx context.Context, token string) (activeSession, error) {
 	tokenHash := hashToken(token)
-	session, err := s.repo.session(s.db.Read(ctx), tokenHash)
+	session, err := s.repo.session(ctx, tokenHash)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return activeSession{}, ErrNoSession
 	}
@@ -221,8 +221,8 @@ func (s *Service) Authenticate(ctx context.Context, token string) (activeSession
 
 	now := s.now()
 	if !now.Before(session.ExpiresAt) {
-		err := s.sessionWrite(ctx, func(tx *gorm.DB) error {
-			return s.repo.deleteSession(tx, tokenHash)
+		err := s.sessionWrite(ctx, func(ctx context.Context) error {
+			return s.repo.deleteSession(ctx, tokenHash)
 		})
 		if err != nil {
 			slog.WarnContext(ctx, "identity: expired session delete skipped", "error", err)
@@ -249,8 +249,8 @@ func (s *Service) Authenticate(ctx context.Context, token string) (activeSession
 		return active, nil
 	}
 	expiresAt := now.Add(SessionLifetime)
-	err = s.sessionWrite(ctx, func(tx *gorm.DB) error {
-		return s.repo.touchSession(tx, tokenHash, now, expiresAt)
+	err = s.sessionWrite(ctx, func(ctx context.Context) error {
+		return s.repo.touchSession(ctx, tokenHash, now, expiresAt)
 	})
 	if err != nil {
 		slog.WarnContext(ctx, "identity: session touch skipped", "error", err)
@@ -262,7 +262,7 @@ func (s *Service) Authenticate(ctx context.Context, token string) (activeSession
 }
 
 // sessionWrite is a write Authenticate can do without: it gives up after SessionWriteWait.
-func (s *Service) sessionWrite(ctx context.Context, fn func(tx *gorm.DB) error) error {
+func (s *Service) sessionWrite(ctx context.Context, fn func(ctx context.Context) error) error {
 	ctx, cancel := context.WithTimeout(ctx, SessionWriteWait)
 	defer cancel()
 	return s.db.Write(ctx, fn)
@@ -285,7 +285,7 @@ func (s *Service) SetOnlyOwnTitles(ctx context.Context, principal domain.Princip
 			return api.User{}, err
 		}
 	}
-	if err := s.db.Write(ctx, func(tx *gorm.DB) error { return s.repo.setOnlyOwnTitles(tx, user.ID, on) }); err != nil {
+	if err := s.db.Write(ctx, func(ctx context.Context) error { return s.repo.setOnlyOwnTitles(ctx, user.ID, on) }); err != nil {
 		return api.User{}, err
 	}
 	user.OnlyOwnTitles = on
@@ -294,7 +294,7 @@ func (s *Service) SetOnlyOwnTitles(ctx context.Context, principal domain.Princip
 
 // ChangeLocalAdminPassword replaces the local admin's password and signs out their other sessions.
 func (s *Service) ChangeLocalAdminPassword(ctx context.Context, principal domain.Principal, token, current, next string) error {
-	row, err := s.repo.userRow(s.db.Read(ctx), principal.User)
+	row, err := s.repo.userRow(ctx, principal.User)
 	if err != nil {
 		return err
 	}
@@ -311,11 +311,11 @@ func (s *Service) ChangeLocalAdminPassword(ctx context.Context, principal domain
 	if err != nil {
 		return err
 	}
-	return s.db.Write(ctx, func(tx *gorm.DB) error {
-		if err := s.repo.setPasswordHash(tx, row.ID, hash); err != nil {
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		if err := s.repo.setPasswordHash(ctx, row.ID, hash); err != nil {
 			return err
 		}
-		return s.repo.deleteOtherSessions(tx, row.ID, hashToken(token))
+		return s.repo.deleteOtherSessions(ctx, row.ID, hashToken(token))
 	})
 }
 
@@ -333,8 +333,8 @@ func (s *Service) checkPassword(row userRow, password string) error {
 	return nil
 }
 
-// startSession stores a new session for user in tx and returns the token for the cookie.
-func (s *Service) startSession(tx *gorm.DB, user domain.UserID, userAgent string) (issuedSession, error) {
+// startSession stores a new session for user and returns the token for the cookie.
+func (s *Service) startSession(ctx context.Context, user domain.UserID, userAgent string) (issuedSession, error) {
 	token, err := newSessionToken()
 	if err != nil {
 		return issuedSession{}, err
@@ -348,7 +348,7 @@ func (s *Service) startSession(tx *gorm.DB, user domain.UserID, userAgent string
 		LastSeenAt: now,
 		UserAgent:  userAgent,
 	}
-	if err := s.repo.insertSession(tx, row); err != nil {
+	if err := s.repo.insertSession(ctx, row); err != nil {
 		return issuedSession{}, err
 	}
 	return issuedSession{Token: token, ExpiresAt: row.ExpiresAt}, nil

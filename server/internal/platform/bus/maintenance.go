@@ -3,8 +3,6 @@ package bus
 import (
 	"context"
 	"time"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -27,7 +25,7 @@ type ParkedEvent struct {
 // Parked lists events that exhausted their attempts, newest first.
 func (d *Dispatcher) Parked(ctx context.Context) ([]ParkedEvent, error) {
 	parked := []ParkedEvent{}
-	err := d.db.Read(ctx).Table("platform_handler_queue AS q").
+	err := d.db.Conn(ctx).Table("platform_handler_queue AS q").
 		Select("q.handler, q.event_id, o.type AS event_type, q.aggregate_id, q.attempts, q.parked_at, q.last_error").
 		Joins("JOIN platform_outbox AS o ON o.id = q.event_id").
 		Where("q.parked_at IS NOT NULL").
@@ -38,8 +36,8 @@ func (d *Dispatcher) Parked(ctx context.Context) ([]ParkedEvent, error) {
 
 // Retry re-queues a parked event for its handler with a fresh set of attempts.
 func (d *Dispatcher) Retry(ctx context.Context, handler, eventID string) error {
-	err := d.db.Write(ctx, func(tx *gorm.DB) error {
-		result := tx.Model(&queueRow{}).
+	err := d.db.Write(ctx, func(ctx context.Context) error {
+		result := d.db.Conn(ctx).Model(&queueRow{}).
 			Where("handler = ? AND event_id = ? AND parked_at IS NOT NULL", handler, eventID).
 			Updates(map[string]any{"parked_at": nil, "attempts": 0, "next_attempt_at": d.now().UTC()})
 		if result.Error != nil {
@@ -64,20 +62,20 @@ func (d *Dispatcher) Prune(ctx context.Context) error {
 	for _, h := range d.handlers {
 		names = append(names, h.Name)
 	}
-	return d.db.Write(ctx, func(tx *gorm.DB) error {
+	return d.db.Write(ctx, func(ctx context.Context) error {
 		var passed int64
-		lowestCursor := tx.Model(&subscriptionRow{}).Select("COALESCE(MIN(cursor), 0)").Where("handler IN ?", names)
+		lowestCursor := d.db.Conn(ctx).Model(&subscriptionRow{}).Select("COALESCE(MIN(cursor), 0)").Where("handler IN ?", names)
 		if len(names) == 0 {
-			lowestCursor = tx.Model(&outboxRow{}).Select("COALESCE(MAX(seq), 0)")
+			lowestCursor = d.db.Conn(ctx).Model(&outboxRow{}).Select("COALESCE(MAX(seq), 0)")
 		}
 		if err := lowestCursor.Scan(&passed).Error; err != nil {
 			return err
 		}
-		queued := tx.Model(&queueRow{}).Select("event_id")
-		if err := tx.Where("seq <= ? AND occurred_at < ? AND id NOT IN (?)", passed, now.Add(-OutboxRetention), queued).
+		queued := d.db.Conn(ctx).Model(&queueRow{}).Select("event_id")
+		if err := d.db.Conn(ctx).Where("seq <= ? AND occurred_at < ? AND id NOT IN (?)", passed, now.Add(-OutboxRetention), queued).
 			Delete(&outboxRow{}).Error; err != nil {
 			return err
 		}
-		return tx.Where("processed_at < ?", now.Add(-ProcessedRetention)).Delete(&processedRow{}).Error
+		return d.db.Conn(ctx).Where("processed_at < ?", now.Add(-ProcessedRetention)).Delete(&processedRow{}).Error
 	})
 }

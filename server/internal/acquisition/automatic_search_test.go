@@ -22,7 +22,6 @@ import (
 	"magpie/internal/platform/settings"
 
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 // Seeds #4 and #5 run at a hundredth of their real timing.
@@ -172,7 +171,7 @@ func (f searchFixture) pending(t *testing.T) []acquisition.PendingRelease {
 func (f searchFixture) deliver(t *testing.T, h bus.Handler, ev bus.Event) {
 	t.Helper()
 	ctx := context.Background()
-	if err := f.db.Write(ctx, func(tx *gorm.DB) error { return h.Handle(ctx, tx, ev) }); err != nil {
+	if err := f.db.Write(ctx, func(ctx context.Context) error { return h.Handle(ctx, ev) }); err != nil {
 		t.Fatal(err)
 	}
 }

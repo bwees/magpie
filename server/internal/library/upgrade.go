@@ -108,12 +108,12 @@ func deleteMediaFile(tx *gorm.DB, id domain.MediaFileID) (bool, error) {
 
 // forgetFile deletes a file's record and publishes FileDeleted, the one signal other contexts clean up on.
 // A record already gone publishes nothing.
-func (s *Service) forgetFile(tx *gorm.DB, f api.MediaFile, reason api.DeleteReason) error {
-	deleted, err := deleteMediaFile(tx, f.ID)
+func (s *Service) forgetFile(ctx context.Context, f api.MediaFile, reason api.DeleteReason) error {
+	deleted, err := deleteMediaFile(s.deps.DB.Conn(ctx), f.ID)
 	if err != nil || !deleted {
 		return err
 	}
-	return s.deps.Bus.Publish(tx, bus.EventOf(api.FileDeleted{
+	return s.deps.Bus.Publish(ctx, bus.EventOf(api.FileDeleted{
 		MediaFile: f.ID, Title: f.Title, Episodes: f.Episodes, Path: f.Path, Reason: reason,
 	}))
 }

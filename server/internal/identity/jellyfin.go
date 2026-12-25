@@ -126,11 +126,11 @@ func (s *Service) signInJellyfinAccount(ctx context.Context, account JellyfinUse
 		row    userRow
 		issued issuedSession
 	)
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
+	err := s.db.Write(ctx, func(ctx context.Context) error {
 		var err error
-		row, err = s.repo.userByJellyfinID(tx, account.ID)
+		row, err = s.repo.userByJellyfinID(ctx, account.ID)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			row, err = s.createJellyfinUser(tx, account)
+			row, err = s.createJellyfinUser(ctx, account)
 		}
 		if err != nil {
 			return err
@@ -141,10 +141,10 @@ func (s *Service) signInJellyfinAccount(ctx context.Context, account JellyfinUse
 		now := s.now()
 		row.DisplayName = account.Name
 		row.LastLoginAt = &now
-		if err := s.repo.recordLogin(tx, row.ID, row.DisplayName, now); err != nil {
+		if err := s.repo.recordLogin(ctx, row.ID, row.DisplayName, now); err != nil {
 			return err
 		}
-		issued, err = s.startSession(tx, row.ID, userAgent)
+		issued, err = s.startSession(ctx, row.ID, userAgent)
 		return err
 	})
 	if err != nil {
@@ -153,13 +153,13 @@ func (s *Service) signInJellyfinAccount(ctx context.Context, account JellyfinUse
 	return row.user(), issued, nil
 }
 
-func (s *Service) createJellyfinUser(tx *gorm.DB, account JellyfinUser) (userRow, error) {
-	defaults, err := defaultsKey.GetTx(tx)
+func (s *Service) createJellyfinUser(ctx context.Context, account JellyfinUser) (userRow, error) {
+	defaults, err := defaultsKey.GetTx(s.db.Conn(ctx))
 	if err != nil {
 		return userRow{}, err
 	}
 	username := account.Name
-	taken, err := s.repo.usernameTaken(tx, username)
+	taken, err := s.repo.usernameTaken(ctx, username)
 	if err != nil {
 		return userRow{}, err
 	}
@@ -176,11 +176,11 @@ func (s *Service) createJellyfinUser(tx *gorm.DB, account JellyfinUser) (userRow
 		JellyfinUserID: &jellyfinID,
 	})
 	row.CreatedAt = s.now()
-	if err := s.repo.insertUser(tx, row); err != nil {
+	if err := s.repo.insertUser(ctx, row); err != nil {
 		return userRow{}, err
 	}
 	created := api.UserCreated{User: row.ID, Role: row.Role, Source: api.UserSourceJellyfin}
-	return row, s.bus.Publish(tx, bus.EventOf(created))
+	return row, s.bus.Publish(ctx, bus.EventOf(created))
 }
 
 func (s *Service) jellyfinAllowed(ctx context.Context) (bool, error) {

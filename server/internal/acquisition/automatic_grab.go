@@ -5,8 +5,6 @@ import (
 	"errors"
 
 	"magpie/internal/domain"
-
-	"gorm.io/gorm"
 )
 
 // Settle runs a search's automatic grab: the best accepted release first, then the best for each item no
@@ -56,11 +54,11 @@ func (s *DownloadService) searchEpisodesInstead(ctx context.Context, st *search,
 		!grabbingSearches.has(st.trigger) || st.isCancelled() || st.acceptedAny() {
 		return nil
 	}
-	return s.deps.DB.Write(context.WithoutCancel(ctx), func(tx *gorm.DB) error {
+	return s.deps.DB.Write(context.WithoutCancel(ctx), func(ctx context.Context) error {
 		at := s.now().UTC()
 		for _, ep := range in.Searched {
 			task := searchTask{Title: in.Title.ID, Episodes: []domain.EpisodeID{ep.ID}, Trigger: st.trigger, Removed: in.Removed}
-			if err := queueSearchAt(tx, s.deps.Jobs, task, at); err != nil {
+			if err := queueSearchAt(ctx, s.deps.Jobs, task, at); err != nil {
 				return err
 			}
 			at = at.Add(MinSweepGap)
@@ -113,13 +111,13 @@ func (s *DownloadService) hold(ctx context.Context, st *search, covered itemSet)
 			Trigger: st.trigger, Reason: d.Rejections[0].Reason, PublishAt: c.Item.PublishedAt, AddedAt: now,
 		})
 	}
-	err := s.deps.DB.Write(context.WithoutCancel(ctx), func(tx *gorm.DB) error {
+	err := s.deps.DB.Write(context.WithoutCancel(ctx), func(ctx context.Context) error {
 		if len(covered) > 0 {
-			if err := dropPending(tx, st.input.Title.ID, covered); err != nil {
+			if err := dropPending(s.deps.DB.Conn(ctx), st.input.Title.ID, covered); err != nil {
 				return err
 			}
 		}
-		return holdReleases(tx, held)
+		return holdReleases(s.deps.DB.Conn(ctx), held)
 	})
 	return len(held) > 0, err
 }

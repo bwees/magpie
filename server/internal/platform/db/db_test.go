@@ -11,8 +11,6 @@ import (
 	"testing/fstest"
 
 	"magpie/internal/platform/owner"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -75,7 +73,7 @@ func TestOpenMigratesEmptyDatabase(t *testing.T) {
 		t.Errorf("schema version = %d, want %d", version, latestPlatformMigration)
 	}
 	for _, table := range []string{"platform_settings", "platform_outbox", "platform_subscriptions", "platform_handler_queue", "platform_processed_events", "platform_schedules", "platform_migration"} {
-		if !d.Read(context.Background()).Migrator().HasTable(table) {
+		if !d.Conn(context.Background()).Migrator().HasTable(table) {
 			t.Errorf("%s missing after migration", table)
 		}
 	}
@@ -123,7 +121,7 @@ func TestWriterPoolSettings(t *testing.T) {
 func TestReaderPoolIsReadOnly(t *testing.T) {
 	d := newTestDB(t).open(t)
 
-	err := d.Read(context.Background()).Exec("INSERT INTO platform_settings (key, value, updated_at) VALUES ('platform.x', '1', CURRENT_TIMESTAMP)").Error
+	err := d.Conn(context.Background()).Exec("INSERT INTO platform_settings (key, value, updated_at) VALUES ('platform.x', '1', CURRENT_TIMESTAMP)").Error
 	if err == nil {
 		t.Fatal("reader pool accepted a write")
 	}
@@ -137,13 +135,13 @@ func TestParallelWritersNeverSeeLockedDatabase(t *testing.T) {
 	errs := make(chan error, parallelWriters*2)
 	for i := range parallelWriters {
 		wg.Go(func() {
-			errs <- d.Write(ctx, func(tx *gorm.DB) error {
-				return tx.Exec("INSERT INTO platform_settings (key, value, updated_at) VALUES (?, '1', CURRENT_TIMESTAMP)", fmt.Sprintf("platform.test.%d", i)).Error
+			errs <- d.Write(ctx, func(ctx context.Context) error {
+				return d.Conn(ctx).Exec("INSERT INTO platform_settings (key, value, updated_at) VALUES (?, '1', CURRENT_TIMESTAMP)", fmt.Sprintf("platform.test.%d", i)).Error
 			})
 		})
 		wg.Go(func() {
 			var count int64
-			errs <- d.Read(ctx).Table("platform_settings").Count(&count).Error
+			errs <- d.Conn(ctx).Table("platform_settings").Count(&count).Error
 		})
 	}
 	wg.Wait()
@@ -155,7 +153,7 @@ func TestParallelWritersNeverSeeLockedDatabase(t *testing.T) {
 		}
 	}
 	var count int64
-	if err := d.Read(ctx).Table("platform_settings").Count(&count).Error; err != nil {
+	if err := d.Conn(ctx).Table("platform_settings").Count(&count).Error; err != nil {
 		t.Fatal(err)
 	}
 	if count != parallelWriters {
@@ -169,13 +167,13 @@ func TestAfterCommitRunsOnlyAfterCommit(t *testing.T) {
 	errRollback := errors.New("rollback")
 
 	var committed, rolledBack bool
-	if err := d.Write(ctx, func(tx *gorm.DB) error {
-		return AfterCommit(tx, func() { committed = true })
+	if err := d.Write(ctx, func(ctx context.Context) error {
+		return AfterCommit(ctx, func() { committed = true })
 	}); err != nil {
 		t.Fatal(err)
 	}
-	err := d.Write(ctx, func(tx *gorm.DB) error {
-		if err := AfterCommit(tx, func() { rolledBack = true }); err != nil {
+	err := d.Write(ctx, func(ctx context.Context) error {
+		if err := AfterCommit(ctx, func() { rolledBack = true }); err != nil {
 			return err
 		}
 		return errRollback
@@ -190,13 +188,39 @@ func TestAfterCommitRunsOnlyAfterCommit(t *testing.T) {
 }
 
 func TestAfterCommitRequiresWrite(t *testing.T) {
-	d := newTestDB(t).open(t)
-
-	err := d.writer.Transaction(func(tx *gorm.DB) error {
-		return AfterCommit(tx, func() {})
-	})
-	if !errors.Is(err, ErrNotInWrite) {
+	if err := AfterCommit(context.Background(), func() {}); !errors.Is(err, ErrNotInWrite) {
 		t.Fatalf("err = %v, want ErrNotInWrite", err)
+	}
+}
+
+func TestAWriteInsideAWriteJoinsIt(t *testing.T) {
+	d := newTestDB(t).open(t)
+	count := func(ctx context.Context) (n int64) {
+		if err := d.Conn(ctx).Table("platform_settings").Count(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	insert := func(ctx context.Context) error {
+		return d.Conn(ctx).Exec("INSERT INTO platform_settings (key, value, updated_at) VALUES ('platform.x', '1', CURRENT_TIMESTAMP)").Error
+	}
+	errRollback := errors.New("rollback")
+
+	err := d.Write(t.Context(), func(ctx context.Context) error {
+		if err := d.Write(ctx, insert); err != nil {
+			return err
+		}
+		if inside, outside := count(ctx), count(t.Context()); inside != 1 || outside != 0 {
+			t.Errorf("rows in the transaction = %d, outside = %d, want 1 and 0", inside, outside)
+		}
+		return errRollback
+	})
+
+	if !errors.Is(err, errRollback) {
+		t.Fatalf("err = %v, want rollback", err)
+	}
+	if n := count(t.Context()); n != 0 {
+		t.Errorf("rows after the rollback = %d, want 0", n)
 	}
 }
 

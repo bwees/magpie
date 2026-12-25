@@ -22,7 +22,6 @@ import (
 	transcodeapi "magpie/internal/transcode/api"
 
 	"go.uber.org/fx"
-	"gorm.io/gorm"
 )
 
 // ErrTitleHidden is returned when a requester asks about a title they didn't request.
@@ -90,43 +89,43 @@ func NewService(p ServiceParams) *Service {
 }
 
 // RecordTimeline writes the event onto its title's timeline. TitleRemoved deletes the timeline instead.
-func (s *Service) RecordTimeline(_ context.Context, tx *gorm.DB, ev bus.Event) error {
-	d, err := s.described(tx, ev)
+func (s *Service) RecordTimeline(ctx context.Context, ev bus.Event) error {
+	d, err := s.described(ctx, ev)
 	if err != nil || d.Title == nil {
 		return err
 	}
 	title := *d.Title
 	if ev.Type == catalogapi.TypeTitleRemoved {
-		if err := s.repo.markRemoved(tx, title, ev.OccurredAt); err != nil {
+		if err := s.repo.markRemoved(ctx, title, ev.OccurredAt); err != nil {
 			return err
 		}
-		if err := s.repo.deleteTimeline(tx, title); err != nil {
+		if err := s.repo.deleteTimeline(ctx, title); err != nil {
 			return err
 		}
-		return s.announce(tx, api.ProjectionTimeline, &title)
+		return s.announce(ctx, api.ProjectionTimeline, &title)
 	}
-	if removed, err := s.repo.removed(tx, title); err != nil || removed {
+	if removed, err := s.repo.removed(ctx, title); err != nil || removed {
 		return err
 	}
 	row, err := newTimelineRow(title, entryOf(ev, d))
 	if err != nil {
 		return err
 	}
-	if err := s.repo.addTimeline(tx, row); err != nil {
+	if err := s.repo.addTimeline(ctx, row); err != nil {
 		return err
 	}
-	return s.announce(tx, api.ProjectionTimeline, &title)
+	return s.announce(ctx, api.ProjectionTimeline, &title)
 }
 
 // RecordHistory writes every event into the global history, with the title's name as it is now.
-func (s *Service) RecordHistory(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
-	d, err := s.described(tx, ev)
+func (s *Service) RecordHistory(ctx context.Context, ev bus.Event) error {
+	d, err := s.described(ctx, ev)
 	if err != nil {
 		return err
 	}
 	entry := entryOf(ev, d)
 	entry.Title = d.Title
-	if err := s.historyNames(ctx, tx, ev, &entry); err != nil {
+	if err := s.historyNames(ctx, ev, &entry); err != nil {
 		return err
 	}
 	if entry.Title != nil {
@@ -143,22 +142,22 @@ func (s *Service) RecordHistory(ctx context.Context, tx *gorm.DB, ev bus.Event) 
 	if err != nil {
 		return err
 	}
-	if err := s.repo.addHistory(tx, row); err != nil {
+	if err := s.repo.addHistory(ctx, row); err != nil {
 		return err
 	}
-	return s.announce(tx, api.ProjectionHistory, nil)
+	return s.announce(ctx, api.ProjectionHistory, nil)
 }
 
 // UpdatePipeline applies the event's facet changes to the rows it targets and recomputes their stage.
-func (s *Service) UpdatePipeline(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
-	if err := s.rememberRefs(tx, ev); err != nil {
+func (s *Service) UpdatePipeline(ctx context.Context, ev bus.Event) error {
+	if err := s.rememberRefs(ctx, ev); err != nil {
 		return err
 	}
 	switch ev.Type {
 	case catalogapi.TypeTitleRemoved:
-		return s.removePipeline(ctx, tx, ev)
+		return s.removePipeline(ctx, ev)
 	case catalogapi.TypeEpisodeGroupChanged:
-		return s.renumber(tx, ev)
+		return s.renumber(ctx, ev)
 	}
 	changesOf, ok := pipelineChanges[ev.Type]
 	if !ok {
@@ -170,7 +169,7 @@ func (s *Service) UpdatePipeline(ctx context.Context, tx *gorm.DB, ev bus.Event)
 	}
 	var touched []domain.TitleID
 	for _, change := range changes {
-		rows, err := s.targetRows(ctx, tx, change)
+		rows, err := s.targetRows(ctx, change)
 		if err != nil {
 			return err
 		}
@@ -182,7 +181,7 @@ func (s *Service) UpdatePipeline(ctx context.Context, tx *gorm.DB, ev bus.Event)
 			if !applied {
 				continue
 			}
-			if err := s.repo.savePipelineRow(tx, &rows[i]); err != nil {
+			if err := s.repo.savePipelineRow(ctx, &rows[i]); err != nil {
 				return err
 			}
 			if title := domain.TitleID(rows[i].TitleID); !slices.Contains(touched, title) {
@@ -191,7 +190,7 @@ func (s *Service) UpdatePipeline(ctx context.Context, tx *gorm.DB, ev bus.Event)
 		}
 	}
 	for _, title := range touched {
-		if err := s.pipelineChanged(ctx, tx, ev, title); err != nil {
+		if err := s.pipelineChanged(ctx, ev, title); err != nil {
 			return err
 		}
 	}
@@ -199,20 +198,20 @@ func (s *Service) UpdatePipeline(ctx context.Context, tx *gorm.DB, ev bus.Event)
 }
 
 // pipelineChanged opens or clears the title's PIPELINE_FAILED item and announces its pipeline.
-func (s *Service) pipelineChanged(ctx context.Context, tx *gorm.DB, ev bus.Event, title domain.TitleID) error {
-	failed, err := s.repo.titleFailures(tx, title)
+func (s *Service) pipelineChanged(ctx context.Context, ev bus.Event, title domain.TitleID) error {
+	failed, err := s.repo.titleFailures(ctx, title)
 	if err != nil {
 		return err
 	}
-	if err := s.applyAttention(ctx, tx, ev, pipelineAttention(title, failed)); err != nil {
+	if err := s.applyAttention(ctx, ev, pipelineAttention(title, failed)); err != nil {
 		return err
 	}
-	return s.announce(tx, api.ProjectionPipeline, &title)
+	return s.announce(ctx, api.ProjectionPipeline, &title)
 }
 
 // UpdateAttention opens and clears attention items. PIPELINE_FAILED items follow the pipeline instead.
-func (s *Service) UpdateAttention(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
-	if err := s.rememberRefs(tx, ev); err != nil {
+func (s *Service) UpdateAttention(ctx context.Context, ev bus.Event) error {
+	if err := s.rememberRefs(ctx, ev); err != nil {
 		return err
 	}
 	changesOf, ok := attentionChanges[ev.Type]
@@ -224,7 +223,7 @@ func (s *Service) UpdateAttention(ctx context.Context, tx *gorm.DB, ev bus.Event
 		return err
 	}
 	for _, change := range changes {
-		if err := s.applyAttention(ctx, tx, ev, change); err != nil {
+		if err := s.applyAttention(ctx, ev, change); err != nil {
 			return err
 		}
 	}
@@ -249,8 +248,8 @@ func entryOf(ev bus.Event, d description) api.TimelineEntry {
 
 // described renders ev and fills in its title and episodes from what earlier events said about its
 // file, download or search.
-func (s *Service) described(tx *gorm.DB, ev bus.Event) (description, error) {
-	if err := s.rememberRefs(tx, ev); err != nil {
+func (s *Service) described(ctx context.Context, ev bus.Event) (description, error) {
+	if err := s.rememberRefs(ctx, ev); err != nil {
 		return description{}, err
 	}
 	d := describe(ev)
@@ -268,7 +267,7 @@ func (s *Service) described(tx *gorm.DB, ev bus.Event) (description, error) {
 		if ref.id == "" {
 			continue
 		}
-		title, episodes, found, err := s.repo.lookup(tx, ref.kind, ref.id)
+		title, episodes, found, err := s.repo.lookup(ctx, ref.kind, ref.id)
 		if err != nil {
 			return d, err
 		}
@@ -290,7 +289,7 @@ func ptrValue[T ~string](p *T) string {
 
 // rememberRefs records which title and episodes a new search, download or file belongs to.
 // Every handler records them, so none depends on another handler's progress.
-func (s *Service) rememberRefs(tx *gorm.DB, ev bus.Event) error {
+func (s *Service) rememberRefs(ctx context.Context, ev bus.Event) error {
 	kind, ok := refDefiningTypes[ev.Type]
 	if !ok {
 		return nil
@@ -307,50 +306,50 @@ func (s *Service) rememberRefs(tx *gorm.DB, ev bus.Event) error {
 	if ref == "" {
 		return nil
 	}
-	return s.repo.remember(tx, kind, ref, *d.Title, d.Episodes)
+	return s.repo.remember(ctx, kind, ref, *d.Title, d.Episodes)
 }
 
-func (s *Service) removePipeline(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
+func (s *Service) removePipeline(ctx context.Context, ev bus.Event) error {
 	removed, err := bus.Decode[catalogapi.TitleRemoved](ev)
 	if err != nil {
 		return err
 	}
-	if err := s.repo.markRemoved(tx, removed.Title, ev.OccurredAt); err != nil {
+	if err := s.repo.markRemoved(ctx, removed.Title, ev.OccurredAt); err != nil {
 		return err
 	}
-	if err := s.repo.deletePipeline(tx, removed.Title); err != nil {
+	if err := s.repo.deletePipeline(ctx, removed.Title); err != nil {
 		return err
 	}
-	if err := s.applyAttention(ctx, tx, ev, pipelineAttention(removed.Title, nil)); err != nil {
+	if err := s.applyAttention(ctx, ev, pipelineAttention(removed.Title, nil)); err != nil {
 		return err
 	}
-	return s.announce(tx, api.ProjectionPipeline, &removed.Title)
+	return s.announce(ctx, api.ProjectionPipeline, &removed.Title)
 }
 
-func (s *Service) renumber(tx *gorm.DB, ev bus.Event) error {
+func (s *Service) renumber(ctx context.Context, ev bus.Event) error {
 	changed, err := bus.Decode[catalogapi.EpisodeGroupChanged](ev)
 	if err != nil {
 		return err
 	}
 	for _, move := range changed.Moves {
-		err := tx.Model(&pipelineRow{}).
+		err := s.db.Conn(ctx).Model(&pipelineRow{}).
 			Where("title_id = ? AND episode_id = ?", changed.Title, move.Episode).
 			Updates(map[string]any{"season": move.ToSeason, "number": move.ToNo}).Error
 		if err != nil {
 			return err
 		}
 	}
-	return s.announce(tx, api.ProjectionPipeline, &changed.Title)
+	return s.announce(ctx, api.ProjectionPipeline, &changed.Title)
 }
 
 // targetRows loads the rows a change selects, creating missing ones when the change creates rows.
-func (s *Service) targetRows(ctx context.Context, tx *gorm.DB, change pipelineChange) ([]pipelineRow, error) {
+func (s *Service) targetRows(ctx context.Context, change pipelineChange) ([]pipelineRow, error) {
 	target := change.Target
 	if target.File != "" {
-		return s.repo.pipelineRowsOfFile(tx, target.File)
+		return s.repo.pipelineRowsOfFile(ctx, target.File)
 	}
 	if target.Downloading != "" {
-		return s.repo.pipelineRowsDownloading(tx, target.Downloading)
+		return s.repo.pipelineRowsDownloading(ctx, target.Downloading)
 	}
 	for _, ref := range []struct {
 		kind refKind
@@ -359,7 +358,7 @@ func (s *Service) targetRows(ctx context.Context, tx *gorm.DB, change pipelineCh
 		if ref.id == "" {
 			continue
 		}
-		title, episodes, found, err := s.repo.lookup(tx, ref.kind, ref.id)
+		title, episodes, found, err := s.repo.lookup(ctx, ref.kind, ref.id)
 		if err != nil {
 			return nil, err
 		}
@@ -370,12 +369,12 @@ func (s *Service) targetRows(ctx context.Context, tx *gorm.DB, change pipelineCh
 	if target.Title == "" {
 		return nil, nil
 	}
-	if removed, err := s.repo.removed(tx, target.Title); err != nil || removed {
+	if removed, err := s.repo.removed(ctx, target.Title); err != nil || removed {
 		return nil, err
 	}
 
 	keys := episodeKeys(target)
-	rows, err := s.repo.pipelineRows(tx, target.Title, keys)
+	rows, err := s.repo.pipelineRows(ctx, target.Title, keys)
 	if err != nil || !change.Create {
 		return rows, err
 	}
@@ -450,9 +449,9 @@ func applyChange(row *pipelineRow, change pipelineChange, ev bus.Event) (bool, e
 	return true, nil
 }
 
-// announce tells live views, once tx commits, that a projection changed.
-func (s *Service) announce(tx *gorm.DB, projection string, title *domain.TitleID) error {
-	return db.AfterCommit(tx, func() {
+// announce tells live views, once the transaction of ctx commits, that a projection changed.
+func (s *Service) announce(ctx context.Context, projection string, title *domain.TitleID) error {
+	return db.AfterCommit(ctx, func() {
 		s.bus.Emit(bus.EventOf(api.ProjectionUpdated{Projection: projection, Title: title}))
 	})
 }

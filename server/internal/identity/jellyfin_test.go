@@ -284,7 +284,7 @@ func (e *env) startQuickConnect() identity.QuickConnectStartResponse {
 func (e *env) lastLogin(jellyfinID string) time.Time {
 	e.t.Helper()
 	var values []time.Time
-	err := e.db.Read(context.Background()).Table(identityUsersTable).
+	err := e.db.Conn(context.Background()).Table(identityUsersTable).
 		Where("jellyfin_user_id = ?", jellyfinID).Pluck("last_login_at", &values).Error
 	if err != nil || len(values) != 1 {
 		e.t.Fatalf("last_login_at = %v, %v", values, err)

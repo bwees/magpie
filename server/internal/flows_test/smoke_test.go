@@ -9,7 +9,6 @@ import (
 	"magpie/internal/platform/bus"
 
 	"go.uber.org/fx"
-	"gorm.io/gorm"
 )
 
 const (
@@ -27,7 +26,7 @@ func TestSmokeBootsAllModulesAndDeliversEvents(t *testing.T) {
 		return bus.Handler{
 			Name:       "flows.smoke",
 			EventTypes: []string{typeSmoke},
-			Handle: func(_ context.Context, _ *gorm.DB, ev bus.Event) error {
+			Handle: func(ctx context.Context, ev bus.Event) error {
 				payload, err := bus.Decode[smokeTested](ev)
 				received <- payload.Note
 				return err
@@ -39,8 +38,8 @@ func TestSmokeBootsAllModulesAndDeliversEvents(t *testing.T) {
 		t.Fatalf("health = %d", rec.Code)
 	}
 
-	err := h.DB.Write(context.Background(), func(tx *gorm.DB) error {
-		return h.Bus.Publish(tx, bus.NewEvent(typeSmoke, "smoke", smokeTested{Note: "hello"}))
+	err := h.DB.Write(context.Background(), func(ctx context.Context) error {
+		return h.Bus.Publish(ctx, bus.NewEvent(typeSmoke, "smoke", smokeTested{Note: "hello"}))
 	})
 	if err != nil {
 		t.Fatal(err)

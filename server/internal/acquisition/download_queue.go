@@ -7,8 +7,6 @@ import (
 	"magpie/internal/acquisition/api"
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
-
-	"gorm.io/gorm"
 )
 
 // DownloadView is a download for the Downloads tab, with its title's name and the last polled progress.
@@ -123,7 +121,7 @@ func (s *DownloadService) SetOptions(ctx context.Context, o DownloadOptions) (Do
 	if err := o.Validate(); err != nil {
 		return DownloadOptions{}, err
 	}
-	err := s.deps.DB.Write(ctx, func(tx *gorm.DB) error { return DownloadOptionsKey.SetTx(tx, o) })
+	err := s.deps.DB.Write(ctx, func(ctx context.Context) error { return DownloadOptionsKey.SetTx(ctx, o) })
 	if err != nil {
 		return DownloadOptions{}, err
 	}

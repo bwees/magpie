@@ -40,7 +40,7 @@ func (s *Service) SeasonStates(ctx context.Context, id domain.TitleID) ([]Season
 		return nil, err
 	}
 	kind, tmdb := title.Kind, title.External.Tmdb
-	open, err := s.repo.requests(s.db.Read(ctx), requestFilter{Statuses: openStatuses, Kind: &kind, Tmdb: &tmdb})
+	open, err := s.repo.requests(ctx, requestFilter{Statuses: openStatuses, Kind: &kind, Tmdb: &tmdb})
 	if err != nil {
 		return nil, err
 	}

@@ -11,7 +11,6 @@ import (
 
 	"github.com/mikestefanello/backlite"
 	"go.uber.org/fx"
-	"gorm.io/gorm"
 )
 
 const (
@@ -56,9 +55,9 @@ func (s *Service) RestampETags(ctx context.Context) error {
 		}
 		etags[f.ID] = etagOf(info)
 	}
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		for id, etag := range etags {
-			err := tx.Model(&mediaFileRow{}).Where("id = ? AND etag = ?", id, unstampedETag).Update("etag", etag).Error
+			err := s.deps.DB.Conn(ctx).Model(&mediaFileRow{}).Where("id = ? AND etag = ?", id, unstampedETag).Update("etag", etag).Error
 			if err != nil {
 				return err
 			}

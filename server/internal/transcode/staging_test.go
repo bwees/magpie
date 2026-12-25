@@ -11,8 +11,6 @@ import (
 
 	"magpie/internal/domain"
 	"magpie/internal/transcode/api"
-
-	"gorm.io/gorm"
 )
 
 const testStagingDir = ".magpie-staging"
@@ -29,7 +27,7 @@ func (f *fixture) stagedJob(dir string, kind api.JobKind, state api.JobState, on
 		Origin: domain.OriginDownload, State: state, Attempt: 1, ExcludedAgents: emptyAgents, StagingPath: path,
 		QueuedAt: testStart, UpdatedAt: testStart,
 	}
-	if err := f.db.Write(context.Background(), func(tx *gorm.DB) error { return tx.Create(&row).Error }); err != nil {
+	if err := f.db.Write(context.Background(), func(ctx context.Context) error { return f.db.Conn(ctx).Create(&row).Error }); err != nil {
 		f.t.Fatal(err)
 	}
 	if onDisk {

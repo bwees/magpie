@@ -18,7 +18,6 @@ import (
 	"magpie/internal/platform/settings"
 
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 // Defaults and ranges from 12-settings › Downloads and › Schedules.
@@ -98,8 +97,8 @@ func (s *DownloadService) SetDownloadSettings(ctx context.Context, o DownloadOpt
 	if err := errors.Join(o.Validate(), seeding.Validate()); err != nil {
 		return DownloadOptions{}, SeedingOptions{}, err
 	}
-	err := s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		return errors.Join(DownloadOptionsKey.SetTx(tx, o), SeedingModeKey.SetTx(tx, seeding.Mode), SeedingGoalKey.SetTx(tx, seeding.Goal))
+	err := s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		return errors.Join(DownloadOptionsKey.SetTx(ctx, o), SeedingModeKey.SetTx(ctx, seeding.Mode), SeedingGoalKey.SetTx(ctx, seeding.Goal))
 	})
 	if err != nil {
 		return DownloadOptions{}, SeedingOptions{}, err
@@ -156,12 +155,12 @@ func newFileImportedHandler(s *DownloadService) bus.Handler {
 	return bus.Handler{
 		Name:       handlerFileImported,
 		EventTypes: []string{libraryapi.TypeFileImported},
-		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			imported, err := bus.Decode[libraryapi.FileImported](ev)
 			if err != nil || imported.Download == nil {
 				return err
 			}
-			return s.MarkImported(tx, *imported.Download)
+			return s.MarkImported(ctx, *imported.Download)
 		},
 	}
 }
@@ -172,15 +171,15 @@ func newImportFailedHandler(s *DownloadService) bus.Handler {
 	return bus.Handler{
 		Name:       handlerImportFailed,
 		EventTypes: []string{libraryapi.TypeImportFailed},
-		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			failed, err := bus.Decode[libraryapi.ImportFailed](ev)
 			switch {
 			case err != nil || failed.Retryable:
 				return err
 			case failed.Manual:
-				return s.AwaitUser(tx, failed.Download)
+				return s.AwaitUser(ctx, failed.Download)
 			}
-			return s.deps.Jobs.EnqueueTx(tx, importFailedTask{Download: failed.Download})
+			return s.deps.Jobs.EnqueueTx(ctx, importFailedTask{Download: failed.Download})
 		},
 	}
 }
@@ -190,12 +189,12 @@ func newImportRemovedHandler(s *DownloadService) bus.Handler {
 	return bus.Handler{
 		Name:       handlerImportRemoved,
 		EventTypes: []string{libraryapi.TypeImportRemoved},
-		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			removed, err := bus.Decode[libraryapi.ImportRemoved](ev)
 			if err != nil {
 				return err
 			}
-			return s.deps.Jobs.EnqueueTx(tx, importFailedTask{Download: removed.Download})
+			return s.deps.Jobs.EnqueueTx(ctx, importFailedTask{Download: removed.Download})
 		},
 	}
 }
@@ -230,26 +229,26 @@ func newSeedingGoalPeriodic() jobs.Periodic {
 var importableStates = []api.DownloadState{api.StateCompleted, api.StateImportPendingUser}
 
 // AwaitUser keeps a completed download, with its data, while its import waits for the user.
-func (s *DownloadService) AwaitUser(tx *gorm.DB, id domain.DownloadID) error {
-	_, err := moveDownload(tx, id, []api.DownloadState{api.StateCompleted}, map[string]any{"state": api.StateImportPendingUser})
+func (s *DownloadService) AwaitUser(ctx context.Context, id domain.DownloadID) error {
+	_, err := moveDownload(s.deps.DB.Conn(ctx), id, []api.DownloadState{api.StateCompleted}, map[string]any{"state": api.StateImportPendingUser})
 	return err
 }
 
 // MarkImported moves a completed or waiting download to IMPORTED, once however many files a pack had,
 // and queues the removal of a don't-seed torrent.
-func (s *DownloadService) MarkImported(tx *gorm.DB, id domain.DownloadID) error {
-	moved, err := moveDownload(tx, id, importableStates, map[string]any{"state": api.StateImported})
+func (s *DownloadService) MarkImported(ctx context.Context, id domain.DownloadID) error {
+	moved, err := moveDownload(s.deps.DB.Conn(ctx), id, importableStates, map[string]any{"state": api.StateImported})
 	if err != nil || !moved {
 		return err
 	}
 	var mode api.SeedingMode
-	if err := tx.Model(&downloadRow{}).Where("id = ?", id).Select("seeding_mode").Scan(&mode).Error; err != nil {
+	if err := s.deps.DB.Conn(ctx).Model(&downloadRow{}).Where("id = ?", id).Select("seeding_mode").Scan(&mode).Error; err != nil {
 		return err
 	}
 	if mode != api.DontSeed {
 		return nil
 	}
-	return s.deps.Jobs.EnqueueTx(tx, releaseImportedTask{Download: id})
+	return s.deps.Jobs.EnqueueTx(ctx, releaseImportedTask{Download: id})
 }
 
 // ReleaseImported removes an imported torrent from qBittorrent once Library moved its videos.
@@ -277,12 +276,12 @@ func (s *DownloadService) retire(ctx context.Context, id domain.DownloadID, stat
 	if t, ok := state.Torrents[d.QbitHash]; ok {
 		s.removeContent(ctx, d.ID, t.ContentPath)
 	}
-	err = s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		moved, err := moveDownload(tx, id, []api.DownloadState{api.StateImported}, map[string]any{"removed_at": s.now().UTC()})
+	err = s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		moved, err := moveDownload(s.deps.DB.Conn(ctx), id, []api.DownloadState{api.StateImported}, map[string]any{"removed_at": s.now().UTC()})
 		if err != nil || !moved {
 			return err
 		}
-		return s.deps.Bus.Publish(tx, bus.EventOf(api.DownloadRemoved{Download: d.ID, Title: d.Title}))
+		return s.deps.Bus.Publish(ctx, bus.EventOf(api.DownloadRemoved{Download: d.ID, Title: d.Title}))
 	})
 	s.forget(id)
 	return err

@@ -10,8 +10,6 @@ import (
 	"magpie/internal/domain"
 	"magpie/internal/platform/db/dbtest"
 	"magpie/internal/platform/settings"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -35,7 +33,7 @@ func TestImportedFormatNamedLikeASyncedOneKeepsTheSyncedOne(t *testing.T) {
 		Specs: []api.FormatSpec{{Kind: api.SpecReleaseTitle, Name: "x265", Value: "x265"}},
 	}
 	repo := NewQualityRepository(d)
-	if err := d.Write(ctx, func(tx *gorm.DB) error { return saveFormat(tx, synced, time.Now()) }); err != nil {
+	if err := d.Write(ctx, func(ctx context.Context) error { return saveFormat(d.Conn(ctx), synced, time.Now()) }); err != nil {
 		t.Fatal(err)
 	}
 

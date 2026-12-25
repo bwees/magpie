@@ -24,7 +24,6 @@ import (
 	subtitlesapi "magpie/internal/subtitles/api"
 
 	"go.uber.org/fx"
-	"gorm.io/gorm"
 )
 
 const (
@@ -55,7 +54,7 @@ func alwaysFailingHandler() fx.Option {
 		return bus.Handler{
 			Name:       failingHandlerName,
 			EventTypes: []string{libraryapi.TypeFileImported},
-			Handle:     func(context.Context, *gorm.DB, bus.Event) error { return errFlowHandler },
+			Handle:     func(context.Context, bus.Event) error { return errFlowHandler },
 		}
 	}))
 }
@@ -188,7 +187,7 @@ func (f *requestFlow) assertFailingHandlerHeldAlone() {
 		Handler  string
 		Attempts int
 	}
-	err := f.DB.Read(context.Background()).Table(handlerQueueTable).Select("handler, attempts").Find(&held).Error
+	err := f.DB.Conn(context.Background()).Table(handlerQueueTable).Select("handler, attempts").Find(&held).Error
 	if err != nil {
 		f.t.Fatal(err)
 	}

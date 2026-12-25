@@ -11,7 +11,6 @@ import (
 	"magpie/internal/platform/bus"
 
 	"go.uber.org/fx"
-	"gorm.io/gorm"
 )
 
 func TestActivityProjectsPublishedEvents(t *testing.T) {
@@ -29,8 +28,8 @@ func TestActivityProjectsPublishedEvents(t *testing.T) {
 	})
 	t.Cleanup(unsubscribe)
 
-	err := h.DB.Write(context.Background(), func(tx *gorm.DB) error {
-		return h.Bus.Publish(tx, bus.EventOf(catalogapi.TitleAdded{Title: title, Kind: domain.MediaKindMovie, Origin: domain.OriginManual}))
+	err := h.DB.Write(context.Background(), func(ctx context.Context) error {
+		return h.Bus.Publish(ctx, bus.EventOf(catalogapi.TitleAdded{Title: title, Kind: domain.MediaKindMovie, Origin: domain.OriginManual}))
 	})
 	if err != nil {
 		t.Fatal(err)

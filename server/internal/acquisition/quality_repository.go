@@ -107,13 +107,13 @@ func NewQualityRepository(d *db.DB) *QualityRepository {
 
 // Profile implements api.Reader.
 func (r *QualityRepository) Profile(ctx context.Context, id domain.ProfileID) (api.Profile, error) {
-	return loadProfile(r.db.Read(ctx), id)
+	return loadProfile(r.db.Conn(ctx), id)
 }
 
 // Profiles implements api.Reader.
 func (r *QualityRepository) Profiles(ctx context.Context) ([]api.ProfileSummary, error) {
 	var rows []profileRow
-	if err := r.db.Read(ctx).Order("name COLLATE NOCASE, id").Find(&rows).Error; err != nil {
+	if err := r.db.Conn(ctx).Order("name COLLATE NOCASE, id").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	summaries := make([]api.ProfileSummary, 0, len(rows))
@@ -131,17 +131,17 @@ func (r *QualityRepository) Profiles(ctx context.Context) ([]api.ProfileSummary,
 
 // DefaultProfile implements api.Reader.
 func (r *QualityRepository) DefaultProfile(ctx context.Context) (domain.ProfileID, error) {
-	return DefaultProfileKey.GetTx(r.db.Read(ctx))
+	return DefaultProfileKey.GetTx(r.db.Conn(ctx))
 }
 
 // ScoringProfile loads a profile with every custom format compiled, ready for Evaluate.
 func (r *QualityRepository) ScoringProfile(ctx context.Context, id domain.ProfileID) (ScoringProfile, error) {
-	return loadScoringProfile(r.db.Read(ctx), id)
+	return loadScoringProfile(r.db.Conn(ctx), id)
 }
 
 // TitleProfile is the profile a title is searched and scored under.
 func (r *QualityRepository) TitleProfile(ctx context.Context, title catalogapi.Title) (ScoringProfile, error) {
-	return loadTitleProfile(ctx, r.db.Read(ctx), title)
+	return loadTitleProfile(ctx, r.db.Conn(ctx), title)
 }
 
 // loadTitleProfile falls back to the default profile for a title without one, or whose profile is gone.
@@ -186,16 +186,16 @@ func loadScoringProfile(conn *gorm.DB, id domain.ProfileID) (ScoringProfile, err
 
 // Formats lists every custom format ordered by name.
 func (r *QualityRepository) Formats(ctx context.Context) ([]CustomFormat, error) {
-	return loadFormats(r.db.Read(ctx))
+	return loadFormats(r.db.Conn(ctx))
 }
 
 func (r *QualityRepository) Format(ctx context.Context, id api.CustomFormatID) (CustomFormat, error) {
-	return loadFormat(r.db.Read(ctx), id)
+	return loadFormat(r.db.Conn(ctx), id)
 }
 
 // TrashProfiles lists the guide profiles of the last TRaSH sync, by app then name.
 func (r *QualityRepository) TrashProfiles(ctx context.Context) ([]TrashGuideProfile, error) {
-	return loadTrashProfiles(r.db.Read(ctx))
+	return loadTrashProfiles(r.db.Conn(ctx))
 }
 
 func profileIDs(conn *gorm.DB) ([]domain.ProfileID, error) {

@@ -12,8 +12,6 @@ import (
 	"magpie/internal/domain"
 	identityapi "magpie/internal/identity/api"
 	"magpie/internal/platform/bus"
-
-	"gorm.io/gorm"
 )
 
 // MaxNotificationURLs is how many URLs one user may add.
@@ -64,15 +62,15 @@ type NotificationURLChange struct {
 
 // Notify writes the in-app notifications an event causes, announces each one to its user, and queues
 // one send per subscribed external URL.
-func (s *Service) Notify(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
-	if err := s.rememberRefs(tx, ev); err != nil {
+func (s *Service) Notify(ctx context.Context, ev bus.Event) error {
+	if err := s.rememberRefs(ctx, ev); err != nil {
 		return err
 	}
 	build, ok := noticeBuilders[ev.Type]
 	if !ok {
 		return nil
 	}
-	notices, err := build(ctx, lookup{s: s, tx: tx}, ev)
+	notices, err := build(ctx, lookup{s: s}, ev)
 	if err != nil {
 		return err
 	}
@@ -82,11 +80,11 @@ func (s *Service) Notify(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
 			continue
 		}
 		if !spec.OptIn && !n.ExternalOnly {
-			if err := s.notifyInApp(ctx, tx, ev, n); err != nil {
+			if err := s.notifyInApp(ctx, ev, n); err != nil {
 				return err
 			}
 		}
-		if err := s.queueSends(ctx, tx, n, spec); err != nil {
+		if err := s.queueSends(ctx, n, spec); err != nil {
 			return err
 		}
 	}
@@ -121,7 +119,7 @@ func (s *Service) wants(ctx context.Context, user identityapi.User, n notice) (b
 
 type notificationID string
 
-func (s *Service) notifyInApp(ctx context.Context, tx *gorm.DB, ev bus.Event, n notice) error {
+func (s *Service) notifyInApp(ctx context.Context, ev bus.Event, n notice) error {
 	recipients, err := s.recipients(ctx, n)
 	if err != nil {
 		return err
@@ -130,7 +128,7 @@ func (s *Service) notifyInApp(ctx context.Context, tx *gorm.DB, ev bus.Event, n 
 	var resolved *time.Time
 	if n.Attention != nil {
 		key = *n.Attention
-		if resolved, err = s.repo.clearedAfter(tx, key.Kind, key.Ref, ev.ID); err != nil {
+		if resolved, err = s.repo.clearedAfter(ctx, key.Kind, key.Ref, ev.ID); err != nil {
 			return err
 		}
 	}
@@ -147,14 +145,14 @@ func (s *Service) notifyInApp(ctx context.Context, tx *gorm.DB, ev bus.Event, n 
 			Title: n.Title, Body: n.Body, Link: n.Link, CreatedAt: ev.OccurredAt.UTC(),
 			AttentionKind: key.Kind, AttentionRef: key.Ref, ResolvedAt: resolved,
 		}
-		added, err := s.repo.addNotification(tx, &row)
+		added, err := s.repo.addNotification(ctx, &row)
 		if err != nil {
 			return err
 		}
 		if !added {
 			continue
 		}
-		err = s.bus.Publish(tx, bus.EventOf(api.NotificationCreated{
+		err = s.bus.Publish(ctx, bus.EventOf(api.NotificationCreated{
 			Notification: row.ID, User: user.ID, Kind: n.Kind, Title: n.Title, Link: n.Link,
 		}))
 		if err != nil {
@@ -166,8 +164,8 @@ func (s *Service) notifyInApp(ctx context.Context, tx *gorm.DB, ev bus.Event, n 
 
 // queueSends queues one send per URL subscribed to the notice's kind whose owner may get it: admins get
 // every kind, requesters only their own requester-scoped notices.
-func (s *Service) queueSends(ctx context.Context, tx *gorm.DB, n notice, spec KindSpec) error {
-	rows, err := s.repo.urlsSubscribedTo(tx, n.Kind)
+func (s *Service) queueSends(ctx context.Context, n notice, spec KindSpec) error {
+	rows, err := s.repo.urlsSubscribedTo(ctx, n.Kind)
 	if err != nil || len(rows) == 0 {
 		return err
 	}
@@ -192,7 +190,7 @@ func (s *Service) queueSends(ctx context.Context, tx *gorm.DB, n notice, spec Ki
 		if !wanted {
 			continue
 		}
-		if err := s.jobs.EnqueueTx(tx, newSendTask(row.ID, n.Kind, message)); err != nil {
+		if err := s.jobs.EnqueueTx(ctx, newSendTask(row.ID, n.Kind, message)); err != nil {
 			return err
 		}
 	}

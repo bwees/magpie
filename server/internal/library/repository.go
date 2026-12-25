@@ -143,7 +143,7 @@ func records(q *gorm.DB, where string, args ...any) ([]fileRecord, error) {
 }
 
 func (r *Repository) files(ctx context.Context, where string, args ...any) ([]storedFile, error) {
-	return filesIn(r.db.Read(ctx), where, args...)
+	return filesIn(r.db.Conn(ctx), where, args...)
 }
 
 func filesIn(q *gorm.DB, where string, args ...any) ([]storedFile, error) {
@@ -246,7 +246,7 @@ func (r *Repository) FilesForTitles(ctx context.Context, titles []domain.TitleID
 }
 
 func (r *Repository) FileForEpisode(ctx context.Context, ep domain.EpisodeID) (api.MediaFile, error) {
-	files, err := r.files(ctx, "id IN (?)", r.db.Read(ctx).Model(&mediaFileEpisodeRow{}).Select("media_file_id").Where("episode_id = ?", ep))
+	files, err := r.files(ctx, "id IN (?)", r.db.Conn(ctx).Model(&mediaFileEpisodeRow{}).Select("media_file_id").Where("episode_id = ?", ep))
 	if err != nil {
 		return api.MediaFile{}, err
 	}
@@ -277,7 +277,7 @@ func (r *Repository) SourceForProcessing(ctx context.Context, id domain.MediaFil
 
 func (r *Repository) AvailableEpisodes(ctx context.Context, title domain.TitleID) ([]domain.EpisodeID, error) {
 	var refs []mediaFileEpisodeRow
-	err := r.db.Read(ctx).Table("library_media_file_episodes AS e").
+	err := r.db.Conn(ctx).Table("library_media_file_episodes AS e").
 		Select("DISTINCT e.episode_id, e.season, e.number").
 		Joins("JOIN library_media_files AS f ON f.id = e.media_file_id").
 		Where("f.title_id = ? AND f.available_at IS NOT NULL", title).
@@ -311,7 +311,7 @@ func (r *Repository) FilesOfTitles(ctx context.Context, titles []domain.TitleID)
 		TitleID domain.TitleID
 		Size    int64
 	}
-	err := r.db.Read(ctx).Model(&mediaFileRow{}).Select("title_id, SUM(size) AS size").
+	err := r.db.Conn(ctx).Model(&mediaFileRow{}).Select("title_id, SUM(size) AS size").
 		Where("title_id IN ?", titles).Group("title_id").Scan(&sizes).Error
 	if err != nil {
 		return nil, err
@@ -324,7 +324,7 @@ func (r *Repository) FilesOfTitles(ctx context.Context, titles []domain.TitleID)
 		EpisodeID domain.EpisodeID
 		Available bool
 	}
-	err = r.db.Read(ctx).Table("library_media_file_episodes AS e").
+	err = r.db.Conn(ctx).Table("library_media_file_episodes AS e").
 		Joins("JOIN library_media_files AS f ON f.id = e.media_file_id").
 		Select("f.title_id AS title_id, e.episode_id AS episode_id, MAX(f.available_at IS NOT NULL) AS available").
 		Where("f.title_id IN ?", titles).Group("f.title_id, e.episode_id").Scan(&episodes).Error
@@ -362,7 +362,7 @@ func (row rootFolderRow) folder() RootFolder {
 // RootFolders lists every root folder, oldest first.
 func (r *Repository) RootFolders(ctx context.Context) ([]RootFolder, error) {
 	var rows []rootFolderRow
-	if err := r.db.Read(ctx).Order(rootFolderAge).Find(&rows).Error; err != nil {
+	if err := r.db.Conn(ctx).Order(rootFolderAge).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	folders := make([]RootFolder, 0, len(rows))
@@ -385,7 +385,7 @@ func (r *Repository) RootFolderUse(ctx context.Context) (map[string]FolderUse, e
 		N            int
 	}
 	var titles, reviews []count
-	conn := r.db.Read(ctx)
+	conn := r.db.Conn(ctx)
 	if err := conn.Model(&mediaFileRow{}).Select("root_folder_id, COUNT(DISTINCT title_id) AS n").
 		Group("root_folder_id").Scan(&titles).Error; err != nil {
 		return nil, err
@@ -411,7 +411,7 @@ func (r *Repository) RootFolderUse(ctx context.Context) (map[string]FolderUse, e
 // rootFolderFor is the oldest root folder of a kind; imports go there.
 func (r *Repository) rootFolderFor(ctx context.Context, kind domain.MediaKind) (RootFolder, error) {
 	var rows []rootFolderRow
-	if err := r.db.Read(ctx).Where("kind = ?", kind).Order(rootFolderAge).Limit(1).Find(&rows).Error; err != nil {
+	if err := r.db.Conn(ctx).Where("kind = ?", kind).Order(rootFolderAge).Limit(1).Find(&rows).Error; err != nil {
 		return RootFolder{}, err
 	}
 	if len(rows) == 0 {

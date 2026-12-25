@@ -19,7 +19,6 @@ import (
 	"magpie/internal/platform/jobs"
 
 	"go.uber.org/fx"
-	"gorm.io/gorm"
 )
 
 // Phase is where the migration is.
@@ -128,7 +127,7 @@ func NewService(p Params) *Service {
 
 // State is the stored session with the running job's latest progress.
 func (s *Service) State(ctx context.Context) (Session, error) {
-	session, err := loadSession(s.p.DB.Read(ctx))
+	session, err := loadSession(s.p.DB.Conn(ctx))
 	if live := s.live.Load(); err == nil && session.running() && live != nil {
 		session.Progress = *live
 	}
@@ -136,23 +135,23 @@ func (s *Service) State(ctx context.Context) (Session, error) {
 }
 
 // update changes the session in one transaction; refused while a job runs unless allowRunning.
-func (s *Service) update(ctx context.Context, allowRunning bool, change func(tx *gorm.DB, session *Session) error) (Session, error) {
+func (s *Service) update(ctx context.Context, allowRunning bool, change func(ctx context.Context, session *Session) error) (Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out Session
-	err := s.p.DB.Write(ctx, func(tx *gorm.DB) error {
-		session, err := loadSession(tx)
+	err := s.p.DB.Write(ctx, func(ctx context.Context) error {
+		session, err := loadSession(s.p.DB.Conn(ctx))
 		if err != nil {
 			return err
 		}
 		if session.running() && !allowRunning {
 			return ErrBusy
 		}
-		if err := change(tx, &session); err != nil {
+		if err := change(ctx, &session); err != nil {
 			return err
 		}
 		out = session
-		return saveSession(tx, session, s.now().UTC())
+		return saveSession(s.p.DB.Conn(ctx), session, s.now().UTC())
 	})
 	return out, err
 }
@@ -162,7 +161,7 @@ func (s *Service) MarkInterrupted(ctx context.Context) error {
 	if s.active.Load() {
 		return nil
 	}
-	_, err := s.update(ctx, true, func(_ *gorm.DB, session *Session) error {
+	_, err := s.update(ctx, true, func(ctx context.Context, session *Session) error {
 		switch session.Phase {
 		case PhaseDryRunning:
 			session.Phase, session.Error = PhaseDryRunFailed, interruptedError
@@ -203,7 +202,7 @@ func (s *Service) Connect(ctx context.Context, req ConnectRequest) (Session, err
 		}
 		source.Connection, source.Version = req.Connection, status.Version
 	}
-	return s.update(ctx, false, func(_ *gorm.DB, session *Session) error {
+	return s.update(ctx, false, func(ctx context.Context, session *Session) error {
 		session.Sources = slices.DeleteFunc(session.Sources, func(src Source) bool { return src.App == req.App })
 		session.Sources = append(session.Sources, source)
 		slices.SortFunc(session.Sources, func(a, b Source) int { return slices.Index(Apps, a.App) - slices.Index(Apps, b.App) })
@@ -231,7 +230,7 @@ func (s *Service) CheckPath(path string) PathAccess {
 
 // SetPaths stores the rewrite of each root folder the apps listed.
 func (s *Service) SetPaths(ctx context.Context, paths []PathRewrite) (Session, error) {
-	return s.update(ctx, false, func(_ *gorm.DB, session *Session) error {
+	return s.update(ctx, false, func(ctx context.Context, session *Session) error {
 		for i := range session.Paths {
 			for _, p := range paths {
 				if p.App == session.Paths[i].App && p.From == session.Paths[i].From {
@@ -244,14 +243,14 @@ func (s *Service) SetPaths(ctx context.Context, paths []PathRewrite) (Session, e
 }
 
 func (s *Service) SetCutover(ctx context.Context, confirmed bool) (Session, error) {
-	return s.update(ctx, false, func(_ *gorm.DB, session *Session) error {
+	return s.update(ctx, false, func(ctx context.Context, session *Session) error {
 		session.CutoverConfirmed = confirmed
 		return nil
 	})
 }
 
 func (s *Service) SetOptions(ctx context.Context, options Options) (Session, error) {
-	return s.update(ctx, false, func(_ *gorm.DB, session *Session) error {
+	return s.update(ctx, false, func(ctx context.Context, session *Session) error {
 		session.Options = options
 		return nil
 	})
@@ -266,7 +265,7 @@ type migrationTask struct {
 // StartDryRun queues a dry run. It may run again until the commit starts; a new one replaces the plan and
 // the decisions made on it.
 func (s *Service) StartDryRun(ctx context.Context) (Session, error) {
-	return s.update(ctx, false, func(tx *gorm.DB, session *Session) error {
+	return s.update(ctx, false, func(ctx context.Context, session *Session) error {
 		if session.Phase == PhaseDone || session.Phase == PhaseCommitFailed {
 			return fmt.Errorf("%w: the commit has started", ErrNotReady)
 		}
@@ -274,39 +273,39 @@ func (s *Service) StartDryRun(ctx context.Context) (Session, error) {
 		if !connected {
 			return ErrNoSource
 		}
-		return s.queue(tx, session, PhaseDryRunning)
+		return s.queue(ctx, session, PhaseDryRunning)
 	})
 }
 
 // StartCommit queues the commit, or resumes a failed one.
 func (s *Service) StartCommit(ctx context.Context) (Session, error) {
-	return s.update(ctx, false, func(tx *gorm.DB, session *Session) error {
+	return s.update(ctx, false, func(ctx context.Context, session *Session) error {
 		if !session.CanCommit() {
 			return fmt.Errorf("%w: run the dry run, settle every review queue and confirm the cutover first", ErrNotReady)
 		}
-		return s.queue(tx, session, PhaseCommitting)
+		return s.queue(ctx, session, PhaseCommitting)
 	})
 }
 
-func (s *Service) queue(tx *gorm.DB, session *Session, phase Phase) error {
+func (s *Service) queue(ctx context.Context, session *Session, phase Phase) error {
 	session.Phase, session.RunID, session.Error, session.FailedStep = phase, domain.NewID[string](), "", ""
 	session.Progress = Progress{}
-	return s.p.Jobs.EnqueueTx(tx, migrationTask{RunID: session.RunID, Phase: phase})
+	return s.p.Jobs.EnqueueTx(ctx, migrationTask{RunID: session.RunID, Phase: phase})
 }
 
 // Reset forgets the migration so it can start over. Whatever was committed stays.
 func (s *Service) Reset(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.p.DB.Write(ctx, func(tx *gorm.DB) error {
-		session, err := loadSession(tx)
+	return s.p.DB.Write(ctx, func(ctx context.Context) error {
+		session, err := loadSession(s.p.DB.Conn(ctx))
 		if err != nil {
 			return err
 		}
 		if session.running() {
 			return ErrBusy
 		}
-		return deleteSession(tx)
+		return deleteSession(s.p.DB.Conn(ctx))
 	})
 }
 
@@ -321,7 +320,7 @@ func (s *Service) SkipQueue(ctx context.Context, queue ReviewQueue) (Session, er
 }
 
 func (s *Service) reviewing(ctx context.Context, change func(*Session) error) (Session, error) {
-	return s.update(ctx, false, func(_ *gorm.DB, session *Session) error {
+	return s.update(ctx, false, func(ctx context.Context, session *Session) error {
 		if session.Phase != PhaseReview || session.Plan == nil {
 			return fmt.Errorf("%w: there is no dry run to review", ErrNotReady)
 		}
@@ -376,7 +375,7 @@ func (s *Service) dryRun(ctx context.Context, session Session) error {
 	if err != nil {
 		return s.fail(ctx, session.RunID, PhaseDryRunFailed, "", err)
 	}
-	_, err = s.update(context.WithoutCancel(ctx), true, func(_ *gorm.DB, current *Session) error {
+	_, err = s.update(context.WithoutCancel(ctx), true, func(ctx context.Context, current *Session) error {
 		if current.RunID != session.RunID {
 			return nil
 		}
@@ -400,7 +399,7 @@ func (s *Service) commit(ctx context.Context, session Session) error {
 		}
 		return s.fail(ctx, session.RunID, PhaseCommitFailed, step, err)
 	}
-	_, err = s.update(context.WithoutCancel(ctx), true, func(_ *gorm.DB, current *Session) error {
+	_, err = s.update(context.WithoutCancel(ctx), true, func(ctx context.Context, current *Session) error {
 		current.Phase, current.Summary = PhaseDone, &summary
 		return nil
 	})
@@ -415,7 +414,7 @@ func (s *Service) fail(ctx context.Context, runID string, phase Phase, step Comm
 		message = interruptedError
 	}
 	slog.WarnContext(ctx, "migration stopped", "phase", phase, "step", step, "error", cause)
-	_, err := s.update(context.WithoutCancel(ctx), true, func(_ *gorm.DB, current *Session) error {
+	_, err := s.update(context.WithoutCancel(ctx), true, func(ctx context.Context, current *Session) error {
 		if current.RunID != runID {
 			return nil
 		}

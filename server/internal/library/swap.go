@@ -51,12 +51,12 @@ func newTranscodeVerifiedHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerTranscodeVerified,
 		EventTypes: []string{transcodeapi.TypeTranscodeVerified},
-		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			verified, err := bus.Decode[transcodeapi.TranscodeVerified](ev)
 			if err != nil {
 				return err
 			}
-			return s.deps.Jobs.EnqueueTx(tx, swapTask{Verified: verified})
+			return s.deps.Jobs.EnqueueTx(ctx, swapTask{Verified: verified})
 		},
 	}
 }
@@ -172,9 +172,9 @@ func (s *Service) rejectSwap(ctx context.Context, v transcodeapi.TranscodeVerifi
 	if err := s.deps.Files.Remove(v.StagedPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		rejected := api.TranscodeSwapRejected{Job: v.Job, MediaFile: v.MediaFile, Reason: rejection.reason, Detail: rejection.detail}
-		return s.deps.Bus.Publish(tx, bus.EventOf(rejected))
+		return s.deps.Bus.Publish(ctx, bus.EventOf(rejected))
 	})
 }
 
@@ -188,8 +188,8 @@ func (s *Service) commitSwap(ctx context.Context, file storedFile, final string,
 		return err
 	}
 	now := s.now().UTC()
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		err := tx.Model(&mediaFileRow{}).Where("id = ?", file.ID).Updates(map[string]any{
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		err := s.deps.DB.Conn(ctx).Model(&mediaFileRow{}).Where("id = ?", file.ID).Updates(map[string]any{
 			"path": final, "size": info.Size, "media_info": string(encoded), "etag": etagOf(info),
 			"transcoded": true, "transcoded_at": now, "original_size": gorm.Expr("COALESCE(original_size, ?)", file.Size),
 		}).Error
@@ -197,6 +197,6 @@ func (s *Service) commitSwap(ctx context.Context, file storedFile, final string,
 			return err
 		}
 		transcoded := api.FileTranscoded{MediaFile: file.ID, Path: final, OldSize: file.Size, NewSize: info.Size}
-		return s.deps.Bus.Publish(tx, bus.EventOf(transcoded))
+		return s.deps.Bus.Publish(ctx, bus.EventOf(transcoded))
 	})
 }

@@ -8,8 +8,6 @@ import (
 
 	"magpie/internal/platform/db/dbtest"
 	"magpie/internal/platform/owner"
-
-	"gorm.io/gorm"
 )
 
 type retention struct {
@@ -67,8 +65,8 @@ func TestSetTxRollsBackWithTheTransaction(t *testing.T) {
 	ctx := context.Background()
 	errAbort := errors.New("abort")
 
-	err := store.db.Write(ctx, func(tx *gorm.DB) error {
-		if err := retentionKey.SetTx(tx, retention{Days: 1}); err != nil {
+	err := store.db.Write(ctx, func(ctx context.Context) error {
+		if err := retentionKey.SetTx(ctx, retention{Days: 1}); err != nil {
 			return err
 		}
 		return errAbort
@@ -112,7 +110,7 @@ func TestDurationStoresAsText(t *testing.T) {
 		t.Fatal(err)
 	}
 	var raw string
-	if err := store.db.Read(ctx).Table("platform_settings").Where("key = ?", key.String()).Pluck("value", &raw).Error; err != nil {
+	if err := store.db.Conn(ctx).Table("platform_settings").Where("key = ?", key.String()).Pluck("value", &raw).Error; err != nil {
 		t.Fatal(err)
 	}
 	if raw != `"20m0s"` {

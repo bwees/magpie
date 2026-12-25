@@ -11,8 +11,6 @@ import (
 	"magpie/internal/platform/bus"
 	"magpie/internal/subtitles/api"
 	transcodeapi "magpie/internal/transcode/api"
-
-	"gorm.io/gorm"
 )
 
 const handlerWhisper = "subtitles.store-whisper-results"
@@ -28,19 +26,19 @@ func wantsWhisper(cfg Settings, row wantedRow, original domain.Language) bool {
 
 // requestWhisper asks Transcode for a Whisper job and waits for its reply.
 func (s *Service) requestWhisper(ctx context.Context, row wantedRow, cfg Settings) error {
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		row.Status, row.NextAttemptAt, row.Candidate = StatusWaitingWhisper, nil, nil
 		row.WhisperAttempts++
-		if err := saveWanted(tx, []wantedRow{row}); err != nil {
+		if err := saveWanted(s.deps.DB.Conn(ctx), []wantedRow{row}); err != nil {
 			return err
 		}
 		run := transcodeapi.RunAgentJob{
 			Kind: transcodeapi.JobKindWhisper, MediaFile: row.MediaFileID, Language: row.Language, Model: cfg.WhisperModel,
 		}
-		if err := s.publish(tx, run); err != nil {
+		if err := s.publish(ctx, run); err != nil {
 			return err
 		}
-		return s.settle(tx, row.MediaFileID)
+		return s.settle(ctx, row.MediaFileID)
 	})
 }
 
@@ -49,19 +47,19 @@ func newWhisperHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerWhisper,
 		EventTypes: []string{transcodeapi.TypeWhisperCompleted, transcodeapi.TypeJobFailed},
-		Handle: func(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			if ev.Type == transcodeapi.TypeWhisperCompleted {
 				e, err := bus.Decode[transcodeapi.WhisperCompleted](ev)
 				if err != nil {
 					return err
 				}
-				return s.storeWhisper(ctx, tx, e)
+				return s.storeWhisper(ctx, e)
 			}
 			e, err := bus.Decode[transcodeapi.JobFailed](ev)
 			if err != nil || e.Kind != transcodeapi.JobKindWhisper || !e.Final {
 				return err
 			}
-			return s.whisperFailed(tx, e.MediaFile, e.Language)
+			return s.whisperFailed(ctx, e.MediaFile, e.Language)
 		},
 	}
 }
@@ -69,8 +67,8 @@ func newWhisperHandler(s *Service) bus.Handler {
 // storeWhisper moves the staged subtitle to the track's sidecar path, unsynced. A redelivered result
 // changes nothing; one nobody waits for any more, because the track was found meanwhile or the file is
 // gone, is dropped. The video's path is read now, so a rename that ran while Whisper worked is followed.
-func (s *Service) storeWhisper(ctx context.Context, tx *gorm.DB, e transcodeapi.WhisperCompleted) error {
-	st, known, err := loadState(tx, e.MediaFile)
+func (s *Service) storeWhisper(ctx context.Context, e transcodeapi.WhisperCompleted) error {
+	st, known, err := loadState(s.deps.DB.Conn(ctx), e.MediaFile)
 	if err != nil {
 		return err
 	}
@@ -91,7 +89,7 @@ func (s *Service) storeWhisper(ctx context.Context, tx *gorm.DB, e transcodeapi.
 	path := sidecarPath(file.Path, e.Language, false, false)
 	err = s.deps.Sidecars.Move(e.StagedPath, path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return s.whisperFailed(tx, e.MediaFile, e.Language)
+		return s.whisperFailed(ctx, e.MediaFile, e.Language)
 	}
 	if err != nil {
 		return err
@@ -101,13 +99,13 @@ func (s *Service) storeWhisper(ctx context.Context, tx *gorm.DB, e transcodeapi.
 		ID: newSubtitleID(), MediaFileID: e.MediaFile, Language: e.Language, Source: api.SourceWhisper,
 		Path: path, AddedAt: s.now(), JobID: &job,
 	}
-	return s.keep(tx, st, sub, func() error { return nil })
+	return s.keep(ctx, st, sub, func() error { return nil })
 }
 
 // whisperFailed marks a track that waited for Whisper MISSING. The sweep searches it again and may ask
 // Whisper once more. SubtitleMissing goes out the first time Whisper fails it.
-func (s *Service) whisperFailed(tx *gorm.DB, file domain.MediaFileID, language domain.Language) error {
-	rows, err := wantedOf(tx, file)
+func (s *Service) whisperFailed(ctx context.Context, file domain.MediaFileID, language domain.Language) error {
+	rows, err := wantedOf(s.deps.DB.Conn(ctx), file)
 	if err != nil {
 		return err
 	}
@@ -116,7 +114,7 @@ func (s *Service) whisperFailed(tx *gorm.DB, file domain.MediaFileID, language d
 		return nil
 	}
 	row := rows[i]
-	cfg, err := SettingsKey.GetTx(tx)
+	cfg, err := SettingsKey.GetTx(s.deps.DB.Conn(ctx))
 	if err != nil {
 		return err
 	}
@@ -124,14 +122,14 @@ func (s *Service) whisperFailed(tx *gorm.DB, file domain.MediaFileID, language d
 	next := nextMissingAttempt(cfg, row.CreatedAt, now)
 	failedBefore := row.Reason == api.MissingWhisperFailed
 	row.Status, row.Reason, row.NextAttemptAt = StatusMissing, api.MissingWhisperFailed, &next
-	if err := saveWanted(tx, []wantedRow{row}); err != nil {
+	if err := saveWanted(s.deps.DB.Conn(ctx), []wantedRow{row}); err != nil {
 		return err
 	}
 	if !failedBefore {
 		missing := api.SubtitleMissing{MediaFile: file, Language: language, Reason: api.MissingWhisperFailed}
-		if err := s.publish(tx, missing); err != nil {
+		if err := s.publish(ctx, missing); err != nil {
 			return err
 		}
 	}
-	return s.settle(tx, file)
+	return s.settle(ctx, file)
 }

@@ -14,7 +14,6 @@ import (
 	"magpie/internal/platform/settings"
 
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 const webTierTrashScore = 1700
@@ -35,7 +34,7 @@ func (q *queuedTasks) Enqueue(_ context.Context, task backlite.Task) error {
 	return nil
 }
 
-func (q *queuedTasks) EnqueueTx(_ *gorm.DB, task backlite.Task) error {
+func (q *queuedTasks) EnqueueTx(ctx context.Context, task backlite.Task) error {
 	q.tasks = append(q.tasks, task)
 	return nil
 }

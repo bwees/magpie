@@ -12,8 +12,6 @@ import (
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	"magpie/internal/requests/api"
-
-	"gorm.io/gorm"
 )
 
 var (
@@ -103,11 +101,11 @@ func (s *Service) Report(ctx context.Context, viewer domain.Principal, in NewIss
 		Status:    api.IssueStatusOpen,
 		CreatedAt: s.now().UTC(),
 	}
-	err = s.db.Write(ctx, func(tx *gorm.DB) error {
-		if err := s.repo.saveIssue(tx, row); err != nil {
+	err = s.db.Write(ctx, func(ctx context.Context) error {
+		if err := s.repo.saveIssue(ctx, row); err != nil {
 			return err
 		}
-		return s.publish(tx, api.IssueReported{Issue: row.ID, Title: row.TitleID, Episode: row.EpisodeID, Kind: row.Kind, User: row.UserID})
+		return s.publish(ctx, api.IssueReported{Issue: row.ID, Title: row.TitleID, Episode: row.EpisodeID, Kind: row.Kind, User: row.UserID})
 	})
 	if err != nil {
 		return IssueView{}, err
@@ -146,13 +144,12 @@ func (s *Service) Issues(ctx context.Context, viewer domain.Principal, q IssueQu
 		}
 		q.User = &viewer.User
 	}
-	conn := s.db.Read(ctx)
 	f := issueFilter{Statuses: q.Statuses, User: q.User, Title: q.Title}
-	total, err := s.repo.countIssues(conn, f)
+	total, err := s.repo.countIssues(ctx, f)
 	if err != nil || q.CountOnly {
 		return IssueList{Items: []IssueView{}, Total: total}, err
 	}
-	rows, err := s.repo.issues(conn, f)
+	rows, err := s.repo.issues(ctx, f)
 	if err != nil {
 		return IssueList{}, err
 	}
@@ -166,7 +163,7 @@ func (s *Service) IssueThread(ctx context.Context, viewer domain.Principal, id d
 	if err != nil {
 		return IssueView{}, nil, err
 	}
-	rows, err := s.repo.comments(s.db.Read(ctx), id)
+	rows, err := s.repo.comments(ctx, id)
 	if err != nil {
 		return IssueView{}, nil, err
 	}
@@ -203,15 +200,15 @@ func (s *Service) Comment(ctx context.Context, viewer domain.Principal, id domai
 		return CommentView{}, fmt.Errorf("%w: the comment is empty", ErrInvalidIssue)
 	}
 	row := commentRow{ID: domain.NewID[CommentID](), IssueID: id, UserID: viewer.User, Body: body, CreatedAt: s.now().UTC()}
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
-		issue, err := s.ownedIssue(tx, viewer, id)
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		issue, err := s.ownedIssue(ctx, viewer, id)
 		if err != nil {
 			return err
 		}
-		if err := s.repo.addComment(tx, row); err != nil {
+		if err := s.repo.addComment(ctx, row); err != nil {
 			return err
 		}
-		return s.publish(tx, api.IssueCommented{Issue: id, Author: viewer.User, Reporter: issue.UserID})
+		return s.publish(ctx, api.IssueCommented{Issue: id, Author: viewer.User, Reporter: issue.UserID})
 	})
 	if err != nil {
 		return CommentView{}, err
@@ -222,8 +219,8 @@ func (s *Service) Comment(ctx context.Context, viewer domain.Principal, id domai
 
 // ownedIssue loads an issue the viewer reported, or any issue for an admin. Others' issues they can't
 // see are ErrNotFound; ones they can see but didn't report are ErrNotReporter.
-func (s *Service) ownedIssue(tx *gorm.DB, viewer domain.Principal, id domain.IssueID) (issueRow, error) {
-	issue, err := s.repo.issue(tx, id)
+func (s *Service) ownedIssue(ctx context.Context, viewer domain.Principal, id domain.IssueID) (issueRow, error) {
+	issue, err := s.repo.issue(ctx, id)
 	switch {
 	case err != nil:
 		return issueRow{}, err
@@ -243,7 +240,7 @@ func (s *Service) RequestAction(ctx context.Context, id domain.IssueID, action s
 	if !slices.Contains(issueActions, action) {
 		return IssueView{}, fmt.Errorf("%w: %s", ErrUnknownAction, action)
 	}
-	issue, err := s.repo.issue(s.db.Read(ctx), id)
+	issue, err := s.repo.issue(ctx, id)
 	if err != nil {
 		return IssueView{}, err
 	}
@@ -260,8 +257,8 @@ func (s *Service) RequestAction(ctx context.Context, id domain.IssueID, action s
 			requested.RemovedDownloads = append(requested.RemovedDownloads, d.ID)
 		}
 	}
-	err = s.db.Write(ctx, func(tx *gorm.DB) error {
-		row, err := s.repo.issue(tx, id)
+	err = s.db.Write(ctx, func(ctx context.Context) error {
+		row, err := s.repo.issue(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -269,10 +266,10 @@ func (s *Service) RequestAction(ctx context.Context, id domain.IssueID, action s
 			return fmt.Errorf("%w: issue is %s", ErrIssueStatus, row.Status)
 		}
 		row.Status, row.PendingAction = api.IssueStatusActionPending, &action
-		if err := s.repo.saveIssue(tx, row); err != nil {
+		if err := s.repo.saveIssue(ctx, row); err != nil {
 			return err
 		}
-		return s.publish(tx, requested)
+		return s.publish(ctx, requested)
 	})
 	if err != nil {
 		return IssueView{}, err
@@ -301,15 +298,15 @@ func (s *Service) waitingDownloads(ctx context.Context, issue issueRow) ([]acqui
 
 // Resolve closes an issue for its reporter or an admin.
 func (s *Service) Resolve(ctx context.Context, viewer domain.Principal, id domain.IssueID) (IssueView, error) {
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
-		issue, err := s.ownedIssue(tx, viewer, id)
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		issue, err := s.ownedIssue(ctx, viewer, id)
 		if err != nil {
 			return err
 		}
 		if issue.Status == api.IssueStatusResolved {
 			return fmt.Errorf("%w: issue is already resolved", ErrIssueStatus)
 		}
-		return s.resolve(tx, issue, string(viewer.User))
+		return s.resolve(ctx, issue, string(viewer.User))
 	})
 	if err != nil {
 		return IssueView{}, err
@@ -317,19 +314,19 @@ func (s *Service) Resolve(ctx context.Context, viewer domain.Principal, id domai
 	return s.issueView(ctx, id)
 }
 
-func (s *Service) resolve(tx *gorm.DB, issue issueRow, by string) error {
+func (s *Service) resolve(ctx context.Context, issue issueRow, by string) error {
 	now := s.now().UTC()
 	issue.Status, issue.ResolvedAt, issue.ResolvedBy = api.IssueStatusResolved, &now, &by
-	if err := s.repo.saveIssue(tx, issue); err != nil {
+	if err := s.repo.saveIssue(ctx, issue); err != nil {
 		return err
 	}
-	return s.publish(tx, api.IssueResolved{Issue: issue.ID, Reporter: issue.UserID, By: by})
+	return s.publish(ctx, api.IssueResolved{Issue: issue.ID, Reporter: issue.UserID, By: by})
 }
 
 // ResolveAction resolves the issues on a Title waiting for action whose episode is among episodes. An issue
 // on the whole Title, or any issue when episodes is empty (a movie), matches.
-func (s *Service) ResolveAction(tx *gorm.DB, action string, title domain.TitleID, episodes []domain.EpisodeID) error {
-	issues, err := s.repo.issues(tx, issueFilter{Statuses: []string{api.IssueStatusActionPending}, Title: &title})
+func (s *Service) ResolveAction(ctx context.Context, action string, title domain.TitleID, episodes []domain.EpisodeID) error {
+	issues, err := s.repo.issues(ctx, issueFilter{Statuses: []string{api.IssueStatusActionPending}, Title: &title})
 	if err != nil {
 		return err
 	}
@@ -338,7 +335,7 @@ func (s *Service) ResolveAction(tx *gorm.DB, action string, title domain.TitleID
 		if !issue.pending(action) || !matches {
 			continue
 		}
-		if err := s.resolve(tx, issue, api.IssueResolvedByAction); err != nil {
+		if err := s.resolve(ctx, issue, api.IssueResolvedByAction); err != nil {
 			return err
 		}
 	}
@@ -346,13 +343,13 @@ func (s *Service) ResolveAction(tx *gorm.DB, action string, title domain.TitleID
 }
 
 // CloseForRemovedTitle resolves the open issues of a Title Catalog removed.
-func (s *Service) CloseForRemovedTitle(tx *gorm.DB, title domain.TitleID) error {
-	issues, err := s.repo.issues(tx, issueFilter{Statuses: openIssueStatuses, Title: &title})
+func (s *Service) CloseForRemovedTitle(ctx context.Context, title domain.TitleID) error {
+	issues, err := s.repo.issues(ctx, issueFilter{Statuses: openIssueStatuses, Title: &title})
 	if err != nil {
 		return err
 	}
 	for _, issue := range issues {
-		if err := s.resolve(tx, issue, api.IssueResolvedByTitleRemoved); err != nil {
+		if err := s.resolve(ctx, issue, api.IssueResolvedByTitleRemoved); err != nil {
 			return err
 		}
 	}
@@ -360,7 +357,7 @@ func (s *Service) CloseForRemovedTitle(tx *gorm.DB, title domain.TitleID) error 
 }
 
 func (s *Service) issueView(ctx context.Context, id domain.IssueID) (IssueView, error) {
-	row, err := s.repo.issue(s.db.Read(ctx), id)
+	row, err := s.repo.issue(ctx, id)
 	if err != nil {
 		return IssueView{}, err
 	}

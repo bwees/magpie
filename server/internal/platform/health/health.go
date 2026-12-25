@@ -16,7 +16,6 @@ import (
 	"magpie/internal/platform/settings"
 
 	"go.uber.org/fx"
-	"gorm.io/gorm"
 )
 
 type Status string
@@ -197,8 +196,8 @@ func (c *Checker) record(ctx context.Context, check Check) error {
 	if stored[check.Service] == check.Status {
 		return nil
 	}
-	return c.db.Write(ctx, func(tx *gorm.DB) error {
-		stored, err := statusKey.GetTx(tx)
+	return c.db.Write(ctx, func(ctx context.Context) error {
+		stored, err := statusKey.GetTx(c.db.Conn(ctx))
 		if err != nil {
 			return err
 		}
@@ -208,11 +207,11 @@ func (c *Checker) record(ctx context.Context, check Check) error {
 		}
 		next := maps.Clone(stored)
 		next[check.Service] = check.Status
-		if err := statusKey.SetTx(tx, next); err != nil {
+		if err := statusKey.SetTx(ctx, next); err != nil {
 			return err
 		}
 		if changed, flipped := flip(previous, check); flipped {
-			return c.bus.Publish(tx, bus.EventOf(changed))
+			return c.bus.Publish(ctx, bus.EventOf(changed))
 		}
 		return nil
 	})

@@ -22,7 +22,6 @@ import (
 
 	"github.com/mikestefanello/backlite"
 	"go.uber.org/fx"
-	"gorm.io/gorm"
 )
 
 var (
@@ -69,7 +68,7 @@ type SearchDeps struct {
 // searchJobs queues the jobs searching starts: the automatic grab, more searches, some of them for later.
 type searchJobs interface {
 	jobs.Enqueuer
-	EnqueueTxAt(tx *gorm.DB, task backlite.Task, at time.Time) error
+	EnqueueTxAt(ctx context.Context, task backlite.Task, at time.Time) error
 }
 
 // grabsOnItsOwn are the triggers whose searches grab without the user.
@@ -189,11 +188,11 @@ func (s *SearchService) Start(ctx context.Context, req SearchRequest) (SearchSna
 		Interactive: req.Trigger == api.TriggerInteractive,
 		Indexers:    names,
 	}
-	err = s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		if err := insertSearch(tx, started, st.startedAt); err != nil {
+	err = s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		if err := insertSearch(s.deps.DB.Conn(ctx), started, st.startedAt); err != nil {
 			return err
 		}
-		return s.deps.Bus.Publish(tx, bus.EventOf(started))
+		return s.deps.Bus.Publish(ctx, bus.EventOf(started))
 	})
 	if err != nil {
 		st.cancel()
@@ -497,11 +496,11 @@ func (s *SearchService) publishCompleted(st *search, done api.SearchCompleted) {
 
 // recordCompletion stores a search's counts and publishes SearchCompleted, unless the search is quiet.
 func recordCompletion(ctx context.Context, d *db.DB, b *bus.Bus, st *search, done api.SearchCompleted, at time.Time) error {
-	return d.Write(ctx, func(tx *gorm.DB) error {
-		if err := completeSearch(tx, done, at); err != nil || st.quiet {
+	return d.Write(ctx, func(ctx context.Context) error {
+		if err := completeSearch(d.Conn(ctx), done, at); err != nil || st.quiet {
 			return err
 		}
-		return b.Publish(tx, bus.EventOf(done))
+		return b.Publish(ctx, bus.EventOf(done))
 	})
 }
 

@@ -48,7 +48,7 @@ func scanFolderIn(conn *gorm.DB, path string) (scanFolderRow, error) {
 
 func (r *Repository) scanFolders(ctx context.Context) ([]scanFolderRow, error) {
 	var rows []scanFolderRow
-	err := r.db.Read(ctx).Order("path").Find(&rows).Error
+	err := r.db.Conn(ctx).Order("path").Find(&rows).Error
 	return rows, err
 }
 
@@ -74,7 +74,7 @@ func (r *Repository) scanCounts(ctx context.Context) (ScanCounts, error) {
 		Status ScanFolderStatus
 		Count  int
 	}
-	err := r.db.Read(ctx).Model(&scanFolderRow{}).Select("status, COUNT(*) AS count").Group("status").Scan(&rows).Error
+	err := r.db.Conn(ctx).Model(&scanFolderRow{}).Select("status, COUNT(*) AS count").Group("status").Scan(&rows).Error
 	var counts ScanCounts
 	for _, row := range rows {
 		counts.Found += row.Count
@@ -91,7 +91,7 @@ func (r *Repository) scanCounts(ctx context.Context) (ScanCounts, error) {
 // mediaFilePaths are the paths of every media file, for telling which folders already hold the library's files.
 func (r *Repository) mediaFilePaths(ctx context.Context) ([]string, error) {
 	var paths []string
-	err := r.db.Read(ctx).Model(&mediaFileRow{}).Pluck("path", &paths).Error
+	err := r.db.Conn(ctx).Model(&mediaFileRow{}).Pluck("path", &paths).Error
 	return paths, err
 }
 
@@ -101,7 +101,7 @@ func (r *Repository) RenameProblems(ctx context.Context, title domain.TitleID) (
 		ID            domain.MediaFileID
 		RenameProblem string
 	}
-	err := r.db.Read(ctx).Model(&mediaFileRow{}).Select("id, rename_problem").
+	err := r.db.Conn(ctx).Model(&mediaFileRow{}).Select("id, rename_problem").
 		Where("title_id = ? AND rename_problem <> ''", title).Scan(&rows).Error
 	problems := make(map[domain.MediaFileID]string, len(rows))
 	for _, row := range rows {

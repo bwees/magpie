@@ -10,7 +10,6 @@ import (
 	"magpie/internal/platform/bus"
 
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 const (
@@ -30,32 +29,32 @@ func newFileScoresHandler(s *CutoffService) bus.Handler {
 			libraryapi.TypeFileImported, libraryapi.TypeFileTranscoded, libraryapi.TypeFileDeleted,
 			catalogapi.TypeProfileChanged,
 		},
-		Handle: func(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			switch ev.Type {
 			case libraryapi.TypeFileImported:
 				e, err := bus.Decode[libraryapi.FileImported](ev)
 				if err != nil {
 					return err
 				}
-				return s.RecordImport(ctx, tx, e)
+				return s.RecordImport(ctx, e)
 			case libraryapi.TypeFileTranscoded:
 				e, err := bus.Decode[libraryapi.FileTranscoded](ev)
 				if err != nil {
 					return err
 				}
-				return s.RecordTranscode(tx, e)
+				return s.RecordTranscode(ctx, e)
 			case libraryapi.TypeFileDeleted:
 				e, err := bus.Decode[libraryapi.FileDeleted](ev)
 				if err != nil {
 					return err
 				}
-				return s.Forget(tx, e)
+				return s.Forget(ctx, e)
 			default:
 				e, err := bus.Decode[catalogapi.ProfileChanged](ev)
 				if err != nil {
 					return err
 				}
-				return s.RescoreTitle(ctx, tx, e.Title)
+				return s.RescoreTitle(ctx, e.Title)
 			}
 		},
 	}

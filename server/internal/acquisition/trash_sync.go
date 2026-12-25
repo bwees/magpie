@@ -74,11 +74,11 @@ func (s *TrashSyncService) Sync(ctx context.Context) error {
 	attempt := s.now()
 	guides, err := s.fetch(ctx)
 	if err == nil {
-		err = s.db.Write(ctx, func(tx *gorm.DB) error {
-			if err := applyTrashGuides(tx, guides, attempt); err != nil {
+		err = s.db.Write(ctx, func(ctx context.Context) error {
+			if err := applyTrashGuides(s.db.Conn(ctx), guides, attempt); err != nil {
 				return err
 			}
-			return s.jobs.EnqueueTx(tx, rescoreEveryFile)
+			return s.jobs.EnqueueTx(ctx, rescoreEveryFile)
 		})
 	}
 	return s.record(ctx, attempt, err)
@@ -101,8 +101,8 @@ func (s *TrashSyncService) fetch(ctx context.Context) ([]trashGuide, error) {
 }
 
 func (s *TrashSyncService) record(ctx context.Context, attempt time.Time, syncErr error) error {
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
-		state, err := trashSyncStateKey.GetTx(tx)
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		state, err := trashSyncStateKey.GetTx(s.db.Conn(ctx))
 		if err != nil {
 			return err
 		}
@@ -113,7 +113,7 @@ func (s *TrashSyncService) record(ctx context.Context, attempt time.Time, syncEr
 		} else {
 			state.LastSyncedAt = &attempt
 		}
-		return trashSyncStateKey.SetTx(tx, state)
+		return trashSyncStateKey.SetTx(ctx, state)
 	})
 	return errors.Join(syncErr, err)
 }

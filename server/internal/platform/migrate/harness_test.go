@@ -19,7 +19,6 @@ import (
 	"magpie/internal/platform/migrate/fakes"
 
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 const (
@@ -72,8 +71,8 @@ func (q *queued) Enqueue(_ context.Context, task backlite.Task) error {
 	return nil
 }
 
-func (q *queued) EnqueueTx(tx *gorm.DB, task backlite.Task) error {
-	return db.AfterCommit(tx, func() { _ = q.Enqueue(tx.Statement.Context, task) })
+func (q *queued) EnqueueTx(ctx context.Context, task backlite.Task) error {
+	return db.AfterCommit(ctx, func() { _ = q.Enqueue(db.Tx(ctx).Statement.Context, task) })
 }
 
 func (q *queued) take() []backlite.Task {

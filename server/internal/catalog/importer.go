@@ -56,13 +56,12 @@ func (s *Service) ImportTitles(ctx context.Context, in []api.ImportTitle) (api.I
 		return api.ImportedTitles{}, err
 	}
 	fetched := map[importKey]importMetadata{}
-	conn := s.db.Read(ctx)
 	for _, title := range in {
 		key := importKey{kind: title.Kind, tmdb: title.Tmdb}
 		if _, done := fetched[key]; done {
 			continue
 		}
-		known, err := s.importedTitle(conn, title)
+		known, err := s.importedTitle(ctx, title)
 		if err != nil {
 			return api.ImportedTitles{}, err
 		}
@@ -76,11 +75,11 @@ func (s *Service) ImportTitles(ctx context.Context, in []api.ImportTitle) (api.I
 
 	var out api.ImportedTitles
 	var created []api.ImportTitle
-	err = s.db.Write(ctx, func(tx *gorm.DB) error {
+	err = s.db.Write(ctx, func(ctx context.Context) error {
 		out = api.ImportedTitles{Titles: map[domain.SourceKey]domain.TitleID{}, Episodes: map[domain.SourceKey]domain.EpisodeID{}}
 		created = nil
 		for _, title := range in {
-			id, isNew, err := s.importTitle(tx, title, fetched[importKey{kind: title.Kind, tmdb: title.Tmdb}], meta.ReleaseRegion)
+			id, isNew, err := s.importTitle(ctx, title, fetched[importKey{kind: title.Kind, tmdb: title.Tmdb}], meta.ReleaseRegion)
 			if err != nil {
 				return err
 			}
@@ -88,7 +87,7 @@ func (s *Service) ImportTitles(ctx context.Context, in []api.ImportTitle) (api.I
 				created = append(created, title)
 			}
 			out.Titles[title.Source] = id
-			if err := s.importEpisodes(tx, id, title.Episodes, out.Episodes); err != nil {
+			if err := s.importEpisodes(ctx, id, title.Episodes, out.Episodes); err != nil {
 				return err
 			}
 		}
@@ -108,13 +107,13 @@ func (s *Service) ImportTitles(ctx context.Context, in []api.ImportTitle) (api.I
 }
 
 // importedTitle is the Title a source or its (kind, tmdbId) already names, or nil.
-func (s *Service) importedTitle(conn *gorm.DB, in api.ImportTitle) (*titleRow, error) {
+func (s *Service) importedTitle(ctx context.Context, in api.ImportTitle) (*titleRow, error) {
 	var sources []importSourceRow
-	if err := conn.Where("source_key = ? AND kind = ?", in.Source, importSourceTitle).Limit(1).Find(&sources).Error; err != nil {
+	if err := s.db.Conn(ctx).Where("source_key = ? AND kind = ?", in.Source, importSourceTitle).Limit(1).Find(&sources).Error; err != nil {
 		return nil, err
 	}
 	if len(sources) > 0 {
-		row, err := s.repo.title(conn, domain.TitleID(sources[0].TargetID))
+		row, err := s.repo.title(ctx, domain.TitleID(sources[0].TargetID))
 		if err == nil {
 			return &row, nil
 		}
@@ -122,7 +121,7 @@ func (s *Service) importedTitle(conn *gorm.DB, in api.ImportTitle) (*titleRow, e
 			return nil, err
 		}
 	}
-	row, err := s.repo.titleByTmdb(conn, in.Kind, in.Tmdb)
+	row, err := s.repo.titleByTmdb(ctx, in.Kind, in.Tmdb)
 	if errors.Is(err, api.ErrNotFound) {
 		return nil, nil
 	}
@@ -146,30 +145,30 @@ func (s *Service) fetchImport(ctx context.Context, in api.ImportTitle, lang stri
 }
 
 // importTitle finds or creates the Title for one source and records the source.
-func (s *Service) importTitle(tx *gorm.DB, in api.ImportTitle, meta importMetadata, region string) (domain.TitleID, bool, error) {
-	known, err := s.importedTitle(tx, in)
+func (s *Service) importTitle(ctx context.Context, in api.ImportTitle, meta importMetadata, region string) (domain.TitleID, bool, error) {
+	known, err := s.importedTitle(ctx, in)
 	if err != nil {
 		return "", false, err
 	}
 	if known != nil {
 		id := domain.TitleID(known.ID)
-		return id, false, saveImportSource(tx, in.Source, importSourceTitle, string(id))
+		return id, false, saveImportSource(s.db.Conn(ctx), in.Source, importSourceTitle, string(id))
 	}
 	var row titleRow
 	var monitored []domain.EpisodeID
 	if in.Kind == domain.MediaKindSeries {
-		row, monitored, err = s.createImportedSeries(tx, in, meta.series)
+		row, monitored, err = s.createImportedSeries(ctx, in, meta.series)
 	} else {
-		row, err = s.createImportedMovie(tx, in, meta.movie, region)
+		row, err = s.createImportedMovie(ctx, in, meta.movie, region)
 	}
 	if err != nil {
 		return "", false, err
 	}
 	id := domain.TitleID(row.ID)
-	if err := saveImportSource(tx, in.Source, importSourceTitle, row.ID); err != nil {
+	if err := saveImportSource(s.db.Conn(ctx), in.Source, importSourceTitle, row.ID); err != nil {
 		return "", false, err
 	}
-	return id, true, s.publish(tx, api.TitleAdded{
+	return id, true, s.publish(ctx, api.TitleAdded{
 		Title:     id,
 		Kind:      in.Kind,
 		External:  domain.ExternalIDs{Tmdb: in.Tmdb, Tvdb: row.TvdbID, Imdb: row.ImdbID},
@@ -202,7 +201,7 @@ func applyImport(row *titleRow, in api.ImportTitle) error {
 	return nil
 }
 
-func (s *Service) createImportedMovie(tx *gorm.DB, in api.ImportTitle, movie TmdbMovie, region string) (titleRow, error) {
+func (s *Service) createImportedMovie(ctx context.Context, in api.ImportTitle, movie TmdbMovie, region string) (titleRow, error) {
 	row, err := s.movieRow(movie, region)
 	if err != nil {
 		return titleRow{}, err
@@ -210,27 +209,27 @@ func (s *Service) createImportedMovie(tx *gorm.DB, in api.ImportTitle, movie Tmd
 	if err := applyImport(&row, in); err != nil {
 		return titleRow{}, err
 	}
-	return row, s.repo.createTitle(tx, row)
+	return row, s.repo.createTitle(ctx, row)
 }
 
 // createImportedSeries stores a series with the source app's episode monitoring. A season is monitored when
 // any of its imported episodes is.
-func (s *Service) createImportedSeries(tx *gorm.DB, in api.ImportTitle, snap seriesSnapshot) (titleRow, []domain.EpisodeID, error) {
+func (s *Service) createImportedSeries(ctx context.Context, in api.ImportTitle, snap seriesSnapshot) (titleRow, []domain.EpisodeID, error) {
 	row := s.newSeriesRow(in.Tmdb)
 	row.EpisodeGroupID = snap.groupID
 	row.MonitorFutureSeasons = in.MonitorNewSeasons
-	row, _, err := s.createSeries(tx, row, snap, noSeason)
+	row, _, err := s.createSeries(ctx, row, snap, noSeason)
 	if err != nil {
 		return titleRow{}, nil, err
 	}
 	if err := applyImport(&row, in); err != nil {
 		return titleRow{}, nil, err
 	}
-	if err := s.repo.saveTitle(tx, row); err != nil {
+	if err := s.repo.saveTitle(ctx, row); err != nil {
 		return titleRow{}, nil, err
 	}
 	id := domain.TitleID(row.ID)
-	episodes, err := s.repo.titleEpisodes(tx, id)
+	episodes, err := s.repo.titleEpisodes(ctx, id)
 	if err != nil {
 		return titleRow{}, nil, err
 	}
@@ -248,16 +247,16 @@ func (s *Service) createImportedSeries(tx *gorm.DB, in api.ImportTitle, snap ser
 			monitored = append(monitored, domain.EpisodeID(e.ID))
 		}
 	}
-	if err := s.repo.saveEpisodes(tx, episodes); err != nil {
+	if err := s.repo.saveEpisodes(ctx, episodes); err != nil {
 		return titleRow{}, nil, err
 	}
-	seasons, err := s.repo.seasonRows(tx, id)
+	seasons, err := s.repo.seasonRows(ctx, id)
 	if err != nil {
 		return titleRow{}, nil, err
 	}
 	for _, season := range seasons {
 		season.Monitored = monitoredSeasons[season.Number]
-		if err := s.repo.saveSeason(tx, season); err != nil {
+		if err := s.repo.saveSeason(ctx, season); err != nil {
 			return titleRow{}, nil, err
 		}
 	}
@@ -266,11 +265,11 @@ func (s *Service) createImportedSeries(tx *gorm.DB, in api.ImportTitle, snap ser
 
 // importEpisodes maps each episode source to the title's episode at that numbering, keeping a source's
 // earlier mapping.
-func (s *Service) importEpisodes(tx *gorm.DB, title domain.TitleID, in []api.ImportEpisode, out map[domain.SourceKey]domain.EpisodeID) error {
+func (s *Service) importEpisodes(ctx context.Context, title domain.TitleID, in []api.ImportEpisode, out map[domain.SourceKey]domain.EpisodeID) error {
 	if len(in) == 0 {
 		return nil
 	}
-	episodes, err := s.repo.titleEpisodes(tx, title)
+	episodes, err := s.repo.titleEpisodes(ctx, title)
 	if err != nil {
 		return err
 	}
@@ -285,7 +284,7 @@ func (s *Service) importEpisodes(tx *gorm.DB, title domain.TitleID, in []api.Imp
 		sources = append(sources, e.Source)
 	}
 	var known []importSourceRow
-	if err := tx.Where("source_key IN ? AND kind = ?", sources, importSourceEpisode).Find(&known).Error; err != nil {
+	if err := s.db.Conn(ctx).Where("source_key IN ? AND kind = ?", sources, importSourceEpisode).Find(&known).Error; err != nil {
 		return err
 	}
 	earlier := map[domain.SourceKey]domain.EpisodeID{}
@@ -301,7 +300,7 @@ func (s *Service) importEpisodes(tx *gorm.DB, title domain.TitleID, in []api.Imp
 		if !ok {
 			continue
 		}
-		if err := saveImportSource(tx, e.Source, importSourceEpisode, string(id)); err != nil {
+		if err := saveImportSource(s.db.Conn(ctx), e.Source, importSourceEpisode, string(id)); err != nil {
 			return err
 		}
 		out[e.Source] = id

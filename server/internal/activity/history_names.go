@@ -10,15 +10,13 @@ import (
 	"magpie/internal/platform/bus"
 	requestsapi "magpie/internal/requests/api"
 	transcodeapi "magpie/internal/transcode/api"
-
-	"gorm.io/gorm"
 )
 
 const requestSuffix = " request"
 
 // historyNames fills in names the event itself doesn't carry: the agent's host name, and for a request
 // the requester and the title it asks for. A request for a title the catalog knows joins that title's runs.
-func (s *Service) historyNames(ctx context.Context, tx *gorm.DB, ev bus.Event, entry *api.TimelineEntry) error {
+func (s *Service) historyNames(ctx context.Context, ev bus.Event, entry *api.TimelineEntry) error {
 	switch ev.Type {
 	case transcodeapi.TypeAgentOffline:
 		offline, err := bus.Decode[transcodeapi.AgentOffline](ev)
@@ -35,7 +33,7 @@ func (s *Service) historyNames(ctx context.Context, tx *gorm.DB, ev bus.Event, e
 		if err != nil {
 			return err
 		}
-		user, err := lookup{s: s, tx: tx}.userName(ctx, created.User)
+		user, err := lookup{s: s}.userName(ctx, created.User)
 		if err != nil {
 			return err
 		}

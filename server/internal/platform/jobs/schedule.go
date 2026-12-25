@@ -13,7 +13,6 @@ import (
 
 	"github.com/mikestefanello/backlite"
 	"go.uber.org/fx"
-	"gorm.io/gorm"
 )
 
 // scheduleCheckInterval bounds how late a periodic job can start.
@@ -179,18 +178,18 @@ func (s *Scheduler) enqueueIfDue(ctx context.Context, p Periodic) error {
 	now := s.now()
 	soonest := schedule.Next(now).UTC()
 
-	return s.db.Write(ctx, func(tx *gorm.DB) error {
+	return s.db.Write(ctx, func(ctx context.Context) error {
 		var rows []scheduleRow
-		if err := tx.Where("name = ?", p.Name).Limit(1).Find(&rows).Error; err != nil {
+		if err := s.db.Conn(ctx).Where("name = ?", p.Name).Limit(1).Find(&rows).Error; err != nil {
 			return err
 		}
 		if len(rows) == 0 {
-			return tx.Create(&scheduleRow{Name: p.Name, NextRunAt: soonest}).Error
+			return s.db.Conn(ctx).Create(&scheduleRow{Name: p.Name, NextRunAt: soonest}).Error
 		}
 		row := rows[0]
 		switch {
 		case !row.NextRunAt.After(now):
-			if err := s.queue.EnqueueTx(tx, p.Task()); err != nil {
+			if err := s.queue.EnqueueTx(ctx, p.Task()); err != nil {
 				return err
 			}
 			row.NextRunAt = soonest
@@ -200,6 +199,6 @@ func (s *Scheduler) enqueueIfDue(ctx context.Context, p Periodic) error {
 		default:
 			return nil
 		}
-		return tx.Save(&row).Error
+		return s.db.Conn(ctx).Save(&row).Error
 	})
 }

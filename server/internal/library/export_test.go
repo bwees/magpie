@@ -10,7 +10,6 @@ import (
 	"magpie/internal/platform/db"
 
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 var (
@@ -55,26 +54,26 @@ func SetClock(s *Service, now func() time.Time) { s.now = now }
 
 // SeedFiles stores contract-suite files, with a root folder per distinct root path.
 func SeedFiles(ctx context.Context, d *db.DB, files []contracttest.StoredFile) error {
-	return d.Write(ctx, func(tx *gorm.DB) error {
+	return d.Write(ctx, func(ctx context.Context) error {
 		roots := map[string]string{}
 		for _, f := range files {
 			id, ok := roots[f.File.RootFolder]
 			if !ok {
 				var rows []rootFolderRow
-				if err := tx.Where("path = ?", f.File.RootFolder).Find(&rows).Error; err != nil {
+				if err := d.Conn(ctx).Where("path = ?", f.File.RootFolder).Find(&rows).Error; err != nil {
 					return err
 				}
 				if len(rows) > 0 {
 					id = rows[0].ID
 				} else {
 					id = f.File.RootFolder
-					if err := insertRootFolder(tx, RootFolder{ID: id, Path: f.File.RootFolder}, f.File.ImportedAt); err != nil {
+					if err := insertRootFolder(d.Conn(ctx), RootFolder{ID: id, Path: f.File.RootFolder}, f.File.ImportedAt); err != nil {
 						return err
 					}
 				}
 				roots[f.File.RootFolder] = id
 			}
-			if err := insertMediaFile(tx, storedFile{MediaFile: f.File, RootFolderID: id, ETag: f.ETag}); err != nil {
+			if err := insertMediaFile(d.Conn(ctx), storedFile{MediaFile: f.File, RootFolderID: id, ETag: f.ETag}); err != nil {
 				return err
 			}
 		}
@@ -84,5 +83,5 @@ func SeedFiles(ctx context.Context, d *db.DB, files []contracttest.StoredFile) e
 
 // Handle runs a bus handler on one message in its own transaction, as the dispatcher would.
 func Handle(ctx context.Context, d *db.DB, h bus.Handler, m domain.Message) error {
-	return d.Write(ctx, func(tx *gorm.DB) error { return h.Handle(ctx, tx, bus.EventOf(m)) })
+	return d.Write(ctx, func(ctx context.Context) error { return h.Handle(ctx, bus.EventOf(m)) })
 }

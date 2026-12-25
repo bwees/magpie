@@ -7,7 +7,6 @@ import (
 	"magpie/internal/platform/bus"
 
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 const (
@@ -62,12 +61,12 @@ func newScanFolderMatchedHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerScanFolderMatched,
 		EventTypes: []string{catalogapi.TypeScanFolderMatched},
-		Handle: func(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			matched, err := bus.Decode[catalogapi.ScanFolderMatched](ev)
 			if err != nil {
 				return err
 			}
-			return s.QueueLink(ctx, tx, matched)
+			return s.QueueLink(ctx, matched)
 		},
 	}
 }
@@ -77,12 +76,12 @@ func newEpisodeGroupChangedHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerEpisodeGroupChanged,
 		EventTypes: []string{catalogapi.TypeEpisodeGroupChanged},
-		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			changed, err := bus.Decode[catalogapi.EpisodeGroupChanged](ev)
 			if err != nil || len(changed.Moves) == 0 {
 				return err
 			}
-			return s.deps.Jobs.EnqueueTx(tx, renameTask{Change: changed})
+			return s.deps.Jobs.EnqueueTx(ctx, renameTask{Change: changed})
 		},
 	}
 }

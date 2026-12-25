@@ -40,7 +40,7 @@ func (blocklistRow) TableName() string { return "acquisition_blocklist" }
 
 type blocklistID string
 
-// insertSearch records a started search in tx; results stay in memory.
+// insertSearch records a started search; results stay in memory.
 func insertSearch(tx *gorm.DB, s api.SearchStarted, at time.Time) error {
 	episodes, err := json.Marshal(nonNil(s.Episodes))
 	if err != nil {
@@ -60,7 +60,7 @@ func completeSearch(tx *gorm.DB, c api.SearchCompleted, at time.Time) error {
 // SearchCompletedAt returns when a search completed, or nil while it runs. Returns api.ErrNotFound for an unknown search.
 func (r *Repository) SearchCompletedAt(ctx context.Context, id domain.SearchID) (*time.Time, error) {
 	var row searchRow
-	result := r.db.Read(ctx).Where("id = ?", id).Limit(1).Find(&row)
+	result := r.db.Conn(ctx).Where("id = ?", id).Limit(1).Find(&row)
 	if result.Error != nil {
 		return nil, result.Error
 	}
@@ -76,7 +76,7 @@ var ErrBlocklistEntryNotFound = errors.New("acquisition: blocklist entry not fou
 // Blocklist lists a title's entries, or every entry for an empty title, newest first, expired
 // temporary entries included.
 func (r *Repository) Blocklist(ctx context.Context, title domain.TitleID) ([]api.BlocklistEntry, error) {
-	query := r.db.Read(ctx).Order("at DESC, id DESC")
+	query := r.db.Conn(ctx).Order("at DESC, id DESC")
 	if title != "" {
 		query = query.Where("title_id = ?", title)
 	}
@@ -100,9 +100,9 @@ func (row blocklistRow) entry() api.BlocklistEntry {
 
 // AddToBlocklist stores an entry and returns it, with a new ID unless it has one.
 func (r *Repository) AddToBlocklist(ctx context.Context, e api.BlocklistEntry) (api.BlocklistEntry, error) {
-	err := r.db.Write(ctx, func(tx *gorm.DB) error {
+	err := r.db.Write(ctx, func(ctx context.Context) error {
 		var err error
-		e, err = insertBlocklistEntry(tx, e)
+		e, err = insertBlocklistEntry(r.db.Conn(ctx), e)
 		return err
 	})
 	return e, err
@@ -122,16 +122,16 @@ func insertBlocklistEntry(tx *gorm.DB, e api.BlocklistEntry) (api.BlocklistEntry
 // RemoveFromBlocklist deletes an entry and returns it. ErrBlocklistEntryNotFound for an unknown ID.
 func (r *Repository) RemoveFromBlocklist(ctx context.Context, id string) (api.BlocklistEntry, error) {
 	var removed api.BlocklistEntry
-	err := r.db.Write(ctx, func(tx *gorm.DB) error {
+	err := r.db.Write(ctx, func(ctx context.Context) error {
 		var rows []blocklistRow
-		if err := tx.Where("id = ?", id).Limit(1).Find(&rows).Error; err != nil {
+		if err := r.db.Conn(ctx).Where("id = ?", id).Limit(1).Find(&rows).Error; err != nil {
 			return err
 		}
 		if len(rows) == 0 {
 			return ErrBlocklistEntryNotFound
 		}
 		removed = rows[0].entry()
-		return tx.Delete(&blocklistRow{}, "id = ?", id).Error
+		return r.db.Conn(ctx).Delete(&blocklistRow{}, "id = ?", id).Error
 	})
 	return removed, err
 }
@@ -139,15 +139,15 @@ func (r *Repository) RemoveFromBlocklist(ctx context.Context, id string) (api.Bl
 // RecordIndexerAnswer applies one search answer to an indexer's health, as the sync does: a failure
 // marks it failing with the error, a success clears that and moves last_ok_at. Gone indexers are left alone.
 func (r *Repository) RecordIndexerAnswer(ctx context.Context, prowlarrID int, failure string, at time.Time) error {
-	return r.db.Write(ctx, func(tx *gorm.DB) error {
-		query := tx.Model(&indexerRow{}).Where("prowlarr_id = ? AND status <> ?", prowlarrID, IndexerGone)
+	return r.db.Write(ctx, func(ctx context.Context) error {
+		query := r.db.Conn(ctx).Model(&indexerRow{}).Where("prowlarr_id = ? AND status <> ?", prowlarrID, IndexerGone)
 		if failure == "" {
 			return query.Updates(map[string]any{"status": IndexerOK, "last_error": "", "failing_since": nil, "last_ok_at": at}).Error
 		}
 		if err := query.Updates(map[string]any{"status": IndexerFailing, "last_error": failure}).Error; err != nil {
 			return err
 		}
-		return tx.Model(&indexerRow{}).Where("prowlarr_id = ? AND failing_since IS NULL AND status = ?", prowlarrID, IndexerFailing).
+		return r.db.Conn(ctx).Model(&indexerRow{}).Where("prowlarr_id = ? AND failing_since IS NULL AND status = ?", prowlarrID, IndexerFailing).
 			Update("failing_since", at).Error
 	})
 }

@@ -11,34 +11,32 @@ import (
 	"magpie/internal/platform/db/dbtest"
 	"magpie/internal/requests/api"
 	"magpie/internal/requests/api/contracttest"
-
-	"gorm.io/gorm"
 )
 
 func TestRepositoryMeetsTheRequestsContract(t *testing.T) {
 	contracttest.Run(t, func(t *testing.T, f contracttest.Fixture) api.Reader {
 		d := dbtest.Open(t, Migrations())
 		repo := NewRepository(d)
-		err := d.Write(context.Background(), func(tx *gorm.DB) error {
+		err := d.Write(context.Background(), func(ctx context.Context) error {
 			for _, r := range f.Requests {
-				if err := repo.create(tx, fixtureRow(r)); err != nil {
+				if err := repo.create(ctx, fixtureRow(r)); err != nil {
 					return err
 				}
-				if _, err := repo.addItems(tx, fixtureItems(r)); err != nil {
+				if _, err := repo.addItems(ctx, fixtureItems(r)); err != nil {
 					return err
 				}
 			}
 			for title, users := range f.Owners {
-				if _, err := repo.addOwners(tx, title, users); err != nil {
+				if _, err := repo.addOwners(ctx, title, users); err != nil {
 					return err
 				}
 			}
 			for _, i := range f.Issues {
-				if err := repo.saveIssue(tx, fixtureIssue(i)); err != nil {
+				if err := repo.saveIssue(ctx, fixtureIssue(i)); err != nil {
 					return err
 				}
 				for _, c := range fixtureComments(i) {
-					if err := repo.addComment(tx, c); err != nil {
+					if err := repo.addComment(ctx, c); err != nil {
 						return err
 					}
 				}

@@ -8,8 +8,6 @@ import (
 
 	"magpie/internal/acquisition/api"
 	"magpie/internal/domain"
-
-	"gorm.io/gorm"
 )
 
 // offer is a release listed outside a search: an RSS item or a held release.
@@ -39,7 +37,7 @@ func (s *SearchService) decideBatch(ctx context.Context, req SearchRequest, in *
 	st.mu.Unlock()
 
 	started := api.SearchStarted{Search: st.id, Title: req.Title, Episodes: nonNil(req.Episodes), Trigger: req.Trigger, Indexers: names}
-	if err := s.deps.DB.Write(ctx, func(tx *gorm.DB) error { return insertSearch(tx, started, st.startedAt) }); err != nil {
+	if err := s.deps.DB.Write(ctx, func(ctx context.Context) error { return insertSearch(s.deps.DB.Conn(ctx), started, st.startedAt) }); err != nil {
 		st.cancel()
 		return err
 	}
@@ -92,7 +90,7 @@ func (s *SearchService) grabPending(ctx context.Context, title domain.TitleID, b
 	for _, p := range batch {
 		ids = append(ids, p.ID)
 	}
-	if err := s.deps.DB.Write(ctx, func(tx *gorm.DB) error { return deletePending(tx, ids) }); err != nil {
+	if err := s.deps.DB.Write(ctx, func(ctx context.Context) error { return deletePending(s.deps.DB.Conn(ctx), ids) }); err != nil {
 		return err
 	}
 	req := SearchRequest{Title: title, Trigger: batch[0].Trigger}

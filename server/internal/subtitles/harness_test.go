@@ -21,7 +21,6 @@ import (
 	"magpie/internal/subtitles/fakes"
 
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 const (
@@ -74,12 +73,12 @@ func (q *queue) Enqueue(_ context.Context, task backlite.Task) error {
 	return nil
 }
 
-func (q *queue) EnqueueTx(_ *gorm.DB, task backlite.Task) error {
+func (q *queue) EnqueueTx(ctx context.Context, task backlite.Task) error {
 	q.add(task, time.Time{})
 	return nil
 }
 
-func (q *queue) EnqueueTxAt(_ *gorm.DB, task backlite.Task, at time.Time) error {
+func (q *queue) EnqueueTxAt(ctx context.Context, task backlite.Task, at time.Time) error {
 	q.add(task, at)
 	return nil
 }

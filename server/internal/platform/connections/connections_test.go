@@ -20,7 +20,6 @@ import (
 	"magpie/internal/platform/settings"
 
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 const (
@@ -40,7 +39,7 @@ func (q *recordingQueue) Enqueue(_ context.Context, task backlite.Task) error {
 	return nil
 }
 
-func (q *recordingQueue) EnqueueTx(_ *gorm.DB, task backlite.Task) error {
+func (q *recordingQueue) EnqueueTx(ctx context.Context, task backlite.Task) error {
 	q.tasks = append(q.tasks, task)
 	return nil
 }

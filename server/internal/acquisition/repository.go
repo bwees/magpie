@@ -45,7 +45,7 @@ func NewRepository(d *db.DB) *Repository {
 
 // Indexers lists stored indexers by name, gone ones included only when asked.
 func (r *Repository) Indexers(ctx context.Context, includeGone bool) ([]Indexer, error) {
-	query := r.db.Read(ctx).Order("name COLLATE NOCASE, prowlarr_id")
+	query := r.db.Conn(ctx).Order("name COLLATE NOCASE, prowlarr_id")
 	if !includeGone {
 		query = query.Where("status <> ?", IndexerGone)
 	}
@@ -58,7 +58,7 @@ func (r *Repository) Indexers(ctx context.Context, includeGone bool) ([]Indexer,
 
 func (r *Repository) Indexer(ctx context.Context, prowlarrID int) (Indexer, error) {
 	var row indexerRow
-	err := r.db.Read(ctx).Where("prowlarr_id = ?", prowlarrID).Take(&row).Error
+	err := r.db.Conn(ctx).Where("prowlarr_id = ?", prowlarrID).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return Indexer{}, api.ErrNotFound
 	}
@@ -70,9 +70,9 @@ func (r *Repository) Indexer(ctx context.Context, prowlarrID int) (Indexer, erro
 
 // ApplyIndexerSync reads every stored indexer and saves what merge returns, in one transaction.
 func (r *Repository) ApplyIndexerSync(ctx context.Context, merge func([]Indexer) []Indexer) error {
-	return r.db.Write(ctx, func(tx *gorm.DB) error {
+	return r.db.Write(ctx, func(ctx context.Context) error {
 		var rows []indexerRow
-		if err := tx.Find(&rows).Error; err != nil {
+		if err := r.db.Conn(ctx).Find(&rows).Error; err != nil {
 			return err
 		}
 		stored, err := fromRows(rows)
@@ -91,14 +91,14 @@ func (r *Repository) ApplyIndexerSync(ctx context.Context, merge func([]Indexer)
 			}
 			save = append(save, row)
 		}
-		return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&save).Error
+		return r.db.Conn(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&save).Error
 	})
 }
 
 // UpdateIndexerSettings replaces Magpie's settings for one indexer and returns it.
 func (r *Repository) UpdateIndexerSettings(ctx context.Context, prowlarrID int, s IndexerSettings) (Indexer, error) {
-	err := r.db.Write(ctx, func(tx *gorm.DB) error {
-		result := tx.Model(&indexerRow{}).Where("prowlarr_id = ?", prowlarrID).Updates(map[string]any{
+	err := r.db.Write(ctx, func(ctx context.Context) error {
+		result := r.db.Conn(ctx).Model(&indexerRow{}).Where("prowlarr_id = ?", prowlarrID).Updates(map[string]any{
 			"priority":              s.Priority,
 			"min_seeders":           s.MinSeeders,
 			"seeding_mode_override": s.SeedingOverride,

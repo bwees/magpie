@@ -9,8 +9,6 @@ import (
 
 	"magpie/internal/domain"
 	"magpie/internal/library/api"
-
-	"gorm.io/gorm"
 )
 
 var (
@@ -84,7 +82,7 @@ func (s *Service) AddRootFolder(ctx context.Context, kind domain.MediaKind, path
 		return FolderLink{}, ErrRootFolderExists
 	}
 	folder := RootFolder{ID: domain.NewID[string](), Kind: kind, Path: path, Device: info.Device}
-	err = s.deps.DB.Write(ctx, func(tx *gorm.DB) error { return insertRootFolder(tx, folder, s.now().UTC()) })
+	err = s.deps.DB.Write(ctx, func(ctx context.Context) error { return insertRootFolder(s.deps.DB.Conn(ctx), folder, s.now().UTC()) })
 	if err != nil {
 		return FolderLink{}, err
 	}
@@ -95,24 +93,24 @@ func (s *Service) AddRootFolder(ctx context.Context, kind domain.MediaKind, path
 // RemoveRootFolder forgets a root folder and the files in it, publishing FileDeleted{ROOT_FOLDER_REMOVED}
 // for each. The files stay on disk.
 func (s *Service) RemoveRootFolder(ctx context.Context, id string) error {
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		files, err := filesIn(tx, "root_folder_id = ?", id)
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		files, err := filesIn(s.deps.DB.Conn(ctx), "root_folder_id = ?", id)
 		if err != nil {
 			return err
 		}
 		for _, f := range files {
-			if err := s.forgetFile(tx, f.MediaFile, api.DeleteRootFolderRemoved); err != nil {
+			if err := s.forgetFile(ctx, f.MediaFile, api.DeleteRootFolderRemoved); err != nil {
 				return err
 			}
 		}
-		result := tx.Where("id = ?", id).Delete(&rootFolderRow{})
+		result := s.deps.DB.Conn(ctx).Where("id = ?", id).Delete(&rootFolderRow{})
 		if result.Error == nil && result.RowsAffected == 0 {
 			return ErrRootFolderNotFound
 		}
 		if result.Error != nil {
 			return result.Error
 		}
-		return tx.Where("root_folder_id = ?", id).Delete(&scanFolderRow{}).Error
+		return s.deps.DB.Conn(ctx).Where("root_folder_id = ?", id).Delete(&scanFolderRow{}).Error
 	})
 }
 

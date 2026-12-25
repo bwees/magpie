@@ -7,8 +7,6 @@ import (
 
 	"magpie/internal/domain"
 	"magpie/internal/subtitles/api"
-
-	"gorm.io/gorm"
 )
 
 var ErrQuotaExhausted = errors.New("subtitles: no OpenSubtitles downloads left today")
@@ -22,34 +20,34 @@ func (e *QuotaExhaustedError) Unwrap() error { return ErrQuotaExhausted }
 // SearchNow reopens every track that isn't satisfied and searches the file now, skipping the backoff and
 // any pause after a rejected login.
 func (s *Service) SearchNow(ctx context.Context, file domain.MediaFileID) (FileView, error) {
-	err := s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		st, known, err := loadState(tx, file)
+	err := s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		st, known, err := loadState(s.deps.DB.Conn(ctx), file)
 		if err != nil {
 			return err
 		}
 		if !known {
 			return ErrNotFound
 		}
-		sess, err := session(tx)
+		sess, err := session(s.deps.DB.Conn(ctx))
 		if err != nil {
 			return err
 		}
 		sess.PausedUntil, sess.Problem = nil, ""
-		if err := saveSession(tx, sess); err != nil {
+		if err := saveSession(s.deps.DB.Conn(ctx), sess); err != nil {
 			return err
 		}
 		for _, row := range st.Wanted {
 			if row.Status != StatusSatisfied && row.Candidate == nil {
 				row.reopen(PriorityManual)
-				if err := saveWanted(tx, []wantedRow{row}); err != nil {
+				if err := saveWanted(s.deps.DB.Conn(ctx), []wantedRow{row}); err != nil {
 					return err
 				}
 			}
 		}
-		if err := s.queueSearch(tx, file, PriorityManual, time.Time{}); err != nil {
+		if err := s.queueSearch(ctx, file, PriorityManual, time.Time{}); err != nil {
 			return err
 		}
-		return s.settle(tx, file)
+		return s.settle(ctx, file)
 	})
 	if err != nil {
 		return FileView{}, err
@@ -166,23 +164,23 @@ const (
 // DeleteSubtitle removes a sidecar and its record. With BlockProviderFile, a provider file is blocklisted
 // for this media file. A wanted track left without a subtitle is searched again.
 func (s *Service) DeleteSubtitle(ctx context.Context, id SubtitleID, provider ProviderFileChoice) error {
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		sub, err := subtitle(tx, id)
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		sub, err := subtitle(s.deps.DB.Conn(ctx), id)
 		if err != nil {
 			return err
 		}
 		if sub.Source == api.SourceEmbedded {
 			return ErrEmbedded
 		}
-		if err := deleteSubtitles(tx, []SubtitleID{id}); err != nil {
+		if err := deleteSubtitles(s.deps.DB.Conn(ctx), []SubtitleID{id}); err != nil {
 			return err
 		}
 		if provider == BlockProviderFile && sub.ProviderFileID != nil {
-			if err := block(tx, sub.MediaFileID, *sub.ProviderFileID); err != nil {
+			if err := block(s.deps.DB.Conn(ctx), sub.MediaFileID, *sub.ProviderFileID); err != nil {
 				return err
 			}
 		}
-		used, err := pathInUse(tx, sub.Path)
+		used, err := pathInUse(s.deps.DB.Conn(ctx), sub.Path)
 		if err != nil {
 			return err
 		}
@@ -191,7 +189,7 @@ func (s *Service) DeleteSubtitle(ctx context.Context, id SubtitleID, provider Pr
 				return err
 			}
 		}
-		st, _, err := loadState(tx, sub.MediaFileID)
+		st, _, err := loadState(s.deps.DB.Conn(ctx), sub.MediaFileID)
 		if err != nil {
 			return err
 		}
@@ -205,12 +203,12 @@ func (s *Service) DeleteSubtitle(ctx context.Context, id SubtitleID, provider Pr
 		if len(list) == 0 {
 			return nil
 		}
-		if err := saveWanted(tx, list); err != nil {
+		if err := saveWanted(s.deps.DB.Conn(ctx), list); err != nil {
 			return err
 		}
-		if err := s.queueSearch(tx, sub.MediaFileID, PriorityManual, time.Time{}); err != nil {
+		if err := s.queueSearch(ctx, sub.MediaFileID, PriorityManual, time.Time{}); err != nil {
 			return err
 		}
-		return s.settle(tx, sub.MediaFileID)
+		return s.settle(ctx, sub.MediaFileID)
 	})
 }

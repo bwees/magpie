@@ -15,8 +15,6 @@ import (
 	requestsapi "magpie/internal/requests/api"
 	subtitlesapi "magpie/internal/subtitles/api"
 	transcodeapi "magpie/internal/transcode/api"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -425,12 +423,12 @@ func TestPruneDropsHistoryOlderThanTheRetention(t *testing.T) {
 	h := newHarness(t)
 	stale := domain.NewID[domain.TitleID]()
 	fresh := domain.NewID[domain.TitleID]()
-	err := h.db.Write(context.Background(), func(tx *gorm.DB) error {
+	err := h.db.Write(context.Background(), func(ctx context.Context) error {
 		for _, row := range []historyRow{
 			{ID: string(stale), EventID: string(stale), Type: catalogapi.TypeTitleAdded, Severity: api.SeverityInfo, Summary: "stale", EpisodeIDs: "[]", At: ago(staleDays * day)},
 			{ID: string(fresh), EventID: string(fresh), Type: catalogapi.TypeTitleAdded, Severity: api.SeverityInfo, Summary: "fresh", EpisodeIDs: "[]", At: ago(freshDays * day)},
 		} {
-			if err := tx.Create(&row).Error; err != nil {
+			if err := h.db.Conn(ctx).Create(&row).Error; err != nil {
 				return err
 			}
 		}

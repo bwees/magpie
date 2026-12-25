@@ -13,8 +13,6 @@ import (
 	libraryapi "magpie/internal/library/api"
 	"magpie/internal/transcode/api"
 	"magpie/internal/transcode/api/agentproto"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -25,7 +23,7 @@ const (
 func (f *fixture) jobsOf(file sourceFile) []jobRow {
 	f.t.Helper()
 	var rows []jobRow
-	if err := f.db.Read(context.Background()).Where("media_file_id = ?", file.ID).Order("queued_at, id").Find(&rows).Error; err != nil {
+	if err := f.db.Conn(context.Background()).Where("media_file_id = ?", file.ID).Order("queued_at, id").Find(&rows).Error; err != nil {
 		f.t.Fatal(err)
 	}
 	return rows
@@ -283,8 +281,8 @@ func TestATranscodedFileIsANoOpUnderTheSamePolicy(t *testing.T) {
 	file := f.addFile(h264Movie(0))
 	f.cutoff(file, domain.OriginDownload)
 	job := f.onlyJob(file)
-	err := f.db.Write(context.Background(), func(tx *gorm.DB) error {
-		_, err := moveJob(tx, job.ID, []api.JobState{api.StateQueued}, map[string]any{"state": api.StateSwapped})
+	err := f.db.Write(context.Background(), func(ctx context.Context) error {
+		_, err := moveJob(f.db.Conn(ctx), job.ID, []api.JobState{api.StateQueued}, map[string]any{"state": api.StateSwapped})
 		return err
 	})
 	if err != nil {

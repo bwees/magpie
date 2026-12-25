@@ -88,7 +88,7 @@ func (f issueFilter) apply(query *gorm.DB) *gorm.DB {
 }
 
 func (r *Repository) OpenIssues(ctx context.Context, title *domain.TitleID) ([]api.Issue, error) {
-	rows, err := r.issues(r.db.Read(ctx), issueFilter{Statuses: openIssueStatuses, Title: title})
+	rows, err := r.issues(ctx, issueFilter{Statuses: openIssueStatuses, Title: title})
 	if err != nil {
 		return nil, err
 	}
@@ -100,44 +100,44 @@ func (r *Repository) OpenIssues(ctx context.Context, title *domain.TitleID) ([]a
 }
 
 func (r *Repository) Issue(ctx context.Context, id domain.IssueID) (api.Issue, error) {
-	row, err := r.issue(r.db.Read(ctx), id)
+	row, err := r.issue(ctx, id)
 	if err != nil {
 		return api.Issue{}, err
 	}
 	return row.toAPI(), nil
 }
 
-func (r *Repository) issue(conn *gorm.DB, id domain.IssueID) (issueRow, error) {
+func (r *Repository) issue(ctx context.Context, id domain.IssueID) (issueRow, error) {
 	var row issueRow
-	err := conn.Select(withCommentCount).Where("id = ?", id).Take(&row).Error
+	err := r.db.Conn(ctx).Select(withCommentCount).Where("id = ?", id).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return issueRow{}, api.ErrNotFound
 	}
 	return row, err
 }
 
-func (r *Repository) issues(conn *gorm.DB, f issueFilter) ([]issueRow, error) {
+func (r *Repository) issues(ctx context.Context, f issueFilter) ([]issueRow, error) {
 	rows := []issueRow{}
-	err := f.apply(conn.Select(withCommentCount)).Order(orderNewestFirst).Find(&rows).Error
+	err := f.apply(r.db.Conn(ctx).Select(withCommentCount)).Order(orderNewestFirst).Find(&rows).Error
 	return rows, err
 }
 
-func (r *Repository) countIssues(conn *gorm.DB, f issueFilter) (int, error) {
+func (r *Repository) countIssues(ctx context.Context, f issueFilter) (int, error) {
 	var total int64
-	err := f.apply(conn.Model(&issueRow{})).Count(&total).Error
+	err := f.apply(r.db.Conn(ctx).Model(&issueRow{})).Count(&total).Error
 	return int(total), err
 }
 
-func (r *Repository) saveIssue(tx *gorm.DB, row issueRow) error {
-	return tx.Save(&row).Error
+func (r *Repository) saveIssue(ctx context.Context, row issueRow) error {
+	return r.db.Conn(ctx).Save(&row).Error
 }
 
-func (r *Repository) comments(conn *gorm.DB, issue domain.IssueID) ([]commentRow, error) {
+func (r *Repository) comments(ctx context.Context, issue domain.IssueID) ([]commentRow, error) {
 	rows := []commentRow{}
-	err := conn.Where("issue_id = ?", issue).Order("created_at, id").Find(&rows).Error
+	err := r.db.Conn(ctx).Where("issue_id = ?", issue).Order("created_at, id").Find(&rows).Error
 	return rows, err
 }
 
-func (r *Repository) addComment(tx *gorm.DB, row commentRow) error {
-	return tx.Create(&row).Error
+func (r *Repository) addComment(ctx context.Context, row commentRow) error {
+	return r.db.Conn(ctx).Create(&row).Error
 }

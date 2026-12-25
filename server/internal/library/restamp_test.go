@@ -5,15 +5,13 @@ import (
 	"testing"
 
 	"magpie/internal/library/api"
-
-	"gorm.io/gorm"
 )
 
 // unstampETags clears every stored ETag, as migration 00005 does.
 func (f *importFixture) unstampETags(t *testing.T) {
 	t.Helper()
-	err := f.db.Write(context.Background(), func(tx *gorm.DB) error {
-		return tx.Exec("UPDATE library_media_files SET etag = ''").Error
+	err := f.db.Write(context.Background(), func(ctx context.Context) error {
+		return f.db.Conn(ctx).Exec("UPDATE library_media_files SET etag = ''").Error
 	})
 	if err != nil {
 		t.Fatal(err)
