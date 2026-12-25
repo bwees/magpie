@@ -49,5 +49,5 @@ func (p *MediaProber) Probe(ctx context.Context, path string) (api.MediaInfo, er
 // VideoEnd ends each file's video with the file.
 func (p *MediaProber) VideoEnd(ctx context.Context, path string) (time.Duration, error) {
 	info, err := p.Probe(ctx, path)
-	return info.Duration, err
+	return info.Duration.Std(), err
 }

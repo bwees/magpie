@@ -31,7 +31,7 @@ func (f *fixture) jobsOf(file sourceFile) []jobRow {
 
 func (f *fixture) skips(reason api.SkipReason) []api.TranscodeSkipped {
 	f.t.Helper()
-	all := decodeEvents[api.TranscodeSkipped](f.t, f.published(api.TypeTranscodeSkipped))
+	all := f.published[api.TranscodeSkipped]()
 	return slices.DeleteFunc(all, func(e api.TranscodeSkipped) bool { return e.Reason != reason })
 }
 
@@ -167,7 +167,7 @@ func TestExcludedRootFolderSkipsItsFilesOnTheNextSweep(t *testing.T) {
 	if err := f.jobs.Exclude(context.Background(), Exclusion{Scope: ExcludeRootFolder, Ref: file.RootFolder + "/"}); err != nil {
 		t.Fatal(err)
 	}
-	f.runTasks()
+	f.settle()
 
 	if job := f.onlyJob(file); job.State != api.StateCancelled {
 		t.Fatalf("job = %s, want CANCELLED once its root folder is excluded", job.State)
@@ -186,7 +186,7 @@ func TestNoCapableAgentSkipsUntilOneConnects(t *testing.T) {
 		t.Fatalf("NO_CAPABLE_AGENT skips = %+v, want one", skips)
 	}
 	f.connect(capableHello("hevc-only"))
-	f.runTasks()
+	f.settle()
 	if jobs := f.jobsOf(file); len(jobs) != 0 {
 		t.Fatalf("an HEVC-only agent queued %d jobs", len(jobs))
 	}
@@ -194,7 +194,7 @@ func TestNoCapableAgentSkipsUntilOneConnects(t *testing.T) {
 	hello := capableHello("av1-box")
 	hello.Devices[0].Capabilities = []agentproto.CapabilityResult{{Capability: agentproto.CapEncAV110, OK: true}}
 	f.connect(hello)
-	f.runTasks()
+	f.settle()
 
 	if job := f.onlyJob(file); job.State != api.StateQueued || job.TargetCodec != api.TargetAV110 {
 		t.Fatalf("job = %+v, want an AV1 job queued", job)
@@ -214,7 +214,7 @@ func TestCapabilitiesChangedLiftsANoCapableAgentSkip(t *testing.T) {
 	report := capableHello("gpu-a").Devices[0]
 	report.Capabilities = []agentproto.CapabilityResult{{Capability: agentproto.CapEncAV110, OK: true}}
 	a.changeCapabilities(report)
-	f.runTasks()
+	f.settle()
 
 	f.onlyJob(file)
 }
@@ -232,13 +232,13 @@ func TestNotWorthItStaysSkippedUntilThePolicyChanges(t *testing.T) {
 	if err := f.jobs.RequestSweep(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	f.runTasks()
+	f.settle()
 	if jobs := f.jobsOf(file); len(jobs) != 1 {
 		t.Fatalf("a sweep under the same policy queued it again: %d jobs", len(jobs))
 	}
 
 	f.setPolicy(func(p *Policy) { p.MinSavingPct = 10 })
-	f.runTasks()
+	f.settle()
 	jobs := f.jobsOf(file)
 	if len(jobs) != 2 || jobs[1].State != api.StateQueued {
 		t.Fatalf("jobs = %+v, want a new job queued under the new policy", jobs)
@@ -255,21 +255,11 @@ func TestSweepWorksThroughTheBacklogInBatches(t *testing.T) {
 	}
 
 	f.setPolicy(func(p *Policy) { p.SkipLowBitrate = false })
-	first := f.queue.drain()
-	if len(first) != 1 {
-		t.Fatalf("tasks = %+v, want one sweep", first)
+	f.settle()
+	if sweeps := f.app.Jobs[SweepBacklog](); len(sweeps) != 2 || sweeps[1].After == "" {
+		t.Fatalf("sweeps = %+v, want one batch and then the next one", sweeps)
 	}
-	if err := f.jobs.SweepBacklog(context.Background(), first[0].(sweepTask)); err != nil {
-		t.Fatal(err)
-	}
-	next := f.queue.drain()
-	if len(next) != 1 || next[0].(sweepTask).After == "" {
-		t.Fatalf("tasks = %+v, want the next batch queued", next)
-	}
-	if err := f.queue.Enqueue(context.Background(), next[0]); err != nil {
-		t.Fatal(err)
-	}
-	f.runTasks()
+	f.app.Advance(sweepPause)
 
 	for _, file := range files {
 		f.onlyJob(file)
@@ -294,7 +284,7 @@ func TestATranscodedFileIsANoOpUnderTheSamePolicy(t *testing.T) {
 	if jobs := f.jobsOf(file); len(jobs) != 1 {
 		t.Fatalf("jobs = %d, want the swapped one only", len(jobs))
 	}
-	if n := len(f.published(api.TypeTranscodeSkipped)); n != 0 {
+	if n := len(f.published[api.TranscodeSkipped]()); n != 0 {
 		t.Fatalf("published %d skips for a transcoded file", n)
 	}
 }
@@ -311,18 +301,18 @@ func TestAPolicyChangeReplansQueuedJobsAndCancelsThoseNowSkipped(t *testing.T) {
 		p.TargetCodec = api.TargetAV110
 		p.CapsMbps[api.Resolution1080] = 15
 	})
-	f.runTasks()
+	f.settle()
 
 	if job := f.onlyJob(movie); job.TargetCodec != api.TargetAV110 || job.MaxRateKbps != 15*kbpsPerMbps {
 		t.Fatalf("job = %+v, want it moved to AV1 at 15 Mbps", job)
 	}
 	f.setPolicy(func(p *Policy) { p.CapsMbps[api.Resolution1080] = 20 })
-	f.runTasks()
+	f.settle()
 	if job := f.onlyJob(hevc); job.State != api.StateQueued {
 		t.Fatalf("HEVC file job = %s; an AV1 target still transcodes it", job.State)
 	}
 	f.setPolicy(func(p *Policy) { p.TargetCodec = api.TargetHEVC10 })
-	f.runTasks()
+	f.settle()
 	if job := f.onlyJob(hevc); job.State != api.StateCancelled {
 		t.Fatalf("HEVC file job = %s, want CANCELLED once HEVC is the target again and it is under 20 Mbps", job.State)
 	}
@@ -339,7 +329,7 @@ func TestTurningTranscodingOffHoldsTheQueue(t *testing.T) {
 	}
 
 	f.setPolicy(func(p *Policy) { p.Enabled = true })
-	f.runTasks()
+	f.settle()
 	job := f.onlyJob(file)
 	f.setPolicy(func(p *Policy) { p.Enabled = false })
 	a, _ := f.connect(capableHello("gpu-a"))
@@ -357,7 +347,7 @@ func TestDownloadJobGoesAheadOfAnEarlierMigrationJob(t *testing.T) {
 	migrated := f.addFile(h264Movie(0))
 	downloaded := f.addFile(h264Movie(0))
 	f.cutoff(migrated, domain.OriginMigration)
-	f.clock.Advance(time.Second)
+	f.app.Advance(time.Second)
 	f.cutoff(downloaded, domain.OriginDownload)
 	a, _ := f.connect(capableHello("gpu-a"))
 
@@ -519,8 +509,8 @@ func TestEveryEncoderHasACalibrationForEveryPreset(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s has no calibration", encoder)
 			}
-			values := make([]int, 0, len(presets))
-			for _, preset := range presets {
+			values := []int{}
+			for _, preset := range api.Preset("").Values() {
 				value, ok := cal.Presets[preset]
 				if !ok || !cal.Quality.contains(value) {
 					t.Fatalf("%s %s = %d, want a value in %d–%d", encoder, preset, value, cal.Quality.Min, cal.Quality.Max)
@@ -532,7 +522,7 @@ func TestEveryEncoderHasACalibrationForEveryPreset(t *testing.T) {
 			}
 		}
 	}
-	if keys := slices.Collect(maps.Keys(calibration.Encoders)); len(keys) != len(encoders)*len(TargetCodecs) {
+	if keys := slices.Collect(maps.Keys(calibration.Encoders)); len(keys) != len(encoders)*len(api.TargetCodec("").Values()) {
 		t.Fatalf("calibrated encoders %v, want one per vendor and target", keys)
 	}
 }

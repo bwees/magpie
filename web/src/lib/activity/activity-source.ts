@@ -4,7 +4,7 @@ import {
 	type PipelineRowResponse,
 	type TimelineEntryResponse
 } from '$lib/sdk';
-import type { LiveHandler, ResetListener } from '$lib/live/live-connection';
+import type { LiveConnection } from '$lib/live/live-connection';
 
 /** Matches the server's default page, so a short page means there is nothing older. */
 export const PAGE_SIZE = 50;
@@ -21,10 +21,7 @@ export const SDK_SOURCE: ActivitySource = {
 };
 
 /** The part of the live connection Activity's views use. */
-export interface LiveEvents {
-	on(type: string, handler: LiveHandler): () => void;
-	onReset(listener: ResetListener): () => void;
-}
+export type LiveEvents = Pick<LiveConnection, 'on' | 'onReset'>;
 
 export enum LiveEventType {
 	PROJECTION_UPDATED = 'activity.ProjectionUpdated',

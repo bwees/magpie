@@ -2,8 +2,6 @@ package identity
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"maps"
 	"slices"
 
@@ -11,6 +9,8 @@ import (
 	"magpie/internal/platform/health"
 	"magpie/internal/platform/owner"
 	"magpie/internal/platform/settings"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 // SetupStep is one step of the first-run wizard, in the order the wizard shows them.
@@ -29,6 +29,14 @@ const (
 	StepArrImport       SetupStep = "ARR_IMPORT"
 )
 
+func (SetupStep) Values() []SetupStep {
+	steps := make([]SetupStep, 0, len(SetupSteps))
+	for _, spec := range SetupSteps {
+		steps = append(steps, spec.Step)
+	}
+	return steps
+}
+
 // StepOutcome is what the admin did with a step.
 type StepOutcome string
 
@@ -38,14 +46,13 @@ const (
 	OutcomeSkipped StepOutcome = "SKIPPED"
 )
 
+func (StepOutcome) Values() []StepOutcome {
+	return []StepOutcome{OutcomePending, OutcomeDone, OutcomeSkipped}
+}
+
 var (
-	ErrSetupNotActive  = errors.New("identity: setup is not in progress")
-	ErrUnknownStep     = errors.New("identity: no setup step with that name")
-	ErrInvalidOutcome  = errors.New("identity: a step can only be marked DONE or SKIPPED")
-	ErrStepRequired    = errors.New("identity: a required step cannot be skipped")
-	ErrConnectionCheck = errors.New("identity: the connection check did not pass")
-	ErrStepsOpen       = errors.New("identity: required steps are not done")
-	ErrNoRootFolder    = errors.New("identity: add a root folder first")
+	ErrSetupNotActive = apperr.New(apperr.KindConflict, "setup_not_active", "setup is already finished")
+	ErrStepBlocked    = apperr.New(apperr.KindInvalid, "setup_step_blocked", "the step cannot be done now")
 )
 
 // ConnectionChecker probes the stored config of one external service.
@@ -123,14 +130,14 @@ func (s *SetupService) Progress(ctx context.Context) (SetupProgress, error) {
 func (s *SetupService) SetStep(ctx context.Context, step SetupStep, outcome StepOutcome) (SetupProgress, error) {
 	i := slices.IndexFunc(SetupSteps, func(spec SetupStepSpec) bool { return spec.Step == step })
 	if i < 0 {
-		return SetupProgress{}, fmt.Errorf("%w: %s", ErrUnknownStep, step)
+		return SetupProgress{}, apperr.NotFound("no setup step %s", step)
 	}
 	spec := SetupSteps[i]
 	if outcome != OutcomeDone && outcome != OutcomeSkipped {
-		return SetupProgress{}, ErrInvalidOutcome
+		return SetupProgress{}, apperr.InvalidField("outcome", "must be DONE or SKIPPED")
 	}
 	if outcome == OutcomeSkipped && spec.Required {
-		return SetupProgress{}, ErrStepRequired
+		return SetupProgress{}, ErrStepBlocked.With("a required step cannot be skipped")
 	}
 	progress, err := s.Progress(ctx)
 	if err != nil {
@@ -166,7 +173,7 @@ func (s *SetupService) Finish(ctx context.Context) (SetupProgress, error) {
 	}
 	for _, spec := range SetupSteps {
 		if spec.Required && progress.Outcome(spec.Step) != OutcomeDone {
-			return SetupProgress{}, fmt.Errorf("%w: %s", ErrStepsOpen, spec.Step)
+			return SetupProgress{}, ErrStepBlocked.With("required steps are not done: %s", spec.Step)
 		}
 	}
 	progress.Active = false
@@ -181,7 +188,7 @@ func (s *SetupService) checkDone(ctx context.Context, spec SetupStepSpec) error 
 			return err
 		}
 		if check.Status != health.StatusHealthy {
-			return fmt.Errorf("%w: %s", ErrConnectionCheck, checkProblem(check))
+			return ErrStepBlocked.With("the connection check did not pass: %s", checkProblem(check))
 		}
 	}
 	if spec.NeedsRootFolder {
@@ -190,7 +197,7 @@ func (s *SetupService) checkDone(ctx context.Context, spec SetupStepSpec) error 
 			return err
 		}
 		if !exists {
-			return ErrNoRootFolder
+			return ErrStepBlocked.With("add a root folder first")
 		}
 	}
 	return nil

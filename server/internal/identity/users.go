@@ -8,27 +8,26 @@ import (
 	"magpie/internal/domain"
 	"magpie/internal/identity/api"
 
+	"github.com/bwees/gusset/apperr"
 	"gorm.io/gorm"
 )
 
 var (
-	ErrLastAdmin        = errors.New("identity: at least one enabled admin must remain")
-	ErrLocalAdminLocked = errors.New("identity: the local admin can't be changed")
-	ErrOwnAccount       = errors.New("identity: users can't change their own role or permissions")
-	ErrUnknownRole      = errors.New("identity: role must be ADMIN or REQUESTER")
+	ErrLastAdmin        = apperr.New(apperr.KindConflict, "last_admin", "at least one enabled admin must remain")
+	ErrLocalAdminLocked = apperr.New(apperr.KindConflict, "local_admin_locked", "the local admin can't be demoted or disabled")
+	ErrOwnAccount       = apperr.New(apperr.KindForbidden, "own_account", "you can't change your own role or permissions")
+	ErrNoSuchUser       = apperr.NotFound("no such user")
 )
-
-var knownRoles = map[api.Role]bool{api.RoleAdmin: true, api.RoleRequester: true}
 
 // UserChange holds the fields an admin changes; nil fields stay as they are.
 type UserChange struct {
-	Role               *api.Role
-	AutoApproveMovies  *bool
-	AutoApproveTV      *bool
-	ViewOthersRequests *bool
-	ReportIssues       *bool
-	ManageFiles        *bool
-	Disabled           *bool
+	Role               *api.Role `json:"role,omitzero"`
+	AutoApproveMovies  *bool     `json:"autoApproveMovies,omitzero"`
+	AutoApproveTV      *bool     `json:"autoApproveTv,omitzero"`
+	ViewOthersRequests *bool     `json:"viewOthersRequests,omitzero"`
+	ReportIssues       *bool     `json:"reportIssues,omitzero"`
+	ManageFiles        *bool     `json:"manageFiles,omitzero"`
+	Disabled           *bool     `json:"disabled,omitzero"`
 }
 
 // UserDetails is a user as the admin Users screen shows them.
@@ -52,14 +51,11 @@ func (s *Service) Users(ctx context.Context) ([]UserDetails, error) {
 
 // UpdateUser applies an admin's change. Disabling a user signs them out everywhere.
 func (s *Service) UpdateUser(ctx context.Context, principal domain.Principal, id domain.UserID, change UserChange) (UserDetails, error) {
-	if change.Role != nil && !knownRoles[*change.Role] {
-		return UserDetails{}, ErrUnknownRole
-	}
 	var updated userRow
 	err := s.db.Write(ctx, func(ctx context.Context) error {
 		current, err := s.repo.userRow(ctx, id)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return api.ErrNotFound
+			return ErrNoSuchUser
 		}
 		if err != nil {
 			return err
@@ -68,13 +64,18 @@ func (s *Service) UpdateUser(ctx context.Context, principal domain.Principal, id
 		if err := s.checkChange(ctx, principal, current, updated); err != nil {
 			return err
 		}
+		if updated == current {
+			return nil
+		}
 		if err := s.repo.saveAccess(ctx, updated); err != nil {
 			return err
 		}
 		if updated.Disabled && !current.Disabled {
-			return s.repo.deleteUserSessions(ctx, id)
+			if err := s.endSessions(ctx, id, ""); err != nil {
+				return err
+			}
 		}
-		return nil
+		return s.events.Publish(ctx, api.AccessChanged{User: id})
 	})
 	return updated.details(), err
 }

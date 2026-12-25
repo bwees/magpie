@@ -7,8 +7,7 @@ import (
 	"testing"
 
 	"magpie/internal/acquisition/api"
-	"magpie/internal/platform/bus"
-	"magpie/internal/platform/settings"
+	"magpie/internal/platform/apptest"
 )
 
 const (
@@ -59,9 +58,6 @@ type trashFixture struct {
 
 func newTrashFixture(t *testing.T) trashFixture {
 	t.Helper()
-	d := openQualityDB(t)
-	repo := NewQualityRepository(d)
-	store := settings.NewStore(d)
 	guides := &stubGuides{formats: map[TrashApp][]TrashCustomFormat{}, profiles: map[TrashApp][]TrashQualityProfile{}}
 	guides.SetCustomFormats(TrashRadarr,
 		trashFormat(radarrWebTier, "WEB Tier 01", webTierTrashScore, `^(FLUX)$`),
@@ -74,11 +70,8 @@ func newTrashFixture(t *testing.T) trashFixture {
 			Specs: []api.FormatSpec{{Kind: api.SpecReleaseType, Value: string(ReleaseTypeSeasonPack)}},
 		},
 	)
-	return trashFixture{
-		guides:  guides,
-		quality: NewQualityService(d, repo, store, &queuedTasks{}, bus.New()),
-		sync:    NewTrashSyncService(d, repo, store, guides, &queuedTasks{}),
-	}
+	a := newQualityApp(t, apptest.Value(guides), NewTrashSyncService)
+	return trashFixture{guides: guides, quality: a.Get[*QualityService](), sync: a.Get[*TrashSyncService]()}
 }
 
 func trashFormat(id, name string, score int, groupRegex string) TrashCustomFormat {
@@ -153,7 +146,7 @@ func TestTrashSyncLinksAnUntaggedFormatByName(t *testing.T) {
 func TestTrashSyncAttachesPresetFormatsAndKeepsUserOverrides(t *testing.T) {
 	ctx := context.Background()
 	f := newTrashFixture(t)
-	if err := f.quality.SeedPresets(ctx); err != nil {
+	if err := f.quality.OnStart(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.sync.Sync(ctx); err != nil {

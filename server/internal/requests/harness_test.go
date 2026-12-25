@@ -1,10 +1,8 @@
 package requests
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -19,15 +17,9 @@ import (
 	identityapi "magpie/internal/identity/api"
 	identitytest "magpie/internal/identity/api/contracttest"
 	librarytest "magpie/internal/library/api/contracttest"
-	"magpie/internal/platform/bus"
-	"magpie/internal/platform/config"
+	"magpie/internal/platform/apptest"
 	"magpie/internal/platform/db"
-	"magpie/internal/platform/db/dbtest"
-	"magpie/internal/platform/httpserver"
 	"magpie/internal/requests/api"
-
-	"github.com/go-fuego/fuego"
-	"github.com/mikestefanello/backlite"
 )
 
 const (
@@ -47,6 +39,7 @@ const (
 // in-memory Identity, Catalog and Acquisition Readers.
 type harness struct {
 	t           *testing.T
+	app         *apptest.App
 	db          *db.DB
 	repo        *Repository
 	service     *Service
@@ -54,21 +47,15 @@ type harness struct {
 	catalog     *catalogtest.Fake
 	acquisition *acquisitiontest.Fake
 	library     *librarytest.Fake
-	jobs        *queue
 	jellyfin    *fakeJellyfin
-	server      *fuego.Server
-	handlers    []bus.Handler
 
 	admin, requester, other domain.Principal
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	d := dbtest.Open(t, Migrations())
 	h := &harness{
 		t:        t,
-		db:       d,
-		repo:     NewRepository(d),
 		identity: identitytest.NewFake(identitytest.Fixture{}),
 		catalog:  catalogtest.NewFake(catalogtest.Fixture{}),
 		acquisition: acquisitiontest.NewFake(acquisitiontest.Fixture{
@@ -76,7 +63,6 @@ func newHarness(t *testing.T) *harness {
 			DefaultProfile: defaultProfile,
 		}),
 		library:   librarytest.NewFake(librarytest.Fixture{}),
-		jobs:      &queue{},
 		jellyfin:  &fakeJellyfin{},
 		admin:     domain.Principal{User: domain.NewID[domain.UserID](), Admin: true},
 		requester: domain.Principal{User: domain.NewID[domain.UserID]()},
@@ -85,29 +71,11 @@ func newHarness(t *testing.T) *harness {
 	h.putUser(h.admin, adminName, identityapi.RoleAdmin, identityapi.Permissions{})
 	h.putUser(h.requester, requesterName, identityapi.RoleRequester, identityapi.Permissions{})
 	h.putUser(h.other, otherName, identityapi.RoleRequester, identityapi.Permissions{})
-	h.service = NewService(ServiceParams{
-		Repository:  h.repo,
-		DB:          d,
-		Bus:         bus.New(),
-		Identity:    h.identity,
-		Catalog:     h.catalog,
-		Acquisition: h.acquisition,
-		Library:     h.library,
-		Jobs:        h.jobs,
-		Jellyfin:    h.jellyfin,
-	})
-	h.handlers = []bus.Handler{
-		newTitleAddedHandler(h.service),
-		newMonitoringHandler(h.service),
-		newEpisodesHandler(h.service),
-		newTitleAddFailedHandler(h.service),
-		newItemAvailableHandler(h.service),
-		newRegrabDoneHandler(h.service),
-		newSubtitlesDoneHandler(h.service),
-		newTitleRemovedHandler(h.service),
-		newRetagHandler(h.service),
-	}
-	h.server = httpserver.Build(config.Env{}, httpserver.ModeServe, []httpserver.Controller{NewController(h.service)})
+	h.app = apptest.New(t, []db.MigrationSet{Migrations()},
+		NewRepository, NewService, NewController,
+		apptest.Value(h.identity), apptest.Value(h.catalog), apptest.Value(h.acquisition), apptest.Value(h.library), apptest.Value(h.jellyfin),
+	)
+	h.db, h.repo, h.service = h.app.DB(), h.app.Get[*Repository](), h.app.Get[*Service]()
 	return h
 }
 
@@ -123,19 +91,7 @@ func (h *harness) grant(p *domain.Principal, name string, perms identityapi.Perm
 
 func (h *harness) do(method, path string, body any, p domain.Principal) *httptest.ResponseRecorder {
 	h.t.Helper()
-	var reader io.Reader
-	if body != nil {
-		encoded, err := json.Marshal(body)
-		if err != nil {
-			h.t.Fatal(err)
-		}
-		reader = bytes.NewReader(encoded)
-	}
-	req := httptest.NewRequestWithContext(domain.WithPrincipal(context.Background(), p), method, path, reader)
-	req.Header.Set(contentType, jsonType)
-	rec := httptest.NewRecorder()
-	h.server.Mux.ServeHTTP(rec, req)
-	return rec
+	return h.app.As(p).Do(method, path, body)
 }
 
 // create posts a request and decodes the response; it fails the test on an error status.
@@ -147,7 +103,7 @@ func (h *harness) create(p domain.Principal, body CreateRequestRequest) RequestR
 // approve approves a pending request as the admin, with the default profile.
 func (h *harness) approve(id domain.RequestID) RequestResponse {
 	h.t.Helper()
-	return decode[RequestResponse](h.t, h.do(http.MethodPost, requestsPath+"/"+string(id)+"/approve", ApproveRequestRequest{}, h.admin))
+	return decode[RequestResponse](h.t, h.do(http.MethodPost, requestsPath+"/{id}/approve", RequestByID{ID: id}, h.admin))
 }
 
 func (h *harness) list(query string, p domain.Principal) RequestListResponse {
@@ -167,32 +123,11 @@ func wholeSeries(tmdb domain.TmdbID) CreateRequestRequest {
 	return CreateRequestRequest{Kind: domain.MediaKindSeries, TmdbID: tmdb, Scope: api.ScopeAllSeasons}
 }
 
-// queue records the tasks the service enqueues.
-type queue struct {
-	mu    sync.Mutex
-	tasks []backlite.Task
-}
-
-func (q *queue) Enqueue(_ context.Context, task backlite.Task) error {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	q.tasks = append(q.tasks, task)
-	return nil
-}
-
-func (q *queue) EnqueueTx(ctx context.Context, task backlite.Task) error {
-	return q.Enqueue(context.Background(), task)
-}
-
-// tagged lists the Titles of the queued tag tasks, in order.
-func (q *queue) tagged() []domain.TitleID {
-	q.mu.Lock()
-	defer q.mu.Unlock()
+// tagged lists the Titles of the tag jobs, in order.
+func (h *harness) tagged() []domain.TitleID {
 	titles := []domain.TitleID{}
-	for _, task := range q.tasks {
-		if t, ok := task.(tagTitleTask); ok {
-			titles = append(titles, t.Title)
-		}
+	for _, job := range h.app.Jobs[TagTitle]() {
+		titles = append(titles, job.Title)
 	}
 	return titles
 }
@@ -222,27 +157,10 @@ func (f *fakeJellyfin) TagLibrary(_ context.Context, titles []TitleTags) error {
 	return f.err
 }
 
-// deliver hands an event to every handler subscribed to its type, as the dispatcher would.
-func (h *harness) deliver(m domain.Message) bus.Event {
+// deliver publishes an event of another context, and waits for the jobs.
+func (h *harness) deliver(m domain.Message) {
 	h.t.Helper()
-	ev := bus.EventOf(m)
-	h.deliverEvent(ev)
-	return ev
-}
-
-func (h *harness) deliverEvent(ev bus.Event) {
-	h.t.Helper()
-	for _, handler := range h.handlers {
-		if !slices.Contains(handler.EventTypes, ev.Type) {
-			continue
-		}
-		err := h.db.Write(context.Background(), func(ctx context.Context) error {
-			return handler.Handle(ctx, ev)
-		})
-		if err != nil {
-			h.t.Fatalf("%s handling %s: %v", handler.Name, ev.Type, err)
-		}
-	}
+	h.app.Deliver(h.t, m)
 }
 
 // series adds a tracked series with the given (season, number) episodes, all monitored and released.
@@ -303,26 +221,8 @@ func (h *harness) items(id domain.RequestID) []itemRow {
 	return rows
 }
 
-// events decodes every published event of one type, in publish order.
-func events[T domain.Message](h *harness) []T {
-	h.t.Helper()
-	var zero T
-	var rows []struct{ Payload string }
-	err := h.db.Conn(context.Background()).Table("platform_outbox").Select("payload").
-		Where("type = ?", zero.Type()).Order("seq").Find(&rows).Error
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	decoded := make([]T, 0, len(rows))
-	for _, row := range rows {
-		var payload T
-		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
-			h.t.Fatal(err)
-		}
-		decoded = append(decoded, payload)
-	}
-	return decoded
-}
+// events lists every published event of one type, in publish order.
+func events[T domain.Message](h *harness) []T { return h.app.Events[T]() }
 
 func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	t.Helper()

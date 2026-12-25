@@ -144,6 +144,15 @@ func (r *Repository) Requesters(ctx context.Context, title domain.TitleID) ([]do
 	return users, err
 }
 
+func (r *Repository) RequestedTitles(ctx context.Context, user domain.UserID, anybody bool) ([]domain.TitleID, error) {
+	query := r.db.Conn(ctx).Model(&requestRow{}).Where("title_id IS NOT NULL AND status <> ?", api.StatusDeclined)
+	if !anybody {
+		query = query.Where("user_id = ?", user)
+	}
+	titles := []domain.TitleID{}
+	return titles, query.Distinct("title_id").Pluck("title_id", &titles).Error
+}
+
 func (r *Repository) Owners(ctx context.Context, title domain.TitleID) ([]domain.UserID, error) {
 	return r.owners(ctx, title)
 }
@@ -212,7 +221,7 @@ func (r *Repository) request(ctx context.Context, id domain.RequestID) (requestR
 	var row requestRow
 	err := r.db.Conn(ctx).Select(withItemCounts).Where("id = ?", id).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return requestRow{}, api.ErrNotFound
+		return requestRow{}, ErrRequestNotFound
 	}
 	return row, err
 }

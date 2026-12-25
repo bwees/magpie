@@ -2,52 +2,63 @@ package library
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"net/http"
-	"reflect"
-	"slices"
 	"strings"
 	"time"
 
 	"magpie/internal/domain"
 	"magpie/internal/library/api"
 	"magpie/internal/platform/access"
-	"magpie/internal/platform/httpserver"
-	"magpie/internal/platform/problem"
 
-	"github.com/go-fuego/fuego"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/apperr"
+	"github.com/bwees/gusset/web"
 )
 
-var coverageSorts = []CoverageSort{CoverageSortInput, CoverageSortMissing}
+// ErrTitleRequired rejects a list of files for no title, or for one title and several titles at once.
+var ErrTitleRequired = apperr.New(apperr.KindInvalid, "title_required", "pass either one title or a list of titles")
 
-const (
-	tagLibrary = "library"
+var errAdminOnly = apperr.Forbidden("only an admin can list the files of several titles")
 
-	pathFileID       = "id"
-	pathRootFolderID = "id"
-	pathDownloadID   = "downloadId"
-	queryTitle       = "title"
-	queryTitles      = "titles"
-	queryTranscoded  = "transcoded"
-	queryStatus      = "status"
-	querySort        = "sort"
-	listSeparator    = ","
+// deleteTimeout is for many files on a slow disk, or many records of a root folder.
+const deleteTimeout = 10 * time.Minute
 
-	// maxBatchTitles bounds one library-table lookup.
-	maxBatchTitles = 500
+type ListMediaFilesRequest struct {
+	Title  domain.TitleID   `query:"title" doc:"One title's files"`
+	Titles []domain.TitleID `query:"titles" maxItems:"500" doc:"Several titles' files, at most 500 titles"`
+	// Transcoded only narrows the files of several titles.
+	Transcoded *bool `query:"transcoded" doc:"With titles: only transcoded (true) or not transcoded (false) files"`
+	User       domain.Principal
+}
 
-	TypeFileNotFound        problem.Type = "urn:magpie:problem:file-not-found"
-	TypeRootFolderNotFound  problem.Type = "urn:magpie:problem:root-folder-not-found"
-	TypeRootFolderExists    problem.Type = "urn:magpie:problem:root-folder-exists"
-	TypeInvalidRootFolder   problem.Type = "urn:magpie:problem:invalid-root-folder"
-	TypeImportNotFound      problem.Type = "urn:magpie:problem:import-not-found"
-	TypeImportNotStopped    problem.Type = "urn:magpie:problem:import-not-stopped"
-	TypeInvalidFileMapping  problem.Type = "urn:magpie:problem:invalid-file-mapping"
-	TypeTitleRequired       problem.Type = "urn:magpie:problem:title-required"
-	TypeTooManyTitles       problem.Type = "urn:magpie:problem:too-many-titles"
-	TypeUnknownImportStatus problem.Type = "urn:magpie:problem:unknown-import-status"
-)
+func (in ListMediaFilesRequest) Validate() error {
+	if (in.Title == "") == (len(in.Titles) == 0) {
+		return ErrTitleRequired
+	}
+	return nil
+}
+
+type CoverageRequest struct {
+	Titles []domain.TitleID `query:"titles" maxItems:"500" doc:"Title IDs, at most 500"`
+	Sort   CoverageSort     `query:"sort" doc:"MISSING puts the most missing wanted episodes first; left out keeps the input order"`
+}
+
+type LibraryFileByID struct {
+	ID   domain.MediaFileID `path:"id"`
+	User domain.Principal
+}
+
+type RootFolderByID struct {
+	ID string `path:"id"`
+}
+
+type ListImportsRequest struct {
+	Statuses []ImportStatus `query:"status" required:"true" doc:"Only these statuses"`
+}
+
+type ImportByDownload struct {
+	Download domain.DownloadID `path:"downloadId"`
+}
 
 type StreamResponse struct {
 	Index       int             `json:"index"`
@@ -69,7 +80,7 @@ type MediaInfoResponse struct {
 	Width           int              `json:"width"`
 	Height          int              `json:"height"`
 	HDR             api.HDRFormat    `json:"hdr"`
-	Streams         []StreamResponse `json:"streams" validate:"required"`
+	Streams         []StreamResponse `json:"streams"`
 }
 
 type EpisodeRefResponse struct {
@@ -82,7 +93,7 @@ type EpisodeRefResponse struct {
 type MediaFileResponse struct {
 	ID          domain.MediaFileID   `json:"id"`
 	Title       domain.TitleID       `json:"title"`
-	Episodes    []EpisodeRefResponse `json:"episodes" validate:"required"`
+	Episodes    []EpisodeRefResponse `json:"episodes"`
 	RootFolder  string               `json:"rootFolder"`
 	Path        string               `json:"path"`
 	Size        int64                `json:"size"`
@@ -90,21 +101,21 @@ type MediaFileResponse struct {
 	ReleaseName string               `json:"releaseName"`
 	MediaInfo   MediaInfoResponse    `json:"mediaInfo"`
 	Origin      domain.Origin        `json:"origin"`
-	Download    *domain.DownloadID   `json:"download,omitempty"`
+	Download    *domain.DownloadID   `json:"download,omitzero"`
 	Transcoded  bool                 `json:"transcoded"`
 	ImportedAt  time.Time            `json:"importedAt"`
 	Available   bool                 `json:"available"`
 	// RenameProblem says why the file kept its old name after an episode-group change.
-	RenameProblem string `json:"renameProblem,omitempty"`
+	RenameProblem string `json:"renameProblem,omitzero"`
 }
 
 // TitleCoverageResponse is one series row's coverage on the TV page.
 type TitleCoverageResponse struct {
-	Title             domain.TitleID `json:"title" validate:"required"`
-	EpisodesWanted    int            `json:"episodesWanted" validate:"required"`
-	EpisodesWithFile  int            `json:"episodesWithFile" validate:"required"`
-	EpisodesAvailable int            `json:"episodesAvailable" validate:"required"`
-	SizeBytes         int64          `json:"sizeBytes" validate:"required"`
+	Title             domain.TitleID `json:"title"`
+	EpisodesWanted    int            `json:"episodesWanted"`
+	EpisodesWithFile  int            `json:"episodesWithFile"`
+	EpisodesAvailable int            `json:"episodesAvailable"`
+	SizeBytes         int64          `json:"sizeBytes"`
 }
 
 // RootFolderResponse is a root folder with its hardlink check result.
@@ -115,9 +126,9 @@ type RootFolderResponse struct {
 	// Link is HARDLINK (same filesystem as the downloads), COPY or UNKNOWN.
 	Link LinkMode `json:"link"`
 	// TitleCount is how many titles have tracked files in the folder. Removal stops tracking these files.
-	TitleCount int `json:"titleCount" validate:"required"`
+	TitleCount int `json:"titleCount"`
 	// ReviewCount is how many of its folders wait in scan review. Removal deletes these records.
-	ReviewCount int `json:"reviewCount" validate:"required"`
+	ReviewCount int `json:"reviewCount"`
 }
 
 type AddRootFolderRequest struct {
@@ -128,9 +139,9 @@ type AddRootFolderRequest struct {
 type HardlinkCheckResponse struct {
 	// DownloadPath is qBittorrent's download folder as Magpie sees it; "" when unknown.
 	DownloadPath string               `json:"downloadPath"`
-	RootFolders  []RootFolderResponse `json:"rootFolders" validate:"required"`
+	RootFolders  []RootFolderResponse `json:"rootFolders"`
 	// Problem says why the result is UNKNOWN.
-	Problem string `json:"problem,omitempty"`
+	Problem string `json:"problem,omitzero"`
 }
 
 type ImportFileResponse struct {
@@ -138,7 +149,7 @@ type ImportFileResponse struct {
 	Size     int64                `json:"size"`
 	Kind     FileKind             `json:"kind"`
 	Sample   bool                 `json:"sample"`
-	Episodes []EpisodeRefResponse `json:"episodes" validate:"required"`
+	Episodes []EpisodeRefResponse `json:"episodes"`
 }
 
 type ImportEpisodeResponse struct {
@@ -159,21 +170,22 @@ type ImportResponse struct {
 	Status    ImportStatus         `json:"status"`
 	Reason    string               `json:"reason"`
 	Attempts  int                  `json:"attempts"`
-	Files     []ImportFileResponse `json:"files" validate:"required"`
+	Files     []ImportFileResponse `json:"files"`
 	UpdatedAt time.Time            `json:"updatedAt"`
 	// Episodes are the series' episodes for the mapping picker; empty for a movie.
-	Episodes []ImportEpisodeResponse `json:"episodes" validate:"required"`
+	Episodes []ImportEpisodeResponse `json:"episodes"`
 }
 
 type FileMappingRequest struct {
 	Path string `json:"path"`
 	// Episodes are the episodes the video holds; empty for a movie.
-	Episodes []domain.EpisodeID `json:"episodes" validate:"required"`
+	Episodes []domain.EpisodeID `json:"episodes"`
 }
 
 // ManualImportRequest imports the listed videos as the given episodes; videos left out are skipped.
 type ManualImportRequest struct {
-	Files []FileMappingRequest `json:"files" validate:"required"`
+	ImportByDownload
+	Files []FileMappingRequest `json:"files"`
 }
 
 type Controller struct {
@@ -185,98 +197,28 @@ func NewController(s *Service, g *access.FileGate) *Controller {
 	return &Controller{library: s, gate: g}
 }
 
-func (c *Controller) Register(s *fuego.Server) {
-	tags := fuego.OptionTags(tagLibrary)
-	downloadPath := fuego.OptionPath(pathDownloadID, "Download ID")
-
-	fuego.Get(s, "/library/files", c.files, tags,
-		fuego.OptionOperationID("listMediaFiles"),
-		fuego.OptionSummary("One title's media files (file managers), or several titles' files in input order (admin); newest first per title"),
-		fuego.OptionQuery(queryTitle, "One title's files"),
-		fuego.OptionQueryArray(queryTitles, "Several titles' files, at most 500 titles", reflect.String),
-		fuego.OptionQueryBool(queryTranscoded, "With titles: only transcoded (true) or not transcoded (false) files"))
-	fuego.Get(s, "/library/coverage", c.coverage, tags,
-		fuego.OptionOperationID("getCoverage"),
-		fuego.OptionSummary("Wanted episodes, those with a file and those available, and size per title, in input order or sorted (admin)"),
-		fuego.OptionQueryArray(queryTitles, "Title IDs, at most 500", reflect.String),
-		fuego.OptionQuery(querySort, "MISSING puts the most missing wanted episodes first; left out keeps the input order"))
-	fuego.Get(s, "/library/files/{id}", c.file, tags,
-		fuego.OptionPath(pathFileID, "Media file ID"),
-		fuego.OptionOperationID("getMediaFile"),
-		fuego.OptionSummary("One media file with its media info (file managers)"))
-	fuego.Delete(s, "/library/files/{id}", c.deleteFile, tags,
-		fuego.OptionPath(pathFileID, "Media file ID"),
-		fuego.OptionOperationID("deleteMediaFile"),
-		fuego.OptionSummary("Delete a media file from disk; other contexts drop what they keep for it (file managers)"),
-		fuego.OptionDefaultStatusCode(http.StatusNoContent))
-	fuego.Get(s, "/library/root-folders", c.rootFolders, tags,
-		fuego.OptionOperationID("listRootFolders"),
-		fuego.OptionSummary("Root folders with their hardlink check (admin)"))
-	fuego.Post(s, "/library/root-folders", c.addRootFolder, tags,
-		fuego.OptionOperationID("addRootFolder"),
-		fuego.OptionSummary("Add a root folder; it must exist and be writable (admin)"),
-		fuego.OptionDefaultStatusCode(http.StatusCreated))
-	fuego.Delete(s, "/library/root-folders/{id}", c.removeRootFolder, tags,
-		fuego.OptionPath(pathRootFolderID, "Root folder ID"),
-		fuego.OptionOperationID("removeRootFolder"),
-		fuego.OptionSummary("Forget a root folder and stop tracking its media files; the files stay on disk (admin)"),
-		fuego.OptionDefaultStatusCode(http.StatusNoContent))
-	fuego.Get(s, "/library/hardlink-check", c.hardlinkCheck, tags,
-		fuego.OptionOperationID("getHardlinkCheck"),
-		fuego.OptionSummary("Whether qBittorrent's download folder shares a filesystem with each root folder (admin)"))
-	fuego.Get(s, "/library/imports", c.imports, tags,
-		fuego.OptionOperationID("listImports"),
-		fuego.OptionSummary("Imports in the given statuses, most recently changed first (admin)"),
-		fuego.OptionQuery(queryStatus, "Comma-separated statuses: PENDING, IMPORTED, FAILED, MANUAL, REMOVED", fuego.ParamRequired()))
-	fuego.Post(s, "/library/imports/{downloadId}/manual", c.importManually, tags, downloadPath,
-		fuego.OptionOperationID("importManually"),
-		fuego.OptionSummary("Import a failed or manual import with a file → episodes mapping (admin)"),
-		fuego.OptionDefaultStatusCode(http.StatusAccepted))
-	fuego.Post(s, "/library/imports/{downloadId}/retry", c.retryImport, tags, downloadPath,
-		fuego.OptionOperationID("retryImport"),
-		fuego.OptionSummary("Run a failed or manual import again (admin)"),
-		fuego.OptionDefaultStatusCode(http.StatusAccepted))
-	fuego.Delete(s, "/library/imports/{downloadId}", c.removeImport, tags, downloadPath,
-		fuego.OptionOperationID("removeImport"),
-		fuego.OptionSummary("Remove & blocklist a failed or manual import; Acquisition drops its download and grabs another (admin)"),
-		fuego.OptionDefaultStatusCode(http.StatusNoContent))
+func (c *Controller) RegisterRoutes(r *web.Router) {
+	admin, manager := web.Needs(domain.PermissionAdmin), web.Needs(domain.PermissionManageFiles)
+	r.Get("/library/files", c.files, web.Route{Access: manager, ID: "listMediaFiles", Summary: "One title's media files (file managers), or several titles' files in input order (admin); newest first per title"})
+	r.Get("/library/coverage", c.coverage, web.Route{Access: admin, ID: "getCoverage", Summary: "Wanted episodes, those with a file and those available, and size per title, in input order or sorted (admin)"})
+	r.Get("/library/files/{id}", c.file, web.Route{Access: manager, ID: "getMediaFile", Summary: "One media file with its media info (file managers)"})
+	r.Delete("/library/files/{id}", c.deleteFile, web.Route{Access: manager, Timeout: deleteTimeout, ID: "deleteMediaFile", Summary: "Delete a media file from disk; other contexts drop what they keep for it (file managers)"})
+	r.Get("/library/root-folders", c.rootFolders, web.Route{Access: admin, ID: "listRootFolders", Summary: "Root folders with their hardlink check (admin)"})
+	r.Post("/library/root-folders", c.addRootFolder, web.Route{Access: admin, ID: "addRootFolder", Summary: "Add a root folder; it must exist and be writable (admin)"})
+	r.Delete("/library/root-folders/{id}", c.removeRootFolder, web.Route{Access: admin, Timeout: deleteTimeout, ID: "removeRootFolder", Summary: "Forget a root folder and stop tracking its media files; the files stay on disk (admin)"})
+	r.Get("/library/hardlink-check", c.hardlinkCheck, web.Route{Access: admin, ID: "getHardlinkCheck", Summary: "Whether qBittorrent's download folder shares a filesystem with each root folder (admin)"})
+	r.Get("/library/imports", c.imports, web.Route{Access: admin, ID: "listImports", Summary: "Imports in the given statuses, most recently changed first (admin)"})
+	r.Post("/library/imports/{downloadId}/manual", c.importManually, web.Route{Access: admin, Status: http.StatusAccepted, ID: "importManually", Summary: "Import a failed or manual import with a file → episodes mapping (admin)"})
+	r.Post("/library/imports/{downloadId}/retry", c.retryImport, web.Route{Access: admin, Status: http.StatusAccepted, ID: "retryImport", Summary: "Run a failed or manual import again (admin)"})
+	r.Delete("/library/imports/{downloadId}", c.removeImport, web.Route{Access: admin, ID: "removeImport", Summary: "Remove & blocklist a failed or manual import; Acquisition drops its download and grabs another (admin)"})
 }
 
-func (c *Controller) files(ctx fuego.ContextNoBody) ([]MediaFileResponse, error) {
-	title := domain.TitleID(ctx.QueryParam(queryTitle))
-	raw := ctx.QueryParamArr(queryTitles)
-	if (title == "") == (len(raw) == 0) {
-		return nil, problem.New(TypeTitleRequired, http.StatusBadRequest, "Pass either one title or a list of titles")
-	}
-	var files []api.MediaFile
-	var err error
-	if title != "" {
-		if err := c.gate.Require(ctx.Context(), title); err != nil {
-			return nil, err
-		}
-		files, err = c.library.FilesForTitle(ctx.Context(), title)
-	} else {
-		if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-			return nil, err
-		}
-		var titles []domain.TitleID
-		if titles, err = batchTitles(raw); err != nil {
-			return nil, err
-		}
-		var filter api.FileFilter
-		if ctx.QueryParam(queryTranscoded) != "" {
-			transcoded, parseErr := ctx.QueryParamBoolErr(queryTranscoded)
-			if parseErr != nil {
-				return nil, problem.New(problem.TypeBadRequest, http.StatusBadRequest, "transcoded must be true or false")
-			}
-			filter.Transcoded = &transcoded
-		}
-		files, err = c.library.FilesForTitles(ctx.Context(), titles, filter)
-	}
+func (c *Controller) files(ctx context.Context, in ListMediaFilesRequest) ([]MediaFileResponse, error) {
+	files, err := c.listFiles(ctx, in)
 	if err != nil {
 		return nil, err
 	}
-	problems, err := c.library.RenameProblems(ctx.Context(), title)
+	problems, err := c.library.RenameProblems(ctx, in.Title)
 	if err != nil {
 		return nil, err
 	}
@@ -289,191 +231,93 @@ func (c *Controller) files(ctx fuego.ContextNoBody) ([]MediaFileResponse, error)
 	return out, nil
 }
 
-func (c *Controller) coverage(ctx fuego.ContextNoBody) ([]TitleCoverageResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
+func (c *Controller) listFiles(ctx context.Context, in ListMediaFilesRequest) ([]api.MediaFile, error) {
+	if in.Title != "" {
+		if err := c.gate.Require(ctx, in.User, in.Title); err != nil {
+			return nil, err
+		}
+		return c.library.FilesForTitle(ctx, in.Title)
 	}
-	titles, err := batchTitles(ctx.QueryParamArr(queryTitles))
-	if err != nil {
-		return nil, err
+	if !in.User.Admin {
+		return nil, errAdminOnly
 	}
-	order := CoverageSort(ctx.QueryParam(querySort))
-	if !slices.Contains(coverageSorts, order) {
-		return nil, problem.New(problem.TypeBadRequest, http.StatusBadRequest, "sort must be MISSING or left out")
-	}
-	coverage, err := c.library.Coverage(ctx.Context(), titles, order)
-	if err != nil {
-		return nil, err
-	}
+	return c.library.FilesForTitles(ctx, in.Titles, api.FileFilter{Transcoded: in.Transcoded})
+}
+
+func (c *Controller) coverage(ctx context.Context, in CoverageRequest) ([]TitleCoverageResponse, error) {
+	coverage, err := c.library.Coverage(ctx, in.Titles, in.Sort)
 	out := make([]TitleCoverageResponse, 0, len(coverage))
 	for _, cov := range coverage {
 		out = append(out, TitleCoverageResponse(cov))
 	}
-	return out, nil
+	return out, err
 }
 
-func batchTitles(raw []string) ([]domain.TitleID, error) {
-	if len(raw) > maxBatchTitles {
-		return nil, problem.New(TypeTooManyTitles, http.StatusBadRequest, fmt.Sprintf("Ask for at most %d titles at once", maxBatchTitles))
-	}
-	titles := make([]domain.TitleID, 0, len(raw))
-	for _, id := range raw {
-		titles = append(titles, domain.TitleID(id))
-	}
-	return titles, nil
+func (c *Controller) file(ctx context.Context, in LibraryFileByID) (MediaFileResponse, error) {
+	f, err := c.managedFile(ctx, in)
+	return mediaFileResponse(f), err
 }
 
-func (c *Controller) file(ctx fuego.ContextNoBody) (MediaFileResponse, error) {
-	f, err := c.managedFile(ctx.Context(), domain.MediaFileID(ctx.PathParam(pathFileID)))
+func (c *Controller) managedFile(ctx context.Context, in LibraryFileByID) (api.MediaFile, error) {
+	f, err := c.library.File(ctx, in.ID)
 	if err != nil {
-		return MediaFileResponse{}, err
-	}
-	return mediaFileResponse(f), nil
-}
-
-func (c *Controller) managedFile(ctx context.Context, id domain.MediaFileID) (api.MediaFile, error) {
-	if err := access.RequireManager(ctx); err != nil {
 		return api.MediaFile{}, err
 	}
-	f, err := c.library.File(ctx, id)
-	if err != nil {
-		return api.MediaFile{}, libraryProblem(err)
-	}
-	return f, c.gate.Require(ctx, f.Title)
+	return f, c.gate.Require(ctx, in.User, f.Title)
 }
 
-func (c *Controller) rootFolders(ctx fuego.ContextNoBody) ([]RootFolderResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
-	}
-	check, err := c.library.HardlinkCheck(ctx.Context())
-	if err != nil {
-		return nil, err
-	}
-	return rootFolderResponses(check.Folders), nil
+func (c *Controller) rootFolders(ctx context.Context, _ gusset.None) ([]RootFolderResponse, error) {
+	check, err := c.library.HardlinkCheck(ctx)
+	return rootFolderResponses(check.Folders), err
 }
 
-func (c *Controller) addRootFolder(ctx fuego.ContextWithBody[AddRootFolderRequest]) (RootFolderResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return RootFolderResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return RootFolderResponse{}, err
-	}
-	folder, err := c.library.AddRootFolder(ctx.Context(), body.Kind, strings.TrimSpace(body.Path))
-	if err != nil {
-		return RootFolderResponse{}, libraryProblem(err)
-	}
-	return rootFolderResponse(folder), nil
+func (c *Controller) addRootFolder(ctx context.Context, in AddRootFolderRequest) (RootFolderResponse, error) {
+	folder, err := c.library.AddRootFolder(ctx, in.Kind, strings.TrimSpace(in.Path))
+	return rootFolderResponse(folder), err
 }
 
-func (c *Controller) deleteFile(ctx fuego.ContextNoBody) (any, error) {
-	f, err := c.managedFile(ctx.Context(), domain.MediaFileID(ctx.PathParam(pathFileID)))
+func (c *Controller) deleteFile(ctx context.Context, in LibraryFileByID) (gusset.None, error) {
+	f, err := c.managedFile(ctx, in)
 	if err != nil {
-		return nil, err
+		return gusset.None{}, err
 	}
-	return nil, libraryProblem(c.library.DeleteFile(ctx.Context(), f.ID))
+	return gusset.None{}, c.library.DeleteFile(ctx, f.ID)
 }
 
-func (c *Controller) removeRootFolder(ctx fuego.ContextNoBody) (any, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
-	}
-	return nil, libraryProblem(c.library.RemoveRootFolder(ctx.Context(), ctx.PathParam(pathRootFolderID)))
+func (c *Controller) removeRootFolder(ctx context.Context, in RootFolderByID) (gusset.None, error) {
+	return gusset.None{}, c.library.RemoveRootFolder(ctx, in.ID)
 }
 
-func (c *Controller) hardlinkCheck(ctx fuego.ContextNoBody) (HardlinkCheckResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return HardlinkCheckResponse{}, err
-	}
-	check, err := c.library.HardlinkCheck(ctx.Context())
-	if err != nil {
-		return HardlinkCheckResponse{}, err
-	}
-	return HardlinkCheckResponse{DownloadPath: check.DownloadPath, RootFolders: rootFolderResponses(check.Folders), Problem: check.Problem}, nil
+func (c *Controller) hardlinkCheck(ctx context.Context, _ gusset.None) (HardlinkCheckResponse, error) {
+	check, err := c.library.HardlinkCheck(ctx)
+	return HardlinkCheckResponse{DownloadPath: check.DownloadPath, RootFolders: rootFolderResponses(check.Folders), Problem: check.Problem}, err
 }
 
-func (c *Controller) imports(ctx fuego.ContextNoBody) ([]ImportResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
-	}
-	var statuses []ImportStatus
-	for _, raw := range strings.Split(ctx.QueryParam(queryStatus), listSeparator) {
-		status := ImportStatus(strings.TrimSpace(raw))
-		if !status.Valid() {
-			return nil, problem.New(TypeUnknownImportStatus, http.StatusBadRequest, "Unknown import status "+string(status))
-		}
-		statuses = append(statuses, status)
-	}
-	views, err := c.library.Imports(ctx.Context(), statuses)
-	if err != nil {
-		return nil, err
-	}
+func (c *Controller) imports(ctx context.Context, in ListImportsRequest) ([]ImportResponse, error) {
+	views, err := c.library.Imports(ctx, in.Statuses)
 	out := make([]ImportResponse, 0, len(views))
 	for _, v := range views {
 		out = append(out, importResponse(v))
 	}
-	return out, nil
+	return out, err
 }
 
-func (c *Controller) importManually(ctx fuego.ContextWithBody[ManualImportRequest]) (ImportResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return ImportResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return ImportResponse{}, err
-	}
-	mapping := make([]FileMapping, 0, len(body.Files))
-	for _, f := range body.Files {
+func (c *Controller) importManually(ctx context.Context, in ManualImportRequest) (ImportResponse, error) {
+	mapping := make([]FileMapping, 0, len(in.Files))
+	for _, f := range in.Files {
 		mapping = append(mapping, FileMapping(f))
 	}
-	v, err := c.library.ImportManually(ctx.Context(), domain.DownloadID(ctx.PathParam(pathDownloadID)), mapping)
-	if err != nil {
-		return ImportResponse{}, libraryProblem(err)
-	}
-	return importResponse(v), nil
+	v, err := c.library.ImportManually(ctx, in.Download, mapping)
+	return importResponse(v), err
 }
 
-func (c *Controller) retryImport(ctx fuego.ContextNoBody) (ImportResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return ImportResponse{}, err
-	}
-	v, err := c.library.RetryImport(ctx.Context(), domain.DownloadID(ctx.PathParam(pathDownloadID)))
-	if err != nil {
-		return ImportResponse{}, libraryProblem(err)
-	}
-	return importResponse(v), nil
+func (c *Controller) retryImport(ctx context.Context, in ImportByDownload) (ImportResponse, error) {
+	v, err := c.library.RetryImport(ctx, in.Download)
+	return importResponse(v), err
 }
 
-func (c *Controller) removeImport(ctx fuego.ContextNoBody) (any, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
-	}
-	return nil, libraryProblem(c.library.RemoveImport(ctx.Context(), domain.DownloadID(ctx.PathParam(pathDownloadID))))
-}
-
-func libraryProblem(err error) error {
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, api.ErrNotFound):
-		return problem.New(TypeFileNotFound, http.StatusNotFound, "No such media file")
-	case errors.Is(err, ErrRootFolderNotFound):
-		return problem.New(TypeRootFolderNotFound, http.StatusNotFound, "No such root folder")
-	case errors.Is(err, ErrRootFolderExists):
-		return problem.New(TypeRootFolderExists, http.StatusConflict, "That folder is already a root folder")
-	case errors.Is(err, ErrInvalidRootFolder):
-		return problem.New(TypeInvalidRootFolder, http.StatusBadRequest, strings.TrimPrefix(err.Error(), ErrInvalidRootFolder.Error()+": "))
-	case errors.Is(err, ErrImportNotFound):
-		return problem.New(TypeImportNotFound, http.StatusNotFound, "No such import")
-	case errors.Is(err, ErrImportNotStopped):
-		return problem.New(TypeImportNotStopped, http.StatusConflict, "Only a failed or manual import can be retried or removed")
-	case errors.Is(err, ErrInvalidMapping):
-		return problem.New(TypeInvalidFileMapping, http.StatusBadRequest, strings.TrimPrefix(err.Error(), ErrInvalidMapping.Error()+": "))
-	}
-	return err
+func (c *Controller) removeImport(ctx context.Context, in ImportByDownload) (gusset.None, error) {
+	return gusset.None{}, c.library.RemoveImport(ctx, in.Download)
 }
 
 func episodeRefs(list []domain.EpisodeRef) []EpisodeRefResponse {
@@ -497,7 +341,7 @@ func mediaFileResponse(f api.MediaFile) MediaFileResponse {
 		Size: f.Size, Quality: f.Quality, ReleaseName: f.ReleaseName, Origin: f.Origin, Download: f.Download,
 		Transcoded: f.Transcoded, ImportedAt: f.ImportedAt, Available: f.Available,
 		MediaInfo: MediaInfoResponse{
-			Container: f.MediaInfo.Container, DurationSeconds: int64(f.MediaInfo.Duration / time.Second),
+			Container: f.MediaInfo.Container, DurationSeconds: int64(f.MediaInfo.Duration.Std() / time.Second),
 			BitrateKbps: f.MediaInfo.BitrateKbps, Width: f.MediaInfo.Width, Height: f.MediaInfo.Height,
 			HDR: f.MediaInfo.HDR, Streams: streams,
 		},

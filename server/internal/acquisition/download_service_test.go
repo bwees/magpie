@@ -57,13 +57,7 @@ func (f searchFixture) torrentRelease(name string, files ...string) acquisition.
 func (f searchFixture) searched(t *testing.T, items ...acquisition.TorznabItem) acquisition.SearchSnapshot {
 	t.Helper()
 	f.indexer(t, fastID, "Fast", idCaps, 0, items...)
-	f.start(t)
-	done := f.completed(t)
-	snapshot, err := f.searches.Search(done.Search)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return snapshot
+	return f.finished(t, f.start(t).ID)
 }
 
 func releaseNamed(t *testing.T, s acquisition.SearchSnapshot, name string) domain.ReleaseID {
@@ -89,22 +83,10 @@ func (f searchFixture) grab(t *testing.T, s acquisition.SearchSnapshot, name str
 // poll runs one qBittorrent poll and the check jobs it queued.
 func (f searchFixture) poll(t *testing.T) {
 	t.Helper()
-	ctx := context.Background()
-	if err := f.downloads.Poll(ctx, f.jobs); err != nil {
+	if err := f.downloads.Poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	queued := f.jobs.tasks
-	f.jobs.tasks = nil
-	for _, task := range queued {
-		id, isCheck := acquisition.DownloadCheckTarget(task)
-		if !isCheck {
-			f.jobs.tasks = append(f.jobs.tasks, task)
-			continue
-		}
-		if err := f.downloads.Check(ctx, domain.DownloadID(id)); err != nil {
-			t.Fatal(err)
-		}
-	}
+	f.app.Settle()
 }
 
 func (f searchFixture) blocklist(t *testing.T) []api.BlocklistEntry {
@@ -156,7 +138,7 @@ func torrentHash(name string, files ...string) string {
 // nil when there is none.
 func (f searchFixture) assertRejected(t *testing.T, reason api.RejectionReason, dropped, next *domain.DownloadID) api.ReleaseRejected {
 	t.Helper()
-	rejected := payload[api.ReleaseRejected](t, f.events.waitFor(t, api.TypeReleaseRejected, 1)[0])
+	rejected := waitFor[api.ReleaseRejected](t, f, 1)[0]
 	if rejected.Reason != reason || rejected.Title != f.title.ID {
 		t.Errorf("ReleaseRejected = %+v, want %s", rejected, reason)
 	}
@@ -215,7 +197,7 @@ func TestABlockedTorrentIsNeverAddedAndTheNextReleaseIsGrabbed(t *testing.T) {
 	if entry.InfoHash != rejected.InfoHash || entry.ReleaseName != acceptedName || entry.Indexer != "Fast" {
 		t.Errorf("blocklist entry = %+v", entry)
 	}
-	grabbed := payload[api.ReleaseGrabbed](t, f.events.waitFor(t, api.TypeReleaseGrabbed, 1)[0])
+	grabbed := waitFor[api.ReleaseGrabbed](t, f, 1)[0]
 	if grabbed.Download != *result.Next || grabbed.Release != otherName || grabbed.Override {
 		t.Errorf("ReleaseGrabbed = %+v, want the next release", grabbed)
 	}
@@ -230,12 +212,7 @@ func TestABlocklistedReleaseIsRejectedByTheNextSearch(t *testing.T) {
 	s := f.searched(t, f.torrentRelease(acceptedName, "Movie.exe"))
 	f.grab(t, s, acceptedName)
 
-	f.start(t)
-	again := f.events.waitFor(t, api.TypeSearchCompleted, 2)[1]
-	snapshot, err := f.searches.Search(payload[api.SearchCompleted](t, again).Search)
-	if err != nil {
-		t.Fatal(err)
-	}
+	snapshot := f.finished(t, f.start(t).ID)
 	if r := snapshot.Releases[0]; len(r.Rejections) == 0 || r.Rejections[0].Reason != api.RejectBlocklisted {
 		t.Errorf("release = %+v, want BLOCKLISTED", r)
 	}
@@ -264,8 +241,8 @@ func TestABlockedMagnetIsDeletedWhenItsMetadataArrives(t *testing.T) {
 		t.Errorf("Start called %d times before the check passed", n)
 	}
 	f.assertBlocklisted(t, api.BlocklistBlockedFile, nil)
-	grabbed := f.events.waitFor(t, api.TypeReleaseGrabbed, 2)
-	next := payload[api.ReleaseGrabbed](t, grabbed[1])
+	grabbed := waitFor[api.ReleaseGrabbed](t, f, 2)
+	next := grabbed[1]
 	rejected := f.assertRejected(t, api.RejectBlockedFile, result.Download, &next.Download)
 	if rejected.BlockedFile == nil || *rejected.BlockedFile != "Show.S01E01.rar" {
 		t.Errorf("BlockedFile = %v", rejected.BlockedFile)
@@ -294,7 +271,7 @@ func TestACleanMagnetStartsAfterItsCheck(t *testing.T) {
 	if d := f.download(t, *result.Download); d.State != api.StateDownloading {
 		t.Errorf("state = %s, want DOWNLOADING", d.State)
 	}
-	if n := len(f.events.ofType(api.TypeReleaseRejected)); n != 0 {
+	if n := len(f.app.Events[api.ReleaseRejected]()); n != 0 {
 		t.Errorf("%d rejections for a clean magnet", n)
 	}
 }
@@ -307,27 +284,22 @@ func TestAMetadataTimeoutDeletesAndBlocklistsFor24Hours(t *testing.T) {
 	hash := magnetHash(acceptedName)
 	f.poll(t)
 
-	f.clock.Advance(acquisition.DefaultMetadataTimeout - time.Second)
+	f.app.Advance(acquisition.DefaultMetadataTimeout - time.Second)
 	f.poll(t)
 	if len(f.qbit.Deletions()) != 0 {
 		t.Fatal("deleted before the metadata timeout")
 	}
-	f.clock.Advance(2 * time.Second)
+	f.app.Advance(2 * time.Second)
 	f.poll(t)
 
 	if !slices.Equal(f.qbit.Deletions(), []fakes.Deletion{{Hash: hash, DeleteFiles: true}}) {
 		t.Errorf("deletions = %+v", f.qbit.Deletions())
 	}
-	expires := f.clock.Now().UTC().Add(acquisition.TemporaryBlockFor)
+	expires := f.app.Now().UTC().Add(acquisition.TemporaryBlockFor)
 	f.assertBlocklisted(t, api.BlocklistMetadataTimeout, &expires)
 	f.assertRejected(t, api.RejectMetadataTimeout, result.Download, nil)
 
-	var searches []acquisition.SearchRequest
-	for _, task := range f.jobs.tasks {
-		if req, ok := acquisition.SearchTaskOf(task); ok {
-			searches = append(searches, req)
-		}
-	}
+	searches := f.searchTasks()
 	if len(searches) != 1 || searches[0].Title != f.title.ID || searches[0].Trigger != api.TriggerAuto {
 		t.Errorf("queued searches = %+v, want one AUTO search for the title", searches)
 	}
@@ -398,14 +370,14 @@ func TestTheCompletionBackstopRejectsALateBlockedFile(t *testing.T) {
 	f.qbit.Update(hash, finish("/downloads/movie"))
 	f.poll(t)
 
-	if n := len(f.events.ofType(api.TypeDownloadCompleted)); n != 0 {
+	if n := len(f.app.Events[api.DownloadCompleted]()); n != 0 {
 		t.Errorf("%d DownloadCompleted for a blocked download", n)
 	}
 	if !slices.Contains(f.qbit.Deletions(), fakes.Deletion{Hash: hash, DeleteFiles: true}) {
 		t.Errorf("deletions = %+v", f.qbit.Deletions())
 	}
 	f.assertBlocklisted(t, api.BlocklistBlockedFile, nil)
-	next := payload[api.ReleaseGrabbed](t, f.events.waitFor(t, api.TypeReleaseGrabbed, 2)[1])
+	next := waitFor[api.ReleaseGrabbed](t, f, 2)[1]
 	rejected := f.assertRejected(t, api.RejectBlockedFile, &id, &next.Download)
 	if rejected.BlockedFile == nil || *rejected.BlockedFile != "extras/setup.exe" || next.Release != otherName {
 		t.Errorf("rejected %+v, next %+v", rejected, next)
@@ -426,12 +398,12 @@ func TestACompletedDownloadIsPublishedOnceWithItsWantedFiles(t *testing.T) {
 	f.poll(t)
 	f.poll(t)
 
-	completed := f.events.waitFor(t, api.TypeDownloadCompleted, 1)
+	completed := waitFor[api.DownloadCompleted](t, f, 1)
 	time.Sleep(quietPeriod)
-	if n := len(f.events.ofType(api.TypeDownloadCompleted)); n != 1 {
+	if n := len(f.app.Events[api.DownloadCompleted]()); n != 1 {
 		t.Fatalf("%d DownloadCompleted, want exactly one", n)
 	}
-	got := payload[api.DownloadCompleted](t, completed[0])
+	got := completed[0]
 	wantFiles := []api.DownloadFile{{Path: "S01E01.mkv", Size: 7}}
 	if got.Download != id || got.ContentPath != "/downloads/movie" || !slices.Equal(got.Files, wantFiles) || got.SeedingMode != api.SeedUntilGoals {
 		t.Errorf("DownloadCompleted = %+v", got)
@@ -450,16 +422,16 @@ func TestAStalledDownloadFailsAfterTheLimit(t *testing.T) {
 	f.qbit.Update(hash, func(tr *acquisition.Torrent) { tr.Progress, tr.Status = 0.4, acquisition.TorrentStalledDL })
 	f.poll(t)
 
-	f.clock.Advance(acquisition.DefaultStalledLimit + time.Minute)
+	f.app.Advance(acquisition.DefaultStalledLimit + time.Minute)
 	f.poll(t)
 
-	failed := payload[api.DownloadFailed](t, f.events.waitFor(t, api.TypeDownloadFailed, 1)[0])
+	failed := waitFor[api.DownloadFailed](t, f, 1)[0]
 	if failed.Download != *result.Download || failed.Title != f.title.ID || failed.Reason == "" {
 		t.Errorf("DownloadFailed = %+v", failed)
 	}
-	expires := f.clock.Now().UTC().Add(acquisition.TemporaryBlockFor)
+	expires := f.app.Now().UTC().Add(acquisition.TemporaryBlockFor)
 	f.assertBlocklisted(t, api.BlocklistStalled, &expires)
-	next := payload[api.ReleaseGrabbed](t, f.events.waitFor(t, api.TypeReleaseGrabbed, 2)[1])
+	next := waitFor[api.ReleaseGrabbed](t, f, 2)[1]
 	f.assertRejected(t, api.RejectStalled, result.Download, &next.Download)
 	if !slices.Contains(f.qbit.Deletions(), fakes.Deletion{Hash: hash, DeleteFiles: true}) {
 		t.Errorf("deletions = %+v", f.qbit.Deletions())
@@ -474,10 +446,10 @@ func TestALongerStalledLimitLeavesTheDownloadAlone(t *testing.T) {
 	f.grab(t, s, acceptedName)
 	f.poll(t)
 
-	f.clock.Advance(stall)
+	f.app.Advance(stall)
 	f.poll(t)
 
-	if len(f.qbit.Deletions()) != 0 || len(f.events.ofType(api.TypeDownloadFailed)) != 0 {
+	if len(f.qbit.Deletions()) != 0 || len(f.app.Events[api.DownloadFailed]()) != 0 {
 		t.Errorf("a %s stall under a %s limit was dropped", stall, longerLimit)
 	}
 }
@@ -490,15 +462,15 @@ func TestTheStallClockSurvivesARestart(t *testing.T) {
 	f.grab(t, s, acceptedName)
 	f.qbit.Update(torrentHash(acceptedName, "Movie.mkv"), func(tr *acquisition.Torrent) { tr.Progress, tr.Status = 0.4, acquisition.TorrentStalledDL })
 	f.poll(t)
-	f.clock.Advance(beforeRestart)
+	f.app.Advance(beforeRestart)
 	f.poll(t)
 
-	f = f.restarted()
+	f.downloads.ForgetProgress()
 	f.poll(t)
-	f.clock.Advance(acquisition.DefaultStalledLimit - beforeRestart + time.Minute)
+	f.app.Advance(acquisition.DefaultStalledLimit - beforeRestart + time.Minute)
 	f.poll(t)
 
-	if n := len(f.events.ofType(api.TypeDownloadFailed)); n != 1 {
+	if n := len(f.app.Events[api.DownloadFailed]()); n != 1 {
 		t.Errorf("%d DownloadFailed, want the stall counted from before the restart", n)
 	}
 }
@@ -513,14 +485,14 @@ func TestTimeQueuedInQBittorrentCountsTowardNoTimeout(t *testing.T) {
 		hash := magnetHash(acceptedName)
 		f.qbit.Update(hash, queued)
 		f.poll(t)
-		f.clock.Advance(2 * acquisition.DefaultMetadataTimeout)
+		f.app.Advance(2 * acquisition.DefaultMetadataTimeout)
 		f.poll(t)
 		if len(f.qbit.Deletions()) != 0 {
 			t.Fatal("a magnet qBittorrent kept queued hit the metadata timeout")
 		}
 
 		f.qbit.Update(hash, func(tr *acquisition.Torrent) { tr.Status = acquisition.TorrentMetaDL })
-		f.clock.Advance(acquisition.DefaultMetadataTimeout + time.Second)
+		f.app.Advance(acquisition.DefaultMetadataTimeout + time.Second)
 		f.poll(t)
 		if !slices.Equal(f.qbit.Deletions(), []fakes.Deletion{{Hash: hash, DeleteFiles: true}}) {
 			t.Errorf("deletions = %+v, want the timeout once qBittorrent fetched it", f.qbit.Deletions())
@@ -532,9 +504,9 @@ func TestTimeQueuedInQBittorrentCountsTowardNoTimeout(t *testing.T) {
 		f.grab(t, s, acceptedName)
 		f.qbit.Update(torrentHash(acceptedName, "Movie.mkv"), queued)
 		f.poll(t)
-		f.clock.Advance(acquisition.DefaultStalledLimit + time.Minute)
+		f.app.Advance(acquisition.DefaultStalledLimit + time.Minute)
 		f.poll(t)
-		if len(f.qbit.Deletions()) != 0 || len(f.events.ofType(api.TypeDownloadFailed)) != 0 {
+		if len(f.qbit.Deletions()) != 0 || len(f.app.Events[api.DownloadFailed]()) != 0 {
 			t.Error("a download qBittorrent kept queued was dropped as stalled")
 		}
 	})
@@ -548,7 +520,7 @@ func TestAnErroredDownloadFailsAndIsBlocklistedPermanently(t *testing.T) {
 
 	f.poll(t)
 
-	failed := payload[api.DownloadFailed](t, f.events.waitFor(t, api.TypeDownloadFailed, 1)[0])
+	failed := waitFor[api.DownloadFailed](t, f, 1)[0]
 	if failed.Download != *result.Download {
 		t.Errorf("DownloadFailed = %+v", failed)
 	}
@@ -570,12 +542,12 @@ func TestProgressIsEmittedOnlyWhenItChanges(t *testing.T) {
 	f.qbit.Update(hash, func(tr *acquisition.Torrent) { tr.Progress = 0.5 })
 	f.poll(t)
 
-	progress := f.events.waitFor(t, api.TypeDownloadProgressed, 2)
+	progress := waitFor[api.DownloadProgressed](t, f, 2)
 	time.Sleep(quietPeriod)
-	if n := len(f.events.ofType(api.TypeDownloadProgressed)); n != 2 {
+	if n := len(f.app.Events[api.DownloadProgressed]()); n != 2 {
 		t.Errorf("%d DownloadProgressed, want 2", n)
 	}
-	last := payload[api.DownloadProgressed](t, progress[1])
+	last := progress[1]
 	if last.Download != *result.Download || last.Progress != 0.5 || last.UploadBps != 1<<18 || last.State != api.StateDownloading {
 		t.Errorf("DownloadProgressed = %+v", last)
 	}
@@ -588,13 +560,17 @@ func TestProgressIsEmittedOnlyWhenItChanges(t *testing.T) {
 func TestPollPaceFollowsActiveDownloads(t *testing.T) {
 	f := newSearchFixture(t)
 	ctx := context.Background()
-	if pace, err := f.downloads.PollInterval(ctx); err != nil || pace != acquisition.IdlePollInterval {
+	if pace, err := f.downloads.PollTimes(ctx); err != nil || pace != "@every 15s" {
 		t.Errorf("idle pace = %s, %v", pace, err)
 	}
 	s := f.searched(t, release(acceptedName))
 	f.grab(t, s, acceptedName)
-	if pace, err := f.downloads.PollInterval(ctx); err != nil || pace != acquisition.ActivePollInterval {
+	if pace, err := f.downloads.PollTimes(ctx); err != nil || pace != "@every 2s" {
 		t.Errorf("active pace = %s, %v", pace, err)
+	}
+	f.app.Advance(acquisition.ActivePollInterval)
+	if n := f.qbit.Called(fakes.QBittorrentSync); n != 1 {
+		t.Errorf("%d polls after %s, want one", n, acquisition.ActivePollInterval)
 	}
 }
 
@@ -630,7 +606,7 @@ func TestATorrentRemovedInQBittorrentIsMarkedRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	f.clock.Advance(2 * time.Minute)
+	f.app.Advance(2 * time.Minute)
 	f.poll(t)
 
 	if d := f.download(t, *result.Download); d.State != api.StateRemoved {
@@ -643,12 +619,7 @@ func TestQueuedDownloadsFeedTheQueueSpec(t *testing.T) {
 	s := f.searched(t, release(acceptedName), release(thirdName))
 	f.grab(t, s, acceptedName)
 
-	f.start(t)
-	again := payload[api.SearchCompleted](t, f.events.waitFor(t, api.TypeSearchCompleted, 2)[1])
-	snapshot, err := f.searches.Search(again.Search)
-	if err != nil {
-		t.Fatal(err)
-	}
+	snapshot := f.finished(t, f.start(t).ID)
 	for _, r := range snapshot.Releases {
 		reasons := []api.RejectionReason{}
 		for _, rejection := range r.Rejections {

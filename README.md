@@ -41,6 +41,7 @@ Only these are set on the containers. Everything else is in the UI.
 | `MAGPIE_PORT` | server | `3000` | HTTP port |
 | `MAGPIE_DATA_DIR` | server | `/data` | SQLite, backups, image cache. Must be local disk, not NFS/SMB. |
 | `MAGPIE_BASE_URL` | server | none | Public URL for links |
+| `MAGPIE_TRUSTED_PROXIES` | server | none | Address range of your reverse proxy, such as `172.18.0.0/16`. Without it, cookies behind an HTTPS proxy are not `Secure`, and all users share one address. |
 | `MAGPIE_AGENT_SECRET` | both | required | Shared secret, at least 32 characters. The server won't start without it. |
 | `MAGPIE_URL` | agent | required | Server URL the agent dials |
 | `MAGPIE_AGENT_NAME` | agent | hostname | Name in the UI (`a-z`, `0-9`, `-`) |

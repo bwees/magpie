@@ -51,7 +51,7 @@ func startOffset(info libraryapi.MediaInfo, audio libraryapi.Stream) time.Durati
 	if !ok {
 		return 0
 	}
-	return audio.StartTime - video.StartTime
+	return (audio.StartTime - video.StartTime).Std()
 }
 
 // checkWhisper accepts an uploaded subtitle that matches the agent's digest and parses with at least

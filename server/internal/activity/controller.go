@@ -2,36 +2,18 @@ package activity
 
 import (
 	"context"
-	"errors"
-	"net/http"
-	"reflect"
-	"slices"
+	"fmt"
 	"strings"
 	"time"
 
 	"magpie/internal/activity/api"
 	"magpie/internal/domain"
-	"magpie/internal/platform/httpserver"
-	"magpie/internal/platform/problem"
 
-	"github.com/go-fuego/fuego"
+	"github.com/bwees/gusset/apperr"
+	"github.com/bwees/gusset/web"
 )
 
 const (
-	tagActivity = "activity"
-
-	queryTitle    = "title"
-	queryTitles   = "titles"
-	queryRequests = "requests"
-	queryActive   = "active"
-	queryBefore   = "before"
-	queryLimit    = "limit"
-	querySeverity = "severity"
-	queryCategory = "category"
-	querySearch   = "q"
-
-	queryRecent = "recent"
-
 	// maxStageTitles bounds one library-grid stage lookup.
 	maxStageTitles = 500
 	// recentTitles fills Home's "Recently active" grid.
@@ -39,69 +21,111 @@ const (
 )
 
 type TimelineEntryResponse struct {
-	EventID  string    `json:"eventId" validate:"required"`
-	Type     string    `json:"type" validate:"required"`
-	Severity string    `json:"severity" validate:"required"`
-	Episodes []string  `json:"episodes" validate:"required"`
-	Text     string    `json:"text" validate:"required"`
-	Detail   string    `json:"detail" validate:"required"`
-	At       time.Time `json:"at" validate:"required"`
+	EventID  string             `json:"eventId"`
+	Type     string             `json:"type"`
+	Severity api.Severity       `json:"severity"`
+	Episodes []domain.EpisodeID `json:"episodes"`
+	Text     string             `json:"text"`
+	Detail   string             `json:"detail"`
+	At       time.Time          `json:"at"`
 	// Milestone marks an entry that moves the title forward, or a final failure. Requesters see only these.
-	Milestone bool `json:"milestone" validate:"required"`
+	Milestone bool `json:"milestone"`
 }
 
 type HistoryEntryResponse struct {
 	TimelineEntryResponse
-	TitleID   *string `json:"titleId"`
-	TitleName string  `json:"titleName" validate:"required"`
+	TitleID   *domain.TitleID `json:"titleId"`
+	TitleName string          `json:"titleName"`
 	// Topic groups entries about no title, e.g. one agent or one service; TopicName names it.
-	Topic     string `json:"topic" validate:"required"`
-	TopicName string `json:"topicName" validate:"required"`
+	Topic     string `json:"topic"`
+	TopicName string `json:"topicName"`
 }
 
 type SubsChipResponse struct {
-	State     string   `json:"state" validate:"required"`
-	Satisfied []string `json:"satisfied" validate:"required"`
-	Missing   []string `json:"missing" validate:"required"`
+	State     string            `json:"state"`
+	Satisfied []domain.Language `json:"satisfied"`
+	Missing   []domain.Language `json:"missing"`
 }
 
-// PipelineStepResponse is one step of a movie or episode. State is NONE, QUEUED, RUNNING, DONE, FAILED or
-// SKIPPED. Phase, Percent, SpeedBps and SecondsLeft are live values of a running step.
+// PipelineStepResponse is one step of a movie or episode. Phase, Percent, SpeedBps and SecondsLeft are live
+// values of a running step.
 type PipelineStepResponse struct {
-	State       string     `json:"state" validate:"required"`
-	At          *time.Time `json:"at"`
-	Reason      string     `json:"reason" validate:"required"`
-	Release     string     `json:"release" validate:"required"`
-	AgentID     *string    `json:"agentId"`
-	JobID       *string    `json:"jobId"`
-	Phase       string     `json:"phase" validate:"required"`
-	Percent     *int       `json:"percent"`
-	SpeedBps    *int64     `json:"speedBps"`
-	SecondsLeft *int       `json:"secondsLeft"`
+	State       api.StepState   `json:"state"`
+	At          *time.Time      `json:"at"`
+	Reason      string          `json:"reason"`
+	Release     string          `json:"release"`
+	AgentID     *domain.AgentID `json:"agentId"`
+	JobID       *domain.JobID   `json:"jobId"`
+	Phase       string          `json:"phase"`
+	Percent     *int            `json:"percent"`
+	SpeedBps    *int64          `json:"speedBps"`
+	SecondsLeft *int            `json:"secondsLeft"`
 }
 
 type PipelineStepsResponse struct {
-	Download  PipelineStepResponse `json:"download" validate:"required"`
-	Import    PipelineStepResponse `json:"import" validate:"required"`
-	Subtitles PipelineStepResponse `json:"subtitles" validate:"required"`
-	Transcode PipelineStepResponse `json:"transcode" validate:"required"`
+	Download  PipelineStepResponse `json:"download"`
+	Import    PipelineStepResponse `json:"import"`
+	Subtitles PipelineStepResponse `json:"subtitles"`
+	Transcode PipelineStepResponse `json:"transcode"`
 }
 
 type PipelineRowResponse struct {
-	TitleID   string  `json:"titleId" validate:"required"`
-	EpisodeID *string `json:"episodeId"`
+	TitleID   domain.TitleID    `json:"titleId"`
+	EpisodeID *domain.EpisodeID `json:"episodeId"`
 	// RequestID is set on the rows of a requests query.
-	RequestID  *string               `json:"requestId"`
-	Season     int                   `json:"season" validate:"required"`
-	Number     int                   `json:"number" validate:"required"`
-	Wanted     bool                  `json:"wanted" validate:"required"`
-	Stage      string                `json:"stage" validate:"required"`
-	Failed     bool                  `json:"failed" validate:"required"`
-	Detail     string                `json:"detail" validate:"required"`
-	Steps      PipelineStepsResponse `json:"steps" validate:"required"`
-	DownloadID *string               `json:"downloadId"`
-	Subs       *SubsChipResponse     `json:"subs,omitempty"`
-	UpdatedAt  time.Time             `json:"updatedAt" validate:"required"`
+	RequestID  *domain.RequestID     `json:"requestId"`
+	Season     int                   `json:"season"`
+	Number     int                   `json:"number"`
+	Wanted     bool                  `json:"wanted"`
+	Stage      api.Stage             `json:"stage"`
+	Failed     bool                  `json:"failed"`
+	Detail     string                `json:"detail"`
+	Steps      PipelineStepsResponse `json:"steps"`
+	DownloadID *domain.DownloadID    `json:"downloadId"`
+	Subs       *SubsChipResponse     `json:"subs,omitzero"`
+	UpdatedAt  time.Time             `json:"updatedAt"`
+}
+
+// PageQuery selects a part of a list that is sorted newest first.
+type PageQuery struct {
+	Before *time.Time `query:"before" doc:"Only entries strictly older than this RFC 3339 time"`
+	Limit  int        `query:"limit" doc:"At most this many entries (default 50, max 200)"`
+}
+
+type TimelineRequest struct {
+	Title domain.TitleID `query:"title" required:"true" minLength:"1" doc:"Title ID"`
+	PageQuery
+	User domain.Principal
+}
+
+type HistoryRequest struct {
+	Severity api.Severity    `query:"severity" doc:"Only entries at this severity or above"`
+	Category HistoryCategory `query:"category" doc:"Only entries of this category"`
+	Search   string          `query:"q" doc:"Only entries whose title, agent or service name contains this text"`
+	PageQuery
+}
+
+// PipelineRequest asks for one of its queries.
+type PipelineRequest struct {
+	Title    domain.TitleID     `query:"title" doc:"One title's rows, movies first then episodes in season/number order"`
+	Titles   []domain.TitleID   `query:"titles" maxItems:"500" doc:"The least-advanced row of each title, for library grids"`
+	Requests []domain.RequestID `query:"requests" maxItems:"500" doc:"The least-advanced row of each request's seasons, in input order; the viewer's own requests, or any for an admin"`
+	Active   bool               `query:"active" doc:"Rows searching, downloading, importing or transcoding"`
+	Recent   bool               `query:"recent" doc:"The summary row of the 24 most recently changed titles, newest first"`
+	User     domain.Principal
+}
+
+func (in PipelineRequest) Validate() error {
+	chosen := 0
+	for _, set := range []bool{in.Title != "", len(in.Titles) > 0, len(in.Requests) > 0, in.Active, in.Recent} {
+		if set {
+			chosen++
+		}
+	}
+	if chosen != 1 {
+		return apperr.Invalid("pass exactly one of title, titles, requests, active=true or recent=true")
+	}
+	return nil
 }
 
 type Controller struct {
@@ -112,200 +136,81 @@ func NewController(s *Service) *Controller {
 	return &Controller{service: s}
 }
 
-func (c *Controller) Register(server *fuego.Server) {
-	pageOptions := []func(*fuego.BaseRoute){
-		fuego.OptionQuery(queryBefore, "Only entries strictly older than this RFC 3339 time"),
-		fuego.OptionQueryInt(queryLimit, "At most this many entries (default 50, max 200)"),
-	}
-	fuego.Get(server, "/activity/timeline", c.timeline, append([]func(*fuego.BaseRoute){
-		fuego.OptionOperationID("getTimeline"),
-		fuego.OptionSummary("A title's timeline, newest first"),
-		fuego.OptionTags(tagActivity),
-		fuego.OptionQuery(queryTitle, "Title ID", fuego.ParamRequired()),
-	}, pageOptions...)...)
-	fuego.Get(server, "/activity/pipeline", c.pipeline,
-		fuego.OptionOperationID("getPipeline"),
-		fuego.OptionSummary("Pipeline rows: one title's rows, each listed title's or request's summary row, the active rows, or the recently active titles' summary rows"),
-		fuego.OptionDescription("Each row has its steps (download, import, subtitles, transcode). Catalog's wanted episodes set "+
-			"each row's wanted flag, and a summary row is the least-advanced wanted row."),
-		fuego.OptionTags(tagActivity),
-		fuego.OptionQuery(queryTitle, "One title's rows, movies first then episodes in season/number order"),
-		fuego.OptionQueryArray(queryTitles, "The least-advanced row of each title, for library grids", reflect.String),
-		fuego.OptionQueryArray(queryRequests, "The least-advanced row of each request's seasons, in input order; the viewer's own requests, or any for an admin", reflect.String),
-		fuego.OptionQueryBool(queryActive, "Rows searching, downloading, importing or transcoding"),
-		fuego.OptionQueryBool(queryRecent, "The summary row of the 24 most recently changed titles, newest first"),
-	)
-	fuego.Get(server, "/activity/history", c.history, append([]func(*fuego.BaseRoute){
-		fuego.OptionOperationID("getHistory"),
-		fuego.OptionSummary("The global history, newest first (admin)"),
-		fuego.OptionTags(tagActivity),
-		fuego.OptionQuery(querySeverity, "Only entries at this severity or above: INFO, WARN or ERROR"),
-		fuego.OptionQuery(queryCategory, "Only entries of this category: "+strings.Join(HistoryCategories, ", ")),
-		fuego.OptionQuery(querySearch, "Only entries whose title, agent or service name contains this text"),
-	}, pageOptions...)...)
-	c.registerAttention(server)
-	c.registerNotifications(server)
+func (c *Controller) RegisterRoutes(r *web.Router) {
+	admin, signedIn := web.Needs(domain.PermissionAdmin), web.SignedIn()
+	r.Get("/activity/timeline", c.timeline, web.Route{Access: signedIn, ID: "getTimeline", Summary: "A title's timeline, newest first"})
+	r.Get("/activity/pipeline", c.pipeline, web.Route{Access: signedIn, ID: "getPipeline", Summary: "Pipeline rows: one title's rows, each listed title's or request's summary row, the active rows, or the recently active titles' summary rows"})
+	r.Get("/activity/history", c.history, web.Route{Access: admin, ID: "getHistory", Summary: "The global history, newest first (admin)"})
+
+	r.Get("/activity/attention", c.attention, web.Route{Access: admin, ID: "getAttention", Summary: "Open attention items, oldest first, without snoozed items or muted titles (admin)"})
+	r.Get("/activity/attention/resolved", c.resolvedAttention, web.Route{Access: admin, ID: "getResolvedAttention", Summary: "Attention items that cleared on their own since a time, newest first (admin)"})
+	r.Post("/activity/attention/{id}/snooze", c.snoozeAttention, web.Route{Access: admin, ID: "snoozeAttention", Summary: "Hide an attention item for a day or a week (admin)"})
+	r.Post("/activity/attention/{id}/mute", c.muteAttention, web.Route{Access: admin, ID: "muteAttention", Summary: "Hide the problems of the item's title until restored; not for requests and issues (admin)"})
+	r.Post("/activity/attention/{id}/dismiss", c.dismissAttention, web.Route{Access: admin, ID: "dismissAttention", Summary: "Dismiss one problem; requests and issues cannot be dismissed (admin)"})
+	r.Post("/activity/attention/{id}/restore", c.restoreAttention, web.Route{Access: admin, ID: "restoreAttention", Summary: "Undo a snooze, a dismissal or a mute (admin)"})
+
+	r.Get("/activity/notifications", c.notifications, web.Route{Access: signedIn, ID: "listNotifications", Summary: "Your in-app notifications, newest first, and how many are unread"})
+	r.Post("/activity/notifications/{id}/read", c.markRead, web.Route{Access: signedIn, ID: "markNotificationRead", Summary: "Mark one of your notifications read"})
+	r.Post("/activity/notifications/read-all", c.markAllRead, web.Route{Access: signedIn, ID: "markAllNotificationsRead", Summary: "Mark all your notifications read"})
+	r.Get("/activity/notification-kinds", c.notificationKinds, web.Route{Access: signedIn, ID: "listNotificationKinds", Summary: "The notification kinds your role may subscribe a URL to"})
+	r.Get("/activity/notification-urls", c.notificationURLs, web.Route{Access: signedIn, ID: "listNotificationUrls", Summary: "Your notification URLs, masked"})
+	r.Post("/activity/notification-urls", c.addNotificationURL, web.Route{Access: signedIn, ID: "addNotificationUrl", Summary: fmt.Sprintf("Add a shoutrrr URL (at most %d per user)", MaxNotificationURLs)})
+	r.Patch("/activity/notification-urls/{id}", c.updateNotificationURL, web.Route{Access: signedIn, ID: "updateNotificationUrl", Summary: "Change a URL's label or event kinds"})
+	r.Delete("/activity/notification-urls/{id}", c.deleteNotificationURL, web.Route{Access: signedIn, ID: "deleteNotificationUrl", Summary: "Delete a notification URL"})
+	r.Post("/activity/notification-urls/{id}/test", c.testNotificationURL, web.Route{Access: signedIn, ID: "testNotificationUrl", Summary: "Send a test message to a URL now"})
 }
 
-func viewer(ctx context.Context) (domain.Principal, error) {
-	principal, ok := domain.PrincipalFrom(ctx)
-	if !ok {
-		return domain.Principal{}, problem.New(problem.TypeUnauthorized, http.StatusUnauthorized, "sign in first")
-	}
-	return principal, nil
+func (c *Controller) timeline(ctx context.Context, in TimelineRequest) ([]TimelineEntryResponse, error) {
+	entries, err := c.service.Timeline(ctx, in.User, in.Title, api.Page(in.PageQuery))
+	return mapAll(entries, timelineEntryResponse), err
 }
 
-func badRequest(detail string) error {
-	return problem.New(problem.TypeBadRequest, http.StatusBadRequest, detail)
-}
-
-func hidden(err error) error {
-	if errors.Is(err, ErrTitleHidden) {
-		return problem.New(problem.TypeNotFound, http.StatusNotFound, "no activity for this title")
-	}
-	return err
-}
-
-func page(c fuego.ContextNoBody) (api.Page, error) {
-	var p api.Page
-	if raw := c.QueryParam(queryBefore); raw != "" {
-		before, err := time.Parse(time.RFC3339Nano, raw)
-		if err != nil {
-			return p, badRequest("before must be an RFC 3339 time")
-		}
-		p.Before = &before
-	}
-	if raw := c.QueryParam(queryLimit); raw != "" {
-		limit, err := c.QueryParamIntErr(queryLimit)
-		if err != nil {
-			return p, badRequest("limit must be a number")
-		}
-		p.Limit = limit
-	}
-	return p, nil
-}
-
-func (c *Controller) timeline(ctx fuego.ContextNoBody) ([]TimelineEntryResponse, error) {
-	principal, err := viewer(ctx.Context())
-	if err != nil {
-		return nil, err
-	}
-	title := domain.TitleID(ctx.QueryParam(queryTitle))
-	if title == "" {
-		return nil, badRequest("title is required")
-	}
-	p, err := page(ctx)
-	if err != nil {
-		return nil, err
-	}
-	entries, err := c.service.Timeline(ctx.Context(), principal, title, p)
-	if err != nil {
-		return nil, hidden(err)
-	}
-	return mapAll(entries, timelineEntryResponse), nil
-}
-
-func (c *Controller) pipeline(ctx fuego.ContextNoBody) ([]PipelineRowResponse, error) {
-	principal, err := viewer(ctx.Context())
-	if err != nil {
-		return nil, err
-	}
-	title := ctx.QueryParam(queryTitle)
-	titles := ctx.QueryParamArr(queryTitles)
-	requests := ctx.QueryParamArr(queryRequests)
-	active := ctx.QueryParamBool(queryActive)
-	recent := ctx.QueryParamBool(queryRecent)
-	chosen := slices.DeleteFunc([]bool{title != "", len(titles) > 0, len(requests) > 0, active, recent}, func(set bool) bool { return !set })
-	if len(chosen) != 1 {
-		return nil, badRequest("pass exactly one of title, titles, requests, active=true or recent=true")
-	}
-	if len(requests) > 0 {
-		return c.requestStages(ctx.Context(), principal, requests)
-	}
-
+func (c *Controller) pipeline(ctx context.Context, in PipelineRequest) ([]PipelineRowResponse, error) {
 	var rows []api.PipelineRow
+	var err error
 	switch {
-	case title != "":
-		rows, err = c.service.Pipeline(ctx.Context(), principal, domain.TitleID(title))
-	case active:
-		rows, err = c.service.ActivePipeline(ctx.Context(), principal)
-	case recent:
-		rows, err = c.service.RecentStages(ctx.Context(), principal, recentTitles, maxStageTitles)
+	case len(in.Requests) > 0:
+		return c.requestStages(ctx, in)
+	case in.Title != "":
+		rows, err = c.service.Pipeline(ctx, in.User, in.Title)
+	case in.Active:
+		rows, err = c.service.ActivePipeline(ctx, in.User)
+	case in.Recent:
+		rows, err = c.service.RecentStages(ctx, in.User, recentTitles, maxStageTitles)
 	default:
-		rows, err = c.titleStages(ctx.Context(), principal, titles)
+		rows, err = c.titleStages(ctx, in)
 	}
-	if err != nil {
-		return nil, hidden(err)
-	}
-	return mapAll(rows, pipelineRowResponse), nil
+	return mapAll(rows, pipelineRowResponse), err
 }
 
-func (c *Controller) titleStages(ctx context.Context, principal domain.Principal, raw []string) ([]api.PipelineRow, error) {
-	if len(raw) > maxStageTitles {
-		return nil, badRequest("too many titles")
-	}
-	titles := make([]domain.TitleID, 0, len(raw))
-	for _, id := range raw {
-		titles = append(titles, domain.TitleID(id))
-	}
-	stages, err := c.service.TitleStages(ctx, principal, titles)
-	if err != nil {
-		return nil, err
-	}
+func (c *Controller) titleStages(ctx context.Context, in PipelineRequest) ([]api.PipelineRow, error) {
+	stages, err := c.service.TitleStages(ctx, in.User, in.Titles)
 	rows := make([]api.PipelineRow, 0, len(stages))
-	for _, title := range titles {
+	for _, title := range in.Titles {
 		if row, ok := stages[title]; ok {
 			rows = append(rows, row)
 		}
 	}
-	return rows, nil
+	return rows, err
 }
 
-func (c *Controller) requestStages(ctx context.Context, principal domain.Principal, raw []string) ([]PipelineRowResponse, error) {
-	if len(raw) > maxStageTitles {
-		return nil, badRequest("too many requests")
-	}
-	ids := make([]domain.RequestID, 0, len(raw))
-	for _, id := range raw {
-		ids = append(ids, domain.RequestID(id))
-	}
-	stages, err := c.service.RequestStages(ctx, principal, ids)
-	if err != nil {
-		return nil, err
-	}
+func (c *Controller) requestStages(ctx context.Context, in PipelineRequest) ([]PipelineRowResponse, error) {
+	stages, err := c.service.RequestStages(ctx, in.User, in.Requests)
 	rows := make([]PipelineRowResponse, 0, len(stages))
-	for _, id := range ids {
+	for _, id := range in.Requests {
 		if row, ok := stages[id]; ok {
 			response := pipelineRowResponse(row)
-			response.RequestID = optional(&id)
+			response.RequestID = &id
 			rows = append(rows, response)
 		}
 	}
-	return rows, nil
+	return rows, err
 }
 
-func (c *Controller) history(ctx fuego.ContextNoBody) ([]HistoryEntryResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
-	}
-	severity := ctx.QueryParam(querySeverity)
-	if severity != "" && !slices.Contains(severities, severity) {
-		return nil, badRequest("severity must be INFO, WARN or ERROR")
-	}
-	category := ctx.QueryParam(queryCategory)
-	if category != "" && !slices.Contains(HistoryCategories, category) {
-		return nil, badRequest("category must be one of " + strings.Join(HistoryCategories, ", "))
-	}
-	p, err := page(ctx)
-	if err != nil {
-		return nil, err
-	}
-	filter := HistoryFilter{MinSeverity: severity, Category: category, Search: strings.TrimSpace(ctx.QueryParam(querySearch))}
-	entries, err := c.service.History(ctx.Context(), filter, p)
-	if err != nil {
-		return nil, err
-	}
-	return mapAll(entries, historyEntryResponse), nil
+func (c *Controller) history(ctx context.Context, in HistoryRequest) ([]HistoryEntryResponse, error) {
+	filter := HistoryFilter{MinSeverity: in.Severity, Category: in.Category, Search: strings.TrimSpace(in.Search)}
+	entries, err := c.service.History(ctx, filter, api.Page(in.PageQuery))
+	return mapAll(entries, historyEntryResponse), err
 }
 
 func mapAll[T, R any](items []T, fn func(T) R) []R {
@@ -316,34 +221,24 @@ func mapAll[T, R any](items []T, fn func(T) R) []R {
 	return out
 }
 
-func stringOf[T ~string](id T) string { return string(id) }
-
-func optional[T ~string](id *T) *string {
-	if id == nil {
-		return nil
-	}
-	value := string(*id)
-	return &value
-}
-
 func timelineEntryResponse(e api.TimelineEntry) TimelineEntryResponse {
 	return TimelineEntryResponse{
-		EventID: e.EventID, Type: e.Type, Severity: e.Severity, Episodes: mapAll(e.Episodes, stringOf[domain.EpisodeID]),
+		EventID: e.EventID, Type: e.Type, Severity: e.Severity, Episodes: e.Episodes,
 		Text: e.Text, Detail: e.Detail, At: e.At, Milestone: isMilestone(e),
 	}
 }
 
 func historyEntryResponse(e api.TimelineEntry) HistoryEntryResponse {
 	return HistoryEntryResponse{
-		TimelineEntryResponse: timelineEntryResponse(e), TitleID: optional(e.Title), TitleName: e.TitleName,
+		TimelineEntryResponse: timelineEntryResponse(e), TitleID: e.Title, TitleName: e.TitleName,
 		Topic: e.Topic, TopicName: e.TopicName,
 	}
 }
 
 func pipelineRowResponse(r api.PipelineRow) PipelineRowResponse {
 	response := PipelineRowResponse{
-		TitleID: string(r.Title), EpisodeID: optional(r.Episode), Season: r.Season, Number: r.Number, Wanted: r.Wanted,
-		Stage: string(r.Stage), Failed: r.Failed, Detail: r.Detail, DownloadID: optional(r.Download),
+		TitleID: r.Title, EpisodeID: r.Episode, Season: r.Season, Number: r.Number, Wanted: r.Wanted,
+		Stage: r.Stage, Failed: r.Failed, Detail: r.Detail, DownloadID: r.Download,
 		UpdatedAt: r.Updated,
 		Steps: PipelineStepsResponse{
 			Download:  pipelineStepResponse(r.Steps.Download),
@@ -353,19 +248,15 @@ func pipelineRowResponse(r api.PipelineRow) PipelineRowResponse {
 		},
 	}
 	if r.Subs != nil {
-		response.Subs = &SubsChipResponse{
-			State:     r.Subs.State,
-			Satisfied: mapAll(r.Subs.Satisfied, stringOf[domain.Language]),
-			Missing:   mapAll(r.Subs.Missing, stringOf[domain.Language]),
-		}
+		response.Subs = &SubsChipResponse{State: r.Subs.State, Satisfied: r.Subs.Satisfied, Missing: r.Subs.Missing}
 	}
 	return response
 }
 
 func pipelineStepResponse(s api.Step) PipelineStepResponse {
 	response := PipelineStepResponse{
-		State: string(s.State), At: s.At, Reason: s.Reason, Release: s.Release, AgentID: optional(s.Agent),
-		JobID: optional(s.Job), Phase: s.Phase, Percent: s.Percent, SpeedBps: s.SpeedBps,
+		State: s.State, At: s.At, Reason: s.Reason, Release: s.Release, AgentID: s.Agent,
+		JobID: s.Job, Phase: s.Phase, Percent: s.Percent, SpeedBps: s.SpeedBps,
 	}
 	if s.Remaining != nil {
 		seconds := int(s.Remaining.Seconds())

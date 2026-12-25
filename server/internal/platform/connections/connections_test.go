@@ -1,7 +1,6 @@
 package connections
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,14 +11,10 @@ import (
 
 	"magpie/internal/domain"
 	platformapi "magpie/internal/platform/api"
-	"magpie/internal/platform/bus"
-	"magpie/internal/platform/config"
-	"magpie/internal/platform/db/dbtest"
+	"magpie/internal/platform/apptest"
+	"magpie/internal/platform/db"
 	"magpie/internal/platform/health"
-	"magpie/internal/platform/httpserver"
 	"magpie/internal/platform/settings"
-
-	"github.com/mikestefanello/backlite"
 )
 
 const (
@@ -29,20 +24,6 @@ const (
 	tmdbKey         = "tmdb-secret"
 	probedVersion   = "5.2.1"
 )
-
-type recordingQueue struct {
-	tasks []backlite.Task
-}
-
-func (q *recordingQueue) Enqueue(_ context.Context, task backlite.Task) error {
-	q.tasks = append(q.tasks, task)
-	return nil
-}
-
-func (q *recordingQueue) EnqueueTx(ctx context.Context, task backlite.Task) error {
-	q.tasks = append(q.tasks, task)
-	return nil
-}
 
 type stubProbe struct{ service platformapi.Service }
 
@@ -58,45 +39,31 @@ func (p stubProbe) Probe(_ context.Context, conns settings.Connections) (health.
 }
 
 type fixture struct {
-	handler http.Handler
-	store   *settings.Store
-	queue   *recordingQueue
+	app   *apptest.App
+	user  domain.Principal
+	store *settings.Store
 }
 
-func newFixture(t *testing.T, principal *domain.Principal) fixture {
+func newFixture(t *testing.T, user domain.Principal) fixture {
 	t.Helper()
-	d := dbtest.Open(t)
-	store := settings.NewStore(d)
-	queue := &recordingQueue{}
-	checker := health.NewChecker(health.CheckerParams{DB: d, Bus: bus.New(), Store: store, Probes: []health.Probe{stubProbe{platformapi.ServiceQBittorrent}}})
-	mux := httpserver.Build(config.Env{}, httpserver.ModeServe, []httpserver.Controller{NewController(NewService(d, store, queue, checker))}).Mux
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if principal != nil {
-			r = r.WithContext(domain.WithPrincipal(r.Context(), *principal))
-		}
-		mux.ServeHTTP(w, r)
-	})
-	return fixture{handler: handler, store: store, queue: queue}
+	probes := health.Probes{}
+	for _, service := range health.Services {
+		probes = append(probes, stubProbe{service})
+	}
+	a := apptest.New(t, []db.MigrationSet{}, NewController, NewService, health.NewChecker, apptest.Value(probes))
+	return fixture{app: a, user: user, store: a.Get[*settings.Store]()}
 }
 
-func admin() *domain.Principal {
-	return &domain.Principal{User: domain.NewID[domain.UserID](), Admin: true}
+func admin() domain.Principal {
+	return domain.Principal{User: domain.NewID[domain.UserID](), Admin: true}
 }
 
 func (f fixture) do(t *testing.T, method, path string, body any) *httptest.ResponseRecorder {
 	t.Helper()
-	var payload bytes.Buffer
-	if body != nil {
-		if err := json.NewEncoder(&payload).Encode(body); err != nil {
-			t.Fatal(err)
-		}
-	}
-	req := httptest.NewRequestWithContext(context.Background(), method, path, &payload)
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	f.handler.ServeHTTP(rec, req)
-	return rec
+	return f.app.As(f.user).Do(method, path, body)
 }
+
+func (f fixture) checks() []health.CheckService { return f.app.Jobs[health.CheckService]() }
 
 func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	t.Helper()
@@ -156,9 +123,9 @@ func TestSavingQueuesAHealthCheckPerChangedService(t *testing.T) {
 		Jellyfin: &settings.JellyfinConnection{URL: "http://jellyfin:8096", APIKey: "jf"},
 	}))
 
-	want := []backlite.Task{health.CheckTask{Service: platformapi.ServiceTMDB}, health.CheckTask{Service: platformapi.ServiceJellyfin}}
-	if !slices.Equal(f.queue.tasks, want) {
-		t.Errorf("queued %+v, want %+v", f.queue.tasks, want)
+	want := []health.CheckService{{Service: platformapi.ServiceTMDB}, {Service: platformapi.ServiceJellyfin}}
+	if got := f.checks(); !slices.Equal(got, want) {
+		t.Errorf("queued %+v, want %+v", got, want)
 	}
 }
 
@@ -171,17 +138,17 @@ func TestInvalidConnectionsAreRejected(t *testing.T) {
 		"category symbols": {QBittorrent: &settings.QBittorrentConnection{URL: qbURL, Category: "tv_shows"}},
 		"half a mapping":   {QBittorrent: &settings.QBittorrentConnection{URL: qbURL, RemotePath: "/data/torrents"}},
 	} {
-		if rec := f.do(t, http.MethodPut, pathConnections, update); rec.Code != http.StatusBadRequest {
-			t.Errorf("%s = %d, want 400", name, rec.Code)
+		if rec := f.do(t, http.MethodPut, pathConnections, update); rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s = %d, want 422", name, rec.Code)
 		}
 	}
-	if len(f.queue.tasks) != 0 {
-		t.Errorf("rejected updates queued %d checks", len(f.queue.tasks))
+	if got := f.checks(); len(got) != 0 {
+		t.Errorf("rejected updates queued %+v", got)
 	}
 }
 
 func TestConnectionsAreAdminOnly(t *testing.T) {
-	requester := &domain.Principal{User: domain.NewID[domain.UserID]()}
+	requester := domain.Principal{User: domain.NewID[domain.UserID]()}
 	f := newFixture(t, requester)
 	for _, route := range []struct{ method, path string }{
 		{http.MethodGet, pathConnections},
@@ -200,7 +167,7 @@ func TestProbeChecksDraftValuesWithoutSavingThem(t *testing.T) {
 	decode[ConnectionsResponse](t, f.do(t, http.MethodPut, pathConnections, UpdateConnectionsRequest{
 		QBittorrent: &settings.QBittorrentConnection{URL: qbURL, APIKey: qbKey},
 	}))
-	f.queue.tasks = nil
+	saved := len(f.checks())
 
 	failed := decode[ServiceHealthResponse](t, f.do(t, http.MethodPost, pathConnections+"/qbittorrent/probe", UpdateConnectionsRequest{
 		QBittorrent: &settings.QBittorrentConnection{URL: qbURL, APIKey: "wrong-key"},
@@ -212,8 +179,8 @@ func TestProbeChecksDraftValuesWithoutSavingThem(t *testing.T) {
 	if err != nil || stored.APIKey != qbKey {
 		t.Errorf("stored key = %q, %v after a probe; a probe must not save", stored.APIKey, err)
 	}
-	if len(f.queue.tasks) != 0 {
-		t.Errorf("a probe queued %d checks", len(f.queue.tasks))
+	if got := f.checks(); len(got) != saved {
+		t.Errorf("a probe queued a check: %+v", got)
 	}
 	masked := decode[ServiceHealthResponse](t, f.do(t, http.MethodPost, pathConnections+"/qbittorrent/probe", UpdateConnectionsRequest{
 		QBittorrent: &settings.QBittorrentConnection{URL: qbURL, APIKey: SecretMask},
@@ -227,13 +194,13 @@ func TestProbeRejectsAnInvalidOrMissingDraft(t *testing.T) {
 	f := newFixture(t, admin())
 	if rec := f.do(t, http.MethodPost, pathConnections+"/qbittorrent/probe", UpdateConnectionsRequest{
 		QBittorrent: &settings.QBittorrentConnection{URL: "qbittorrent:8080"},
-	}); rec.Code != http.StatusBadRequest {
-		t.Errorf("relative URL = %d, want 400", rec.Code)
+	}); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("relative URL = %d, want 422", rec.Code)
 	}
 	if rec := f.do(t, http.MethodPost, pathConnections+"/qbittorrent/probe", UpdateConnectionsRequest{
 		TMDB: &settings.TMDBConnection{APIKey: tmdbKey},
-	}); rec.Code != http.StatusBadRequest {
-		t.Errorf("draft for another service = %d, want 400", rec.Code)
+	}); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("draft for another service = %d, want 422", rec.Code)
 	}
 	if rec := f.do(t, http.MethodPost, pathConnections+"/sonarr/probe", UpdateConnectionsRequest{}); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown service = %d, want 404", rec.Code)

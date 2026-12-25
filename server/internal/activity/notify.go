@@ -12,7 +12,6 @@ import (
 	identityapi "magpie/internal/identity/api"
 	libraryapi "magpie/internal/library/api"
 	platformapi "magpie/internal/platform/api"
-	"magpie/internal/platform/bus"
 	requestsapi "magpie/internal/requests/api"
 	transcodeapi "magpie/internal/transcode/api"
 )
@@ -64,22 +63,18 @@ type notice struct {
 
 type attentionKey struct{ Kind, Ref string }
 
-// lookup finds names and titles for notice text, inside the handler's transaction.
+// lookup finds names and titles for notice text, inside the transaction of the publisher.
 type lookup struct {
 	s *Service
 }
 
-var noticeBuilders = map[string]func(context.Context, lookup, bus.Event) ([]notice, error){}
+var noticeBuilders = map[string]func(context.Context, lookup, domain.Message) ([]notice, error){}
 
-// onNotice registers which notices events of one payload type cause.
+// onNotice registers which notices events of one type cause.
 func onNotice[T domain.Message](fn func(context.Context, lookup, T) ([]notice, error)) {
 	var zero T
-	noticeBuilders[zero.Type()] = func(ctx context.Context, l lookup, ev bus.Event) ([]notice, error) {
-		payload, err := bus.Decode[T](ev)
-		if err != nil {
-			return nil, err
-		}
-		return fn(ctx, l, payload)
+	noticeBuilders[zero.Type()] = func(ctx context.Context, l lookup, m domain.Message) ([]notice, error) {
+		return fn(ctx, l, m.(T))
 	}
 }
 

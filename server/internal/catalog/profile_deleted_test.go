@@ -21,13 +21,6 @@ func anora() catalog.TmdbMovie {
 	return movie
 }
 
-func (h *harness) deliverProfileDeleted(m acquisitionapi.ProfileDeleted) {
-	h.t.Helper()
-	if err := h.handle(catalog.NewProfileDeletedHandler(h.service), m); err != nil {
-		h.t.Fatalf("handling %s: %v", m.Type(), err)
-	}
-}
-
 func (h *harness) titleProfile(id domain.TitleID) domain.ProfileID {
 	h.t.Helper()
 	title, err := h.repo.Title(context.Background(), id)
@@ -45,15 +38,14 @@ func TestProfileDeletedMovesItsTitlesToTheReplacement(t *testing.T) {
 	other := approved(profileQ)
 	other.Tmdb = anoraTmdb
 	h.deliver(other)
-	h.runJobs()
 	kept, err := h.repo.TitleByTmdb(context.Background(), domain.MediaKindMovie, anoraTmdb)
 	if err != nil {
 		t.Fatal(err)
 	}
 	deleted := acquisitionapi.ProfileDeleted{Profile: profileP, ReplacedBy: profileR}
 
-	h.deliverProfileDeleted(deleted)
-	h.deliverProfileDeleted(deleted)
+	h.deliver(deleted)
+	h.deliver(deleted)
 
 	if got := h.titleProfile(moved.ID); got != profileR {
 		t.Errorf("moved title profile = %s, want %s", got, profileR)

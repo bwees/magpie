@@ -3,39 +3,34 @@ package acquisition
 import (
 	"context"
 	"errors"
-	"time"
 
 	"magpie/internal/acquisition/api"
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 	"magpie/internal/platform/db"
 	"magpie/internal/platform/settings"
 
-	"go.uber.org/fx"
-	"gorm.io/gorm"
+	"github.com/bwees/gusset"
 )
-
-type CutoffDeps struct {
-	fx.In
-
-	DB      *db.DB
-	Repo    *Repository
-	Catalog catalogapi.Reader
-	Store   *settings.Store
-	Bus     *bus.Bus
-}
 
 // CutoffService keeps Acquisition's scores of library files and says when a file is good enough. A file
 // that first meets its profile's cutoff is published as CutoffMet, so Transcode can queue it.
 type CutoffService struct {
-	deps CutoffDeps
-	now  func() time.Time
+	db      *db.DB
+	repo    *Repository
+	quality *QualityRepository
+	catalog catalogapi.Reader
+	store   *settings.Store
+	events  *gusset.Events
+	clock   *gusset.Clock
 }
 
-func NewCutoffService(deps CutoffDeps) *CutoffService {
-	return &CutoffService{deps: deps, now: time.Now}
+func NewCutoffService(
+	d *db.DB, repo *Repository, quality *QualityRepository, catalog catalogapi.Reader, store *settings.Store, events *gusset.Events,
+	clock *gusset.Clock,
+) *CutoffService {
+	return &CutoffService{db: d, repo: repo, quality: quality, catalog: catalog, store: store, events: events, clock: clock}
 }
 
 // fileScorer scores the files of one title under its profile.
@@ -45,15 +40,15 @@ type fileScorer struct {
 }
 
 // scorerFor reports false when the title is gone.
-func scorerFor(ctx context.Context, tx *gorm.DB, catalog catalogapi.Reader, id domain.TitleID) (fileScorer, bool, error) {
-	title, err := catalog.Title(ctx, id)
+func (s *CutoffService) scorerFor(ctx context.Context, id domain.TitleID) (fileScorer, bool, error) {
+	title, err := s.catalog.Title(ctx, id)
 	if errors.Is(err, catalogapi.ErrNotFound) {
 		return fileScorer{}, false, nil
 	}
 	if err != nil {
 		return fileScorer{}, false, err
 	}
-	profile, err := loadTitleProfile(ctx, tx, title)
+	profile, err := s.quality.TitleProfile(ctx, title)
 	if err != nil {
 		return fileScorer{}, false, err
 	}
@@ -69,14 +64,14 @@ func (s fileScorer) score(f FileScore) FileScore {
 	return f
 }
 
-// RecordImport scores an imported file and publishes CutoffMet when it meets the cutoff. A redelivered
+// RecordImport scores an imported file and publishes CutoffMet when it meets the cutoff. A repeated
 // import keeps what is known about the file, so CutoffMet goes out once.
 func (s *CutoffService) RecordImport(ctx context.Context, e libraryapi.FileImported) error {
-	scorer, found, err := scorerFor(ctx, s.deps.DB.Conn(ctx), s.deps.Catalog, e.Title)
+	scorer, found, err := s.scorerFor(ctx, e.Title)
 	if err != nil || !found {
 		return err
 	}
-	before, _, err := loadFileScore(s.deps.DB.Conn(ctx), e.MediaFile)
+	before, _, err := loadFileScore(s.db.Conn(ctx), e.MediaFile)
 	if err != nil {
 		return err
 	}
@@ -88,42 +83,41 @@ func (s *CutoffService) RecordImport(ctx context.Context, e libraryapi.FileImpor
 		File: e.MediaFile, Title: e.Title, Episodes: episodes, Quality: e.Quality, ReleaseName: e.ReleaseName,
 		Path: e.Path, SizeBytes: e.Size, Transcoded: before.Transcoded, Origin: e.Origin,
 	})
-	return s.save(ctx, before, after)
+	return s.save(ctx, scoreChange{before: before, after: after})
 }
 
 // RecordTranscode stops upgrades for a transcoded file. Its score stays the original's.
 func (s *CutoffService) RecordTranscode(ctx context.Context, e libraryapi.FileTranscoded) error {
-	return markFileTranscoded(s.deps.DB.Conn(ctx), e.MediaFile)
+	return markFileTranscoded(s.db.Conn(ctx), e.MediaFile)
 }
 
 // Forget drops a deleted file's score, whatever the reason.
 func (s *CutoffService) Forget(ctx context.Context, e libraryapi.FileDeleted) error {
-	return deleteFileScore(s.deps.DB.Conn(ctx), e.MediaFile)
+	return deleteFileScore(s.db.Conn(ctx), e.MediaFile)
 }
 
 // RescoreTitle evaluates a title's files against its current profile, publishing CutoffMet for files that
 // newly meet it.
 func (s *CutoffService) RescoreTitle(ctx context.Context, title domain.TitleID) error {
-	scores, err := titleFileScores(s.deps.DB.Conn(ctx), title)
+	scores, err := titleFileScores(s.db.Conn(ctx), title)
 	if err != nil || len(scores) == 0 {
 		return err
 	}
-	scorer, found, err := scorerFor(ctx, s.deps.DB.Conn(ctx), s.deps.Catalog, title)
+	scorer, found, err := s.scorerFor(ctx, title)
 	if err != nil || !found {
 		return err
 	}
+	changes := make([]scoreChange, 0, len(scores))
 	for _, before := range scores {
-		if err := s.save(ctx, before, scorer.score(before)); err != nil {
-			return err
-		}
+		changes = append(changes, scoreChange{before: before, after: scorer.score(before)})
 	}
-	return nil
+	return s.save(ctx, changes...)
 }
 
-// Rescore evaluates again every file scored under profile, or every file when profile is empty, one title
-// per transaction.
-func (s *CutoffService) Rescore(ctx context.Context, profile domain.ProfileID) error {
-	titles, err := scoredTitles(s.deps.DB.Conn(ctx), profile)
+// Rescore evaluates again every file scored under the profile, or every file without one, one title per
+// transaction.
+func (s *CutoffService) Rescore(ctx context.Context, job RescoreFiles) error {
+	titles, err := scoredTitles(s.db.Conn(ctx), job.Profile)
 	if err != nil {
 		return err
 	}
@@ -131,7 +125,7 @@ func (s *CutoffService) Rescore(ctx context.Context, profile domain.ProfileID) e
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := s.deps.DB.Write(ctx, func(ctx context.Context) error { return s.RescoreTitle(ctx, title) })
+		err := s.db.Write(ctx, func(ctx context.Context) error { return s.RescoreTitle(ctx, title) })
 		if err != nil {
 			return err
 		}
@@ -139,35 +133,45 @@ func (s *CutoffService) Rescore(ctx context.Context, profile domain.ProfileID) e
 	return nil
 }
 
-// save stores a file's score. A file that now meets the cutoff and didn't before is published, unless it
+type scoreChange struct{ before, after FileScore }
+
+// save stores the scores. Each file that now meets the cutoff and didn't before is then published, unless it
 // was transcoded, which only happens after it met the cutoff.
-func (s *CutoffService) save(ctx context.Context, before, after FileScore) error {
-	if err := saveFileScore(s.deps.DB.Conn(ctx), after, s.now().UTC()); err != nil {
-		return err
+func (s *CutoffService) save(ctx context.Context, changes ...scoreChange) error {
+	for _, c := range changes {
+		if err := saveFileScore(s.db.Conn(ctx), c.after, s.clock.Now().UTC()); err != nil {
+			return err
+		}
 	}
-	if before.CutoffMet || !after.CutoffMet || after.Transcoded {
-		return nil
+	for _, c := range changes {
+		if c.before.CutoffMet || !c.after.CutoffMet || c.after.Transcoded {
+			continue
+		}
+		err := s.events.Publish(ctx, api.CutoffMet{
+			File: c.after.File, Title: c.after.Title, Episodes: nonNil(c.after.Episodes), Quality: c.after.Quality,
+			CFScore: c.after.CFScore, Origin: c.after.Origin,
+		})
+		if err != nil {
+			return err
+		}
 	}
-	return s.deps.Bus.Publish(ctx, bus.EventOf(api.CutoffMet{
-		File: after.File, Title: after.Title, Episodes: nonNil(after.Episodes), Quality: after.Quality,
-		CFScore: after.CFScore, Origin: after.Origin,
-	}))
+	return nil
 }
 
 // CutoffStatuses lists the cutoff state of a title's scored files for the title page.
 func (s *CutoffService) CutoffStatuses(ctx context.Context, title domain.TitleID) ([]api.CutoffStatus, error) {
-	statuses, err := s.deps.Repo.CutoffStatuses(ctx, title)
+	statuses, err := s.repo.CutoffStatuses(ctx, title)
 	if err != nil {
 		return nil, err
 	}
-	t, err := s.deps.Catalog.Title(ctx, title)
+	t, err := s.catalog.Title(ctx, title)
 	if errors.Is(err, catalogapi.ErrNotFound) {
 		return statuses, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	upgrades, err := titleUpgradesEnabled(ctx, s.deps.Store, t)
+	upgrades, err := titleUpgradesEnabled(ctx, s.store, t)
 	if err != nil {
 		return nil, err
 	}

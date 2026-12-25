@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"slices"
 	"testing"
 	"time"
 
@@ -56,7 +55,6 @@ func addMovie(t *testing.T, h *harness, movie catalog.TmdbMovie) api.Title {
 	t.Helper()
 	h.tmdb.PutMovie(movie)
 	h.deliver(approved(profileP))
-	h.runJobs()
 	title, err := h.repo.TitleByTmdb(context.Background(), domain.MediaKindMovie, movie.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +69,6 @@ func TestRequestApprovedAddsAMonitoredMovie(t *testing.T) {
 	req := approved(profileP)
 
 	h.deliver(req)
-	h.runJobs()
 
 	title, err := h.repo.TitleByTmdb(context.Background(), domain.MediaKindMovie, conclaveTmdb)
 	if err != nil {
@@ -99,16 +96,14 @@ func TestRequestApprovedAddsAMonitoredMovie(t *testing.T) {
 }
 
 // Seed catalog #2.
-func TestRequestApprovedDeliveredTwiceAddsOneTitle(t *testing.T) {
+func TestRequestApprovedHandledTwiceAddsOneTitle(t *testing.T) {
 	h := newHarness(t)
 	h.tmdb.PutMovie(conclave())
 	req := approved(profileP)
 
 	h.deliver(req)
+	h.app.Enqueue(catalog.AddTitle{Request: req})
 	h.deliver(req)
-	h.runJobs()
-	h.deliver(req)
-	h.runJobs()
 
 	titles, err := h.repo.Titles(context.Background(), api.TitleFilter{})
 	if err != nil {
@@ -121,7 +116,7 @@ func TestRequestApprovedDeliveredTwiceAddsOneTitle(t *testing.T) {
 		t.Errorf("TitleAdded published %d times", len(added))
 	}
 	if changed := events[api.MonitoringChanged](h); len(changed) != 0 {
-		t.Errorf("MonitoringChanged = %+v for a redelivered request", changed)
+		t.Errorf("MonitoringChanged = %+v for a repeated request", changed)
 	}
 }
 
@@ -134,7 +129,6 @@ func TestRequestApprovedForATrackedMovieMonitorsItAndKeepsItsProfile(t *testing.
 
 	second := approved(profileQ)
 	h.deliver(second)
-	h.runJobs()
 
 	got, _ := h.repo.Title(context.Background(), title.ID)
 	if !got.Monitored || got.Profile != profileP {
@@ -156,7 +150,6 @@ func TestRequestApprovedForAMovieTmdbDoesNotKnowPublishesTitleAddFailed(t *testi
 	req := approved(profileP)
 
 	h.deliver(req)
-	h.runJobs()
 
 	if titles, _ := h.repo.Titles(context.Background(), api.TitleFilter{}); len(titles) != 0 {
 		t.Errorf("titles = %+v", titles)
@@ -175,13 +168,19 @@ func TestTmdbOutageRetriesThreeTimesThenPublishesTitleAddFailed(t *testing.T) {
 	h.tmdb.FailAlways(fakes.TMDBMovie, catalog.ErrTmdbUnavailable)
 
 	h.deliver(approved(profileP))
-	h.runJobs()
+	for retry, wait := range catalog.AddTitleRetries {
+		if failed := events[api.TitleAddFailed](h); len(failed) != 0 {
+			t.Fatalf("TitleAddFailed = %+v before retry %d", failed, retry+1)
+		}
+		h.app.Advance(wait - time.Second)
+		if calls := h.tmdb.Called(fakes.TMDBMovie); calls != 1+retry {
+			t.Errorf("TMDB calls = %d before the wait of %v ends, want %d", calls, wait, 1+retry)
+		}
+		h.app.Advance(time.Second)
+	}
 
 	if calls := h.tmdb.Called(fakes.TMDBMovie); calls != 4 {
 		t.Errorf("TMDB calls = %d, want 1 + 3 retries", calls)
-	}
-	if !slices.Equal(h.waits, catalog.AddTitleRetries) {
-		t.Errorf("waits = %v, want %v", h.waits, catalog.AddTitleRetries)
 	}
 	failed := events[api.TitleAddFailed](h)
 	if len(failed) != 1 || failed[0].Reason != api.TitleAddFailedTmdbUnavailable {
@@ -195,7 +194,8 @@ func TestTmdbOutageThatRecoversAddsTheTitle(t *testing.T) {
 	h.tmdb.FailNext(fakes.TMDBMovie, catalog.ErrTmdbUnavailable, catalog.ErrTmdbUnavailable)
 
 	h.deliver(approved(profileP))
-	h.runJobs()
+	h.app.Advance(catalog.AddTitleRetries[0])
+	h.app.Advance(catalog.AddTitleRetries[1])
 
 	if added := events[api.TitleAdded](h); len(added) != 1 {
 		t.Errorf("TitleAdded published %d times", len(added))
@@ -213,12 +213,12 @@ func TestReleaseClockReleasesAMovieWhoseOnlyDigitalDateIsInAnotherRegion(t *test
 		t.Fatal("released before its digital date")
 	}
 
-	h.clock.Advance(6 * day)
-	h.runTask(catalog.ReleaseClockTask{})
-	h.runTask(catalog.ReleaseClockTask{})
+	h.app.Advance(6 * day)
+	h.run(releaseClock)
+	h.run(releaseClock)
 
 	got, _ := h.repo.Title(context.Background(), title.ID)
-	if !got.Released || got.ReleasedAt == nil || !got.ReleasedAt.Equal(h.clock.Now()) {
+	if !got.Released || got.ReleasedAt == nil || !got.ReleasedAt.Equal(h.app.Now()) {
 		t.Errorf("title = %+v", got)
 	}
 	released := events[api.WantedReleased](h)
@@ -233,15 +233,15 @@ func TestReleaseClockUsesTheatricalPlusNinetyDays(t *testing.T) {
 	theatrical := startOfTest.Add(-day)
 	title := addMovie(t, h, conclave(releaseOn(catalog.DefaultReleaseRegion, catalog.TmdbReleaseTheatrical, theatrical)))
 
-	h.clock.Set(theatrical.Add(89 * day))
-	h.runTask(catalog.ReleaseClockTask{})
+	h.app.Advance(88 * day)
+	h.run(releaseClock)
 	if got, _ := h.repo.Title(context.Background(), title.ID); got.Released {
 		t.Fatal("released 89 days after the theatrical date")
 	}
 
-	h.clock.Set(theatrical.Add(90 * day))
-	h.runTask(catalog.ReleaseClockTask{})
-	h.runTask(catalog.ReleaseClockTask{})
+	h.app.Advance(day)
+	h.run(releaseClock)
+	h.run(releaseClock)
 	if got, _ := h.repo.Title(context.Background(), title.ID); !got.Released {
 		t.Error("not released 90 days after the theatrical date")
 	}
@@ -254,8 +254,8 @@ func TestReleaseClockNeverReleasesAMovieWithoutDates(t *testing.T) {
 	h := newHarness(t)
 	title := addMovie(t, h, conclave())
 
-	h.clock.Advance(10 * 365 * day)
-	h.runTask(catalog.ReleaseClockTask{})
+	h.app.Advance(10 * 365 * day)
+	h.run(releaseClock)
 
 	if got, _ := h.repo.Title(context.Background(), title.ID); got.Released {
 		t.Error("a movie with no dates was released")
@@ -272,8 +272,8 @@ func TestReleaseClockMarksUnmonitoredMoviesWithoutAnEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h.clock.Advance(2 * day)
-	h.runTask(catalog.ReleaseClockTask{})
+	h.app.Advance(2 * day)
+	h.run(releaseClock)
 
 	if got, _ := h.repo.Title(context.Background(), title.ID); !got.Released {
 		t.Error("not released")
@@ -287,17 +287,17 @@ func TestReleaseClockMarksUnmonitoredMoviesWithoutAnEvent(t *testing.T) {
 func TestRefreshRefetchesImagesOlderThanFiveMonths(t *testing.T) {
 	h := newHarness(t)
 	title := addMovie(t, h, conclave())
-	h.ageImage(title.ID, api.ImageKindPoster, h.clock.Now().AddDate(0, -5, -1))
-	h.ageImage(title.ID, api.ImageKindBackdrop, h.clock.Now().AddDate(0, -4, 0))
+	h.ageImage(title.ID, api.ImageKindPoster, h.app.Now().AddDate(0, -5, -1))
+	h.ageImage(title.ID, api.ImageKindBackdrop, h.app.Now().AddDate(0, -4, 0))
 	downloads := h.tmdb.Called(fakes.TMDBImage)
 
-	h.runTask(catalog.MovieRefreshTask{})
+	h.run(movieRefresh)
 
 	if got := h.tmdb.Called(fakes.TMDBImage) - downloads; got != 1 {
 		t.Errorf("image downloads = %d, want only the stale poster", got)
 	}
-	if img := h.image(title.ID, api.ImageKindPoster); !img.FetchedAt.Equal(h.clock.Now()) {
-		t.Errorf("poster fetchedAt = %v, want %v", img.FetchedAt, h.clock.Now())
+	if img := h.image(title.ID, api.ImageKindPoster); !img.FetchedAt.Equal(h.app.Now()) {
+		t.Errorf("poster fetchedAt = %v, want %v", img.FetchedAt, h.app.Now())
 	}
 	if calls := h.tmdb.Called(fakes.TMDBMovie); calls != 1 {
 		t.Errorf("an unchanged movie refreshed in full before 30 days: %d Movie calls", calls)
@@ -311,17 +311,17 @@ func TestRefreshUpdatesMoviesTmdbChangedAndThoseNotRefreshedFor30Days(t *testing
 
 	movie.Overview = "A new overview."
 	h.tmdb.PutMovie(movie)
-	h.clock.Advance(31 * day)
-	h.runTask(catalog.MovieRefreshTask{})
+	h.app.Advance(31 * day)
+	h.run(movieRefresh)
 	if view, _ := h.service.Title(context.Background(), title.ID); view.Overview != movie.Overview {
 		t.Errorf("overview = %q after a 30-day refresh", view.Overview)
 	}
 
 	movie.Overview = "Changed on TMDB."
 	h.tmdb.PutMovie(movie)
-	h.tmdb.MarkChanged(domain.MediaKindMovie, conclaveTmdb, h.clock.Now())
-	h.clock.Advance(day)
-	h.runTask(catalog.MovieRefreshTask{})
+	h.tmdb.MarkChanged(domain.MediaKindMovie, conclaveTmdb, h.app.Now())
+	h.app.Advance(day)
+	h.run(movieRefresh)
 	if view, _ := h.service.Title(context.Background(), title.ID); view.Overview != movie.Overview {
 		t.Errorf("overview = %q after a TMDB change", view.Overview)
 	}
@@ -333,19 +333,21 @@ func TestUnauthorizedTmdbPausesRefreshAndReadersKeepServing(t *testing.T) {
 	title := addMovie(t, h, conclave())
 	h.tmdb.FailAlways(fakes.TMDBChanges, catalog.ErrTmdbUnauthorized)
 
-	h.runTask(catalog.MovieRefreshTask{})
+	h.run(movieRefresh)
+	h.run(movieRefresh)
 
-	schedule, err := catalog.NewMovieRefreshPeriodic(h.service).Schedule(context.Background())
-	if err != nil || schedule != nil {
-		t.Errorf("refresh schedule = %v, %v; want paused", schedule, err)
+	if calls := h.tmdb.Called(fakes.TMDBChanges); calls != 1 {
+		t.Errorf("TMDB calls = %d, want only the refused one", calls)
 	}
 	if _, err := h.repo.Title(context.Background(), title.ID); err != nil {
 		t.Errorf("Reader.Title while TMDB is unauthorized: %v", err)
 	}
 
-	h.deliverHealth(platformapi.ServiceHealthChanged{Service: platformapi.ServiceTMDB, Healthy: true})
-	if schedule, _ := catalog.NewMovieRefreshPeriodic(h.service).Schedule(context.Background()); schedule == nil {
-		t.Error("refresh still paused after TMDB is healthy again")
+	h.deliver(platformapi.ServiceHealthChanged{Service: platformapi.ServiceTMDB, Healthy: true})
+	h.tmdb.FailAlways(fakes.TMDBChanges, nil)
+	h.run(movieRefresh)
+	if calls := h.tmdb.Called(fakes.TMDBChanges); calls != 2 {
+		t.Errorf("TMDB calls = %d after TMDB is healthy again, want 2", calls)
 	}
 }
 
@@ -354,8 +356,8 @@ func TestOtherServicesBecomingHealthyLeaveRefreshPaused(t *testing.T) {
 	if err := catalog.RefreshPausedSetting.Set(context.Background(), h.store, true); err != nil {
 		t.Fatal(err)
 	}
-	h.deliverHealth(platformapi.ServiceHealthChanged{Service: platformapi.ServiceJellyfin, Healthy: true})
-	if paused, _ := h.service.RefreshPaused(context.Background()); !paused {
+	h.deliver(platformapi.ServiceHealthChanged{Service: platformapi.ServiceJellyfin, Healthy: true})
+	if paused, _ := catalog.RefreshPausedSetting.Get(context.Background(), h.store); !paused {
 		t.Error("a Jellyfin health event resumed TMDB refresh")
 	}
 }

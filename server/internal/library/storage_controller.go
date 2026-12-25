@@ -1,108 +1,104 @@
 package library
 
 import (
-	"errors"
+	"context"
 	"net/http"
 	"time"
 
-	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
-	"magpie/internal/platform/httpserver"
-	"magpie/internal/platform/problem"
 
-	"github.com/go-fuego/fuego"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/web"
 )
-
-const TypeInvalidStorageThresholds problem.Type = "urn:magpie:problem:invalid-storage-thresholds"
 
 type WatchResponse struct {
 	// Started: a Jellyfin user finished or started one of the files.
-	Started      bool       `json:"started" validate:"required"`
+	Started      bool       `json:"started"`
 	LastPlayedAt *time.Time `json:"lastPlayedAt"`
-	Plays        int        `json:"plays" validate:"required"`
-	Viewers      int        `json:"viewers" validate:"required"`
+	Plays        int        `json:"plays"`
+	Viewers      int        `json:"viewers"`
 }
 
 // StorageGroupResponse is a movie, a season, or a series' totals.
 type StorageGroupResponse struct {
 	// Season is null for a movie or a series' totals.
 	Season          *int                 `json:"season"`
-	Files           []domain.MediaFileID `json:"files" validate:"required"`
-	SizeBytes       int64                `json:"sizeBytes" validate:"required"`
-	DurationSeconds int64                `json:"durationSeconds" validate:"required"`
-	ImportedAt      time.Time            `json:"importedAt" validate:"required"`
-	Episodes        int                  `json:"episodes" validate:"required"`
-	EpisodesWatched int                  `json:"episodesWatched" validate:"required"`
-	Monitored       bool                 `json:"monitored" validate:"required"`
-	Watch           WatchResponse        `json:"watch" validate:"required"`
+	Files           []domain.MediaFileID `json:"files"`
+	SizeBytes       int64                `json:"sizeBytes"`
+	DurationSeconds int64                `json:"durationSeconds"`
+	ImportedAt      time.Time            `json:"importedAt"`
+	Episodes        int                  `json:"episodes"`
+	EpisodesWatched int                  `json:"episodesWatched"`
+	Monitored       bool                 `json:"monitored"`
+	Watch           WatchResponse        `json:"watch"`
 	// Reasons are NEVER_WATCHED, STALE, FINISHED_SEASON and LARGE; empty on a series' totals.
-	Reasons []SuggestionReason `json:"reasons" validate:"required"`
-	Kept    bool               `json:"kept" validate:"required"`
+	Reasons []SuggestionReason `json:"reasons"`
+	Kept    bool               `json:"kept"`
 }
 
 type StorageTitleResponse struct {
-	Title  domain.TitleID       `json:"title" validate:"required"`
-	Name   string               `json:"name" validate:"required"`
-	Kind   domain.MediaKind     `json:"kind" validate:"required"`
-	Year   int                  `json:"year" validate:"required"`
-	Totals StorageGroupResponse `json:"totals" validate:"required"`
+	Title  domain.TitleID       `json:"title"`
+	Name   string               `json:"name"`
+	Kind   domain.MediaKind     `json:"kind"`
+	Year   int                  `json:"year"`
+	Totals StorageGroupResponse `json:"totals"`
 	// Seasons is empty for a movie.
-	Seasons []StorageGroupResponse `json:"seasons" validate:"required"`
+	Seasons []StorageGroupResponse `json:"seasons"`
 }
 
 // StorageDiskResponse is one filesystem holding root folders.
 type StorageDiskResponse struct {
-	Paths       []string `json:"paths" validate:"required"`
-	TotalBytes  int64    `json:"totalBytes" validate:"required"`
-	FreeBytes   int64    `json:"freeBytes" validate:"required"`
-	MagpieBytes int64    `json:"magpieBytes" validate:"required"`
+	Paths       []string `json:"paths"`
+	TotalBytes  int64    `json:"totalBytes"`
+	FreeBytes   int64    `json:"freeBytes"`
+	MagpieBytes int64    `json:"magpieBytes"`
 	// Error says why the size is unknown.
-	Error string `json:"error" validate:"required"`
+	Error string `json:"error"`
 }
 
 type WatchSyncResponse struct {
-	Running   bool       `json:"running" validate:"required"`
+	Running   bool       `json:"running"`
 	StartedAt *time.Time `json:"startedAt"`
 	SyncedAt  *time.Time `json:"syncedAt"`
-	Error     string     `json:"error" validate:"required"`
+	Error     string     `json:"error"`
 	// PlayedPaths counts the videos Jellyfin reported started or played; MatchedPaths those that are Magpie files.
-	PlayedPaths  int `json:"playedPaths" validate:"required"`
-	MatchedPaths int `json:"matchedPaths" validate:"required"`
+	PlayedPaths  int `json:"playedPaths"`
+	MatchedPaths int `json:"matchedPaths"`
 	// Trusted is false until a sync succeeded, or when no played video matched a Magpie file: then the
 	// watch-based suggestions are off.
-	Trusted bool `json:"trusted" validate:"required"`
+	Trusted bool `json:"trusted"`
 }
 
 type StorageThresholdsResponse struct {
-	NeverWatchedDays   int     `json:"neverWatchedDays" validate:"required"`
-	StaleDays          int     `json:"staleDays" validate:"required"`
-	FinishedSeasonDays int     `json:"finishedSeasonDays" validate:"required"`
-	LargeGBPerHour     float64 `json:"largeGbPerHour" validate:"required"`
-}
-
-// StorageThresholdsRequest tunes the suggestions; a zero turns its rule off.
-type StorageThresholdsRequest struct {
 	NeverWatchedDays   int     `json:"neverWatchedDays"`
 	StaleDays          int     `json:"staleDays"`
 	FinishedSeasonDays int     `json:"finishedSeasonDays"`
 	LargeGBPerHour     float64 `json:"largeGbPerHour"`
 }
 
+// StorageThresholdsRequest tunes the suggestions; a zero turns its rule off.
+type StorageThresholdsRequest struct {
+	NeverWatchedDays   int     `json:"neverWatchedDays" minimum:"0"`
+	StaleDays          int     `json:"staleDays" minimum:"0"`
+	FinishedSeasonDays int     `json:"finishedSeasonDays" minimum:"0"`
+	LargeGBPerHour     float64 `json:"largeGbPerHour" minimum:"0"`
+}
+
 type StorageResponse struct {
-	Disks      []StorageDiskResponse     `json:"disks" validate:"required"`
-	Titles     []StorageTitleResponse    `json:"titles" validate:"required"`
-	Sync       WatchSyncResponse         `json:"sync" validate:"required"`
-	Thresholds StorageThresholdsResponse `json:"thresholds" validate:"required"`
+	Disks      []StorageDiskResponse     `json:"disks"`
+	Titles     []StorageTitleResponse    `json:"titles"`
+	Sync       WatchSyncResponse         `json:"sync"`
+	Thresholds StorageThresholdsResponse `json:"thresholds"`
 }
 
 // StorageKeepRequest hides a movie, some seasons or a whole series from the suggestions, or shows them again.
 type StorageKeepRequest struct {
-	Scope domain.StorageScope `json:"scope" validate:"required"`
+	Scope domain.StorageScope `json:"scope"`
 	Kept  bool                `json:"kept"`
 }
 
 type DeleteFilesRequest struct {
-	Files []domain.MediaFileID `json:"files" validate:"required,min=1"`
+	Files []domain.MediaFileID `json:"files" minItems:"1"`
 }
 
 // StorageController serves the storage page.
@@ -114,102 +110,41 @@ func NewStorageController(s *Service) *StorageController {
 	return &StorageController{library: s}
 }
 
-func (c *StorageController) Register(s *fuego.Server) {
-	tags := fuego.OptionTags(tagLibrary)
-	fuego.Get(s, "/library/storage", c.overview, tags,
-		fuego.OptionOperationID("getStorage"),
-		fuego.OptionSummary("Disk usage, every title's size and plays, and what to delete (admin)"))
-	fuego.Post(s, "/library/storage/sync", c.sync, tags,
-		fuego.OptionOperationID("syncWatchHistory"),
-		fuego.OptionSummary("Copy Jellyfin's play history now; nothing happens while a sync runs (admin)"),
-		fuego.OptionDefaultStatusCode(http.StatusAccepted))
-	fuego.Put(s, "/library/storage/keep", c.keep, tags,
-		fuego.OptionOperationID("setStorageKeep"),
-		fuego.OptionSummary("Hide a movie, season or series from the suggestions, or show it again (admin)"),
-		fuego.OptionDefaultStatusCode(http.StatusNoContent))
-	fuego.Post(s, "/library/storage/delete", c.deleteFiles, tags,
-		fuego.OptionOperationID("deleteMediaFiles"),
-		fuego.OptionSummary("Delete media files from disk; stops at the first that fails (admin)"),
-		fuego.OptionDefaultStatusCode(http.StatusNoContent))
-	fuego.Get(s, "/library/storage/thresholds", c.thresholds, tags,
-		fuego.OptionOperationID("getStorageThresholds"),
-		fuego.OptionSummary("The thresholds the storage suggestions use (admin)"))
-	fuego.Put(s, "/library/storage/thresholds", c.setThresholds, tags,
-		fuego.OptionOperationID("setStorageThresholds"),
-		fuego.OptionSummary("Change the thresholds the storage suggestions use; a zero turns a rule off (admin)"))
+func (c *StorageController) RegisterRoutes(r *web.Router) {
+	admin := web.Needs(domain.PermissionAdmin)
+	r.Get("/library/storage", c.overview, web.Route{Access: admin, ID: "getStorage", Summary: "Disk usage, every title's size and plays, and what to delete (admin)"})
+	r.Post("/library/storage/sync", c.sync, web.Route{Access: admin, Status: http.StatusAccepted, ID: "syncWatchHistory", Summary: "Copy Jellyfin's play history now; nothing happens while a sync runs (admin)"})
+	r.Put("/library/storage/keep", c.keep, web.Route{Access: admin, ID: "setStorageKeep", Summary: "Hide a movie, season or series from the suggestions, or show it again (admin)"})
+	r.Post("/library/storage/delete", c.deleteFiles, web.Route{Access: admin, Timeout: deleteTimeout, ID: "deleteMediaFiles", Summary: "Delete media files from disk; stops at the first that fails (admin)"})
+	r.Get("/library/storage/thresholds", c.thresholds, web.Route{Access: admin, ID: "getStorageThresholds", Summary: "The thresholds the storage suggestions use (admin)"})
+	r.Put("/library/storage/thresholds", c.setThresholds, web.Route{Access: admin, ID: "setStorageThresholds", Summary: "Change the thresholds the storage suggestions use; a zero turns a rule off (admin)"})
 }
 
-func (c *StorageController) overview(ctx fuego.ContextNoBody) (StorageResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return StorageResponse{}, err
-	}
-	o, err := c.library.Storage(ctx.Context())
-	if err != nil {
-		return StorageResponse{}, err
-	}
-	return storageResponse(o), nil
+func (c *StorageController) overview(ctx context.Context, _ gusset.None) (StorageResponse, error) {
+	o, err := c.library.Storage(ctx)
+	return storageResponse(o), err
 }
 
-func (c *StorageController) sync(ctx fuego.ContextNoBody) (WatchSyncResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return WatchSyncResponse{}, err
-	}
-	state, err := c.library.StartWatchSync(ctx.Context())
+func (c *StorageController) sync(ctx context.Context, _ gusset.None) (WatchSyncResponse, error) {
+	state, err := c.library.StartWatchSync(ctx)
 	return watchSyncResponse(state), err
 }
 
-func (c *StorageController) keep(ctx fuego.ContextWithBody[StorageKeepRequest]) (any, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return nil, err
-	}
-	return nil, scopeProblem(c.library.SetKept(ctx.Context(), body.Scope, body.Kept))
+func (c *StorageController) keep(ctx context.Context, in StorageKeepRequest) (gusset.None, error) {
+	return gusset.None{}, c.library.SetKept(ctx, in.Scope, in.Kept)
 }
 
-func scopeProblem(err error) error {
-	switch {
-	case errors.Is(err, domain.ErrInvalidScope):
-		return problem.New(problem.TypeInvalidScope, http.StatusBadRequest, err.Error())
-	case errors.Is(err, catalogapi.ErrNotFound):
-		return problem.New(problem.TypeNotFound, http.StatusNotFound, "No such title")
-	}
-	return err
+func (c *StorageController) deleteFiles(ctx context.Context, in DeleteFilesRequest) (gusset.None, error) {
+	return gusset.None{}, c.library.DeleteFiles(ctx, in.Files)
 }
 
-func (c *StorageController) deleteFiles(ctx fuego.ContextWithBody[DeleteFilesRequest]) (any, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return nil, err
-	}
-	return nil, libraryProblem(c.library.DeleteFiles(ctx.Context(), body.Files))
-}
-
-func (c *StorageController) thresholds(ctx fuego.ContextNoBody) (StorageThresholdsResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return StorageThresholdsResponse{}, err
-	}
-	t, err := c.library.StorageThresholds(ctx.Context())
+func (c *StorageController) thresholds(ctx context.Context, _ gusset.None) (StorageThresholdsResponse, error) {
+	t, err := c.library.StorageThresholds(ctx)
 	return StorageThresholdsResponse(t), err
 }
 
-func (c *StorageController) setThresholds(ctx fuego.ContextWithBody[StorageThresholdsRequest]) (StorageThresholdsResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return StorageThresholdsResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return StorageThresholdsResponse{}, err
-	}
-	if body.NeverWatchedDays < 0 || body.StaleDays < 0 || body.FinishedSeasonDays < 0 || body.LargeGBPerHour < 0 {
-		return StorageThresholdsResponse{}, problem.New(TypeInvalidStorageThresholds, http.StatusBadRequest, "Thresholds can't be negative")
-	}
-	t, err := c.library.SetStorageThresholds(ctx.Context(), StorageThresholds(body))
+func (c *StorageController) setThresholds(ctx context.Context, in StorageThresholdsRequest) (StorageThresholdsResponse, error) {
+	t, err := c.library.SetStorageThresholds(ctx, StorageThresholds(in))
 	return StorageThresholdsResponse(t), err
 }
 
@@ -237,17 +172,13 @@ func storageResponse(o StorageOverview) StorageResponse {
 }
 
 func storageGroupResponse(g StorageGroup) StorageGroupResponse {
-	reasons := g.Reasons
-	if reasons == nil {
-		reasons = []SuggestionReason{}
-	}
 	return StorageGroupResponse{
 		Season: g.Season, Files: g.Files, SizeBytes: g.Size, DurationSeconds: int64(g.Duration.Seconds()),
 		ImportedAt: g.ImportedAt, Episodes: g.Episodes, EpisodesWatched: g.EpisodesWatched, Monitored: g.Monitored,
 		Watch: WatchResponse{
 			Started: g.Watch.Started, LastPlayedAt: g.Watch.LastPlayedAt, Plays: g.Watch.Plays, Viewers: g.Watch.Viewers,
 		},
-		Reasons: reasons, Kept: g.Kept,
+		Reasons: g.Reasons, Kept: g.Kept,
 	}
 }
 

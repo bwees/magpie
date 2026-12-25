@@ -151,14 +151,6 @@ export const MIGRATION_PROGRESSED_EVENT = 'platform.MigrationProgressed';
 /** The wizard's page under Settings → General. */
 export const MIGRATION_PATH = '/settings/general/import';
 
-/** The live progress event's payload. */
-export interface ProgressEvent {
-	phase: string;
-	step: string;
-	done: number;
-	total: number;
-}
-
 const FULL_PERCENT = 100;
 
 /** Percent done, or undefined while the total isn't known yet. */

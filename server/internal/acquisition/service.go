@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"magpie/internal/platform/settings"
+
+	"github.com/bwees/gusset"
 )
 
 // Service holds Acquisition's business logic.
@@ -13,14 +15,15 @@ type Service struct {
 	repo     *Repository
 	prowlarr Prowlarr
 	store    *settings.Store
-	now      func() time.Time
+	jobs     *gusset.Jobs
+	clock    *gusset.Clock
 
 	mu       sync.Mutex
 	lastSync IndexerSync
 }
 
-func NewService(repo *Repository, prowlarr Prowlarr, store *settings.Store) *Service {
-	return &Service{repo: repo, prowlarr: prowlarr, store: store, now: time.Now}
+func NewService(repo *Repository, prowlarr Prowlarr, store *settings.Store, jobs *gusset.Jobs, clock *gusset.Clock) *Service {
+	return &Service{repo: repo, prowlarr: prowlarr, store: store, jobs: jobs, clock: clock}
 }
 
 // IndexerSync is the outcome of the latest sync since the server started.
@@ -40,13 +43,13 @@ type IndexerList struct {
 func (s *Service) SyncIndexers(ctx context.Context) error {
 	listed, err := s.prowlarr.Indexers(ctx)
 	if err == nil {
-		now := s.now().UTC()
+		now := s.clock.Now().UTC()
 		err = s.repo.ApplyIndexerSync(ctx, func(stored []Indexer) []Indexer {
 			return mergeIndexerSync(stored, listed, now)
 		})
 	}
 	s.mu.Lock()
-	s.lastSync = IndexerSync{At: s.now().UTC(), Err: err}
+	s.lastSync = IndexerSync{At: s.clock.Now().UTC(), Err: err}
 	s.mu.Unlock()
 	return err
 }
@@ -69,7 +72,7 @@ func (s *Service) Indexers(ctx context.Context) (IndexerList, error) {
 	return IndexerList{Indexers: indexers, WebURL: webURL, LastSync: s.LastIndexerSync()}, nil
 }
 
-// UpdateIndexer replaces Magpie's settings for one indexer. Returns api.ErrNotFound for an unknown ID.
+// UpdateIndexer replaces Magpie's settings for one indexer. Returns ErrIndexerNotFound for an unknown ID.
 func (s *Service) UpdateIndexer(ctx context.Context, prowlarrID int, update IndexerSettings) (Indexer, error) {
 	if err := update.Validate(); err != nil {
 		return Indexer{}, err

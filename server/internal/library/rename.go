@@ -14,7 +14,6 @@ import (
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	"magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 )
 
 const (
@@ -73,7 +72,7 @@ func (s *Service) sidecarsOf(video string) ([]string, error) {
 	dir := filepath.Dir(video)
 	prefix := filepath.Base(stem(video)) + sidecarJoin
 	var sidecars []string
-	err := s.deps.Files.Walk(dir, func(path string, info FileInfo) error {
+	err := s.files.Walk(dir, func(path string, info FileInfo) error {
 		switch name := filepath.Base(path); {
 		case path == dir:
 		case info.IsDir():
@@ -136,9 +135,9 @@ func (s *Service) movedSidecars(m fileMove) []api.SidecarMove {
 // stage moves every path to its temporary name, or none of them.
 func (s *Service) stage(paths []pathMove) error {
 	for i, p := range paths {
-		err := s.deps.Files.MkdirAll(filepath.Dir(p.to))
+		err := s.files.MkdirAll(filepath.Dir(p.to))
 		if err == nil {
-			err = s.deps.Files.Rename(p.from, p.temp)
+			err = s.files.Rename(p.from, p.temp)
 		}
 		if err != nil {
 			s.putBack(paths[:i], func(p pathMove) string { return p.temp })
@@ -153,7 +152,7 @@ func (s *Service) unstage(paths []pathMove) error {
 	for i, p := range paths {
 		err := s.vacant(p.to)
 		if err == nil {
-			err = s.deps.Files.Rename(p.temp, p.to)
+			err = s.files.Rename(p.temp, p.to)
 		}
 		if err != nil {
 			s.putBack(paths[:i], func(p pathMove) string { return p.to })
@@ -165,7 +164,7 @@ func (s *Service) unstage(paths []pathMove) error {
 }
 
 func (s *Service) vacant(path string) error {
-	_, err := s.deps.Files.Stat(path)
+	_, err := s.files.Stat(path)
 	switch {
 	case err == nil:
 		return fmt.Errorf("%w: %s", errTargetExists, path)
@@ -177,7 +176,7 @@ func (s *Service) vacant(path string) error {
 
 func (s *Service) putBack(paths []pathMove, current func(pathMove) string) {
 	for _, p := range paths {
-		if err := s.deps.Files.Rename(current(p), p.from); err != nil {
+		if err := s.files.Rename(current(p), p.from); err != nil {
 			slog.Error("library: a file couldn't be put back after a failed rename", "path", current(p), "want", p.from, "error", err)
 		}
 	}
@@ -186,7 +185,7 @@ func (s *Service) putBack(paths []pathMove, current func(pathMove) string) {
 // removeEmptyDirs removes dir and its parents up to, not including, stop, while they are empty.
 func (s *Service) removeEmptyDirs(dir, stop string) {
 	for ; dir != stop && isWithin(stop, dir); dir = filepath.Dir(dir) {
-		if s.deps.Files.Remove(dir) != nil {
+		if s.files.Remove(dir) != nil {
 			return
 		}
 	}
@@ -204,20 +203,21 @@ type renumbered struct {
 	target   string
 }
 
-// RenameForGroup renames the files of the episodes an episode-group change moved, with their sidecars, to the
+// renameEpisodes renames the files of the episodes an episode-group change moved, with their sidecars, to the
 // new numbers. A file that can't be renamed keeps its name and numbers and is flagged.
-func (s *Service) RenameForGroup(ctx context.Context, changed catalogapi.EpisodeGroupChanged) error {
+func (s *Service) renameEpisodes(ctx context.Context, job RenameEpisodes) error {
+	changed := job.Change
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	title, err := s.deps.Catalog.Title(ctx, changed.Title)
+	title, err := s.catalog.Title(ctx, changed.Title)
 	if errors.Is(err, catalogapi.ErrNotFound) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	files, err := s.deps.Repo.files(ctx, "title_id = ?", changed.Title)
+	files, err := s.repo.files(ctx, "title_id = ?", changed.Title)
 	if err != nil {
 		return err
 	}
@@ -275,8 +275,8 @@ func movesOf(plans []renumbered) []fileMove {
 
 // alreadyMoved recognises a rename an interrupted run already made: the old path is gone and the new one is there.
 func (s *Service) alreadyMoved(m fileMove) bool {
-	_, fromErr := s.deps.Files.Stat(m.from)
-	_, toErr := s.deps.Files.Stat(m.to)
+	_, fromErr := s.files.Stat(m.from)
+	_, toErr := s.files.Stat(m.to)
 	return errors.Is(fromErr, fs.ErrNotExist) && toErr == nil
 }
 
@@ -284,36 +284,34 @@ func (s *Service) alreadyMoved(m fileMove) bool {
 // then asks Jellyfin to rescan the folders on both sides.
 func (s *Service) commitRenames(ctx context.Context, plans []renumbered, results []moveResult) error {
 	var touched []string
-	err := s.deps.DB.Write(ctx, func(ctx context.Context) error {
+	err := s.db.Write(ctx, func(ctx context.Context) error {
 		touched = touched[:0]
+		var events []domain.Message
 		for i, p := range plans {
 			if err := results[i].err; err != nil {
 				slog.WarnContext(ctx, "library: a file kept its name after an episode-group change", "path", p.file.Path, "want", p.target, "error", err)
-				if err := flagRenameProblem(s.deps.DB.Conn(ctx), p.file.ID, renameProblem(p.target, err)); err != nil {
+				if err := flagRenameProblem(s.db.Conn(ctx), p.file.ID, renameProblem(p.target, err)); err != nil {
 					return err
 				}
 				continue
 			}
 			etag := p.file.ETag
-			if info, err := s.deps.Files.Stat(p.target); err == nil {
+			if info, err := s.files.Stat(p.target); err == nil {
 				etag = etagOf(info)
 			}
-			if err := moveMediaFile(s.deps.DB.Conn(ctx), p.file.ID, p.target, etag, p.episodes); err != nil {
+			if err := moveMediaFile(s.db.Conn(ctx), p.file.ID, p.target, etag, p.episodes); err != nil {
 				return err
 			}
 			touched = append(touched, p.file.Path, p.target)
 			if p.file.Path == p.target {
 				continue
 			}
-			renamed := api.FileRenamed{
+			events = append(events, api.FileRenamed{
 				MediaFile: p.file.ID, Title: p.file.Title, Episodes: p.episodes,
 				OldPath: p.file.Path, NewPath: p.target, Sidecars: results[i].sidecars,
-			}
-			if err := s.deps.Bus.Publish(ctx, bus.EventOf(renamed)); err != nil {
-				return err
-			}
+			})
 		}
-		return nil
+		return s.publish(ctx, events...)
 	})
 	if err != nil {
 		return err
@@ -333,5 +331,5 @@ func renameProblem(target string, err error) string {
 
 // RenameProblems are the reasons a title's files kept their old names after a renumbering, by file.
 func (s *Service) RenameProblems(ctx context.Context, title domain.TitleID) (map[domain.MediaFileID]string, error) {
-	return s.deps.Repo.RenameProblems(ctx, title)
+	return s.repo.RenameProblems(ctx, title)
 }

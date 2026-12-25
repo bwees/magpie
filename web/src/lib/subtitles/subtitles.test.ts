@@ -6,7 +6,7 @@ import type {
 	SubtitleResponse,
 	SubtitleSettingsBody
 } from '$lib/sdk';
-import type { LiveMessage } from '$lib/live/protocol';
+import { FakeLive } from '$lib/live/fake-live';
 import { LoadStatus } from '$lib/load-status';
 import { FileSubtitles, type FileSubtitlesApi } from './file-subtitles.svelte';
 import { SubtitleSettings, type SubtitleSettingsApi } from './subtitle-settings.svelte';
@@ -231,20 +231,13 @@ describe('FileSubtitles', () => {
 		expect(subs.confirmingRemove).toBeUndefined();
 		expect(api.get).toHaveBeenCalledTimes(1);
 
-		const handlers = new Map<string, (m: LiveMessage) => void>();
-		const stop = subs.watch({
-			on: (type, handler) => {
-				handlers.set(type, handler);
-				return () => handlers.delete(type);
-			},
-			onReset: () => () => undefined
-		});
-		const message = (mediaFile: string) => ({ data: { mediaFile } }) as unknown as LiveMessage;
-		handlers.get(SubtitlesEvent.SUBTITLE_ADDED)?.(message('other'));
-		handlers.get(SubtitlesEvent.COVERAGE_SETTLED)?.(message(FILE));
+		const live = new FakeLive();
+		const stop = subs.watch(live);
+		live.emit(SubtitlesEvent.SUBTITLE_ADDED, { mediaFile: 'other' });
+		live.emit(SubtitlesEvent.COVERAGE_SETTLED, { mediaFile: FILE });
 		expect(api.get).toHaveBeenCalledTimes(2);
 		stop();
-		expect(handlers.size).toBe(0);
+		expect(live.listeners).toBe(0);
 	});
 });
 

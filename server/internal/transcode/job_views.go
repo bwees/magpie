@@ -46,13 +46,8 @@ type JobList struct {
 	Total int
 }
 
-const defaultJobListLimit = 200
-
 // Jobs lists jobs for the GPU jobs tab: those agents hold first, then the queue, then finished ones.
 func (s *JobService) Jobs(ctx context.Context, filter JobFilter) (JobList, error) {
-	if filter.Limit <= 0 {
-		filter.Limit = defaultJobListLimit
-	}
 	rows, err := s.deps.Jobs.list(ctx, filter)
 	if err != nil {
 		return JobList{}, err

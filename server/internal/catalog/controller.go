@@ -1,67 +1,29 @@
 package catalog
 
 import (
+	"context"
 	_ "embed"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"net/http"
-	"reflect"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"magpie/internal/catalog/api"
 	"magpie/internal/domain"
-	"magpie/internal/platform/httpserver"
-	"magpie/internal/platform/jobs"
-	"magpie/internal/platform/problem"
 
-	"github.com/go-fuego/fuego"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/web"
 )
 
 const (
-	tagCatalog = "catalog"
-
-	pathTitleID   = "id"
-	pathImageID   = "titleId"
-	pathImageKind = "kind"
-
-	queryQ         = "q"
-	queryKind      = "kind"
-	queryMonitored = "monitored"
-	queryReleased  = "released"
-	querySort      = "sort"
-	queryIDs       = "ids"
-	// maxTitleIDs bounds one lookup by ID.
-	maxTitleIDs = 500
-	queryWidth  = "w"
-
-	imagesRoute       = httpserver.APIPrefix + "/catalog/images/"
+	imagesPath        = "/api/catalog/images/"
 	headerCache       = "Cache-Control"
 	imageCacheControl = "public, max-age=86400"
-	contentTypeJPEG   = "image/jpeg"
-	contentTypePNG    = "image/png"
 
 	attributionNotice = "This product uses the TMDB API but is not endorsed or certified by TMDB."
 	attributionLink   = "https://www.themoviedb.org"
 	svgDataURIPrefix  = "data:image/svg+xml;base64,"
-
-	pathSeason    = "n"
-	pathEpisodeID = "episodeId"
-	pathKind      = "kind"
-	pathTmdbID    = "tmdbId"
-
-	TypeTitleNotFound       problem.Type = "urn:magpie:problem:title-not-found"
-	TypeSeasonNotFound      problem.Type = "urn:magpie:problem:season-not-found"
-	TypeEpisodeNotFound     problem.Type = "urn:magpie:problem:episode-not-found"
-	TypeNotASeries          problem.Type = "urn:magpie:problem:not-a-series"
-	TypeUnknownEpisodeGroup problem.Type = "urn:magpie:problem:unknown-episode-group"
-	TypeInvalidLanguages    problem.Type = "urn:magpie:problem:invalid-wanted-languages"
-	TypeImageNotFound       problem.Type = "urn:magpie:problem:image-not-found"
-	TypeTmdbUnavailable     problem.Type = "urn:magpie:problem:tmdb-unavailable"
-	TypeInvalidSettings     problem.Type = "urn:magpie:problem:invalid-catalog-settings"
 )
 
 // EpisodeGroupType names TMDB's episode group types.
@@ -78,6 +40,13 @@ const (
 	EpisodeGroupTypeUnknown         EpisodeGroupType = "UNKNOWN"
 )
 
+func (EpisodeGroupType) Values() []EpisodeGroupType {
+	return []EpisodeGroupType{
+		EpisodeGroupTypeOriginalAirDate, EpisodeGroupTypeAbsolute, EpisodeGroupTypeDVD, EpisodeGroupTypeDigital,
+		EpisodeGroupTypeStoryArc, EpisodeGroupTypeProduction, EpisodeGroupTypeTV, EpisodeGroupTypeUnknown,
+	}
+}
+
 var episodeGroupTypes = map[TmdbEpisodeGroupType]EpisodeGroupType{
 	TmdbGroupOriginalAirDate: EpisodeGroupTypeOriginalAirDate,
 	TmdbGroupAbsolute:        EpisodeGroupTypeAbsolute,
@@ -91,10 +60,33 @@ var episodeGroupTypes = map[TmdbEpisodeGroupType]EpisodeGroupType{
 //go:embed tmdb-logo.svg
 var tmdbLogo []byte
 
-var (
-	mediaKinds = []domain.MediaKind{domain.MediaKindMovie, domain.MediaKindSeries}
-	titleSorts = []TitleSort{TitleSortName, TitleSortAdded, TitleSortYear, TitleSortNextAiring}
-)
+type ListTitlesRequest struct {
+	Search    string            `query:"q" doc:"Match the name, original name or an alias"`
+	Kind      *domain.MediaKind `query:"kind"`
+	Monitored *bool             `query:"monitored" doc:"Only monitored (true) or unmonitored (false) Titles"`
+	Released  *bool             `query:"released" doc:"Only released (true) or unreleased (false) Titles"`
+	IDs       []domain.TitleID  `query:"ids" maxItems:"500" doc:"Only these Titles"`
+	Sort      TitleSort         `query:"sort" default:"NAME" doc:"NAME, ADDED (newest first), YEAR (newest first) or NEXT_AIRING (soonest next episode first)"`
+}
+
+type CatalogTitleByID struct {
+	ID domain.TitleID `path:"id"`
+}
+
+type TitleImageRequest struct {
+	ID    domain.TitleID `path:"titleId"`
+	Kind  string         `path:"kind" doc:"POSTER, BACKDROP or LOGO"`
+	Width int            `query:"w" minimum:"1" doc:"Width in pixels; rounds up to a cached size"`
+}
+
+type DiscoverRequest struct {
+	Search string `query:"q" doc:"Search text; empty for trending"`
+}
+
+type DiscoverDetailRequest struct {
+	Kind   domain.MediaKind `path:"kind"`
+	TmdbID domain.TmdbID    `path:"tmdbId" minimum:"1"`
+}
 
 type ReleaseDatesResponse struct {
 	Theatrical *time.Time `json:"theatrical"`
@@ -110,458 +102,271 @@ type TitleImagesResponse struct {
 }
 
 type EpisodeResponse struct {
-	ID             domain.EpisodeID `json:"id" validate:"required"`
-	Season         int              `json:"season" validate:"required"`
-	Number         int              `json:"number" validate:"required"`
-	AiredSeason    int              `json:"airedSeason" validate:"required"`
-	AiredNumber    int              `json:"airedNumber" validate:"required"`
-	Name           string           `json:"name" validate:"required"`
+	ID             domain.EpisodeID `json:"id"`
+	Season         int              `json:"season"`
+	Number         int              `json:"number"`
+	AiredSeason    int              `json:"airedSeason"`
+	AiredNumber    int              `json:"airedNumber"`
+	Name           string           `json:"name"`
 	AirDate        *time.Time       `json:"airDate"`
-	RuntimeMinutes int              `json:"runtimeMinutes" validate:"required"`
-	Monitored      bool             `json:"monitored" validate:"required"`
-	Released       bool             `json:"released" validate:"required"`
+	RuntimeMinutes int              `json:"runtimeMinutes"`
+	Monitored      bool             `json:"monitored"`
+	Released       bool             `json:"released"`
 }
 
 type SeasonResponse struct {
-	Number    int               `json:"number" validate:"required"`
-	Monitored bool              `json:"monitored" validate:"required"`
-	Episodes  []EpisodeResponse `json:"episodes" validate:"required"`
+	Number    int               `json:"number"`
+	Monitored bool              `json:"monitored"`
+	Episodes  []EpisodeResponse `json:"episodes"`
 }
 
 type TitleResponse struct {
-	ID                   domain.TitleID   `json:"id" validate:"required"`
-	Kind                 domain.MediaKind `json:"kind" validate:"required"`
-	TmdbID               domain.TmdbID    `json:"tmdbId" validate:"required"`
+	ID                   domain.TitleID   `json:"id"`
+	Kind                 domain.MediaKind `json:"kind"`
+	TmdbID               domain.TmdbID    `json:"tmdbId"`
 	TvdbID               *string          `json:"tvdbId"`
 	ImdbID               *string          `json:"imdbId"`
-	Name                 string           `json:"name" validate:"required"`
-	OriginalName         string           `json:"originalName" validate:"required"`
-	Overview             string           `json:"overview" validate:"required"`
-	Year                 int              `json:"year" validate:"required"`
-	RuntimeMinutes       int              `json:"runtimeMinutes" validate:"required"`
-	OriginalLanguage     domain.Language  `json:"originalLanguage" validate:"required"`
-	SeriesStatus         string           `json:"seriesStatus" validate:"required"`
-	ProfileID            domain.ProfileID `json:"profileId" validate:"required"`
-	Monitored            bool             `json:"monitored" validate:"required"`
-	MonitorFutureSeasons bool             `json:"monitorFutureSeasons" validate:"required"`
+	Name                 string           `json:"name"`
+	OriginalName         string           `json:"originalName"`
+	Overview             string           `json:"overview"`
+	Year                 int              `json:"year"`
+	RuntimeMinutes       int              `json:"runtimeMinutes"`
+	OriginalLanguage     domain.Language  `json:"originalLanguage"`
+	SeriesStatus         string           `json:"seriesStatus"`
+	ProfileID            domain.ProfileID `json:"profileId"`
+	Monitored            bool             `json:"monitored"`
+	MonitorFutureSeasons bool             `json:"monitorFutureSeasons"`
 	// AllowUpgrades keeps upgrading this title while upgrades are turned off in Settings → Quality.
-	AllowUpgrades bool                 `json:"allowUpgrades" validate:"required"`
-	Released      bool                 `json:"released" validate:"required"`
+	AllowUpgrades bool                 `json:"allowUpgrades"`
+	Released      bool                 `json:"released"`
 	ReleasedAt    *time.Time           `json:"releasedAt"`
-	ReleaseDates  ReleaseDatesResponse `json:"releaseDates" validate:"required"`
-	Origin        domain.Origin        `json:"origin" validate:"required"`
+	ReleaseDates  ReleaseDatesResponse `json:"releaseDates"`
+	Origin        domain.Origin        `json:"origin"`
 	RequestedBy   *domain.UserID       `json:"requestedBy"`
-	AddedAt       time.Time            `json:"addedAt" validate:"required"`
-	Images        TitleImagesResponse  `json:"images" validate:"required"`
+	AddedAt       time.Time            `json:"addedAt"`
+	Images        TitleImagesResponse  `json:"images"`
 	// EpisodeGroupID is the TMDB episode group numbering the episodes; "" is aired order.
-	EpisodeGroupID string `json:"episodeGroupId" validate:"required"`
+	EpisodeGroupID string `json:"episodeGroupId"`
 	// LanguagesOverride is null when the Title uses the global wanted languages.
-	LanguagesOverride []WantedLanguageEntry `json:"languagesOverride"`
+	LanguagesOverride *[]WantedLanguageEntry `json:"languagesOverride"`
 	// Seasons is empty for movies and in lists.
-	Seasons []SeasonResponse `json:"seasons" validate:"required"`
+	Seasons []SeasonResponse `json:"seasons"`
 	// SeasonCount counts a series' numbered seasons, without specials; 0 for movies.
-	SeasonCount int `json:"seasonCount" validate:"required"`
+	SeasonCount int `json:"seasonCount"`
 	// WantedEpisodeCount counts a monitored series' monitored, released episodes; 0 for movies.
-	WantedEpisodeCount int `json:"wantedEpisodeCount" validate:"required"`
+	WantedEpisodeCount int `json:"wantedEpisodeCount"`
 	// NextEpisode is a series' first announced episode not yet released; left out when none is, and for movies.
-	NextEpisode *NextEpisodeResponse `json:"nextEpisode,omitempty"`
+	NextEpisode *NextEpisodeResponse `json:"nextEpisode,omitzero"`
 }
 
 type NextEpisodeResponse struct {
-	Season  int       `json:"season" validate:"required"`
-	Number  int       `json:"number" validate:"required"`
-	AirDate time.Time `json:"airDate" validate:"required"`
+	Season  int       `json:"season"`
+	Number  int       `json:"number"`
+	AirDate time.Time `json:"airDate"`
 }
 
 type WantedLanguageEntry struct {
 	// Language is an ISO 639-1 code.
-	Language domain.Language `json:"language" validate:"required"`
+	Language domain.Language `json:"language"`
 	// Forced also wants a forced track.
-	Forced bool `json:"forced" validate:"required"`
+	Forced bool `json:"forced"`
 	// HearingImpaired accepts the hearing-impaired variant.
-	HearingImpaired bool `json:"hearingImpaired" validate:"required"`
+	HearingImpaired bool `json:"hearingImpaired"`
 }
 
 type LanguageOptionResponse struct {
-	Code domain.Language `json:"code" validate:"required"`
-	Name string          `json:"name" validate:"required"`
+	Code domain.Language `json:"code"`
+	Name string          `json:"name"`
 }
 
 type WantedLanguagesResponse struct {
 	// Languages is the global list, most wanted first.
-	Languages []WantedLanguageEntry `json:"languages" validate:"required"`
+	Languages []WantedLanguageEntry `json:"languages"`
 	// Available lists the ISO 639-1 languages a list may hold.
-	Available []LanguageOptionResponse `json:"available" validate:"required"`
+	Available []LanguageOptionResponse `json:"available"`
 }
 
 type UpdateWantedLanguagesRequest struct {
-	Languages []WantedLanguageEntry `json:"languages" validate:"required"`
-}
-
-type UpdateTitleLanguagesRequest struct {
-	// Languages overrides the global list for this Title; null goes back to the global list.
 	Languages []WantedLanguageEntry `json:"languages"`
 }
 
-type UpdateMonitoredRequest struct {
-	Monitored bool `json:"monitored"`
+type UpdateTitleLanguagesRequest struct {
+	CatalogTitleByID
+	// Languages overrides the global list for this Title; null goes back to the global list.
+	Languages *[]WantedLanguageEntry `json:"languages"`
+}
+
+type UpdateSeasonRequest struct {
+	CatalogTitleByID
+	Season    int  `path:"n" doc:"Season number in the current numbering"`
+	Monitored bool `json:"monitored,omitzero"`
+}
+
+type UpdateEpisodeRequest struct {
+	CatalogTitleByID
+	EpisodeID domain.EpisodeID `path:"episodeId"`
+	Monitored bool             `json:"monitored,omitzero"`
 }
 
 type SetScopeMonitoredRequest struct {
-	Scope     domain.StorageScope `json:"scope" validate:"required"`
-	Monitored bool                `json:"monitored"`
+	Scope     domain.StorageScope `json:"scope"`
+	Monitored bool                `json:"monitored,omitzero"`
 }
 
 type EpisodeGroupResponse struct {
-	ID           string           `json:"id" validate:"required"`
-	Name         string           `json:"name" validate:"required"`
-	Type         EpisodeGroupType `json:"type" validate:"required"`
-	EpisodeCount int              `json:"episodeCount" validate:"required"`
-	GroupCount   int              `json:"groupCount" validate:"required"`
+	ID           string           `json:"id"`
+	Name         string           `json:"name"`
+	Type         EpisodeGroupType `json:"type"`
+	EpisodeCount int              `json:"episodeCount"`
+	GroupCount   int              `json:"groupCount"`
 }
 
 type SelectEpisodeGroupRequest struct {
+	CatalogTitleByID
 	// GroupID is a TMDB episode group of this series, or "" for aired order.
-	GroupID string `json:"groupId"`
+	GroupID string `json:"groupId,omitzero"`
 }
 
 type UpdateTitleRequest struct {
-	ProfileID            *domain.ProfileID `json:"profileId,omitempty"`
-	Monitored            *bool             `json:"monitored,omitempty"`
-	MonitorFutureSeasons *bool             `json:"monitorFutureSeasons,omitempty"`
-	AllowUpgrades        *bool             `json:"allowUpgrades,omitempty"`
+	CatalogTitleByID
+	ProfileID            *domain.ProfileID `json:"profileId,omitzero"`
+	Monitored            *bool             `json:"monitored,omitzero"`
+	MonitorFutureSeasons *bool             `json:"monitorFutureSeasons,omitzero"`
+	AllowUpgrades        *bool             `json:"allowUpgrades,omitzero"`
 }
 
 type RefreshTitleResponse struct {
-	Queued bool `json:"queued" validate:"required"`
+	Queued bool `json:"queued"`
 }
 
 type RemoveTitleResponse struct {
-	ID domain.TitleID `json:"id" validate:"required"`
+	ID domain.TitleID `json:"id"`
 }
 
 type DiscoverItemResponse struct {
-	TmdbID    domain.TmdbID    `json:"tmdbId" validate:"required"`
-	Kind      domain.MediaKind `json:"kind" validate:"required"`
-	Name      string           `json:"name" validate:"required"`
-	Year      int              `json:"year" validate:"required"`
-	Overview  string           `json:"overview" validate:"required"`
+	TmdbID    domain.TmdbID    `json:"tmdbId"`
+	Kind      domain.MediaKind `json:"kind"`
+	Name      string           `json:"name"`
+	Year      int              `json:"year"`
+	Overview  string           `json:"overview"`
 	PosterURL *string          `json:"posterUrl"`
-	InLibrary bool             `json:"inLibrary" validate:"required"`
+	InLibrary bool             `json:"inLibrary"`
 	// TitleID is set when InLibrary.
 	TitleID *domain.TitleID `json:"titleId"`
 }
 
 type DiscoverSeasonResponse struct {
-	Number       int  `json:"number" validate:"required"`
-	EpisodeCount int  `json:"episodeCount" validate:"required"`
-	Monitored    bool `json:"monitored" validate:"required"`
+	Number       int  `json:"number"`
+	EpisodeCount int  `json:"episodeCount"`
+	Monitored    bool `json:"monitored"`
 }
 
 type DiscoverDetailResponse struct {
 	DiscoverItemResponse
 	// Seasons is empty for movies.
-	Seasons []DiscoverSeasonResponse `json:"seasons" validate:"required"`
+	Seasons []DiscoverSeasonResponse `json:"seasons"`
 }
 
 type DiscoverResponse struct {
 	// Trending is true when the query was empty and the items are TMDB's trending titles this week.
-	Trending bool                   `json:"trending" validate:"required"`
-	Items    []DiscoverItemResponse `json:"items" validate:"required"`
+	Trending bool                   `json:"trending"`
+	Items    []DiscoverItemResponse `json:"items"`
 }
 
 type CatalogSettingsResponse struct {
-	Language      string `json:"language" validate:"required"`
-	ReleaseRegion string `json:"releaseRegion" validate:"required"`
+	Language      string `json:"language"`
+	ReleaseRegion string `json:"releaseRegion"`
 }
 
 type UpdateCatalogSettingsRequest struct {
-	Language      string `json:"language" validate:"required"`
-	ReleaseRegion string `json:"releaseRegion" validate:"required"`
+	Language      string `json:"language"`
+	ReleaseRegion string `json:"releaseRegion"`
 }
 
 type AttributionResponse struct {
-	Notice string `json:"notice" validate:"required"`
+	Notice string `json:"notice"`
 	// LogoURL is a data URI of TMDB's logo.
-	LogoURL string `json:"logoUrl" validate:"required"`
-	Link    string `json:"link" validate:"required"`
+	LogoURL string `json:"logoUrl"`
+	Link    string `json:"link"`
 }
 
 type Controller struct {
 	service *Service
-	repo    *Repository
-	queue   jobs.Enqueuer
 }
 
-func NewController(s *Service, repo *Repository, queue jobs.Enqueuer) *Controller {
-	return &Controller{service: s, repo: repo, queue: queue}
+func NewController(s *Service) *Controller {
+	return &Controller{service: s}
 }
 
-func (c *Controller) Register(server *fuego.Server) {
-	api := fuego.Group(server, "/catalog")
-	fuego.Get(api, "/titles", c.listTitles,
-		fuego.OptionOperationID("listTitles"),
-		fuego.OptionSummary("List Titles in the library"),
-		fuego.OptionTags(tagCatalog),
-		fuego.OptionQuery(queryQ, "Match the name, original name or an alias"),
-		fuego.OptionQuery(queryKind, "MOVIE or SERIES"),
-		fuego.OptionQueryBool(queryMonitored, "Only monitored (true) or unmonitored (false) Titles"),
-		fuego.OptionQueryBool(queryReleased, "Only released (true) or unreleased (false) Titles"),
-		fuego.OptionQueryArray(queryIDs, "Only these Titles, at most 500", reflect.String),
-		fuego.OptionQuery(querySort, "NAME (default), ADDED (newest first), YEAR (newest first) or NEXT_AIRING (soonest next episode first)"),
-	)
-	fuego.Get(api, "/titles/{id}", c.getTitle,
-		fuego.OptionOperationID("getTitle"),
-		fuego.OptionSummary("Get one Title with its seasons and episodes"),
-		fuego.OptionTags(tagCatalog),
-		fuego.OptionPath(pathTitleID, "Title ID"),
-	)
-	fuego.Patch(api, "/titles/{id}", c.updateTitle,
-		fuego.OptionOperationID("updateTitle"),
-		fuego.OptionSummary("Change a Title's profile or monitoring (admin)"),
-		fuego.OptionTags(tagCatalog),
-		fuego.OptionPath(pathTitleID, "Title ID"),
-	)
-	fuego.Post(api, "/titles/{id}/refresh", c.refreshTitle,
-		fuego.OptionOperationID("refreshTitle"),
-		fuego.OptionSummary("Refresh a Title's metadata and images from TMDB now (admin)"),
-		fuego.OptionTags(tagCatalog),
-		fuego.OptionPath(pathTitleID, "Title ID"),
-		fuego.OptionDefaultStatusCode(http.StatusAccepted),
-	)
-	fuego.Put(api, "/titles/monitoring", c.setScopeMonitored,
-		fuego.OptionOperationID("setScopeMonitored"),
-		fuego.OptionSummary("Monitor or unmonitor a movie, some seasons, or a whole series; an empty series scope is rejected (admin)"),
-		fuego.OptionTags(tagCatalog),
-	)
-	fuego.Patch(api, "/titles/{id}/seasons/{n}", c.updateSeason,
-		fuego.OptionOperationID("updateSeason"),
-		fuego.OptionSummary("Monitor or unmonitor a season and all its episodes (admin)"),
-		fuego.OptionTags(tagCatalog),
-		fuego.OptionPath(pathTitleID, "Title ID"),
-		fuego.OptionPath(pathSeason, "Season number in the current numbering"),
-	)
-	fuego.Patch(api, "/titles/{id}/episodes/{episodeId}", c.updateEpisode,
-		fuego.OptionOperationID("updateEpisode"),
-		fuego.OptionSummary("Monitor or unmonitor one episode (admin)"),
-		fuego.OptionTags(tagCatalog),
-		fuego.OptionPath(pathTitleID, "Title ID"),
-		fuego.OptionPath(pathEpisodeID, "Episode ID"),
-	)
-	fuego.Get(api, "/titles/{id}/episode-groups", c.listEpisodeGroups,
-		fuego.OptionOperationID("listEpisodeGroups"),
-		fuego.OptionSummary("List TMDB's episode groups for a series"),
-		fuego.OptionTags(tagCatalog),
-		fuego.OptionPath(pathTitleID, "Title ID"),
-	)
-	fuego.Put(api, "/titles/{id}/episode-group", c.selectEpisodeGroup,
-		fuego.OptionOperationID("selectEpisodeGroup"),
-		fuego.OptionSummary("Number a series by a TMDB episode group, or by aired order for an empty ID (admin)"),
-		fuego.OptionTags(tagCatalog),
-		fuego.OptionPath(pathTitleID, "Title ID"),
-	)
-	fuego.Put(api, "/titles/{id}/languages", c.updateTitleLanguages,
-		fuego.OptionOperationID("updateTitleLanguages"),
-		fuego.OptionSummary("Set or clear a Title's wanted-languages override (admin)"),
-		fuego.OptionTags(tagCatalog),
-		fuego.OptionPath(pathTitleID, "Title ID"),
-	)
-	fuego.Get(api, "/languages", c.getLanguages,
-		fuego.OptionOperationID("getWantedLanguages"),
-		fuego.OptionSummary("Get the global wanted languages and the languages a list may hold"),
-		fuego.OptionTags(tagCatalog),
-	)
-	fuego.Put(api, "/languages", c.updateLanguages,
-		fuego.OptionOperationID("updateWantedLanguages"),
-		fuego.OptionSummary("Replace the global wanted languages, most wanted first (admin)"),
-		fuego.OptionTags(tagCatalog),
-	)
-	fuego.Delete(api, "/titles/{id}", c.removeTitle,
-		fuego.OptionOperationID("removeTitle"),
-		fuego.OptionSummary("Remove a Title from Magpie for every user and delete its files from disk (admin)"),
-		fuego.OptionTags(tagCatalog),
-		fuego.OptionPath(pathTitleID, "Title ID"),
-	)
-	fuego.GetStd(api, "/images/{titleId}/{kind}", c.serveImage,
-		fuego.OptionOperationID("getTitleImage"),
-		fuego.OptionSummary("Serve a cached poster, backdrop or logo, resized to the width asked for"),
-		fuego.OptionTags(tagCatalog),
-		fuego.OptionPath(pathImageID, "Title ID"),
-		fuego.OptionPath(pathImageKind, "POSTER, BACKDROP or LOGO"),
-		fuego.OptionQueryInt(queryWidth, "Width in pixels; rounds up to a cached size"),
-		fuego.OptionAddResponse(http.StatusOK, "The image", fuego.Response{Type: "", ContentTypes: []string{contentTypeJPEG, contentTypePNG}}),
-	)
-	fuego.Get(api, "/discover", c.discover,
-		fuego.OptionOperationID("discoverTitles"),
-		fuego.OptionSummary("Search TMDB, or list this week's trending titles for an empty query"),
-		fuego.OptionTags(tagCatalog),
-		fuego.OptionQuery(queryQ, "Search text; empty for trending"),
-	)
-	fuego.Get(api, "/discover/{kind}/{tmdbId}", c.discoverDetail,
-		fuego.OptionOperationID("getDiscoverDetail"),
-		fuego.OptionSummary("One movie or series with its seasons, from the library when tracked, else from TMDB"),
-		fuego.OptionTags(tagCatalog),
-		fuego.OptionPath(pathKind, "MOVIE or SERIES"),
-		fuego.OptionPath(pathTmdbID, "TMDB ID"),
-	)
-	fuego.Get(api, "/settings", c.getSettings,
-		fuego.OptionOperationID("getCatalogSettings"),
-		fuego.OptionSummary("Get the metadata language and release region"),
-		fuego.OptionTags(tagCatalog),
-	)
-	fuego.Put(api, "/settings", c.updateSettings,
-		fuego.OptionOperationID("updateCatalogSettings"),
-		fuego.OptionSummary("Set the metadata language and release region (admin)"),
-		fuego.OptionTags(tagCatalog),
-	)
-	fuego.Get(api, "/attribution", c.attribution,
-		fuego.OptionOperationID("getAttribution"),
-		fuego.OptionSummary("TMDB logo and notice for the About page"),
-		fuego.OptionTags(tagCatalog),
-	)
+func (c *Controller) RegisterRoutes(r *web.Router) {
+	admin, signedIn := web.Needs(domain.PermissionAdmin), web.SignedIn()
+	r.Get("/catalog/titles", c.listTitles, web.Route{Access: signedIn, ID: "listTitles", Summary: "List Titles in the library"})
+	r.Get("/catalog/titles/{id}", c.getTitle, web.Route{Access: signedIn, ID: "getTitle", Summary: "Get one Title with its seasons and episodes"})
+	r.Patch("/catalog/titles/{id}", c.updateTitle, web.Route{Access: admin, ID: "updateTitle", Summary: "Change a Title's profile or monitoring (admin)"})
+	r.Post("/catalog/titles/{id}/refresh", c.refreshTitle, web.Route{Access: admin, Status: http.StatusAccepted, ID: "refreshTitle", Summary: "Refresh a Title's metadata and images from TMDB now (admin)"})
+	r.Put("/catalog/titles/monitoring", c.setScopeMonitored, web.Route{Access: admin, ID: "setScopeMonitored", Summary: "Monitor or unmonitor a movie, some seasons, or a whole series; an empty series scope is rejected (admin)"})
+	r.Patch("/catalog/titles/{id}/seasons/{n}", c.updateSeason, web.Route{Access: admin, ID: "updateSeason", Summary: "Monitor or unmonitor a season and all its episodes (admin)"})
+	r.Patch("/catalog/titles/{id}/episodes/{episodeId}", c.updateEpisode, web.Route{Access: admin, ID: "updateEpisode", Summary: "Monitor or unmonitor one episode (admin)"})
+	r.Get("/catalog/titles/{id}/episode-groups", c.listEpisodeGroups, web.Route{Access: signedIn, ID: "listEpisodeGroups", Summary: "List TMDB's episode groups for a series"})
+	r.Put("/catalog/titles/{id}/episode-group", c.selectEpisodeGroup, web.Route{Access: admin, ID: "selectEpisodeGroup", Summary: "Number a series by a TMDB episode group, or by aired order for an empty ID (admin)"})
+	r.Put("/catalog/titles/{id}/languages", c.updateTitleLanguages, web.Route{Access: admin, ID: "updateTitleLanguages", Summary: "Set or clear a Title's wanted-languages override (admin)"})
+	r.Get("/catalog/languages", c.getLanguages, web.Route{Access: signedIn, ID: "getWantedLanguages", Summary: "Get the global wanted languages and the languages a list may hold"})
+	r.Put("/catalog/languages", c.updateLanguages, web.Route{Access: admin, ID: "updateWantedLanguages", Summary: "Replace the global wanted languages, most wanted first (admin)"})
+	r.Delete("/catalog/titles/{id}", c.removeTitle, web.Route{Access: admin, ID: "removeTitle", Summary: "Remove a Title from Magpie for every user and delete its files from disk (admin)"})
+	r.Get("/catalog/images/{titleId}/{kind}", c.image, web.Route{Access: signedIn, ID: "getTitleImage", Summary: "Serve a cached poster, backdrop or logo, resized to the width asked for"})
+	r.Get("/catalog/discover", c.discover, web.Route{Access: signedIn, ID: "discoverTitles", Summary: "Search TMDB, or list this week's trending titles for an empty query"})
+	r.Get("/catalog/discover/{kind}/{tmdbId}", c.discoverDetail, web.Route{Access: signedIn, ID: "getDiscoverDetail", Summary: "One movie or series with its seasons, from the library when tracked, else from TMDB"})
+	r.Get("/catalog/settings", c.getSettings, web.Route{Access: signedIn, ID: "getCatalogSettings", Summary: "Get the metadata language and release region"})
+	r.Put("/catalog/settings", c.updateSettings, web.Route{Access: admin, ID: "updateCatalogSettings", Summary: "Set the metadata language and release region (admin)"})
+	r.Get("/catalog/attribution", c.attribution, web.Route{Access: signedIn, ID: "getAttribution", Summary: "TMDB logo and notice for the About page"})
 }
 
-func (c *Controller) listTitles(ctx fuego.ContextNoBody) ([]TitleResponse, error) {
-	query, err := titleQuery(ctx)
-	if err != nil {
-		return nil, err
-	}
-	views, err := c.service.Titles(ctx.Context(), query)
-	if err != nil {
-		return nil, err
-	}
+func (c *Controller) listTitles(ctx context.Context, in ListTitlesRequest) ([]TitleResponse, error) {
+	views, err := c.service.Titles(ctx, TitleQuery{
+		Filter: api.TitleFilter{Kind: in.Kind, Monitored: in.Monitored, Released: in.Released, IDs: in.IDs},
+		Search: in.Search, Sort: in.Sort,
+	})
 	response := make([]TitleResponse, 0, len(views))
 	for _, v := range views {
 		response = append(response, titleResponse(v))
 	}
-	return response, nil
+	return response, err
 }
 
-func titleQuery(ctx fuego.ContextNoBody) (TitleQuery, error) {
-	q := TitleQuery{Search: ctx.QueryParam(queryQ), Sort: TitleSortName}
-	if raw := ctx.QueryParam(queryKind); raw != "" {
-		kind := domain.MediaKind(raw)
-		if !slices.Contains(mediaKinds, kind) {
-			return q, badRequest("kind must be MOVIE or SERIES")
-		}
-		q.Filter.Kind = &kind
-	}
-	for name, target := range map[string]**bool{queryMonitored: &q.Filter.Monitored, queryReleased: &q.Filter.Released} {
-		if ctx.QueryParam(name) == "" {
-			continue
-		}
-		value, err := ctx.QueryParamBoolErr(name)
-		if err != nil {
-			return q, badRequest(name + " must be true or false")
-		}
-		*target = &value
-	}
-	if raw := ctx.QueryParam(querySort); raw != "" {
-		q.Sort = TitleSort(raw)
-		if !slices.Contains(titleSorts, q.Sort) {
-			return q, badRequest("sort must be NAME, ADDED, YEAR or NEXT_AIRING")
-		}
-	}
-	ids := ctx.QueryParamArr(queryIDs)
-	if len(ids) > maxTitleIDs {
-		return q, badRequest(fmt.Sprintf("ask for at most %d titles at once", maxTitleIDs))
-	}
-	for _, id := range ids {
-		q.Filter.IDs = append(q.Filter.IDs, domain.TitleID(id))
-	}
-	return q, nil
+func (c *Controller) getTitle(ctx context.Context, in CatalogTitleByID) (TitleResponse, error) {
+	view, err := c.service.Title(ctx, in.ID)
+	return titleResponse(view), err
 }
 
-func (c *Controller) getTitle(ctx fuego.ContextNoBody) (TitleResponse, error) {
-	view, err := c.service.Title(ctx.Context(), domain.TitleID(ctx.PathParam(pathTitleID)))
-	if err != nil {
-		return TitleResponse{}, titleError(err)
-	}
-	return titleResponse(view), nil
+func (c *Controller) updateTitle(ctx context.Context, in UpdateTitleRequest) (TitleResponse, error) {
+	view, err := c.service.UpdateTitle(ctx, in.ID, TitleUpdate{
+		Profile: in.ProfileID, Monitored: in.Monitored,
+		MonitorFutureSeasons: in.MonitorFutureSeasons, AllowUpgrades: in.AllowUpgrades,
+	})
+	return titleResponse(view), err
 }
 
-func (c *Controller) updateTitle(ctx fuego.ContextWithBody[UpdateTitleRequest]) (TitleResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return TitleResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return TitleResponse{}, err
-	}
-	update := TitleUpdate{
-		Profile: body.ProfileID, Monitored: body.Monitored,
-		MonitorFutureSeasons: body.MonitorFutureSeasons, AllowUpgrades: body.AllowUpgrades,
-	}
-	view, err := c.service.UpdateTitle(ctx.Context(), domain.TitleID(ctx.PathParam(pathTitleID)), update)
-	if err != nil {
-		return TitleResponse{}, titleError(err)
-	}
-	return titleResponse(view), nil
+func (c *Controller) refreshTitle(ctx context.Context, in CatalogTitleByID) (RefreshTitleResponse, error) {
+	return RefreshTitleResponse{Queued: true}, c.service.QueueRefresh(ctx, in.ID)
 }
 
-func (c *Controller) refreshTitle(ctx fuego.ContextNoBody) (RefreshTitleResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return RefreshTitleResponse{}, err
-	}
-	view, err := c.service.Title(ctx.Context(), domain.TitleID(ctx.PathParam(pathTitleID)))
-	if err != nil {
-		return RefreshTitleResponse{}, titleError(err)
-	}
-	if err := c.queue.Enqueue(ctx.Context(), refreshTitleTask{Title: view.ID}); err != nil {
-		return RefreshTitleResponse{}, err
-	}
-	return RefreshTitleResponse{Queued: true}, nil
+func (c *Controller) updateSeason(ctx context.Context, in UpdateSeasonRequest) (TitleResponse, error) {
+	view, err := c.service.SetSeasonMonitored(ctx, in.ID, in.Season, in.Monitored)
+	return titleResponse(view), err
 }
 
-func (c *Controller) updateSeason(ctx fuego.ContextWithBody[UpdateMonitoredRequest]) (TitleResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return TitleResponse{}, err
-	}
-	number, err := strconv.Atoi(ctx.PathParam(pathSeason))
-	if err != nil {
-		return TitleResponse{}, badRequest("season must be a number")
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return TitleResponse{}, err
-	}
-	view, err := c.service.SetSeasonMonitored(ctx.Context(), domain.TitleID(ctx.PathParam(pathTitleID)), number, body.Monitored)
-	return titleResult(view, err)
+func (c *Controller) setScopeMonitored(ctx context.Context, in SetScopeMonitoredRequest) (TitleResponse, error) {
+	view, err := c.service.SetScopeMonitored(ctx, in.Scope, in.Monitored)
+	return titleResponse(view), err
 }
 
-func (c *Controller) setScopeMonitored(ctx fuego.ContextWithBody[SetScopeMonitoredRequest]) (TitleResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return TitleResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return TitleResponse{}, err
-	}
-	view, err := c.service.SetScopeMonitored(ctx.Context(), body.Scope, body.Monitored)
-	if errors.Is(err, domain.ErrInvalidScope) {
-		return TitleResponse{}, problem.New(problem.TypeInvalidScope, http.StatusBadRequest, err.Error())
-	}
-	return titleResult(view, err)
+func (c *Controller) updateEpisode(ctx context.Context, in UpdateEpisodeRequest) (TitleResponse, error) {
+	view, err := c.service.SetEpisodeMonitored(ctx, in.ID, in.EpisodeID, in.Monitored)
+	return titleResponse(view), err
 }
 
-func (c *Controller) updateEpisode(ctx fuego.ContextWithBody[UpdateMonitoredRequest]) (TitleResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return TitleResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return TitleResponse{}, err
-	}
-	title, episode := domain.TitleID(ctx.PathParam(pathTitleID)), domain.EpisodeID(ctx.PathParam(pathEpisodeID))
-	view, err := c.service.SetEpisodeMonitored(ctx.Context(), title, episode, body.Monitored)
-	return titleResult(view, err)
-}
-
-func (c *Controller) listEpisodeGroups(ctx fuego.ContextNoBody) ([]EpisodeGroupResponse, error) {
-	groups, err := c.service.EpisodeGroups(ctx.Context(), domain.TitleID(ctx.PathParam(pathTitleID)))
-	if err != nil {
-		return nil, titleError(err)
-	}
+func (c *Controller) listEpisodeGroups(ctx context.Context, in CatalogTitleByID) ([]EpisodeGroupResponse, error) {
+	groups, err := c.service.EpisodeGroups(ctx, in.ID)
 	response := make([]EpisodeGroupResponse, 0, len(groups))
 	for _, g := range groups {
 		kind, ok := episodeGroupTypes[g.Type]
@@ -570,58 +375,34 @@ func (c *Controller) listEpisodeGroups(ctx fuego.ContextNoBody) ([]EpisodeGroupR
 		}
 		response = append(response, EpisodeGroupResponse{ID: g.ID, Name: g.Name, Type: kind, EpisodeCount: g.EpisodeCount, GroupCount: g.GroupCount})
 	}
-	return response, nil
+	return response, err
 }
 
-func (c *Controller) selectEpisodeGroup(ctx fuego.ContextWithBody[SelectEpisodeGroupRequest]) (TitleResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return TitleResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return TitleResponse{}, err
-	}
-	view, err := c.service.SelectEpisodeGroup(ctx.Context(), domain.TitleID(ctx.PathParam(pathTitleID)), body.GroupID)
-	return titleResult(view, err)
+func (c *Controller) selectEpisodeGroup(ctx context.Context, in SelectEpisodeGroupRequest) (TitleResponse, error) {
+	view, err := c.service.SelectEpisodeGroup(ctx, in.ID, in.GroupID)
+	return titleResponse(view), err
 }
 
-func (c *Controller) updateTitleLanguages(ctx fuego.ContextWithBody[UpdateTitleLanguagesRequest]) (TitleResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return TitleResponse{}, err
+func (c *Controller) updateTitleLanguages(ctx context.Context, in UpdateTitleLanguagesRequest) (TitleResponse, error) {
+	var override []api.WantedLanguage
+	if in.Languages != nil {
+		override = wantedLanguages(*in.Languages)
 	}
-	body, err := ctx.Body()
-	if err != nil {
-		return TitleResponse{}, err
-	}
-	view, err := c.service.SetTitleLanguages(ctx.Context(), domain.TitleID(ctx.PathParam(pathTitleID)), wantedLanguages(body.Languages))
-	return titleResult(view, err)
+	view, err := c.service.SetTitleLanguages(ctx, in.ID, override)
+	return titleResponse(view), err
 }
 
-func (c *Controller) getLanguages(ctx fuego.ContextNoBody) (WantedLanguagesResponse, error) {
-	langs, err := c.repo.GlobalLanguages(ctx.Context())
+func (c *Controller) getLanguages(ctx context.Context, _ gusset.None) (WantedLanguagesResponse, error) {
+	langs, err := c.service.GlobalLanguages(ctx)
 	return languagesResponse(langs), err
 }
 
-func (c *Controller) updateLanguages(ctx fuego.ContextWithBody[UpdateWantedLanguagesRequest]) (WantedLanguagesResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return WantedLanguagesResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return WantedLanguagesResponse{}, err
-	}
-	langs, err := c.service.SetGlobalLanguages(ctx.Context(), wantedLanguages(body.Languages))
-	if err != nil {
-		return WantedLanguagesResponse{}, titleError(err)
-	}
-	return languagesResponse(langs), nil
+func (c *Controller) updateLanguages(ctx context.Context, in UpdateWantedLanguagesRequest) (WantedLanguagesResponse, error) {
+	langs, err := c.service.SetGlobalLanguages(ctx, wantedLanguages(in.Languages))
+	return languagesResponse(langs), err
 }
 
-// wantedLanguages keeps nil as nil: for a Title it means "use the global list".
 func wantedLanguages(entries []WantedLanguageEntry) []api.WantedLanguage {
-	if entries == nil {
-		return nil
-	}
 	langs := make([]api.WantedLanguage, 0, len(entries))
 	for _, e := range entries {
 		langs = append(langs, api.WantedLanguage(e))
@@ -630,9 +411,6 @@ func wantedLanguages(entries []WantedLanguageEntry) []api.WantedLanguage {
 }
 
 func languageEntries(langs []api.WantedLanguage) []WantedLanguageEntry {
-	if langs == nil {
-		return nil
-	}
 	entries := make([]WantedLanguageEntry, 0, len(langs))
 	for _, l := range langs {
 		entries = append(entries, WantedLanguageEntry(l))
@@ -648,65 +426,34 @@ func languagesResponse(langs []api.WantedLanguage) WantedLanguagesResponse {
 	return response
 }
 
-func titleResult(view TitleView, err error) (TitleResponse, error) {
-	if err != nil {
-		return TitleResponse{}, titleError(err)
-	}
-	return titleResponse(view), nil
+func (c *Controller) removeTitle(ctx context.Context, in CatalogTitleByID) (RemoveTitleResponse, error) {
+	return RemoveTitleResponse(in), c.service.RemoveTitle(ctx, in.ID)
 }
 
-func (c *Controller) removeTitle(ctx fuego.ContextNoBody) (RemoveTitleResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return RemoveTitleResponse{}, err
+// image lets a browser keep an image for a day, because a page can show thousands of posters. After that, the
+// browser asks with the ETag.
+func (c *Controller) image(ctx context.Context, in TitleImageRequest) (web.Response[web.File], error) {
+	file, err := c.service.Image(ctx, in.ID, in.Kind, in.Width)
+	if err != nil {
+		return web.Response[web.File]{}, err
 	}
-	id := domain.TitleID(ctx.PathParam(pathTitleID))
-	if err := c.service.RemoveTitle(ctx.Context(), id); err != nil {
-		return RemoveTitleResponse{}, titleError(err)
+	info, err := file.Stat()
+	if err != nil {
+		return web.Response[web.File]{}, errors.Join(err, file.Close())
 	}
-	return RemoveTitleResponse{ID: id}, nil
+	return web.Response[web.File]{
+		Body:   web.File{Name: info.Name(), Modified: info.ModTime(), Content: file},
+		Header: http.Header{headerCache: {imageCacheControl}},
+	}, nil
 }
 
-func (c *Controller) serveImage(w http.ResponseWriter, r *http.Request) {
-	title, kind := domain.TitleID(r.PathValue(pathImageID)), r.PathValue(pathImageKind)
-	path, err := c.repo.ImagePath(r.Context(), title, kind)
-	if errors.Is(err, api.ErrNotFound) {
-		problem.Write(w, r, problem.New(TypeImageNotFound, http.StatusNotFound, "no cached "+kind+" for title "+string(title)))
-		return
-	}
-	if err != nil {
-		problem.Write(w, r, err)
-		return
-	}
-	width := 0
-	if raw := r.URL.Query().Get(queryWidth); raw != "" {
-		if width, err = strconv.Atoi(raw); err != nil || width <= 0 {
-			problem.Write(w, r, badRequest("w must be a positive width in pixels"))
-			return
-		}
-	}
-	served, err := Variant(path, width)
-	if err != nil {
-		problem.Write(w, r, err)
-		return
-	}
-	w.Header().Set(headerCache, imageCacheControl)
-	http.ServeFile(w, r, served)
-}
-
-func (c *Controller) discover(ctx fuego.ContextNoBody) (DiscoverResponse, error) {
-	query := ctx.QueryParam(queryQ)
-	items, err := c.service.Discover(ctx.Context(), query)
-	if err != nil {
-		if isTmdbError(err) {
-			return DiscoverResponse{}, problem.New(TypeTmdbUnavailable, http.StatusServiceUnavailable, "TMDB is unavailable: "+err.Error())
-		}
-		return DiscoverResponse{}, err
-	}
-	response := DiscoverResponse{Trending: strings.TrimSpace(query) == "", Items: make([]DiscoverItemResponse, 0, len(items))}
+func (c *Controller) discover(ctx context.Context, in DiscoverRequest) (DiscoverResponse, error) {
+	items, err := c.service.Discover(ctx, in.Search)
+	response := DiscoverResponse{Trending: strings.TrimSpace(in.Search) == "", Items: make([]DiscoverItemResponse, 0, len(items))}
 	for _, item := range items {
 		response.Items = append(response.Items, discoverItemResponse(item))
 	}
-	return response, nil
+	return response, err
 }
 
 func discoverItemResponse(item DiscoverItem) DiscoverItemResponse {
@@ -725,24 +472,8 @@ func discoverItemResponse(item DiscoverItem) DiscoverItemResponse {
 	return entry
 }
 
-func (c *Controller) discoverDetail(ctx fuego.ContextNoBody) (DiscoverDetailResponse, error) {
-	kind := domain.MediaKind(ctx.PathParam(pathKind))
-	if !slices.Contains(mediaKinds, kind) {
-		return DiscoverDetailResponse{}, badRequest("kind must be MOVIE or SERIES")
-	}
-	tmdbID, err := strconv.ParseInt(ctx.PathParam(pathTmdbID), 10, 64)
-	if err != nil || tmdbID <= 0 {
-		return DiscoverDetailResponse{}, badRequest("tmdbId must be a positive number")
-	}
-	detail, err := c.service.DiscoverDetail(ctx.Context(), kind, domain.TmdbID(tmdbID))
-	switch {
-	case errors.Is(err, ErrTmdbNotFound):
-		return DiscoverDetailResponse{}, problem.New(TypeTitleNotFound, http.StatusNotFound, "TMDB has no such title")
-	case isTmdbError(err):
-		return DiscoverDetailResponse{}, problem.New(TypeTmdbUnavailable, http.StatusServiceUnavailable, "TMDB is unavailable: "+err.Error())
-	case err != nil:
-		return DiscoverDetailResponse{}, err
-	}
+func (c *Controller) discoverDetail(ctx context.Context, in DiscoverDetailRequest) (DiscoverDetailResponse, error) {
+	detail, err := c.service.DiscoverDetail(ctx, in.Kind, in.TmdbID)
 	response := DiscoverDetailResponse{DiscoverItemResponse: discoverItemResponse(detail.DiscoverItem), Seasons: make([]DiscoverSeasonResponse, 0, len(detail.Seasons))}
 	if detail.View != nil {
 		response.PosterURL = titleResponse(*detail.View).Images.Poster
@@ -750,30 +481,20 @@ func (c *Controller) discoverDetail(ctx fuego.ContextNoBody) (DiscoverDetailResp
 	for _, season := range detail.Seasons {
 		response.Seasons = append(response.Seasons, DiscoverSeasonResponse{Number: season.Number, EpisodeCount: season.Episodes, Monitored: season.Monitored})
 	}
-	return response, nil
+	return response, err
 }
 
-func (c *Controller) getSettings(ctx fuego.ContextNoBody) (CatalogSettingsResponse, error) {
-	m, err := c.service.Settings(ctx.Context())
+func (c *Controller) getSettings(ctx context.Context, _ gusset.None) (CatalogSettingsResponse, error) {
+	m, err := c.service.Settings(ctx)
 	return CatalogSettingsResponse(m), err
 }
 
-func (c *Controller) updateSettings(ctx fuego.ContextWithBody[UpdateCatalogSettingsRequest]) (CatalogSettingsResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return CatalogSettingsResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return CatalogSettingsResponse{}, err
-	}
-	m, err := c.service.UpdateSettings(ctx.Context(), MetadataSettings(body))
-	if errors.Is(err, ErrInvalidSettings) {
-		return CatalogSettingsResponse{}, problem.New(TypeInvalidSettings, http.StatusBadRequest, err.Error())
-	}
+func (c *Controller) updateSettings(ctx context.Context, in UpdateCatalogSettingsRequest) (CatalogSettingsResponse, error) {
+	m, err := c.service.UpdateSettings(ctx, MetadataSettings(in))
 	return CatalogSettingsResponse(m), err
 }
 
-func (c *Controller) attribution(fuego.ContextNoBody) (AttributionResponse, error) {
+func (c *Controller) attribution(context.Context, gusset.None) (AttributionResponse, error) {
 	return AttributionResponse{
 		Notice:  attributionNotice,
 		LogoURL: svgDataURIPrefix + base64.StdEncoding.EncodeToString(tmdbLogo),
@@ -806,11 +527,13 @@ func titleResponse(v TitleView) TitleResponse {
 		RequestedBy:          v.RequestedBy,
 		AddedAt:              v.AddedAt,
 		EpisodeGroupID:       v.EpisodeGroupID,
-		LanguagesOverride:    languageEntries(v.LanguagesOverride),
 		Seasons:              make([]SeasonResponse, 0, len(v.Seasons)),
 	}
+	if v.LanguagesOverride != nil {
+		r.LanguagesOverride = ptr(languageEntries(v.LanguagesOverride))
+	}
 	for _, kind := range v.Images {
-		url := imagesRoute + string(v.ID) + "/" + kind
+		url := imagesPath + string(v.ID) + "/" + kind
 		switch kind {
 		case api.ImageKindPoster:
 			r.Images.Poster = &url
@@ -837,28 +560,4 @@ func titleResponse(v TitleView) TitleResponse {
 		r.Seasons = append(r.Seasons, season)
 	}
 	return r
-}
-
-func titleError(err error) error {
-	switch {
-	case errors.Is(err, ErrSeasonNotFound):
-		return problem.New(TypeSeasonNotFound, http.StatusNotFound, "no such season")
-	case errors.Is(err, ErrEpisodeNotFound):
-		return problem.New(TypeEpisodeNotFound, http.StatusNotFound, "no such episode")
-	case errors.Is(err, api.ErrNotFound):
-		return problem.New(TypeTitleNotFound, http.StatusNotFound, "no such title")
-	case errors.Is(err, ErrNotASeries):
-		return problem.New(TypeNotASeries, http.StatusConflict, "only series have seasons and episode groups")
-	case errors.Is(err, ErrUnknownEpisodeGroup):
-		return problem.New(TypeUnknownEpisodeGroup, http.StatusBadRequest, err.Error())
-	case errors.Is(err, ErrInvalidLanguages):
-		return problem.New(TypeInvalidLanguages, http.StatusBadRequest, err.Error())
-	case isTmdbError(err):
-		return problem.New(TypeTmdbUnavailable, http.StatusServiceUnavailable, "TMDB is unavailable: "+err.Error())
-	}
-	return err
-}
-
-func badRequest(detail string) error {
-	return problem.New(problem.TypeBadRequest, http.StatusBadRequest, detail)
 }

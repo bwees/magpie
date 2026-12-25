@@ -1,4 +1,4 @@
-import type { ProjectionUpdated, TimelineEntryResponse } from '$lib/sdk';
+import type { TimelineEntryResponse } from '$lib/sdk';
 import { LiveEventType, Projection, type ActivitySource, type LiveEvents } from './activity-source';
 import { PagedFeed } from './paged-feed.svelte';
 import { foldSteps, groupRuns, type Run, type StepLine } from './run-log';
@@ -51,7 +51,7 @@ export class TitleTimeline extends PagedFeed<TimelineEntryResponse> {
 	connect(live: LiveEvents): () => void {
 		const unsubscribers = [
 			live.on(LiveEventType.PROJECTION_UPDATED, (message) => {
-				const update = message.data as ProjectionUpdated;
+				const update = message.data;
 				if (update.projection === Projection.TIMELINE && update.title === this.titleId) {
 					void this.refresh();
 				}

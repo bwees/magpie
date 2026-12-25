@@ -361,7 +361,7 @@ describe('NotificationSettings', () => {
 		expect(updateUrl).not.toHaveBeenCalled();
 		card.label = ' Phone ';
 		await settings.saveLabel(card);
-		expect(updateUrl).toHaveBeenCalledWith(URL_ID, { label: 'Phone', kinds: null });
+		expect(updateUrl).toHaveBeenCalledWith(URL_ID, { label: 'Phone' });
 		expect(card.label).toBe('Phone');
 	});
 
@@ -376,7 +376,7 @@ describe('NotificationSettings', () => {
 		await settings.test(card);
 		expect(card.testOutcome).toBe(TestOutcome.SENT);
 
-		testUrl.mockRejectedValueOnce(problem(502, "couldn't be reached"));
+		testUrl.mockRejectedValueOnce(problem(503, "couldn't be reached"));
 		await settings.test(card);
 		expect(card.testOutcome).toBe(TestOutcome.FAILED);
 		expect(card.testMessage).toBe("couldn't be reached");

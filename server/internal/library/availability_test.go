@@ -20,7 +20,7 @@ var errJellyfinDown = errors.New("jellyfin: connection refused")
 func (f *importFixture) importMovie(t *testing.T) api.FileImported {
 	t.Helper()
 	f.download(t, "Dune.2021.1080p.mkv", 2*time.Hour)
-	f.deliver(t, f.movieDownload(acquisitionapi.SeedUntilGoals, "Dune.2021.1080p.mkv"))
+	f.app.Deliver(t, f.movieDownload(acquisitionapi.SeedUntilGoals, "Dune.2021.1080p.mkv"))
 	imported := f.imported(t)
 	if len(imported) != 1 {
 		t.Fatalf("%d FileImported, want 1", len(imported))
@@ -30,11 +30,7 @@ func (f *importFixture) importMovie(t *testing.T) api.FileImported {
 
 func (f *importFixture) available(t *testing.T) []api.ItemAvailable {
 	t.Helper()
-	var out []api.ItemAvailable
-	for _, ev := range f.events.ofType(api.TypeItemAvailable) {
-		out = append(out, payload[api.ItemAvailable](t, ev))
-	}
-	return out
+	return f.app.Events[api.ItemAvailable]()
 }
 
 func TestAnImportedMovieIsAvailableAtOnce(t *testing.T) {
@@ -57,7 +53,7 @@ func TestImportedEpisodeFilesMakeTheirEpisodesAvailable(t *testing.T) {
 	ctx := context.Background()
 	folder := "Show.2020.S01.1080p"
 
-	f.deliver(t, f.completed(f.show.ID, f.episodeIDs(), packRelease, acquisitionapi.SeedUntilGoals, folder, f.packFiles(t, folder)...))
+	f.app.Deliver(t, f.completed(f.show.ID, f.episodeIDs(), packRelease, acquisitionapi.SeedUntilGoals, folder, f.packFiles(t, folder)...))
 
 	var want []domain.EpisodeID
 	for _, imported := range f.imported(t) {
@@ -82,7 +78,7 @@ func TestEachImportRefreshesItsFoldersOnce(t *testing.T) {
 	f := newImportFixture(t, oneDevice)
 	folder := "Show.2020.S01.1080p"
 
-	f.deliver(t, f.completed(f.show.ID, f.episodeIDs(), packRelease, acquisitionapi.SeedUntilGoals, folder, f.packFiles(t, folder)...))
+	f.app.Deliver(t, f.completed(f.show.ID, f.episodeIDs(), packRelease, acquisitionapi.SeedUntilGoals, folder, f.packFiles(t, folder)...))
 
 	want := []string{filepath.Join(f.layout.tv, "Show (2020) [tmdbid-1399]", "Season 01")}
 	if got := f.jellyfin.Refreshed(); !slices.Equal(got, want) {

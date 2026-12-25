@@ -13,13 +13,7 @@ import (
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/access"
-	"magpie/internal/platform/bus"
-	"magpie/internal/platform/config"
-	"magpie/internal/platform/httpserver"
 	"magpie/internal/platform/parse"
-
-	"github.com/mikestefanello/backlite"
 )
 
 const (
@@ -91,23 +85,11 @@ func (f searchFixture) fileImported(name string, id parse.QualityID, origin doma
 	}
 }
 
-func (f searchFixture) deliverScores(t *testing.T, m domain.Message) {
-	t.Helper()
-	f.deliver(t, acquisition.NewFileScoresHandler(f.cutoff), bus.EventOf(m))
-}
-
-func (f searchFixture) cutoffMet(t *testing.T) []api.CutoffMet {
-	t.Helper()
-	var met []api.CutoffMet
-	for _, ev := range f.events.ofType(api.TypeCutoffMet) {
-		met = append(met, payload[api.CutoffMet](t, ev))
-	}
-	return met
-}
+func (f searchFixture) cutoffMet() []api.CutoffMet { return f.app.Events[api.CutoffMet]() }
 
 func (f searchFixture) cutoffStatus(t *testing.T, file domain.MediaFileID) (api.CutoffStatus, error) {
 	t.Helper()
-	return acquisition.NewReader(acquisition.NewQualityRepository(f.db), f.repo).CutoffStatus(context.Background(), file)
+	return f.app.Get[*acquisition.Reader]().CutoffStatus(context.Background(), file)
 }
 
 // Seed acquisition #15.
@@ -116,9 +98,9 @@ func TestAFileMeetingQualityAndUpgradeUntilMeetsTheCutoff(t *testing.T) {
 	f.useScoredProfile(t, cutoffAt2160p)
 	file := f.fileImported(high2160p, parse.QualityWEBDL2160p, domain.OriginDownload)
 
-	f.deliverScores(t, file)
+	f.app.Deliver(t, file)
 
-	met := f.cutoffMet(t)
+	met := f.cutoffMet()
 	want := api.CutoffMet{File: file.MediaFile, Title: f.title.ID, Episodes: []domain.EpisodeID{},
 		Quality: profileQuality(parse.QualityWEBDL2160p), CFScore: highTierScore, Origin: domain.OriginDownload}
 	if len(met) != 1 || met[0].File != want.File || met[0].CFScore != want.CFScore || met[0].Origin != want.Origin || met[0].Quality.ID != want.Quality.ID {
@@ -135,9 +117,9 @@ func TestAFileBelowUpgradeUntilDoesNotMeetTheCutoff(t *testing.T) {
 	f.useScoredProfile(t, cutoffAt2160p)
 	file := f.fileImported(low2160p, parse.QualityWEBDL2160p, domain.OriginDownload)
 
-	f.deliverScores(t, file)
+	f.app.Deliver(t, file)
 
-	if met := f.cutoffMet(t); len(met) != 0 {
+	if met := f.cutoffMet(); len(met) != 0 {
 		t.Fatalf("CutoffMet = %+v, want none for CF 1700", met)
 	}
 	status, err := f.cutoffStatus(t, file.MediaFile)
@@ -152,10 +134,8 @@ func (f searchFixture) sweptTitles(t *testing.T) []domain.TitleID {
 		t.Fatal(err)
 	}
 	var titles []domain.TitleID
-	for _, later := range f.jobs.laterTasks() {
-		if req, ok := acquisition.SearchTaskOf(later.task); ok {
-			titles = append(titles, req.Title)
-		}
+	for _, req := range f.searchTasks() {
+		titles = append(titles, req.Title)
 	}
 	return titles
 }
@@ -166,7 +146,7 @@ func TestFilesBelowTheCutoffAreSweptWhateverTheirOrigin(t *testing.T) {
 		t.Run(string(origin), func(t *testing.T) {
 			f := newSearchFixture(t)
 			f.useScoredProfile(t, cutoffAt2160p)
-			f.deliverScores(t, f.fileImported(low2160p, parse.QualityWEBDL2160p, origin))
+			f.app.Deliver(t, f.fileImported(low2160p, parse.QualityWEBDL2160p, origin))
 
 			if swept := f.sweptTitles(t); !slices.Equal(swept, []domain.TitleID{f.title.ID}) {
 				t.Errorf("swept %v, want the title", swept)
@@ -176,10 +156,10 @@ func TestFilesBelowTheCutoffAreSweptWhateverTheirOrigin(t *testing.T) {
 	t.Run("met or transcoded", func(t *testing.T) {
 		f := newSearchFixture(t)
 		f.useScoredProfile(t, cutoffAt2160p)
-		f.deliverScores(t, f.fileImported(high2160p, parse.QualityWEBDL2160p, domain.OriginDownload))
+		f.app.Deliver(t, f.fileImported(high2160p, parse.QualityWEBDL2160p, domain.OriginDownload))
 		transcoded := f.fileImported(low2160p, parse.QualityWEBDL2160p, domain.OriginDownload)
-		f.deliverScores(t, transcoded)
-		f.deliverScores(t, libraryapi.FileTranscoded{MediaFile: transcoded.MediaFile, Path: transcoded.Path})
+		f.app.Deliver(t, transcoded)
+		f.app.Deliver(t, libraryapi.FileTranscoded{MediaFile: transcoded.MediaFile, Path: transcoded.Path})
 
 		if swept := f.sweptTitles(t); len(swept) != 0 {
 			t.Errorf("swept %v, want nothing", swept)
@@ -191,7 +171,7 @@ func TestUpgradesTurnedOffSkipTheSweepUnlessTheTitleAllowsThem(t *testing.T) {
 	f := newSearchFixture(t)
 	f.useScoredProfile(t, cutoffAt2160p)
 	file := f.fileImported(low2160p, parse.QualityWEBDL2160p, domain.OriginDownload)
-	f.deliverScores(t, file)
+	f.app.Deliver(t, file)
 	if err := acquisition.UpgradesEnabledKey.Set(context.Background(), f.store, false); err != nil {
 		t.Fatal(err)
 	}
@@ -212,15 +192,15 @@ func TestUpgradesTurnedOffSkipTheSweepUnlessTheTitleAllowsThem(t *testing.T) {
 }
 
 // Seed acquisition #14.
-func TestARedeliveredFileImportedPublishesCutoffMetOnce(t *testing.T) {
+func TestARepeatedFileImportedPublishesCutoffMetOnce(t *testing.T) {
 	f := newSearchFixture(t)
 	f.useScoredProfile(t, cutoffAt2160p)
 	file := f.fileImported(high2160p, parse.QualityWEBDL2160p, domain.OriginDownload)
 
-	f.deliverScores(t, file)
-	f.deliverScores(t, file)
+	f.app.Deliver(t, file)
+	f.app.Deliver(t, file)
 
-	if met := f.cutoffMet(t); len(met) != 1 {
+	if met := f.cutoffMet(); len(met) != 1 {
 		t.Errorf("CutoffMet published %d times, want once", len(met))
 	}
 }
@@ -232,9 +212,9 @@ func TestABlurayFileMeetsThe1080pPresetCutoffWithNoScore(t *testing.T) {
 	f.catalog.PutTitle(f.title)
 	file := f.fileImported(bluray1080p, parse.QualityBluray1080p, domain.OriginDownload)
 
-	f.deliverScores(t, file)
+	f.app.Deliver(t, file)
 
-	if met := f.cutoffMet(t); len(met) != 1 || met[0].CFScore != 0 {
+	if met := f.cutoffMet(); len(met) != 1 || met[0].CFScore != 0 {
 		t.Errorf("CutoffMet = %+v, want one with CF 0", met)
 	}
 }
@@ -246,18 +226,18 @@ func TestMovingATitleToALowerPresetMeetsTheCutoffOnce(t *testing.T) {
 	f.title.Profile = uhd
 	f.catalog.PutTitle(f.title)
 	file := f.fileImported(acceptedName, parse.QualityWEBDL1080p, domain.OriginDownload)
-	f.deliverScores(t, file)
-	if met := f.cutoffMet(t); len(met) != 0 {
+	f.app.Deliver(t, file)
+	if met := f.cutoffMet(); len(met) != 0 {
 		t.Fatalf("CutoffMet = %+v under 2160p, want none", met)
 	}
 
 	f.title.Profile = hd
 	f.catalog.PutTitle(f.title)
 	changed := catalogapi.ProfileChanged{Title: f.title.ID, From: uhd, To: hd}
-	f.deliverScores(t, changed)
-	f.deliverScores(t, changed)
+	f.app.Deliver(t, changed)
+	f.app.Deliver(t, changed)
 
-	if met := f.cutoffMet(t); len(met) != 1 || met[0].File != file.MediaFile {
+	if met := f.cutoffMet(); len(met) != 1 || met[0].File != file.MediaFile {
 		t.Errorf("CutoffMet = %+v, want the file once", met)
 	}
 }
@@ -268,9 +248,9 @@ func TestAScannedFileMeetingTheCutoffCarriesItsOrigin(t *testing.T) {
 	f.useScoredProfile(t, cutoffAt2160p)
 	file := f.fileImported(high2160p, parse.QualityWEBDL2160p, domain.OriginLibraryScan)
 
-	f.deliverScores(t, file)
+	f.app.Deliver(t, file)
 
-	if met := f.cutoffMet(t); len(met) != 1 || met[0].Origin != domain.OriginLibraryScan {
+	if met := f.cutoffMet(); len(met) != 1 || met[0].Origin != domain.OriginLibraryScan {
 		t.Errorf("CutoffMet = %+v, want Origin LIBRARY_SCAN", met)
 	}
 }
@@ -280,14 +260,14 @@ func TestAnUpgradeLeavesOnlyTheNewFileScored(t *testing.T) {
 	f := newSearchFixture(t)
 	f.useScoredProfile(t, cutoffAt2160p)
 	old := f.fileImported(low2160p, parse.QualityWEBDL2160p, domain.OriginDownload)
-	f.deliverScores(t, old)
+	f.app.Deliver(t, old)
 
 	upgrade := f.fileImported(high2160p, parse.QualityWEBDL2160p, domain.OriginDownload)
 	upgrade.Replaces = &old.MediaFile
 	deleted := libraryapi.FileDeleted{MediaFile: old.MediaFile, Title: f.title.ID, Path: old.Path, Reason: libraryapi.DeleteUpgraded}
-	f.deliverScores(t, upgrade)
-	f.deliverScores(t, deleted)
-	f.deliverScores(t, deleted)
+	f.app.Deliver(t, upgrade)
+	f.app.Deliver(t, deleted)
+	f.app.Deliver(t, deleted)
 
 	if _, err := f.cutoffStatus(t, old.MediaFile); !errors.Is(err, api.ErrNotFound) {
 		t.Errorf("old file status err = %v, want ErrNotFound", err)
@@ -295,22 +275,6 @@ func TestAnUpgradeLeavesOnlyTheNewFileScored(t *testing.T) {
 	if status, err := f.cutoffStatus(t, upgrade.MediaFile); err != nil || !status.CutoffMet {
 		t.Errorf("new file status = %+v, %v; want it scored and meeting the cutoff", status, err)
 	}
-}
-
-// rescore runs the queued rescore jobs.
-func (f searchFixture) rescore(t *testing.T) []domain.ProfileID {
-	t.Helper()
-	var profiles []domain.ProfileID
-	for _, task := range f.jobs.queued() {
-		if profile, ok := acquisition.RescoreOf(task); ok {
-			profiles = append(profiles, profile)
-			if err := f.cutoff.Rescore(context.Background(), profile); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	f.jobs.drop(func(task backlite.Task) bool { _, ok := acquisition.RescoreOf(task); return ok })
-	return profiles
 }
 
 // Seed acquisition #16.
@@ -321,10 +285,10 @@ func TestLoweringTheCutoffMeetsItForFilesAtUpgradeUntil(t *testing.T) {
 	for i, group := range []string{"HIGH", "LOW", "HIGH", "LOW", "HIGH"} {
 		name := fmt.Sprintf("Severance.S01E%02d.1080p.WEB-DL.DDP5.1.H.264-%s", i+1, group)
 		file := s.fileImported(name, parse.QualityWEBDL1080p, domain.OriginDownload)
-		s.deliverScores(t, file)
+		s.app.Deliver(t, file)
 		reachesUpgradeUntil[file.MediaFile] = group == "HIGH"
 	}
-	if met := s.cutoffMet(t); len(met) != 0 {
+	if met := s.cutoffMet(); len(met) != 0 {
 		t.Fatalf("CutoffMet = %+v below a 2160p cutoff, want none", met)
 	}
 
@@ -332,11 +296,12 @@ func TestLoweringTheCutoffMeetsItForFilesAtUpgradeUntil(t *testing.T) {
 	if _, err := s.quality.UpdateProfile(context.Background(), profile); err != nil {
 		t.Fatal(err)
 	}
-	if profiles := s.rescore(t); !slices.Equal(profiles, []domain.ProfileID{profile.ID}) {
-		t.Fatalf("rescored %v, want the edited profile", profiles)
+	s.app.Settle()
+	if jobs := s.app.Jobs[acquisition.RescoreFiles](); !slices.Equal(jobs, []acquisition.RescoreFiles{{Profile: profile.ID}}) {
+		t.Fatalf("rescored %v, want the edited profile", jobs)
 	}
 
-	met := s.cutoffMet(t)
+	met := s.cutoffMet()
 	if len(met) != 3 {
 		t.Fatalf("CutoffMet = %+v, want the three files at CF 2300", met)
 	}
@@ -345,8 +310,8 @@ func TestLoweringTheCutoffMeetsItForFilesAtUpgradeUntil(t *testing.T) {
 			t.Errorf("CutoffMet for %s, which is below upgrade-until", m.File)
 		}
 	}
-	s.rescore(t)
-	if again := s.cutoffMet(t); len(again) != len(met) {
+	s.app.Enqueue(acquisition.RescoreFiles{Profile: profile.ID})
+	if again := s.cutoffMet(); len(again) != len(met) {
 		t.Errorf("a second rescore published %d more", len(again)-len(met))
 	}
 }
@@ -361,8 +326,8 @@ func TestEditingACustomFormatRescoresEveryFile(t *testing.T) {
 	if _, err := f.quality.UpdateFormat(context.Background(), formats[0]); err != nil {
 		t.Fatal(err)
 	}
-	if profiles := f.rescore(t); !slices.Contains(profiles, "") {
-		t.Errorf("rescored %v, want every file", profiles)
+	if jobs := f.app.Jobs[acquisition.RescoreFiles](); !slices.Equal(jobs, []acquisition.RescoreFiles{{}}) {
+		t.Errorf("rescored %v, want every file", jobs)
 	}
 }
 
@@ -371,25 +336,17 @@ func TestTheTitlePageReadsEachFilesCutoffStatus(t *testing.T) {
 	f.useScoredProfile(t, cutoffAt2160p)
 	met := f.fileImported(high2160p, parse.QualityWEBDL2160p, domain.OriginDownload)
 	below := f.fileImported(low2160p, parse.QualityWEBDL2160p, domain.OriginDownload)
-	f.deliverScores(t, met)
-	f.deliverScores(t, below)
-	serve := func(principal *domain.Principal) http.Handler {
-		controllers := []httpserver.Controller{acquisition.NewCutoffController(f.cutoff, access.NewFileGate(nil))}
-		mux := httpserver.Build(config.Env{}, httpserver.ModeServe, controllers).Mux
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			r = r.WithContext(domain.WithPrincipal(r.Context(), *principal))
-			mux.ServeHTTP(w, r)
-		})
-	}
+	f.app.Deliver(t, met)
+	f.app.Deliver(t, below)
 	path := "/api/acquisition/cutoff?title=" + string(f.title.ID)
 
-	if rec := do(serve(&domain.Principal{User: domain.NewID[domain.UserID]()}), http.MethodGet, path, ""); rec.Code != http.StatusForbidden {
+	if rec := do(serve(f.app, &domain.Principal{User: domain.NewID[domain.UserID]()}), http.MethodGet, path, ""); rec.Code != http.StatusForbidden {
 		t.Errorf("requester = %d, want 403", rec.Code)
 	}
-	if rec := do(serve(admin()), http.MethodGet, "/api/acquisition/cutoff", ""); rec.Code != http.StatusBadRequest {
-		t.Errorf("no title = %d, want 400", rec.Code)
+	if rec := do(serve(f.app, admin()), http.MethodGet, "/api/acquisition/cutoff", ""); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("no title = %d, want 422", rec.Code)
 	}
-	rec := do(serve(admin()), http.MethodGet, path, "")
+	rec := do(serve(f.app, admin()), http.MethodGet, path, "")
 	got := map[domain.MediaFileID]acquisition.CutoffStatusResponse{}
 	for _, s := range decode[[]acquisition.CutoffStatusResponse](t, rec) {
 		got[s.File] = s
@@ -403,9 +360,9 @@ func TestATranscodedFileStopsUpgradingAndKeepsItsScore(t *testing.T) {
 	f := newSearchFixture(t)
 	f.useScoredProfile(t, cutoffAt2160p)
 	file := f.fileImported(high2160p, parse.QualityWEBDL2160p, domain.OriginDownload)
-	f.deliverScores(t, file)
+	f.app.Deliver(t, file)
 
-	f.deliverScores(t, libraryapi.FileTranscoded{MediaFile: file.MediaFile, Path: "/movies/Movie Title (2024)/Movie Title (2024).mkv"})
+	f.app.Deliver(t, libraryapi.FileTranscoded{MediaFile: file.MediaFile, Path: "/movies/Movie Title (2024)/Movie Title (2024).mkv"})
 
 	status, err := f.cutoffStatus(t, file.MediaFile)
 	if err != nil || status.UpgradesAllowed || status.CFScore != highTierScore {

@@ -3,13 +3,13 @@ package acquisition
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
 	"magpie/internal/acquisition/api"
 	"magpie/internal/domain"
 
+	"github.com/bwees/gusset/apperr"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -56,7 +56,7 @@ type downloadRow struct {
 func (downloadRow) TableName() string { return "acquisition_downloads" }
 
 // ErrDownloadNotFound is an unknown download ID.
-var ErrDownloadNotFound = errors.New("acquisition: download not found")
+var ErrDownloadNotFound = apperr.New(apperr.KindNotFound, "download_not_found", "No such download")
 
 func insertDownload(tx *gorm.DB, d download) error {
 	row, err := toDownloadRow(d)

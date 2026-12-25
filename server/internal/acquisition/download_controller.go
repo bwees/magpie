@@ -1,36 +1,37 @@
 package acquisition
 
 import (
-	"errors"
-	"net/http"
-	"strconv"
+	"context"
 	"time"
 
 	"magpie/internal/acquisition/api"
 	"magpie/internal/domain"
 	"magpie/internal/platform/access"
-	"magpie/internal/platform/httpserver"
-	"magpie/internal/platform/problem"
 	"magpie/internal/platform/settings"
 
-	"github.com/go-fuego/fuego"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/web"
 )
 
-const (
-	pathDownloadID       = "id"
-	pathBlocklistEntryID = "id"
-	queryDeleteData      = "deleteData"
+type DownloadViewer struct{ User domain.Principal }
 
-	TypeDownloadNotFound       problem.Type = "urn:magpie:problem:download-not-found"
-	TypeBlocklistEntryNotFound problem.Type = "urn:magpie:problem:blocklist-entry-not-found"
-)
+type RemoveDownloadRequest struct {
+	ID domain.DownloadID `path:"id"`
+	// DeleteData also deletes the downloaded data.
+	DeleteData bool `query:"deleteData"`
+	User       domain.Principal
+}
+
+type BlocklistEntryByID struct {
+	ID string `path:"id"`
+}
 
 // DownloadResponse is one row of Activity → Downloads. The live fields hold the last poll.
 type DownloadResponse struct {
 	ID          domain.DownloadID  `json:"id"`
 	Title       domain.TitleID     `json:"title"`
 	TitleName   string             `json:"titleName"`
-	Episodes    []domain.EpisodeID `json:"episodes" validate:"required"`
+	Episodes    []domain.EpisodeID `json:"episodes"`
 	ReleaseName string             `json:"releaseName"`
 	Indexer     string             `json:"indexer"`
 	InfoHash    string             `json:"infoHash"`
@@ -47,8 +48,8 @@ type DownloadResponse struct {
 	Trigger     api.SearchTrigger  `json:"trigger"`
 	Override    bool               `json:"override"`
 	GrabbedAt   time.Time          `json:"grabbedAt"`
-	CompletedAt *time.Time         `json:"completedAt,omitempty"`
-	Search      *domain.SearchID   `json:"search,omitempty"`
+	CompletedAt *time.Time         `json:"completedAt,omitzero"`
+	Search      *domain.SearchID   `json:"search,omitzero"`
 }
 
 type BlocklistEntryResponse struct {
@@ -61,12 +62,12 @@ type BlocklistEntryResponse struct {
 	Reason      api.BlocklistReason `json:"reason"`
 	At          time.Time           `json:"at"`
 	// ExpiresAt is null for a permanent entry.
-	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	ExpiresAt *time.Time `json:"expiresAt,omitzero"`
 }
 
 type DownloadOptionsResponse struct {
 	BlockedFilesEnabled    bool     `json:"blockedFilesEnabled"`
-	BlockedPatterns        []string `json:"blockedPatterns" validate:"required"`
+	BlockedPatterns        []string `json:"blockedPatterns"`
 	MetadataTimeoutMinutes int      `json:"metadataTimeoutMinutes"`
 	StalledLimitMinutes    int      `json:"stalledLimitMinutes"`
 	// SeedingMode is the global "after download" mode: SEED_UNTIL_GOALS or DONT_SEED.
@@ -78,7 +79,7 @@ type DownloadOptionsResponse struct {
 
 type DownloadOptionsRequest struct {
 	BlockedFilesEnabled    bool            `json:"blockedFilesEnabled"`
-	BlockedPatterns        []string        `json:"blockedPatterns" validate:"required"`
+	BlockedPatterns        []string        `json:"blockedPatterns"`
 	MetadataTimeoutMinutes int             `json:"metadataTimeoutMinutes"`
 	StalledLimitMinutes    int             `json:"stalledLimitMinutes"`
 	SeedingMode            api.SeedingMode `json:"seedingMode"`
@@ -96,152 +97,84 @@ func NewDownloadController(d *DownloadService, g *access.FileGate) *DownloadCont
 	return &DownloadController{downloads: d, gate: g}
 }
 
-func (c *DownloadController) Register(s *fuego.Server) {
-	tags := fuego.OptionTags(tagAcquisition)
-	downloadPath := fuego.OptionPath(pathDownloadID, "Download ID")
-
-	fuego.Get(s, "/acquisition/downloads", c.list, tags,
-		fuego.OptionOperationID("listDownloads"),
-		fuego.OptionSummary("Downloads still in qBittorrent with their last polled progress, newest first; file managers see their titles' only"))
-	fuego.Delete(s, "/acquisition/downloads/{id}", c.remove, tags, downloadPath,
-		fuego.OptionOperationID("removeDownload"),
-		fuego.OptionSummary("Remove a download from qBittorrent, with its data when deleteData is set (file managers)"),
-		fuego.OptionQueryBool(queryDeleteData, "Also delete the downloaded data"),
-		fuego.OptionDefaultStatusCode(http.StatusNoContent))
-	fuego.Get(s, "/acquisition/blocklist", c.blocklist, tags,
-		fuego.OptionOperationID("listBlocklist"),
-		fuego.OptionSummary("Every blocklist entry, newest first, expired temporary ones included (admin)"))
-	fuego.Delete(s, "/acquisition/blocklist/{id}", c.unblock, tags,
-		fuego.OptionPath(pathBlocklistEntryID, "Blocklist entry ID"),
-		fuego.OptionOperationID("removeBlocklistEntry"),
-		fuego.OptionSummary("Remove a blocklist entry so its release can be grabbed again (admin)"),
-		fuego.OptionDefaultStatusCode(http.StatusNoContent))
-	fuego.Get(s, "/acquisition/download-options", c.options, tags,
-		fuego.OptionOperationID("getDownloadOptions"),
-		fuego.OptionSummary("Blocked-file check, blocked patterns, metadata timeout and stalled limit (admin)"))
-	fuego.Put(s, "/acquisition/download-options", c.setOptions, tags,
-		fuego.OptionOperationID("setDownloadOptions"),
-		fuego.OptionSummary("Change the blocked-file check and download timeouts (admin)"))
+func (c *DownloadController) RegisterRoutes(r *web.Router) {
+	admin, manager := web.Needs(domain.PermissionAdmin), web.Needs(domain.PermissionManageFiles)
+	r.Get("/acquisition/downloads", c.list, web.Route{Access: manager, ID: "listDownloads", Summary: "Downloads still in qBittorrent with their last polled progress, newest first; file managers see their titles' only"})
+	r.Delete("/acquisition/downloads/{id}", c.remove, web.Route{Access: manager, ID: "removeDownload", Summary: "Remove a download from qBittorrent, with its data when deleteData is set (file managers)"})
+	r.Get("/acquisition/blocklist", c.blocklist, web.Route{Access: admin, ID: "listBlocklist", Summary: "Every blocklist entry, newest first, expired temporary ones included (admin)"})
+	r.Delete("/acquisition/blocklist/{id}", c.unblock, web.Route{Access: admin, ID: "removeBlocklistEntry", Summary: "Remove a blocklist entry so its release can be grabbed again (admin)"})
+	r.Get("/acquisition/download-options", c.options, web.Route{Access: admin, ID: "getDownloadOptions", Summary: "Blocked-file check, blocked patterns, metadata timeout and stalled limit (admin)"})
+	r.Put("/acquisition/download-options", c.setOptions, web.Route{Access: admin, ID: "setDownloadOptions", Summary: "Change the blocked-file check and download timeouts (admin)"})
 }
 
-func (c *DownloadController) list(ctx fuego.ContextNoBody) ([]DownloadResponse, error) {
-	views, err := c.downloads.Downloads(ctx.Context())
+func (c *DownloadController) list(ctx context.Context, in DownloadViewer) ([]DownloadResponse, error) {
+	views, err := c.downloads.Downloads(ctx)
 	if err != nil {
 		return nil, err
 	}
-	views, err = access.Filter(ctx.Context(), c.gate, views, func(v DownloadView) domain.TitleID { return v.Title })
-	if err != nil {
-		return nil, err
-	}
+	views, err = access.Filter(ctx, c.gate, in.User, views, func(v DownloadView) domain.TitleID { return v.Title })
 	out := make([]DownloadResponse, 0, len(views))
 	for _, v := range views {
 		out = append(out, downloadResponse(v))
 	}
-	return out, nil
+	return out, err
 }
 
-func (c *DownloadController) remove(ctx fuego.ContextNoBody) (any, error) {
-	if err := access.RequireManager(ctx.Context()); err != nil {
-		return nil, err
-	}
-	id := domain.DownloadID(ctx.PathParam(pathDownloadID))
-	title, err := c.downloads.DownloadTitle(ctx.Context(), id)
+func (c *DownloadController) remove(ctx context.Context, in RemoveDownloadRequest) (gusset.None, error) {
+	title, err := c.downloads.DownloadTitle(ctx, in.ID)
 	if err != nil {
-		return nil, downloadProblem(err)
+		return gusset.None{}, err
 	}
-	if err := c.gate.Require(ctx.Context(), title); err != nil {
-		return nil, err
+	if err := c.gate.Require(ctx, in.User, title); err != nil {
+		return gusset.None{}, err
 	}
-	deleteData, err := strconv.ParseBool(ctx.QueryParam(queryDeleteData))
-	if ctx.QueryParam(queryDeleteData) != "" && err != nil {
-		return nil, problem.New(problem.TypeBadRequest, http.StatusBadRequest, "deleteData must be true or false")
-	}
-	_, err = c.downloads.Remove(ctx.Context(), id, deleteData)
-	return nil, downloadProblem(err)
+	_, err = c.downloads.Remove(ctx, in.ID, in.DeleteData)
+	return gusset.None{}, err
 }
 
-func (c *DownloadController) blocklist(ctx fuego.ContextNoBody) ([]BlocklistEntryResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
-	}
-	views, err := c.downloads.Blocklist(ctx.Context())
-	if err != nil {
-		return nil, err
-	}
+func (c *DownloadController) blocklist(ctx context.Context, _ gusset.None) ([]BlocklistEntryResponse, error) {
+	views, err := c.downloads.Blocklist(ctx)
 	out := make([]BlocklistEntryResponse, 0, len(views))
 	for _, v := range views {
 		out = append(out, blocklistResponse(v))
 	}
-	return out, nil
+	return out, err
 }
 
-func (c *DownloadController) unblock(ctx fuego.ContextNoBody) (any, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
-	}
-	_, err := c.downloads.Unblock(ctx.Context(), ctx.PathParam(pathBlocklistEntryID))
-	return nil, downloadProblem(err)
+func (c *DownloadController) unblock(ctx context.Context, in BlocklistEntryByID) (gusset.None, error) {
+	_, err := c.downloads.Unblock(ctx, in.ID)
+	return gusset.None{}, err
 }
 
-func (c *DownloadController) options(ctx fuego.ContextNoBody) (DownloadOptionsResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return DownloadOptionsResponse{}, err
-	}
-	o, err := c.downloads.Options(ctx.Context())
+func (c *DownloadController) options(ctx context.Context, _ gusset.None) (DownloadOptionsResponse, error) {
+	o, err := c.downloads.Options(ctx)
 	if err != nil {
 		return DownloadOptionsResponse{}, err
 	}
-	seeding, err := c.downloads.SeedingOptions(ctx.Context())
-	if err != nil {
-		return DownloadOptionsResponse{}, err
-	}
-	return downloadOptionsResponse(o, seeding), nil
+	seeding, err := c.downloads.SeedingOptions(ctx)
+	return downloadOptionsResponse(o, seeding), err
 }
 
-func (c *DownloadController) setOptions(ctx fuego.ContextWithBody[DownloadOptionsRequest]) (DownloadOptionsResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return DownloadOptionsResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return DownloadOptionsResponse{}, err
-	}
-	o, seeding, err := c.downloads.SetDownloadSettings(ctx.Context(), DownloadOptions{
-		BlockedFilesEnabled: body.BlockedFilesEnabled,
-		BlockedPatterns:     nonNil(body.BlockedPatterns),
-		MetadataTimeout:     settings.Duration(time.Duration(body.MetadataTimeoutMinutes) * time.Minute),
-		StalledLimit:        settings.Duration(time.Duration(body.StalledLimitMinutes) * time.Minute),
-	}, SeedingOptions{Mode: body.SeedingMode, Goal: SeedingGoal{Ratio: body.SeedRatio, Days: body.SeedDays}})
-	if err != nil {
-		return DownloadOptionsResponse{}, downloadProblem(err)
-	}
-	return downloadOptionsResponse(o, seeding), nil
-}
-
-func downloadProblem(err error) error {
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, ErrDownloadNotFound):
-		return problem.New(TypeDownloadNotFound, http.StatusNotFound, "No such download")
-	case errors.Is(err, ErrBlocklistEntryNotFound):
-		return problem.New(TypeBlocklistEntryNotFound, http.StatusNotFound, "No such blocklist entry")
-	case errors.Is(err, ErrInvalidDownloadOptions), errors.Is(err, ErrInvalidSeedingOptions):
-		return problem.New(problem.TypeBadRequest, http.StatusBadRequest, err.Error())
-	}
-	return qbittorrentProblem(err)
+func (c *DownloadController) setOptions(ctx context.Context, in DownloadOptionsRequest) (DownloadOptionsResponse, error) {
+	o, seeding, err := c.downloads.SetDownloadSettings(ctx, DownloadOptions{
+		BlockedFilesEnabled: in.BlockedFilesEnabled,
+		BlockedPatterns:     in.BlockedPatterns,
+		MetadataTimeout:     settings.Duration(time.Duration(in.MetadataTimeoutMinutes) * time.Minute),
+		StalledLimit:        settings.Duration(time.Duration(in.StalledLimitMinutes) * time.Minute),
+	}, SeedingOptions{Mode: in.SeedingMode, Goal: SeedingGoal{Ratio: in.SeedRatio, Days: in.SeedDays}})
+	return downloadOptionsResponse(o, seeding), err
 }
 
 func downloadResponse(v DownloadView) DownloadResponse {
 	r := DownloadResponse{
-		ID: v.ID, Title: v.Title, TitleName: v.TitleName, Episodes: nonNil(v.Episodes), ReleaseName: v.ReleaseName,
+		ID: v.ID, Title: v.Title, TitleName: v.TitleName, Episodes: v.Episodes, ReleaseName: v.ReleaseName,
 		Indexer: v.Indexer, InfoHash: v.InfoHash, Quality: v.Quality, CFScore: v.CFScore, State: v.State,
 		Progress: v.Progress, SizeBytes: v.SizeBytes, SeedingMode: v.SeedingMode, Trigger: v.Trigger,
 		Override: v.Override, GrabbedAt: v.GrabbedAt, CompletedAt: v.CompletedAt, Search: v.Search,
 	}
 	if v.Live != nil {
 		r.State, r.Progress, r.SpeedBps, r.UploadBps, r.Ratio = v.Live.State, v.Live.Progress, v.Live.SpeedBps, v.Live.UploadBps, v.Live.Ratio
-		r.ETASeconds = int64(v.Live.ETA / time.Second)
+		r.ETASeconds = int64(v.Live.ETA.Std() / time.Second)
 	}
 	return r
 }
@@ -256,7 +189,7 @@ func blocklistResponse(v BlocklistView) BlocklistEntryResponse {
 func downloadOptionsResponse(o DownloadOptions, seeding SeedingOptions) DownloadOptionsResponse {
 	return DownloadOptionsResponse{
 		BlockedFilesEnabled:    o.BlockedFilesEnabled,
-		BlockedPatterns:        nonNil(o.BlockedPatterns),
+		BlockedPatterns:        o.BlockedPatterns,
 		MetadataTimeoutMinutes: int(o.MetadataTimeout.Std() / time.Minute),
 		StalledLimitMinutes:    int(o.StalledLimit.Std() / time.Minute),
 		SeedingMode:            seeding.Mode,

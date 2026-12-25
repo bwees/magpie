@@ -3,6 +3,8 @@ package identity
 import (
 	"sync"
 	"time"
+
+	"github.com/bwees/gusset"
 )
 
 const (
@@ -11,15 +13,16 @@ const (
 	SignInWindow     = 10 * time.Minute
 )
 
-// signInLimiter keeps the times of recent failed sign-ins per client IP.
+// signInLimiter keeps the times of recent failed sign-ins per client IP. secret.Attempts does not fit: it counts
+// each sign-in, and its Forget after a correct one lets a user of Jellyfin guess the password of the admin.
 type signInLimiter struct {
 	mu       sync.Mutex
-	now      func() time.Time
+	clock    *gusset.Clock
 	failures map[string][]time.Time
 }
 
-func newSignInLimiter() *signInLimiter {
-	return &signInLimiter{now: time.Now, failures: map[string][]time.Time{}}
+func newSignInLimiter(clock *gusset.Clock) *signInLimiter {
+	return &signInLimiter{clock: clock, failures: map[string][]time.Time{}}
 }
 
 func (l *signInLimiter) Allowed(ip string) bool {
@@ -31,12 +34,12 @@ func (l *signInLimiter) Allowed(ip string) bool {
 func (l *signInLimiter) Failed(ip string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.failures[ip] = append(l.recent(ip), l.now())
+	l.failures[ip] = append(l.recent(ip), l.clock.Now())
 }
 
 // recent drops failures older than the window and forgets IPs with none left.
 func (l *signInLimiter) recent(ip string) []time.Time {
-	cutoff := l.now().Add(-SignInWindow)
+	cutoff := l.clock.Now().Add(-SignInWindow)
 	kept := l.failures[ip][:0]
 	for _, at := range l.failures[ip] {
 		if at.After(cutoff) {

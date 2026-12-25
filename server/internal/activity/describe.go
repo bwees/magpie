@@ -3,7 +3,6 @@ package activity
 import (
 	"cmp"
 	"fmt"
-	"log/slog"
 	"path/filepath"
 	"strings"
 	"unicode"
@@ -16,7 +15,6 @@ import (
 	identityapi "magpie/internal/identity/api"
 	libraryapi "magpie/internal/library/api"
 	platformapi "magpie/internal/platform/api"
-	"magpie/internal/platform/bus"
 	requestsapi "magpie/internal/requests/api"
 	subtitlesapi "magpie/internal/subtitles/api"
 	transcodeapi "magpie/internal/transcode/api"
@@ -37,7 +35,7 @@ type description struct {
 	subject
 	// Topic groups events about no title, e.g. one agent or one service; TopicName names it.
 	Topic, TopicName string
-	Severity         string
+	Severity         api.Severity
 	Text             string
 	Detail           string
 }
@@ -49,30 +47,19 @@ const (
 	enumSeparator     = "_"
 )
 
-var describers = map[string]func(bus.Event) (description, error){}
+var describers = map[string]func(domain.Message) description{}
 
-// on registers how events of one payload type are described.
+// on registers how events of one type are described.
 func on[T domain.Message](fn func(T) description) {
 	var zero T
-	describers[zero.Type()] = func(ev bus.Event) (description, error) {
-		payload, err := bus.Decode[T](ev)
-		if err != nil {
-			return description{}, err
-		}
-		return fn(payload), nil
-	}
+	describers[zero.Type()] = func(m domain.Message) description { return fn(m.(T)) }
 }
 
-// describe renders ev. An event it can't render keeps its raw type as text.
-func describe(ev bus.Event) description {
-	fn, ok := describers[ev.Type]
-	if !ok {
-		return description{Severity: api.SeverityInfo, Text: ev.Type}
-	}
-	d, err := fn(ev)
-	if err != nil {
-		slog.Warn("activity: rendering event", "type", ev.Type, "event", ev.ID, "error", err)
-		return description{Severity: api.SeverityInfo, Text: ev.Type}
+// describe renders m. An event without a describer keeps its raw type as text.
+func describe(m domain.Message) description {
+	d := description{Text: m.Type()}
+	if render, ok := describers[m.Type()]; ok {
+		d = render(m)
 	}
 	if d.Severity == "" {
 		d.Severity = api.SeverityInfo
@@ -248,6 +235,9 @@ func init() {
 	})
 	on(func(e requestsapi.RequestAvailable) description {
 		return description{subject: titled(e.Title), Text: "Request available"}
+	})
+	on(func(e requestsapi.LastOwnerRemoved) description {
+		return description{subject: titled(e.Title), Text: "Removed from its last library"}
 	})
 	on(func(e requestsapi.IssueReported) description {
 		d := description{subject: titled(e.Title), Text: capitalize(humanize(e.Kind) + " issue reported")}

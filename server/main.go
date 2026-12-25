@@ -1,47 +1,35 @@
 package main
 
 import (
-	"flag"
+	"context"
 	"log/slog"
 	"os"
 
 	"magpie/internal/app"
-	"magpie/internal/platform/httpserver"
+	"magpie/internal/platform/config"
+	"magpie/internal/platform/db"
 	"magpie/internal/platform/restart"
 
-	"go.uber.org/fx"
-	"go.uber.org/fx/fxevent"
+	"github.com/bwees/gusset"
 )
 
 func main() {
-	exportSpec := flag.Bool("open-api", false, "write the OpenAPI spec to "+httpserver.SpecFile+" and exit")
-	flag.Parse()
-
-	mode := httpserver.ModeServe
-	if *exportSpec {
-		mode = httpserver.ModeExportSpec
+	if serves := len(os.Args) == 1 || os.Args[1] == "serve"; serves {
+		// A restore replaces the file, so it must occur before the application opens the database.
+		if err := db.ApplyStagedRestore(context.Background(), config.DataDir()); err != nil {
+			slog.Error("restore the backup", "error", err)
+			os.Exit(1)
+		}
 	}
 
-	var restarter *restart.Restarter
-	fx.New(
-		fx.WithLogger(newFxLogger),
-		fx.Supply(mode),
-		app.Module,
-		fx.Populate(&restarter),
-	).Run()
+	restarts := &restart.Request{}
+	gusset.Main(app.New(restarts))
 
-	if restarter.Requested() {
+	if restarts.Asked() {
 		slog.Info("restarting")
 		if err := restart.Exec(); err != nil {
 			slog.Error("restart failed", "error", err)
 			os.Exit(1)
 		}
 	}
-}
-
-// Keeps fx's wiring chatter at debug while startup errors still surface.
-func newFxLogger() fxevent.Logger {
-	logger := &fxevent.SlogLogger{Logger: slog.Default()}
-	logger.UseLogLevel(slog.LevelDebug)
-	return logger
 }

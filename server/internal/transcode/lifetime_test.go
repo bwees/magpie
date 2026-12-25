@@ -12,7 +12,15 @@ import (
 	"time"
 
 	"magpie/internal/domain"
+	"magpie/internal/platform/apptest"
+	"magpie/internal/platform/config"
+	"magpie/internal/platform/db"
+	"magpie/internal/platform/settings"
 	"magpie/internal/transcode/api/agentproto"
+
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/gussettest"
+	"github.com/bwees/gusset/web"
 )
 
 const (
@@ -36,7 +44,8 @@ const (
 	shortIdle          = 4 * shortServerTimeout
 	agentPause         = 2 * shortServerTimeout
 	slowPauses         = 3
-	slowReadChunk      = 1 << 20
+	// slowReadChunk is large enough for the kernel to open the window of the server again after each read.
+	slowReadChunk = 4 << 20
 )
 
 var (
@@ -123,9 +132,17 @@ func TestStopBreaksOffAStalledUpload(t *testing.T) {
 	f.transferEnds(TransferHolder{Job: spec.Job, Direction: DirectionOutput})
 }
 
-func TestASlowDownloadThatKeepsMovingFinishes(t *testing.T) {
+// The test kit stops the server at the end, and fails the test if a request is still open after 20 seconds.
+func TestTheServerStopsWithoutAWaitForATransfer(t *testing.T) {
 	f := newFixture(t)
-	f.withServerTimeouts(shortServerTimeout)
+	a, spec := f.leaseLargeSource()
+	f.open(a.id, http.MethodGet, spec.Source.URL, nil, nil)
+	f.stalledIn(downloadWrite)
+	a.answersClose()
+}
+
+func TestASlowDownloadThatKeepsMovingFinishes(t *testing.T) {
+	f := startFixture(t, withShortServerTimeouts)
 	f.transfers.idle = shortIdle
 	a, spec := f.leaseLargeSource()
 
@@ -172,8 +189,7 @@ func TestAnUploadThatStopsMovingIsCutAfterTheIdleTimeout(t *testing.T) {
 }
 
 func TestASlowUploadThatKeepsMovingFinishes(t *testing.T) {
-	f := newFixture(t)
-	f.withServerTimeouts(shortServerTimeout)
+	f := startFixture(t, withShortServerTimeouts)
 	f.transfers.idle = shortIdle
 	a, spec := f.leaseLargeSource()
 
@@ -205,6 +221,20 @@ func TestASlowUploadThatKeepsMovingFinishes(t *testing.T) {
 	}
 }
 
+// withShortServerTimeouts is apptest.New with short time limits of the web server, and without a sign-in.
+func withShortServerTimeouts(t testing.TB, migrations []db.MigrationSet, constructors ...any) *apptest.App {
+	build := func(c config.Config) gusset.App {
+		return gusset.App{Modules: []gusset.Module{web.Module(c.Web), {Name: "magpie", Layers: gusset.Layers{"test": append([]any{
+			db.OpenWriter, apptest.Value(append([]db.MigrationSet{db.PlatformMigrations()}, migrations...)), db.New, settings.NewStore,
+		}, constructors...)}}}}
+	}
+	configure := func(c *config.Config) {
+		apptest.Configure(t)(c)
+		c.Web.ReadTimeout, c.Web.WriteTimeout = shortServerTimeout, shortServerTimeout
+	}
+	return &apptest.App{App: gussettest.New(t, build, gussettest.Options[config.Config]{Config: configure})}
+}
+
 // leaseLargeSource leases one agent the job of a source far larger than the socket buffers.
 func (f *fixture) leaseLargeSource() (*testAgent, agentproto.JobSpec) {
 	f.t.Helper()
@@ -227,11 +257,11 @@ func (f *fixture) stalledPut(agent domain.AgentID, job domain.JobID, body io.Rea
 
 // putStream uploads body as the first chunk of an output of length bytes.
 func (f *fixture) putStream(agent domain.AgentID, job domain.JobID, body io.Reader, length int) (*http.Response, error) {
-	req, err := http.NewRequest(http.MethodPut, f.server.URL+agentproto.OutputPath(job), body)
+	req, err := http.NewRequest(http.MethodPut, f.app.URL()+agentproto.OutputPath(job), body)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set(agentproto.HeaderAuthorization, agentproto.BearerPrefix+testSecret)
+	req.Header.Set(agentproto.HeaderAuthorization, agentproto.BearerPrefix+apptest.AgentSecret)
 	req.Header.Set(agentproto.HeaderAgentID, string(agent))
 	req.Header.Set(agentproto.HeaderUploadOffset, "0")
 	req.Header.Set(agentproto.HeaderUploadLength, strconv.Itoa(length))

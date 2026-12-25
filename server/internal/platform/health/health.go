@@ -10,26 +10,29 @@ import (
 	"time"
 
 	platformapi "magpie/internal/platform/api"
-	"magpie/internal/platform/bus"
 	"magpie/internal/platform/db"
 	"magpie/internal/platform/owner"
 	"magpie/internal/platform/settings"
 
-	"go.uber.org/fx"
+	"github.com/bwees/gusset"
 )
 
-type Status string
+type HealthStatus string
+
+func (HealthStatus) Values() []HealthStatus {
+	return []HealthStatus{StatusUnknown, StatusHealthy, StatusUnhealthy, StatusNotConfigured}
+}
 
 const (
-	StatusUnknown       Status = "UNKNOWN"
-	StatusHealthy       Status = "HEALTHY"
-	StatusUnhealthy     Status = "UNHEALTHY"
-	StatusNotConfigured Status = "NOT_CONFIGURED"
+	StatusUnknown       HealthStatus = "UNKNOWN"
+	StatusHealthy       HealthStatus = "HEALTHY"
+	StatusUnhealthy     HealthStatus = "UNHEALTHY"
+	StatusNotConfigured HealthStatus = "NOT_CONFIGURED"
 )
 
 const (
-	probeTimeout = 10 * time.Second
-	probesGroup  = `group:"health_probes"`
+	CheckInterval = time.Minute
+	probeTimeout  = 10 * time.Second
 )
 
 var (
@@ -59,15 +62,13 @@ type Probe interface {
 	Probe(ctx context.Context, conns settings.Connections) (Result, error)
 }
 
-// AsProbe provides constructor's Probe to the checker.
-func AsProbe(constructor any) any {
-	return fx.Annotate(constructor, fx.As(new(Probe)), fx.ResultTags(probesGroup))
-}
+// Probes has the probe of each service.
+type Probes []Probe
 
 // Check is the outcome of one probe. CheckedAt is zero until the service is probed in this process.
 type Check struct {
 	Service   platformapi.Service
-	Status    Status
+	Status    HealthStatus
 	Version   string
 	Detail    string
 	Error     string
@@ -75,34 +76,40 @@ type Check struct {
 }
 
 // statusKey keeps each service's last status, so a flip is detected across restarts.
-var statusKey = settings.NewKey(owner.Platform, "health", map[platformapi.Service]Status{})
+var statusKey = settings.NewKey(owner.Platform, "health", map[platformapi.Service]HealthStatus{})
+
+// CheckService probes one service in the background.
+type CheckService struct {
+	Service platformapi.Service `json:"service"`
+}
 
 type Checker struct {
 	db     *db.DB
-	bus    *bus.Bus
+	events *gusset.Events
 	store  *settings.Store
+	clock  *gusset.Clock
 	probes map[platformapi.Service]Probe
-	now    func() time.Time
 
 	mu     sync.Mutex
 	latest map[platformapi.Service]Check
 }
 
-type CheckerParams struct {
-	fx.In
-
-	DB     *db.DB
-	Bus    *bus.Bus
-	Store  *settings.Store
-	Probes []Probe `group:"health_probes"`
+func NewChecker(d *db.DB, events *gusset.Events, store *settings.Store, clock *gusset.Clock, probes Probes) *Checker {
+	byService := make(map[platformapi.Service]Probe, len(probes))
+	for _, probe := range probes {
+		byService[probe.Service()] = probe
+	}
+	return &Checker{db: d, events: events, store: store, clock: clock, probes: byService, latest: map[platformapi.Service]Check{}}
 }
 
-func NewChecker(p CheckerParams) *Checker {
-	probes := make(map[platformapi.Service]Probe, len(p.Probes))
-	for _, probe := range p.Probes {
-		probes[probe.Service()] = probe
-	}
-	return &Checker{db: p.DB, bus: p.Bus, store: p.Store, probes: probes, now: time.Now, latest: map[platformapi.Service]Check{}}
+func (c *Checker) RegisterHandlers(h *gusset.Handlers) {
+	h.Every(CheckInterval, c.CheckAll)
+	h.Job(c.checkService, gusset.HandlerOptions{Attempts: 3})
+}
+
+func (c *Checker) checkService(ctx context.Context, job CheckService) error {
+	_, err := c.Check(ctx, job.Service)
+	return err
 }
 
 // Check probes one service's stored config, records its status and publishes ServiceHealthChanged if it flipped.
@@ -135,7 +142,7 @@ func (c *Checker) ProbeDraft(ctx context.Context, service platformapi.Service, c
 	defer cancel()
 	result, err := probe.Probe(probeCtx, conns)
 
-	check := Check{Service: service, CheckedAt: c.now()}
+	check := Check{Service: service, CheckedAt: c.clock.Now()}
 	switch {
 	case errors.Is(err, ErrNotConfigured):
 		check.Status = StatusNotConfigured
@@ -197,7 +204,7 @@ func (c *Checker) record(ctx context.Context, check Check) error {
 		return nil
 	}
 	return c.db.Write(ctx, func(ctx context.Context) error {
-		stored, err := statusKey.GetTx(c.db.Conn(ctx))
+		stored, err := statusKey.Get(ctx, c.store)
 		if err != nil {
 			return err
 		}
@@ -207,11 +214,11 @@ func (c *Checker) record(ctx context.Context, check Check) error {
 		}
 		next := maps.Clone(stored)
 		next[check.Service] = check.Status
-		if err := statusKey.SetTx(ctx, next); err != nil {
+		if err := statusKey.Set(ctx, c.store, next); err != nil {
 			return err
 		}
 		if changed, flipped := flip(previous, check); flipped {
-			return c.bus.Publish(ctx, bus.EventOf(changed))
+			return c.events.Publish(ctx, changed)
 		}
 		return nil
 	})
@@ -219,7 +226,7 @@ func (c *Checker) record(ctx context.Context, check Check) error {
 
 // flip treats a service as healthy until a probe says otherwise: the first failure publishes, the first
 // success after a failure publishes, and an unconfigured service never does.
-func flip(previous Status, check Check) (platformapi.ServiceHealthChanged, bool) {
+func flip(previous HealthStatus, check Check) (platformapi.ServiceHealthChanged, bool) {
 	changed := platformapi.ServiceHealthChanged{Service: check.Service, Healthy: check.Status == StatusHealthy, Error: check.Error}
 	switch check.Status {
 	case StatusUnhealthy:

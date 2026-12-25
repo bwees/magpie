@@ -5,56 +5,14 @@ import (
 	"time"
 
 	"magpie/internal/domain"
-	"magpie/internal/platform/bus"
 	"magpie/internal/platform/db"
 	"magpie/internal/subtitles/api"
 	"magpie/internal/subtitles/api/contracttest"
-
-	"github.com/mikestefanello/backlite"
 )
 
-var (
-	NewLibraryHandler          = newLibraryHandler
-	NewIssueActionHandler      = newIssueActionHandler
-	NewLanguagesChangedHandler = newLanguagesChangedHandler
-	NewWhisperHandler          = newWhisperHandler
-)
-
-func SetClock(s *Service, now func() time.Time) { s.now = now }
-
-// RunTask runs a queued task as its queue would. It reports false for a task of another queue.
-func RunTask(ctx context.Context, s *Service, task backlite.Task) (bool, error) {
-	switch t := task.(type) {
-	case searchTask:
-		return true, s.searchFile(ctx, t.MediaFile, t.Priority)
-	case downloadsTask:
-		return true, s.drainDownloads(ctx)
-	case sweepTask:
-		return true, s.sweep(ctx)
-	case recomputeTask:
-		return true, s.recompute(ctx, t)
-	case removeSidecarsTask:
-		return true, s.removeSidecars(ctx, t.Paths)
-	}
-	return false, nil
-}
-
-func SweepTask() backlite.Task { return sweepTask{} }
-
-func IsRecompute(task backlite.Task) bool {
-	_, ok := task.(recomputeTask)
-	return ok
-}
-
-// IsSearch reports whether a task searches the given file.
-func IsSearch(task backlite.Task, file domain.MediaFileID) bool {
-	t, ok := task.(searchTask)
-	return ok && t.MediaFile == file
-}
-
-// Handle runs a bus handler on one message in its own transaction, as the dispatcher would.
-func Handle(ctx context.Context, d *db.DB, h bus.Handler, m domain.Message) error {
-	return d.Write(ctx, func(ctx context.Context) error { return h.Handle(ctx, bus.EventOf(m)) })
+// Search runs a search without its job, so that a test can cancel it.
+func (s *Service) Search(ctx context.Context, file domain.MediaFileID) error {
+	return s.searchFile(ctx, SearchFile{MediaFile: file, Priority: PriorityImport})
 }
 
 // SeedQuota stores what OpenSubtitles last said about the daily quota.

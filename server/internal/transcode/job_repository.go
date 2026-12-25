@@ -13,6 +13,7 @@ import (
 	"magpie/internal/transcode/api"
 	"magpie/internal/transcode/api/agentproto"
 
+	"github.com/bwees/gusset/apperr"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -36,6 +37,10 @@ const (
 	ExcludeTitle      ExclusionScope = "TITLE"
 	ExcludeRootFolder ExclusionScope = "ROOT_FOLDER"
 )
+
+func (ExclusionScope) Values() []ExclusionScope {
+	return []ExclusionScope{ExcludeTitle, ExcludeRootFolder}
+}
 
 // agentHeld are the states in which an agent holds the job and must heartbeat it.
 var agentHeld = []api.JobState{api.StateLeased, api.StateFetching, api.StateEncoding, api.StateChecking, api.StateUploading}
@@ -193,7 +198,7 @@ type skipRow struct {
 
 func (skipRow) TableName() string { return skipsTable }
 
-var ErrJobNotFound = errors.New("transcode: job not found")
+var ErrJobNotFound = apperr.New(apperr.KindNotFound, "job_not_found", "no such job")
 
 // JobRepository stores jobs, their attempts, eligible files and skips. It is Transcode's api.Reader.
 type JobRepository struct {
@@ -210,9 +215,6 @@ func NewJobRepository(d *db.DB, agents *AgentRepository, store *settings.Store) 
 
 func (r *JobRepository) Job(ctx context.Context, id domain.JobID) (api.Job, error) {
 	row, err := jobIn(r.db.Conn(ctx), id)
-	if errors.Is(err, ErrJobNotFound) {
-		return api.Job{}, api.ErrNotFound
-	}
 	return row.job(), err
 }
 

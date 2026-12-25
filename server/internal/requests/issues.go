@@ -3,7 +3,6 @@ package requests
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -12,27 +11,21 @@ import (
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	"magpie/internal/requests/api"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 var (
-	ErrCannotReport   = errors.New("requests: reporting issues is turned off for this user")
-	ErrNotReporter    = errors.New("requests: only the reporter or an admin may do this")
-	ErrInvalidIssue   = errors.New("requests: invalid issue")
-	ErrIssueStatus    = errors.New("requests: not allowed in this issue status")
-	ErrUnknownAction  = errors.New("requests: unknown issue action")
-	ErrHiddenReporter = errors.New("requests: other users' issues are hidden")
+	ErrCannotReport   = apperr.Forbidden("reporting issues is turned off for you")
+	ErrNotReporter    = apperr.Forbidden("only the reporter or an admin can do this")
+	ErrInvalidIssue   = apperr.New(apperr.KindInvalid, "", "the issue is not valid")
+	ErrIssueNotFound  = apperr.New(apperr.KindNotFound, "issue_not_found", "no such issue")
+	ErrIssueStatus    = apperr.New(apperr.KindConflict, "issue_status", "not allowed in this issue status")
+	ErrHiddenReporter = apperr.Forbidden("you can only see your own issues")
+	// ErrImportWaiting rejects a REGRAB while a download for the issue's items waits for the user to map its
+	// import. The admin either maps it or asks again to remove it first.
+	ErrImportWaiting = apperr.New(apperr.KindConflict, "import_waiting", "a download is waiting for its files to be mapped")
 )
-
-// ImportWaitingError rejects a REGRAB while a download for the issue's items waits for the user to map
-// its import. The admin either maps it or asks again to remove it first.
-type ImportWaitingError struct {
-	Download    domain.DownloadID
-	ReleaseName string
-}
-
-func (e ImportWaitingError) Error() string {
-	return fmt.Sprintf("requests: %s is waiting for its files to be mapped", e.ReleaseName)
-}
 
 var issueKinds = []string{api.IssueKindVideo, api.IssueKindAudio, api.IssueKindSubtitle, api.IssueKindOther}
 
@@ -99,7 +92,7 @@ func (s *Service) Report(ctx context.Context, viewer domain.Principal, in NewIss
 		Kind:      in.Kind,
 		Text:      in.Text,
 		Status:    api.IssueStatusOpen,
-		CreatedAt: s.now().UTC(),
+		CreatedAt: s.clock.Now().UTC(),
 	}
 	err = s.db.Write(ctx, func(ctx context.Context) error {
 		if err := s.repo.saveIssue(ctx, row); err != nil {
@@ -116,13 +109,13 @@ func (s *Service) Report(ctx context.Context, viewer domain.Principal, in NewIss
 func (s *Service) checkNewIssue(ctx context.Context, in NewIssue) (NewIssue, error) {
 	in.Text = strings.TrimSpace(in.Text)
 	if in.Text == "" {
-		return in, fmt.Errorf("%w: describe the problem", ErrInvalidIssue)
+		return in, ErrInvalidIssue.With("describe the problem")
 	}
 	if !slices.Contains(issueKinds, in.Kind) {
-		return in, fmt.Errorf("%w: kind must be one of %s", ErrInvalidIssue, strings.Join(issueKinds, ", "))
+		return in, ErrInvalidIssue.With("kind must be one of %s", strings.Join(issueKinds, ", "))
 	}
 	if _, err := s.catalog.Title(ctx, in.Title); errors.Is(err, catalogapi.ErrNotFound) {
-		return in, fmt.Errorf("%w: unknown title %s", ErrInvalidIssue, in.Title)
+		return in, ErrInvalidIssue.With("unknown title %s", in.Title)
 	} else if err != nil {
 		return in, err
 	}
@@ -131,7 +124,7 @@ func (s *Service) checkNewIssue(ctx context.Context, in NewIssue) (NewIssue, err
 	}
 	episode, err := s.catalog.Episode(ctx, *in.Episode)
 	if errors.Is(err, catalogapi.ErrNotFound) || (err == nil && episode.Title != in.Title) {
-		return in, fmt.Errorf("%w: episode %s isn't in this title", ErrInvalidIssue, *in.Episode)
+		return in, ErrInvalidIssue.With("episode %s isn't in this title", *in.Episode)
 	}
 	return in, err
 }
@@ -188,7 +181,7 @@ func (s *Service) visibleIssue(ctx context.Context, viewer domain.Principal, id 
 		return IssueView{}, err
 	}
 	if !seesEveryone(viewer) && view.User != viewer.User {
-		return IssueView{}, api.ErrNotFound
+		return IssueView{}, ErrIssueNotFound
 	}
 	return view, nil
 }
@@ -197,9 +190,9 @@ func (s *Service) visibleIssue(ctx context.Context, viewer domain.Principal, id 
 func (s *Service) Comment(ctx context.Context, viewer domain.Principal, id domain.IssueID, body string) (CommentView, error) {
 	body = strings.TrimSpace(body)
 	if body == "" {
-		return CommentView{}, fmt.Errorf("%w: the comment is empty", ErrInvalidIssue)
+		return CommentView{}, ErrInvalidIssue.With("the comment is empty")
 	}
-	row := commentRow{ID: domain.NewID[CommentID](), IssueID: id, UserID: viewer.User, Body: body, CreatedAt: s.now().UTC()}
+	row := commentRow{ID: domain.NewID[CommentID](), IssueID: id, UserID: viewer.User, Body: body, CreatedAt: s.clock.Now().UTC()}
 	err := s.db.Write(ctx, func(ctx context.Context) error {
 		issue, err := s.ownedIssue(ctx, viewer, id)
 		if err != nil {
@@ -229,16 +222,16 @@ func (s *Service) ownedIssue(ctx context.Context, viewer domain.Principal, id do
 	case seesEveryone(viewer):
 		return issueRow{}, ErrNotReporter
 	default:
-		return issueRow{}, api.ErrNotFound
+		return issueRow{}, ErrIssueNotFound
 	}
 }
 
 // RequestAction asks the owning context to fix an open issue. A REGRAB while a download for the issue's
-// items waits for its import to be mapped is an ImportWaitingError, unless waitingRemoved says the admin
+// items waits for its import to be mapped is an ErrImportWaiting, unless waitingRemoved says the admin
 // removed it (Remove & blocklist) first; Acquisition may not have dropped it yet, so the event names it.
 func (s *Service) RequestAction(ctx context.Context, id domain.IssueID, action string, waitingRemoved bool) (IssueView, error) {
 	if !slices.Contains(issueActions, action) {
-		return IssueView{}, fmt.Errorf("%w: %s", ErrUnknownAction, action)
+		return IssueView{}, ErrInvalidIssue.With("unknown issue action %s", action)
 	}
 	issue, err := s.repo.issue(ctx, id)
 	if err != nil {
@@ -251,7 +244,7 @@ func (s *Service) RequestAction(ctx context.Context, id domain.IssueID, action s
 			return IssueView{}, err
 		}
 		if len(waiting) > 0 && !waitingRemoved {
-			return IssueView{}, ImportWaitingError{Download: waiting[0].ID, ReleaseName: waiting[0].ReleaseName}
+			return IssueView{}, ErrImportWaiting.With("%s is waiting for its files to be mapped", waiting[0].ReleaseName)
 		}
 		for _, d := range waiting {
 			requested.RemovedDownloads = append(requested.RemovedDownloads, d.ID)
@@ -263,7 +256,7 @@ func (s *Service) RequestAction(ctx context.Context, id domain.IssueID, action s
 			return err
 		}
 		if row.Status != api.IssueStatusOpen {
-			return fmt.Errorf("%w: issue is %s", ErrIssueStatus, row.Status)
+			return ErrIssueStatus.With("issue is %s", row.Status)
 		}
 		row.Status, row.PendingAction = api.IssueStatusActionPending, &action
 		if err := s.repo.saveIssue(ctx, row); err != nil {
@@ -304,7 +297,7 @@ func (s *Service) Resolve(ctx context.Context, viewer domain.Principal, id domai
 			return err
 		}
 		if issue.Status == api.IssueStatusResolved {
-			return fmt.Errorf("%w: issue is already resolved", ErrIssueStatus)
+			return ErrIssueStatus.With("issue is already resolved")
 		}
 		return s.resolve(ctx, issue, string(viewer.User))
 	})
@@ -315,7 +308,7 @@ func (s *Service) Resolve(ctx context.Context, viewer domain.Principal, id domai
 }
 
 func (s *Service) resolve(ctx context.Context, issue issueRow, by string) error {
-	now := s.now().UTC()
+	now := s.clock.Now().UTC()
 	issue.Status, issue.ResolvedAt, issue.ResolvedBy = api.IssueStatusResolved, &now, &by
 	if err := s.repo.saveIssue(ctx, issue); err != nil {
 		return err

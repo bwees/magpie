@@ -2,16 +2,16 @@ package health
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
 
 	platformapi "magpie/internal/platform/api"
-	"magpie/internal/platform/bus"
+	"magpie/internal/platform/apptest"
 	"magpie/internal/platform/db"
-	"magpie/internal/platform/db/dbtest"
 	"magpie/internal/platform/settings"
+
+	"github.com/bwees/gusset"
 )
 
 const testVersion = "5.2.1"
@@ -30,41 +30,24 @@ func (p *scriptedProbe) Probe(context.Context, settings.Connections) (Result, er
 	return p.result, p.err
 }
 
-func newChecker(t *testing.T, probes ...Probe) (*Checker, *db.DB) {
+// newChecker starts the application, which probes each service one time.
+func newChecker(t *testing.T, probes ...Probe) (*Checker, *apptest.App) {
 	t.Helper()
-	d := dbtest.Open(t)
-	return NewChecker(CheckerParams{DB: d, Bus: bus.New(), Store: settings.NewStore(d), Probes: probes}), d
-}
-
-func published(t *testing.T, d *db.DB) []platformapi.ServiceHealthChanged {
-	t.Helper()
-	var payloads []string
-	err := d.Conn(context.Background()).Table("platform_outbox").
-		Where("type = ?", platformapi.TypeServiceHealthChanged).Order("seq").Pluck("payload", &payloads).Error
-	if err != nil {
-		t.Fatal(err)
-	}
-	events := make([]platformapi.ServiceHealthChanged, 0, len(payloads))
-	for _, p := range payloads {
-		var ev platformapi.ServiceHealthChanged
-		if err := json.Unmarshal([]byte(p), &ev); err != nil {
-			t.Fatal(err)
-		}
-		events = append(events, ev)
-	}
-	return events
+	a := apptest.New(t, []db.MigrationSet{}, NewChecker, apptest.Value(append(Probes{}, probes...)))
+	a.Settle()
+	return a.Get[*Checker](), a
 }
 
 func TestServiceHealthChangedIsPublishedOnlyWhenHealthFlips(t *testing.T) {
 	probe := &scriptedProbe{service: platformapi.ServiceQBittorrent}
-	checker, d := newChecker(t, probe)
+	checker, a := newChecker(t, probe)
 	ctx := context.Background()
 
 	steps := []struct {
 		name   string
 		result Result
 		err    error
-		want   Status
+		want   HealthStatus
 	}{
 		{"first healthy probe", Result{Version: testVersion}, nil, StatusHealthy},
 		{"still healthy", Result{Version: testVersion}, nil, StatusHealthy},
@@ -88,24 +71,24 @@ func TestServiceHealthChangedIsPublishedOnlyWhenHealthFlips(t *testing.T) {
 		{Service: platformapi.ServiceQBittorrent, Healthy: false, Error: errRefused.Error()},
 		{Service: platformapi.ServiceQBittorrent, Healthy: true},
 	}
-	if got := published(t, d); !slices.Equal(got, want) {
+	if got := a.Events[platformapi.ServiceHealthChanged](); !slices.Equal(got, want) {
 		t.Errorf("published %+v, want %+v", got, want)
 	}
 }
 
 func TestAFlipIsDetectedAcrossRestarts(t *testing.T) {
 	probe := &scriptedProbe{service: platformapi.ServiceJellyfin, err: errRefused}
-	checker, d := newChecker(t, probe)
+	checker, a := newChecker(t, probe)
 	ctx := context.Background()
 	if _, err := checker.Check(ctx, probe.service); err != nil {
 		t.Fatal(err)
 	}
 
-	restarted := NewChecker(CheckerParams{DB: d, Bus: bus.New(), Store: settings.NewStore(d), Probes: []Probe{probe}})
+	restarted := NewChecker(a.DB(), a.Get[*gusset.Events](), a.Get[*settings.Store](), a.Get[*gusset.Clock](), Probes{probe})
 	if _, err := restarted.Check(ctx, probe.service); err != nil {
 		t.Fatal(err)
 	}
-	if got := published(t, d); len(got) != 1 {
+	if got := a.Events[platformapi.ServiceHealthChanged](); len(got) != 1 {
 		t.Errorf("published %d events for one outage across a restart, want 1", len(got))
 	}
 }
@@ -147,9 +130,14 @@ func TestCheckRejectsAServiceWithoutAProbe(t *testing.T) {
 }
 
 func TestProbeDraftRecordsAndPublishesNothing(t *testing.T) {
-	probe := &scriptedProbe{service: platformapi.ServiceProwlarr, err: errRefused}
-	checker, d := newChecker(t, probe)
+	probe := &scriptedProbe{service: platformapi.ServiceProwlarr}
+	checker, a := newChecker(t, probe)
 	ctx := context.Background()
+	before, err := checker.Latest(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe.err = errRefused
 
 	check, err := checker.ProbeDraft(ctx, probe.service, settings.Connections{})
 	if err != nil {
@@ -158,16 +146,10 @@ func TestProbeDraftRecordsAndPublishesNothing(t *testing.T) {
 	if check.Status != StatusUnhealthy || check.Error != errRefused.Error() {
 		t.Errorf("draft check = %+v, want UNHEALTHY with the probe error", check)
 	}
-	checks, err := checker.Latest(ctx)
-	if err != nil {
-		t.Fatal(err)
+	if after, err := checker.Latest(ctx); err != nil || !slices.Equal(after, before) {
+		t.Errorf("status = %+v, %v after a draft probe, want %+v", after, err, before)
 	}
-	for _, latest := range checks {
-		if latest.Status != StatusUnknown {
-			t.Errorf("%s status = %s after a draft probe, want UNKNOWN", latest.Service, latest.Status)
-		}
-	}
-	if got := published(t, d); len(got) != 0 {
+	if got := a.Events[platformapi.ServiceHealthChanged](); len(got) != 0 {
 		t.Errorf("a draft probe published %+v", got)
 	}
 }

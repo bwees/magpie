@@ -1,104 +1,86 @@
 package identity
 
 import (
-	"errors"
+	"context"
 	"net/http"
+	"slices"
 	"strings"
-	"time"
 
 	"magpie/internal/domain"
-	"magpie/internal/platform/httpserver"
-	"magpie/internal/platform/problem"
+
+	"github.com/bwees/gusset/apperr"
+	"github.com/bwees/gusset/session"
+	"github.com/bwees/gusset/web"
 )
 
 const (
 	SessionCookie = "magpie_session"
 
-	cookiePath           = "/"
-	forwardedProtoHeader = "X-Forwarded-Proto"
-	httpsScheme          = "https"
-
-	apiPathPrefix  = httpserver.APIPrefix + "/"
-	identityPrefix = httpserver.APIPrefix + "/identity"
-	setupAdminPath = identityPrefix + setupAdminRoute
-	signInPrefix   = identityPrefix + signInRoutePrefix
+	apiPrefix = "/api/"
 )
 
-// Middleware gates the API on setup, resolves the session cookie into the request's principal and
-// answers 401 for routes that need a session. Paths outside /api, health and self-authenticated paths
-// pass through untouched.
-func (s *Service) Middleware(next http.Handler) http.Handler {
+var (
+	errSetupRequired = apperr.New(apperr.KindConflict, "setup_required", "create the local admin first")
+	errDisabled      = apperr.Unauthorized("sign in first")
+)
+
+// beforeSetup are the paths that work without an admin, each with the paths below it. The transcode agents
+// have their own secret.
+var beforeSetup = []string{
+	"/api/identity/setup/admin",
+	"/api/openapi.json",
+	"/api/transcode/agents/ws",
+	"/api/transcode/agents/jobs",
+}
+
+// SignIn finds the user of a request from the session cookie.
+type SignIn struct {
+	sessions *session.Sessions[Session]
+}
+
+func NewSignIn(sessions *session.Sessions[Session]) *SignIn { return &SignIn{sessions: sessions} }
+
+func (s *SignIn) RegisterInputs(in *web.Inputs) { in.SignIn(s.user, web.Cookie(SessionCookie)) }
+
+func (s *SignIn) user(ctx context.Context, r *http.Request) (domain.Principal, error) {
+	found, err := s.sessions.Find(ctx, web.Token(r, SessionCookie))
+	if err != nil {
+		return domain.Principal{}, err
+	}
+	if found.User.Disabled {
+		return domain.Principal{}, errDisabled
+	}
+	user := found.User.user()
+	return domain.Principal{User: user.ID, Admin: user.IsAdmin(), Permissions: user.Permissions}, nil
+}
+
+// SetupGate refuses the API until an admin exists.
+type SetupGate struct {
+	service *Service
+}
+
+func NewSetupGate(service *Service) *SetupGate { return &SetupGate{service: service} }
+
+func (g *SetupGate) RegisterMiddleware(m *web.Middleware) { m.Use(g.requireAdmin) }
+
+func (g *SetupGate) requireAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		path := r.URL.Path
-		if !strings.HasPrefix(path, apiPathPrefix) || path == httpserver.HealthPath ||
-			httpserver.AnyCovers(s.selfAuthenticated, path) {
-			next.ServeHTTP(w, r)
-			return
-		}
-
-		ctx := r.Context()
-		required, err := s.SetupRequired(ctx)
-		if err != nil {
-			problem.Write(w, r, err)
-			return
-		}
-		if required && path != setupAdminPath {
-			problem.Write(w, r, problem.New(TypeSetupRequired, http.StatusConflict, "create the local admin first"))
-			return
-		}
-
-		if cookie, err := r.Cookie(SessionCookie); err == nil {
-			active, err := s.Authenticate(ctx, cookie.Value)
-			switch {
-			case errors.Is(err, ErrNoSession):
-				clearSessionCookie(w, r)
-			case err != nil:
-				problem.Write(w, r, err)
+		if needsAdmin(r.URL.Path) {
+			required, err := g.service.SetupRequired(r.Context())
+			if err == nil && required {
+				err = errSetupRequired
+			}
+			if err != nil {
+				web.WriteError(w, r, err)
 				return
-			default:
-				if active.Renewed {
-					setSessionCookie(w, r, cookie.Value, active.ExpiresAt)
-				}
-				ctx = domain.WithPrincipal(ctx, active.Principal)
 			}
 		}
-
-		if _, signedIn := domain.PrincipalFrom(ctx); !signedIn && !isPublic(path) {
-			problem.Write(w, r, problem.New(problem.TypeUnauthorized, http.StatusUnauthorized, "sign in first"))
-			return
-		}
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, r)
 	})
 }
 
-// isPublic lists the routes anyone may call: setup and the sign-in flows.
-func isPublic(path string) bool {
-	return path == setupAdminPath || strings.HasPrefix(path, signInPrefix)
-}
-
-func setSessionCookie(w http.ResponseWriter, r *http.Request, token string, expires time.Time) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     SessionCookie,
-		Value:    token,
-		Path:     cookiePath,
-		Expires:  expires,
-		HttpOnly: true,
-		Secure:   isHTTPS(r),
-		SameSite: http.SameSiteLaxMode,
+func needsAdmin(path string) bool {
+	return strings.HasPrefix(path, apiPrefix) && !slices.ContainsFunc(beforeSetup, func(open string) bool {
+		return path == open || strings.HasPrefix(path, open+"/")
 	})
-}
-
-func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
-	http.SetCookie(w, &http.Cookie{
-		Name:     SessionCookie,
-		Path:     cookiePath,
-		MaxAge:   -1,
-		HttpOnly: true,
-		Secure:   isHTTPS(r),
-		SameSite: http.SameSiteLaxMode,
-	})
-}
-
-func isHTTPS(r *http.Request) bool {
-	return r.TLS != nil || strings.EqualFold(r.Header.Get(forwardedProtoHeader), httpsScheme)
 }

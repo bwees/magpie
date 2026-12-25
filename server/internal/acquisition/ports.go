@@ -8,6 +8,8 @@ import (
 
 	"magpie/internal/acquisition/api"
 	"magpie/internal/domain"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 // Prowlarr is implemented by internal/adapters/prowlarr.
@@ -46,6 +48,10 @@ const (
 	PrivacyPrivate     IndexerPrivacy = "PRIVATE"
 )
 
+func (IndexerPrivacy) Values() []IndexerPrivacy {
+	return []IndexerPrivacy{PrivacyPublic, PrivacySemiPrivate, PrivacyPrivate}
+}
+
 // ProwlarrHealth is Prowlarr's view of one indexer.
 type ProwlarrHealth struct {
 	// Error is set while the indexer is failing: Prowlarr backed it off after repeated failures,
@@ -67,6 +73,10 @@ const (
 	ParamEpisode TorznabParam = "EPISODE"
 	ParamYear    TorznabParam = "YEAR"
 )
+
+func (TorznabParam) Values() []TorznabParam {
+	return []TorznabParam{ParamQuery, ParamIMDb, ParamTMDB, ParamTVDB, ParamSeason, ParamEpisode, ParamYear}
+}
 
 type TorznabCaps struct {
 	MovieSearch bool
@@ -264,6 +274,8 @@ const (
 	TrashSonarr TrashApp = "SONARR"
 )
 
+func (TrashApp) Values() []TrashApp { return []TrashApp{TrashRadarr, TrashSonarr} }
+
 type TrashCustomFormat struct {
 	TrashID             string
 	Name                string
@@ -299,10 +311,11 @@ type TrashQualitySize struct {
 }
 
 var (
-	ErrUnauthorized       = errors.New("acquisition: unauthorized")
-	ErrTimeout            = errors.New("acquisition: request timed out")
-	ErrUnavailable        = errors.New("acquisition: service unavailable")
-	ErrUnsupportedVersion = errors.New("qbittorrent: WebAPI older than 2.15 (qBittorrent 5.2)")
+	ErrUnauthorized = errors.New("acquisition: unauthorized")
+	ErrTimeout      = errors.New("acquisition: request timed out")
+	ErrUnavailable  = errors.New("acquisition: service unavailable")
+	// ErrUnsupportedVersion is WebAPI older than 2.15.
+	ErrUnsupportedVersion = apperr.New(apperr.KindUnavailable, "qbittorrent_unsupported", "Magpie needs qBittorrent 5.2 or newer")
 	ErrTorrentNotFound    = errors.New("qbittorrent: torrent not found")
 )
 

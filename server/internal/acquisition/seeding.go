@@ -11,13 +11,10 @@ import (
 
 	"magpie/internal/acquisition/api"
 	"magpie/internal/domain"
-	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/bus"
-	"magpie/internal/platform/jobs"
 	"magpie/internal/platform/owner"
 	"magpie/internal/platform/settings"
 
-	"github.com/mikestefanello/backlite"
+	"github.com/bwees/gusset/apperr"
 )
 
 // Defaults and ranges from 12-settings › Downloads and › Schedules.
@@ -30,7 +27,7 @@ const (
 	hoursPerDay = 24
 )
 
-var ErrInvalidSeedingOptions = errors.New("acquisition: invalid seeding options")
+var ErrInvalidSeedingOptions = apperr.New(apperr.KindInvalid, "invalid_seeding_options", "the seeding options are not valid")
 
 // SeedingGoal is when a seeding download has seeded enough: either the ratio or the days, whichever first.
 type SeedingGoal struct {
@@ -49,10 +46,7 @@ func (g SeedingGoal) Validate() error {
 	if g.Days < 0 || g.Days > MaxSeedDays {
 		errs = append(errs, fmt.Errorf("seed days must be 0-%d", MaxSeedDays))
 	}
-	if len(errs) > 0 {
-		return fmt.Errorf("%w: %w", ErrInvalidSeedingOptions, errors.Join(errs...))
-	}
-	return nil
+	return invalid(ErrInvalidSeedingOptions, errs)
 }
 
 // forIndexer takes the indexer's own ratio and days where it has them.
@@ -78,17 +72,17 @@ type SeedingOptions struct {
 
 func (o SeedingOptions) Validate() error {
 	if o.Mode != api.SeedUntilGoals && o.Mode != api.DontSeed {
-		return fmt.Errorf("%w: unknown seeding mode %q", ErrInvalidSeedingOptions, o.Mode)
+		return ErrInvalidSeedingOptions.With("unknown seeding mode %q", o.Mode)
 	}
 	return o.Goal.Validate()
 }
 
 func (s *DownloadService) SeedingOptions(ctx context.Context) (SeedingOptions, error) {
-	mode, err := SeedingModeKey.Get(ctx, s.deps.Store)
+	mode, err := SeedingModeKey.Get(ctx, s.store)
 	if err != nil {
 		return SeedingOptions{}, err
 	}
-	goal, err := SeedingGoalKey.Get(ctx, s.deps.Store)
+	goal, err := SeedingGoalKey.Get(ctx, s.store)
 	return SeedingOptions{Mode: mode, Goal: goal}, err
 }
 
@@ -97,8 +91,8 @@ func (s *DownloadService) SetDownloadSettings(ctx context.Context, o DownloadOpt
 	if err := errors.Join(o.Validate(), seeding.Validate()); err != nil {
 		return DownloadOptions{}, SeedingOptions{}, err
 	}
-	err := s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		return errors.Join(DownloadOptionsKey.SetTx(ctx, o), SeedingModeKey.SetTx(ctx, seeding.Mode), SeedingGoalKey.SetTx(ctx, seeding.Goal))
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		return errors.Join(DownloadOptionsKey.Set(ctx, s.store, o), SeedingModeKey.Set(ctx, s.store, seeding.Mode), SeedingGoalKey.Set(ctx, s.store, seeding.Goal))
 	})
 	if err != nil {
 		return DownloadOptions{}, SeedingOptions{}, err
@@ -111,177 +105,64 @@ func (s *DownloadService) SetDownloadSettings(ctx context.Context, o DownloadOpt
 	return saved, savedSeeding, err
 }
 
-const (
-	handlerFileImported  = "acquisition.download-on-file-imported"
-	handlerImportFailed  = "acquisition.download-on-import-failed"
-	handlerImportRemoved = "acquisition.download-on-import-removed"
-
-	releaseImportedQueue = "acquisition.release-imported"
-	importFailedQueue    = "acquisition.import-failed"
-	seedingGoalQueue     = "acquisition.seeding-goals"
-
-	downloadJobAttempts = 3
-	downloadJobBackoff  = time.Minute
-)
-
-// releaseImportedTask removes a don't-seed torrent from qBittorrent once Library moved its files.
-type releaseImportedTask struct {
-	Download domain.DownloadID `json:"download"`
-}
-
-func (releaseImportedTask) Config() backlite.QueueConfig {
-	return backlite.QueueConfig{Name: releaseImportedQueue, MaxAttempts: downloadJobAttempts, Backoff: downloadJobBackoff}
-}
-
-// importFailedTask drops a download Library couldn't import, or whose import the user removed, and grabs
-// the next release.
-type importFailedTask struct {
-	Download domain.DownloadID `json:"download"`
-}
-
-func (importFailedTask) Config() backlite.QueueConfig {
-	return backlite.QueueConfig{Name: importFailedQueue, MaxAttempts: downloadJobAttempts, Backoff: downloadJobBackoff}
-}
-
-type seedingGoalTask struct{}
-
-func (seedingGoalTask) Config() backlite.QueueConfig {
-	return backlite.QueueConfig{Name: seedingGoalQueue, MaxAttempts: downloadJobAttempts, Backoff: downloadJobBackoff}
-}
-
-// newFileImportedHandler marks a download imported. Handlers can't call qBittorrent inside their
-// transaction, so removing a don't-seed torrent runs as a job.
-func newFileImportedHandler(s *DownloadService) bus.Handler {
-	return bus.Handler{
-		Name:       handlerFileImported,
-		EventTypes: []string{libraryapi.TypeFileImported},
-		Handle: func(ctx context.Context, ev bus.Event) error {
-			imported, err := bus.Decode[libraryapi.FileImported](ev)
-			if err != nil || imported.Download == nil {
-				return err
-			}
-			return s.MarkImported(ctx, *imported.Download)
-		},
-	}
-}
-
-// newImportFailedHandler keeps a download whose import waits for the user, and queues dropping one
-// Library gave up on.
-func newImportFailedHandler(s *DownloadService) bus.Handler {
-	return bus.Handler{
-		Name:       handlerImportFailed,
-		EventTypes: []string{libraryapi.TypeImportFailed},
-		Handle: func(ctx context.Context, ev bus.Event) error {
-			failed, err := bus.Decode[libraryapi.ImportFailed](ev)
-			switch {
-			case err != nil || failed.Retryable:
-				return err
-			case failed.Manual:
-				return s.AwaitUser(ctx, failed.Download)
-			}
-			return s.deps.Jobs.EnqueueTx(ctx, importFailedTask{Download: failed.Download})
-		},
-	}
-}
-
-// newImportRemovedHandler queues dropping a download whose import the user removed.
-func newImportRemovedHandler(s *DownloadService) bus.Handler {
-	return bus.Handler{
-		Name:       handlerImportRemoved,
-		EventTypes: []string{libraryapi.TypeImportRemoved},
-		Handle: func(ctx context.Context, ev bus.Event) error {
-			removed, err := bus.Decode[libraryapi.ImportRemoved](ev)
-			if err != nil {
-				return err
-			}
-			return s.deps.Jobs.EnqueueTx(ctx, importFailedTask{Download: removed.Download})
-		},
-	}
-}
-
-func newReleaseImportedQueue(s *DownloadService) backlite.Queue {
-	return backlite.NewQueue(func(ctx context.Context, t releaseImportedTask) error {
-		return s.ReleaseImported(ctx, t.Download)
-	})
-}
-
-func newImportFailedQueue(s *DownloadService) backlite.Queue {
-	return backlite.NewQueue(func(ctx context.Context, t importFailedTask) error {
-		return s.DropFailedImport(ctx, t.Download)
-	})
-}
-
-func newSeedingGoalQueue(s *DownloadService) backlite.Queue {
-	return backlite.NewQueue(func(ctx context.Context, _ seedingGoalTask) error {
-		return s.CheckSeedingGoals(ctx)
-	})
-}
-
-func newSeedingGoalPeriodic() jobs.Periodic {
-	return jobs.Periodic{
-		Name:     seedingGoalQueue,
-		Schedule: func(context.Context) (jobs.Schedule, error) { return jobs.Every(SeedingGoalCheckInterval), nil },
-		Task:     func() backlite.Task { return seedingGoalTask{} },
-	}
-}
-
 // importableStates are the downloads Library may still import.
 var importableStates = []api.DownloadState{api.StateCompleted, api.StateImportPendingUser}
 
 // AwaitUser keeps a completed download, with its data, while its import waits for the user.
 func (s *DownloadService) AwaitUser(ctx context.Context, id domain.DownloadID) error {
-	_, err := moveDownload(s.deps.DB.Conn(ctx), id, []api.DownloadState{api.StateCompleted}, map[string]any{"state": api.StateImportPendingUser})
+	_, err := moveDownload(s.db.Conn(ctx), id, []api.DownloadState{api.StateCompleted}, map[string]any{"state": api.StateImportPendingUser})
 	return err
 }
 
 // MarkImported moves a completed or waiting download to IMPORTED, once however many files a pack had,
-// and queues the removal of a don't-seed torrent.
+// and queues the removal of a don't-seed torrent. That is a job, because a call to qBittorrent can't run in the
+// transaction of the import.
 func (s *DownloadService) MarkImported(ctx context.Context, id domain.DownloadID) error {
-	moved, err := moveDownload(s.deps.DB.Conn(ctx), id, importableStates, map[string]any{"state": api.StateImported})
+	moved, err := moveDownload(s.db.Conn(ctx), id, importableStates, map[string]any{"state": api.StateImported})
 	if err != nil || !moved {
 		return err
 	}
 	var mode api.SeedingMode
-	if err := s.deps.DB.Conn(ctx).Model(&downloadRow{}).Where("id = ?", id).Select("seeding_mode").Scan(&mode).Error; err != nil {
+	if err := s.db.Conn(ctx).Model(&downloadRow{}).Where("id = ?", id).Select("seeding_mode").Scan(&mode).Error; err != nil {
 		return err
 	}
 	if mode != api.DontSeed {
 		return nil
 	}
-	return s.deps.Jobs.EnqueueTx(ctx, releaseImportedTask{Download: id})
+	return s.jobs.Enqueue(ctx, ReleaseImported{Download: id})
 }
 
 // ReleaseImported removes an imported torrent from qBittorrent once Library moved its videos.
-func (s *DownloadService) ReleaseImported(ctx context.Context, id domain.DownloadID) error {
+func (s *DownloadService) ReleaseImported(ctx context.Context, job ReleaseImported) error {
 	state, err := s.sync(ctx)
 	if err != nil {
 		return err
 	}
-	return s.retire(ctx, id, state)
+	return s.retire(ctx, job.Download, state)
 }
 
 // retire removes an imported download from qBittorrent with its data and whatever else is left in its
 // folder; it stays IMPORTED.
 func (s *DownloadService) retire(ctx context.Context, id domain.DownloadID, state SyncState) error {
-	d, err := s.deps.Repo.Download(ctx, id)
+	d, err := s.repo.Download(ctx, id)
 	if errors.Is(err, ErrDownloadNotFound) {
 		return nil
 	}
 	if err != nil || d.RemovedAt != nil || d.State != api.StateImported {
 		return err
 	}
-	if err := s.deps.QBittorrent.Delete(ctx, true, d.QbitHash); ignoreGone(err) != nil {
+	if err := s.qbittorrent.Delete(ctx, true, d.QbitHash); ignoreGone(err) != nil {
 		return err
 	}
 	if t, ok := state.Torrents[d.QbitHash]; ok {
 		s.removeContent(ctx, d.ID, t.ContentPath)
 	}
-	err = s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		moved, err := moveDownload(s.deps.DB.Conn(ctx), id, []api.DownloadState{api.StateImported}, map[string]any{"removed_at": s.now().UTC()})
+	err = s.db.Write(ctx, func(ctx context.Context) error {
+		moved, err := moveDownload(s.db.Conn(ctx), id, []api.DownloadState{api.StateImported}, map[string]any{"removed_at": s.clock.Now().UTC()})
 		if err != nil || !moved {
 			return err
 		}
-		return s.deps.Bus.Publish(ctx, bus.EventOf(api.DownloadRemoved{Download: d.ID, Title: d.Title}))
+		return s.events.Publish(ctx, api.DownloadRemoved{Download: d.ID, Title: d.Title})
 	})
 	s.forget(id)
 	return err
@@ -289,8 +170,8 @@ func (s *DownloadService) retire(ctx context.Context, id domain.DownloadID, stat
 
 // DropFailedImport deletes a download Library couldn't import with its data, blocklists the release and
 // grabs the next cached one, or queues a fresh search. An imported or removed download is left alone.
-func (s *DownloadService) DropFailedImport(ctx context.Context, id domain.DownloadID) error {
-	d, err := s.deps.Repo.Download(ctx, id)
+func (s *DownloadService) DropFailedImport(ctx context.Context, job DropFailedImport) error {
+	d, err := s.repo.Download(ctx, job.Download)
 	if errors.Is(err, ErrDownloadNotFound) {
 		return nil
 	}
@@ -307,7 +188,7 @@ func (s *DownloadService) DropFailedImport(ctx context.Context, id domain.Downlo
 // CheckSeedingGoals removes every imported, seeding download that reached its goal, with its data. The
 // library keeps its hardlink or copy.
 func (s *DownloadService) CheckSeedingGoals(ctx context.Context) error {
-	downloads, err := s.deps.Repo.activeDownloads(ctx)
+	downloads, err := s.repo.activeDownloads(ctx)
 	if err != nil {
 		return err
 	}
@@ -321,7 +202,7 @@ func (s *DownloadService) CheckSeedingGoals(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	global, err := SeedingGoalKey.Get(ctx, s.deps.Store)
+	global, err := SeedingGoalKey.Get(ctx, s.store)
 	if err != nil {
 		return err
 	}
@@ -332,7 +213,7 @@ func (s *DownloadService) CheckSeedingGoals(ctx context.Context) error {
 			continue
 		}
 		goal := global
-		if ix, err := s.deps.Repo.Indexer(ctx, d.IndexerID); err == nil {
+		if ix, err := s.repo.Indexer(ctx, d.IndexerID); err == nil {
 			goal = global.forIndexer(ix.Settings)
 		}
 		if goal.metBy(t) {
@@ -349,7 +230,7 @@ var errOutsideSavePath = errors.New("acquisition: not strictly inside qBittorren
 func (s *DownloadService) removeContent(ctx context.Context, id domain.DownloadID, contentPath string) {
 	path, err := s.contentPath(ctx, contentPath)
 	if err == nil {
-		err = s.deps.Files.RemoveAll(path)
+		err = s.files.RemoveAll(path)
 	}
 	if err != nil {
 		slog.ErrorContext(ctx, "acquisition: couldn't delete an imported download's folder", "download", id, "path", path, "error", err)
@@ -359,11 +240,11 @@ func (s *DownloadService) removeContent(ctx context.Context, id domain.DownloadI
 }
 
 func (s *DownloadService) contentPath(ctx context.Context, reported string) (string, error) {
-	root, err := s.deps.Location.SavePath(ctx)
+	root, err := s.location.SavePath(ctx)
 	if err != nil {
 		return "", err
 	}
-	path, err := s.deps.Location.LocalPath(ctx, reported)
+	path, err := s.location.LocalPath(ctx, reported)
 	if err == nil && !insideSavePath(root, path) {
 		err = errOutsideSavePath
 	}

@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'svelte-sonner';
 import { HttpError } from '@oazapfts/runtime';
 import { FakeLive } from '$lib/live/fake-live';
-import { searchTopic } from '$lib/live/protocol';
 import {
 	startSearch,
 	type GrabRequest,
@@ -38,7 +37,7 @@ const SEASON: SearchTarget = { titleId: TITLE, episodeIds: ['e1', 'e2'], label: 
 const SEARCH = '01SEARCH';
 const WEB_1080P = 3;
 const WEB_720P = 5;
-const BAD_GATEWAY = 502;
+const SERVICE_UNAVAILABLE = 503;
 const DOWNLOAD = '01DOWNLOAD';
 const NEXT_DOWNLOAD = '01NEXT';
 
@@ -163,13 +162,13 @@ describe('InteractiveSearch', () => {
 		search = new InteractiveSearch(live, api);
 	});
 
-	it('starts the search, subscribes to its topic and reads the cached state', async () => {
+	it('starts the search, subscribes to it with its title and reads the cached state', async () => {
 		api.current = snapshot({ releases: [release('a', 1)] });
 
 		await search.start(MOVIE);
 
 		expect(api.start).toHaveBeenCalledWith(MOVIE);
-		expect(live.topics.has(searchTopic(SEARCH))).toBe(true);
+		expect(live.searches.get(SEARCH)).toBe(TITLE);
 		expect(search.phase).toBe(SearchPhase.RUNNING);
 		expect(search.indexers.map((i) => i.status)).toEqual([
 			IndexerStatus.PENDING,
@@ -240,7 +239,7 @@ describe('InteractiveSearch', () => {
 		await search.start(MOVIE);
 		live.results('Nyaa', IndexerStatus.DONE, [release('a', 1), rejected('r')]);
 		api.answer = new HttpError(
-			BAD_GATEWAY,
+			SERVICE_UNAVAILABLE,
 			{ detail: 'qBittorrent is unreachable' },
 			new Headers()
 		);
@@ -339,7 +338,7 @@ describe('InteractiveSearch', () => {
 		await search.start(MOVIE);
 		search.stop();
 		expect(api.cancelled).toEqual([SEARCH]);
-		expect(live.topics.size).toBe(0);
+		expect(live.searches.size).toBe(0);
 
 		api.started = snapshot({ completed: true });
 		api.current = api.started;

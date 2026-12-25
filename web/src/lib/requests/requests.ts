@@ -1,6 +1,6 @@
 import {
 	apiErrorStatus,
-	apiProblemType,
+	apiProblemCode,
 	type RequestResponse,
 	type StatusCountResponse
 } from '$lib/sdk';
@@ -30,6 +30,7 @@ export enum RequestEvent {
 	APPROVED = 'requests.RequestApproved',
 	DECLINED = 'requests.RequestDeclined',
 	CANCELLED = 'requests.RequestCancelled',
+	LINKED = 'requests.RequestLinked',
 	AVAILABLE = 'requests.RequestAvailable'
 }
 
@@ -52,10 +53,10 @@ export const PENDING_EVENTS: RequestEvent[] = [
 	RequestEvent.CANCELLED
 ];
 
-/** Problem types of POST /api/requests conflicts. Mirrors the Go controller constants. */
+/** Problem codes of POST /api/requests conflicts. Mirrors the Go controller constants. */
 export enum RequestProblem {
-	ALREADY_REQUESTED = 'urn:magpie:problem:already-requested',
-	ALREADY_MONITORED = 'urn:magpie:problem:already-monitored'
+	ALREADY_REQUESTED = 'already_requested',
+	ALREADY_MONITORED = 'already_monitored'
 }
 
 /** The tabs of the Requests page. */
@@ -187,12 +188,12 @@ export function mediaKey(kind: string, tmdbId: number): string {
 
 const HTTP_CONFLICT = 409;
 
-/** The problem type of a 409 from POST /api/requests, or undefined for any other error. */
+/** The problem code of a 409 from POST /api/requests, or undefined for any other error. */
 export function conflictOf(error: unknown): RequestProblem | undefined {
 	if (apiErrorStatus(error) !== HTTP_CONFLICT) return undefined;
-	const type = apiProblemType(error);
-	return Object.values<string>(RequestProblem).includes(type ?? '')
-		? (type as RequestProblem)
+	const code = apiProblemCode(error);
+	return Object.values<string>(RequestProblem).includes(code ?? '')
+		? (code as RequestProblem)
 		: undefined;
 }
 

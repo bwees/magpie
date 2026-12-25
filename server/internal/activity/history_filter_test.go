@@ -52,7 +52,7 @@ func TestHistoryFiltersByCategoryAndTitleSearch(t *testing.T) {
 	if len(found) != 1 || found[0].TitleName != otherMovieName {
 		t.Errorf("search = %+v, want only Arrival", found)
 	}
-	get[any](t, admin, "/api/activity/history?category=NOPE", http.StatusBadRequest)
+	get[any](t, admin, "/api/activity/history?category=NOPE", http.StatusUnprocessableEntity)
 }
 
 func TestHistoryHidesDownloadRemovals(t *testing.T) {

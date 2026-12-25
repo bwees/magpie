@@ -12,29 +12,25 @@ import (
 	"magpie/internal/domain"
 )
 
-func (h *harness) importer() *Importer {
-	return NewImporter(ServiceParams{Repository: h.repo, DB: h.db, Catalog: h.catalog}, h.service)
-}
-
 func TestImporterPassesTheContract(t *testing.T) {
 	contracttest.RunImporter(t, func(t *testing.T, title domain.TitleID) api.Importer {
 		h := newHarness(t)
 		h.catalog.PutTitle(catalogapi.Title{ID: title, Kind: domain.MediaKindMovie, Name: movieName})
-		return h.importer()
+		return h.service
 	})
 }
 
 func TestImportedHistoryLandsOnceWithItsOwnTimestampsAndNoNotifications(t *testing.T) {
 	h := newHarness(t)
 	title := h.movie()
-	grabbedAt := ago(400 * 24 * time.Hour)
+	grabbedAt := h.ago(400 * 24 * time.Hour)
 	failedAt := grabbedAt.Add(time.Hour)
 	rows := []api.ImportTimelineEvent{
 		{Source: "radarr:history:10", Title: title, Kind: api.ImportGrabbed, ReleaseName: "Dune.2021.1080p-GRP", At: grabbedAt},
 		{Source: "radarr:history:11", Title: title, Kind: api.ImportDownloadFailed, ReleaseName: "Dune.2021.1080p-GRP", Reason: "stalled", At: failedAt},
 	}
 	for range 2 {
-		if err := h.importer().ImportTimeline(context.Background(), rows); err != nil {
+		if err := h.service.ImportTimeline(context.Background(), rows); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -57,7 +53,7 @@ func TestImportedHistoryLandsOnceWithItsOwnTimestampsAndNoNotifications(t *testi
 	if items := h.attention(); len(items) != 0 {
 		t.Fatalf("attention = %+v, want none", items)
 	}
-	if sends := h.jobs.sends(); len(sends) != 0 {
+	if sends := h.sends(); len(sends) != 0 {
 		t.Fatalf("queued sends = %+v, want none", sends)
 	}
 }

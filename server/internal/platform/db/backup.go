@@ -3,6 +3,7 @@ package db
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -12,10 +13,14 @@ import (
 	"strings"
 	"time"
 
-	"gorm.io/gorm"
+	"github.com/bwees/gusset/apperr"
 )
 
 type BackupKind string
+
+func (BackupKind) Values() []BackupKind {
+	return []BackupKind{BackupKindDaily, BackupKindPreMigration, BackupKindPreRestore, BackupKindManual}
+}
 
 const (
 	BackupKindDaily        BackupKind = "DAILY"
@@ -50,8 +55,8 @@ var kindInfix = map[BackupKind]string{
 }
 
 var (
-	ErrBackupNotFound    = errors.New("backup not found")
-	ErrInvalidBackupName = errors.New("invalid backup name")
+	ErrBackupNotFound    = apperr.New(apperr.KindNotFound, "backup_not_found", "no backup has that name")
+	ErrInvalidBackupName = apperr.New(apperr.KindNotFound, "backup_not_found", "this is not the name of a backup")
 )
 
 type Backup struct {
@@ -97,7 +102,7 @@ func (d *DB) Snapshot(ctx context.Context, dir string, kind BackupKind, at time.
 	}
 	name := BackupName(kind, at)
 	target := filepath.Join(dir, name)
-	if err := vacuumInto(ctx, d.vacuumSource(), target); err != nil {
+	if err := vacuumInto(ctx, d.reader, target); err != nil {
 		return Backup{}, err
 	}
 	if kind != BackupKindDaily {
@@ -108,21 +113,13 @@ func (d *DB) Snapshot(ctx context.Context, dir string, kind BackupKind, at time.
 	return statBackup(dir, name)
 }
 
-// The reader pool snapshots without blocking writers; during migration only the writer exists.
-func (d *DB) vacuumSource() *gorm.DB {
-	if d.reader != nil {
-		return d.reader
-	}
-	return d.writer
-}
-
 // VACUUM INTO refuses an existing file, so it writes a temp file and renames it over the target.
-func vacuumInto(ctx context.Context, source *gorm.DB, target string) error {
+func vacuumInto(ctx context.Context, source *sql.DB, target string) error {
 	temp := target + tempSuffix
 	if err := os.Remove(temp); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if err := source.WithContext(ctx).Exec("VACUUM INTO ?", temp).Error; err != nil {
+	if _, err := source.ExecContext(ctx, "VACUUM INTO ?", temp); err != nil {
 		return fmt.Errorf("vacuum into %s: %w", temp, err)
 	}
 	return os.Rename(temp, target)
@@ -189,7 +186,7 @@ func statBackup(dir, name string) (Backup, error) {
 	return Backup{Name: name, Kind: kind, CreatedAt: info.ModTime().UTC(), Size: info.Size()}, nil
 }
 
-// StageRestore copies a backup next to the database. The next Open swaps it in.
+// StageRestore copies a backup next to the database. ApplyStagedRestore swaps it in at the next start.
 func StageRestore(dbPath, backupDir, name string) error {
 	if _, err := statBackup(backupDir, name); err != nil {
 		return err
@@ -215,9 +212,11 @@ func StageRestore(dbPath, backupDir, name string) error {
 	return os.Rename(temp, staged)
 }
 
-// applyStagedRestore snapshots the current database as PRE_RESTORE, then replaces it with the staged file.
+// ApplyStagedRestore snapshots the current database as PRE_RESTORE, then replaces it with the staged file. Call
+// it before the application opens the database.
 // The old WAL and shared-memory files go too, so none of their pages land on the restored database.
-func applyStagedRestore(ctx context.Context, dbPath, backupDir string) error {
+func ApplyStagedRestore(ctx context.Context, dataDir string) error {
+	dbPath, backupDir := filepath.Join(dataDir, FileName), BackupDir(dataDir)
 	staged := dbPath + restoreSuffix
 	if _, err := os.Stat(staged); errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -237,11 +236,10 @@ func applyStagedRestore(ctx context.Context, dbPath, backupDir string) error {
 }
 
 func snapshotFile(ctx context.Context, dbPath, backupDir string) error {
-	current, err := openGorm(writerDSN(dbPath))
+	reader, err := sql.Open(driverName, readerDSN(dbPath))
 	if err != nil {
 		return err
 	}
-	d := newDB(current, dbPath)
-	_, snapErr := d.Snapshot(ctx, backupDir, BackupKindPreRestore, time.Now())
-	return errors.Join(snapErr, closeGorm(current))
+	_, snapErr := (&DB{reader: reader}).Snapshot(ctx, backupDir, BackupKindPreRestore, time.Now())
+	return errors.Join(snapErr, reader.Close())
 }

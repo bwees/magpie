@@ -2,18 +2,19 @@ package library
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
 
 	"magpie/internal/domain"
 	"magpie/internal/library/api"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 var (
-	ErrInvalidRootFolder = errors.New("library: invalid root folder")
-	ErrRootFolderExists  = errors.New("library: that folder is already a root folder")
+	ErrInvalidRootFolder = apperr.New(apperr.KindInvalid, "invalid_root_folder", "the root folder is not valid")
+	ErrRootFolderExists  = apperr.New(apperr.KindConflict, "root_folder_exists", "that folder is already a root folder")
 )
 
 // writeProbeName is created and removed in a new root folder to check that Magpie can write there.
@@ -21,6 +22,8 @@ const writeProbeName = ".magpie-write-check"
 
 // LinkMode is how imports reach a root folder from qBittorrent's download folder.
 type LinkMode string
+
+func (LinkMode) Values() []LinkMode { return []LinkMode{LinkHardlink, LinkCopy, LinkUnknown} }
 
 const (
 	// LinkHardlink: both are on one filesystem, so seeding imports cost no space.
@@ -49,32 +52,27 @@ type HardlinkCheck struct {
 	Problem string
 }
 
-var mediaKinds = []domain.MediaKind{domain.MediaKindMovie, domain.MediaKindSeries}
-
 // AddRootFolder stores a folder imports of one kind go to. It must exist and be writable.
 func (s *Service) AddRootFolder(ctx context.Context, kind domain.MediaKind, path string) (FolderLink, error) {
-	if !slices.Contains(mediaKinds, kind) {
-		return FolderLink{}, fmt.Errorf("%w: unknown kind %q", ErrInvalidRootFolder, kind)
-	}
 	if !filepath.IsAbs(path) {
-		return FolderLink{}, fmt.Errorf("%w: the path must be absolute", ErrInvalidRootFolder)
+		return FolderLink{}, ErrInvalidRootFolder.With("the path must be absolute")
 	}
 	path = filepath.Clean(path)
-	info, err := s.deps.Files.Stat(path)
+	info, err := s.files.Stat(path)
 	if err != nil {
-		return FolderLink{}, fmt.Errorf("%w: %s doesn't exist or can't be read", ErrInvalidRootFolder, path)
+		return FolderLink{}, ErrInvalidRootFolder.With("%s doesn't exist or can't be read", path)
 	}
 	if !info.IsDir() {
-		return FolderLink{}, fmt.Errorf("%w: %s isn't a folder", ErrInvalidRootFolder, path)
+		return FolderLink{}, ErrInvalidRootFolder.With("%s isn't a folder", path)
 	}
 	probe := filepath.Join(path, writeProbeName)
-	if err := s.deps.Files.MkdirAll(probe); err != nil {
-		return FolderLink{}, fmt.Errorf("%w: Magpie can't write to %s", ErrInvalidRootFolder, path)
+	if err := s.files.MkdirAll(probe); err != nil {
+		return FolderLink{}, ErrInvalidRootFolder.With("Magpie can't write to %s", path)
 	}
-	if err := s.deps.Files.Remove(probe); err != nil {
+	if err := s.files.Remove(probe); err != nil {
 		return FolderLink{}, err
 	}
-	folders, err := s.deps.Repo.RootFolders(ctx)
+	folders, err := s.repo.RootFolders(ctx)
 	if err != nil {
 		return FolderLink{}, err
 	}
@@ -82,7 +80,7 @@ func (s *Service) AddRootFolder(ctx context.Context, kind domain.MediaKind, path
 		return FolderLink{}, ErrRootFolderExists
 	}
 	folder := RootFolder{ID: domain.NewID[string](), Kind: kind, Path: path, Device: info.Device}
-	err = s.deps.DB.Write(ctx, func(ctx context.Context) error { return insertRootFolder(s.deps.DB.Conn(ctx), folder, s.now().UTC()) })
+	err = s.db.Write(ctx, func(ctx context.Context) error { return insertRootFolder(s.db.Conn(ctx), folder, s.clock.Now().UTC()) })
 	if err != nil {
 		return FolderLink{}, err
 	}
@@ -93,34 +91,36 @@ func (s *Service) AddRootFolder(ctx context.Context, kind domain.MediaKind, path
 // RemoveRootFolder forgets a root folder and the files in it, publishing FileDeleted{ROOT_FOLDER_REMOVED}
 // for each. The files stay on disk.
 func (s *Service) RemoveRootFolder(ctx context.Context, id string) error {
-	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		files, err := filesIn(s.deps.DB.Conn(ctx), "root_folder_id = ?", id)
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		files, err := filesIn(s.db.Conn(ctx), "root_folder_id = ?", id)
 		if err != nil {
 			return err
 		}
-		for _, f := range files {
-			if err := s.forgetFile(ctx, f.MediaFile, api.DeleteRootFolderRemoved); err != nil {
-				return err
-			}
+		events, err := s.forget(ctx, publicFiles(files), api.DeleteRootFolderRemoved)
+		if err != nil {
+			return err
 		}
-		result := s.deps.DB.Conn(ctx).Where("id = ?", id).Delete(&rootFolderRow{})
+		result := s.db.Conn(ctx).Where("id = ?", id).Delete(&rootFolderRow{})
 		if result.Error == nil && result.RowsAffected == 0 {
 			return ErrRootFolderNotFound
 		}
 		if result.Error != nil {
 			return result.Error
 		}
-		return s.deps.DB.Conn(ctx).Where("root_folder_id = ?", id).Delete(&scanFolderRow{}).Error
+		if err := s.db.Conn(ctx).Where("root_folder_id = ?", id).Delete(&scanFolderRow{}).Error; err != nil {
+			return err
+		}
+		return s.publish(ctx, events...)
 	})
 }
 
 // HardlinkCheck compares qBittorrent's download folder with every root folder.
 func (s *Service) HardlinkCheck(ctx context.Context) (HardlinkCheck, error) {
-	folders, err := s.deps.Repo.RootFolders(ctx)
+	folders, err := s.repo.RootFolders(ctx)
 	if err != nil {
 		return HardlinkCheck{}, err
 	}
-	use, err := s.deps.Repo.RootFolderUse(ctx)
+	use, err := s.repo.RootFolderUse(ctx)
 	if err != nil {
 		return HardlinkCheck{}, err
 	}
@@ -141,7 +141,7 @@ func (s *Service) linksTo(ctx context.Context, folders []RootFolder) HardlinkChe
 		}
 		return check
 	}
-	path, err := s.deps.Downloads.SavePath(ctx)
+	path, err := s.downloads.SavePath(ctx)
 	if err != nil {
 		return unknown(fmt.Sprintf("Couldn't ask qBittorrent where it saves downloads: %v", err))
 	}
@@ -149,12 +149,12 @@ func (s *Service) linksTo(ctx context.Context, folders []RootFolder) HardlinkChe
 		return unknown("qBittorrent hasn't said where it saves downloads; check the connection in Settings → Connections")
 	}
 	check.DownloadPath = path
-	if _, err := s.deps.Files.Stat(path); err != nil {
+	if _, err := s.files.Stat(path); err != nil {
 		return unknown(fmt.Sprintf("Magpie can't see %s; set the path mapping in Settings → Connections", path))
 	}
 	for _, f := range folders {
 		link := LinkUnknown
-		if same, err := s.deps.Files.SameDevice(path, f.Path); err == nil && same {
+		if same, err := s.files.SameDevice(path, f.Path); err == nil && same {
 			link = LinkHardlink
 		} else if err == nil {
 			link = LinkCopy

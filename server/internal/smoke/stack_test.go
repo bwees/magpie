@@ -14,15 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"magpie/internal/platform/httpserver"
 	"magpie/internal/transcode/api/agentproto"
 )
 
 const (
 	envURL = "MAGPIE_SMOKE_URL"
 
-	setupAdminPath = httpserver.APIPrefix + "/identity/setup/admin"
-	agentsPath     = httpserver.APIPrefix + "/transcode/agents"
+	readyPath      = "/readyz"
+	setupAdminPath = "/api/identity/setup/admin"
+	agentsPath     = "/api/transcode/agents"
 
 	adminUsername = "smoke-admin"
 	adminPassword = "smoke-admin-password"
@@ -55,7 +55,7 @@ type agent struct {
 	Devices  []agentDevice `json:"devices"`
 }
 
-func TestStackServesHealthAndAgentComesOnline(t *testing.T) {
+func TestStackIsReadyAndAgentComesOnline(t *testing.T) {
 	baseURL := os.Getenv(envURL)
 	if baseURL == "" {
 		t.Fatalf("%s is not set", envURL)
@@ -66,12 +66,8 @@ func TestStackServesHealthAndAgentComesOnline(t *testing.T) {
 	}
 	client := &http.Client{Jar: jar, Timeout: requestTimeout}
 
-	var health httpserver.HealthResponse
-	if status := call(t, client, http.MethodGet, baseURL+httpserver.HealthPath, nil, &health); status != http.StatusOK {
-		t.Fatalf("health status = %d", status)
-	}
-	if health.Status != httpserver.HealthStatusOK {
-		t.Fatalf("health = %+v", health)
+	if status := call(t, client, http.MethodGet, baseURL+readyPath, nil, nil); status != http.StatusOK {
+		t.Fatalf("ready status = %d", status)
 	}
 
 	admin := credentials{Username: adminUsername, Password: adminPassword}

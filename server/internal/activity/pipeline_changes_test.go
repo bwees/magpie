@@ -2,14 +2,12 @@ package activity
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 
 	acquisitionapi "magpie/internal/acquisition/api"
 	"magpie/internal/activity/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 	transcodeapi "magpie/internal/transcode/api"
 )
 
@@ -179,18 +177,12 @@ func TestARejectionBeforeAGrabOnlyNotesTheSearch(t *testing.T) {
 	assertStage(t, h.row(title), api.StageSearching, false, rejectedNote(acquisitionapi.RejectBlockedFile))
 }
 
-func TestAStoredRejectionWithoutADownloadStillDecodes(t *testing.T) {
+func TestARejectionThatNamesNoDownloadKeepsDownloading(t *testing.T) {
 	h := newHarness(t)
 	title := h.movie()
-	download := domain.NewID[domain.DownloadID]()
-	h.deliver(titleAdded(title, domain.MediaKindMovie))
-	h.deliver(acquisitionapi.ReleaseGrabbed{Download: download, Title: title, Release: releaseName})
-	stored, err := json.Marshal(map[string]any{"title": title, "release": releaseName, "reason": acquisitionapi.RejectStalled})
-	if err != nil {
-		t.Fatal(err)
-	}
+	grabbedMovie(h, title)
 
-	h.deliverEvent(bus.NewEvent(acquisitionapi.TypeReleaseRejected, string(title), json.RawMessage(stored)))
+	h.deliver(acquisitionapi.ReleaseRejected{Title: title, Release: releaseName, Reason: acquisitionapi.RejectStalled})
 
 	assertStage(t, h.row(title), api.StageDownloading, false, rejectedNote(acquisitionapi.RejectStalled))
 }

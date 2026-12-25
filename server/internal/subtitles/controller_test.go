@@ -1,40 +1,29 @@
 package subtitles_test
 
 import (
-	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
-	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"magpie/internal/domain"
-	"magpie/internal/platform/access"
-	"magpie/internal/platform/config"
-	"magpie/internal/platform/httpserver"
 	"magpie/internal/subtitles"
 	"magpie/internal/subtitles/api"
+	"magpie/internal/subtitles/fakes"
+
+	"github.com/bwees/gusset/gussettest"
 )
 
-func (h *harness) serve(admin bool) http.Handler {
-	mux := httpserver.Build(config.Env{}, httpserver.ModeServe, []httpserver.Controller{subtitles.NewController(h.service, access.NewFileGate(nil))}).Mux
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r = r.WithContext(domain.WithPrincipal(r.Context(), domain.Principal{User: domain.NewID[domain.UserID](), Admin: admin}))
-		mux.ServeHTTP(w, r)
-	})
+// as is a client of an admin, or of a user without permissions.
+func (h *harness) as(admin bool) *gussettest.Client {
+	return h.app.As(domain.Principal{User: domain.NewID[domain.UserID](), Admin: admin})
 }
 
-func call[T any](t *testing.T, handler http.Handler, method, path string, body any, wantStatus int) T {
+func call[T any](t *testing.T, client *gussettest.Client, method, path string, body any, wantStatus int) T {
 	t.Helper()
-	var payload bytes.Buffer
-	if body != nil {
-		if err := json.NewEncoder(&payload).Encode(body); err != nil {
-			t.Fatal(err)
-		}
-	}
-	req := httptest.NewRequest(method, path, &payload)
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
+	rec := client.Do(method, path, body)
 	if rec.Code != wantStatus {
 		t.Fatalf("%s %s = %d %s, want %d", method, path, rec.Code, rec.Body, wantStatus)
 	}
@@ -52,8 +41,7 @@ func TestFileSubtitlesCandidatesAndDownloadOverHTTP(t *testing.T) {
 	h.setWhisper(false)
 	file := h.episodeFile(spanishImage())
 	h.imported(file)
-	h.runDue()
-	admin := h.serve(true)
+	admin := h.as(true)
 	base := "/api/subtitles/files/" + string(file.ID)
 
 	got := call[subtitles.FileSubtitlesResponse](t, admin, http.MethodGet, base, nil, http.StatusOK)
@@ -74,9 +62,9 @@ func TestFileSubtitlesCandidatesAndDownloadOverHTTP(t *testing.T) {
 		t.Fatalf("after download = %+v, want English satisfied", got)
 	}
 
-	call[any](t, admin, http.MethodGet, base+"/candidates?language=klingon", nil, http.StatusBadRequest)
+	call[any](t, admin, http.MethodGet, base+"/candidates?language=klingon", nil, http.StatusUnprocessableEntity)
 	call[any](t, admin, http.MethodGet, "/api/subtitles/files/"+string(domain.NewID[domain.MediaFileID]())+"/candidates?language=en", nil, http.StatusNotFound)
-	call[any](t, h.serve(false), http.MethodGet, base, nil, http.StatusForbidden)
+	call[any](t, h.as(false), http.MethodGet, base, nil, http.StatusForbidden)
 
 	var embedded subtitles.SubtitleID
 	for _, sub := range got.Subtitles {
@@ -85,12 +73,39 @@ func TestFileSubtitlesCandidatesAndDownloadOverHTTP(t *testing.T) {
 		}
 	}
 	call[any](t, admin, http.MethodDelete, "/api/subtitles/"+string(embedded), nil, http.StatusConflict)
-	call[any](t, admin, http.MethodDelete, "/api/subtitles/"+string(embedded)+"?block=maybe", nil, http.StatusBadRequest)
+	call[any](t, admin, http.MethodDelete, "/api/subtitles/"+string(embedded)+"?block=maybe", nil, http.StatusUnprocessableEntity)
+}
+
+func TestOpenSubtitlesFailuresOverHTTP(t *testing.T) {
+	h := newHarness(t, english)
+	file := h.episodeFile(englishText())
+	h.imported(file)
+	h.os.AddCandidates(h.episodeQuery(english), perfectEpisode(41, english))
+	admin := h.as(true)
+	base := "/api/subtitles/files/" + string(file.ID)
+	pick := subtitles.DownloadSubtitleRequest{FileID: 41, Language: english}
+
+	h.os.FailNext(fakes.OpenSubtitlesSearch, fmt.Errorf("%w: internal text", subtitles.ErrUnavailable))
+	if p := admin.Fails("opensubtitles_unavailable", http.MethodGet, base+"/candidates?language=en", nil); strings.Contains(p.Detail, "internal text") {
+		t.Errorf("detail = %q, want no text of the adapter", p.Detail)
+	}
+
+	resetAt := h.app.Now().Add(quotaWait)
+	if err := subtitles.SeedQuota(h.ctx, h.app.DB(), 0, resetAt); err != nil {
+		t.Fatal(err)
+	}
+	if p := admin.Fails("subtitle_quota_exhausted", http.MethodPost, base+"/download", pick); p.Status != http.StatusTooManyRequests || !strings.Contains(p.Detail, resetAt.Format(time.RFC3339)) {
+		t.Errorf("problem = %+v, want 429 with the reset time", p)
+	}
+
+	h.app.Advance(quotaWait)
+	h.os.FailAlways(fakes.OpenSubtitlesDownload, subtitles.ErrAuth)
+	admin.Fails("opensubtitles_paused", http.MethodPost, base+"/download", pick)
 }
 
 func TestSettingsAndQuotaOverHTTP(t *testing.T) {
 	h := newHarness(t, english)
-	admin := h.serve(true)
+	admin := h.as(true)
 
 	cfg := call[subtitles.SubtitleSettingsBody](t, admin, http.MethodGet, "/api/subtitles/settings", nil, http.StatusOK)
 	want := subtitles.SubtitleSettingsBody{
@@ -106,10 +121,10 @@ func TestSettingsAndQuotaOverHTTP(t *testing.T) {
 	}
 	bad := cfg
 	bad.MinScoreEpisode = 101
-	call[any](t, admin, http.MethodPut, "/api/subtitles/settings", bad, http.StatusBadRequest)
+	call[any](t, admin, http.MethodPut, "/api/subtitles/settings", bad, http.StatusUnprocessableEntity)
 	bad = cfg
 	bad.WhisperModel = "tiny"
-	call[any](t, admin, http.MethodPut, "/api/subtitles/settings", bad, http.StatusBadRequest)
+	call[any](t, admin, http.MethodPut, "/api/subtitles/settings", bad, http.StatusUnprocessableEntity)
 
 	quota := call[subtitles.QuotaResponse](t, admin, http.MethodGet, "/api/subtitles/quota", nil, http.StatusOK)
 	if quota.Remaining != nil || quota.Problem != "" {

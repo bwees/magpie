@@ -3,13 +3,13 @@ package library
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
 	acquisitionapi "magpie/internal/acquisition/api"
 	"magpie/internal/domain"
 
+	"github.com/bwees/gusset/apperr"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -28,15 +28,11 @@ const (
 	ImportRemoved ImportStatus = "REMOVED"
 )
 
-func (s ImportStatus) Valid() bool {
-	switch s {
-	case ImportPending, ImportImported, ImportFailed, ImportManual, ImportRemoved:
-		return true
-	}
-	return false
+func (ImportStatus) Values() []ImportStatus {
+	return []ImportStatus{ImportPending, ImportImported, ImportFailed, ImportManual, ImportRemoved}
 }
 
-var ErrImportNotFound = errors.New("library: import not found")
+var ErrImportNotFound = apperr.New(apperr.KindNotFound, "import_not_found", "no such import")
 
 // ImportFile is one video or subtitle of a download, as the last attempt saw it.
 type ImportFile struct {

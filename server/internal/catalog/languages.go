@@ -3,15 +3,15 @@ package catalog
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"slices"
 
 	"magpie/internal/catalog/api"
 	"magpie/internal/domain"
+
+	"github.com/bwees/gusset/apperr"
 )
 
-var ErrInvalidLanguages = errors.New("catalog: invalid wanted languages")
+var ErrInvalidLanguages = apperr.New(apperr.KindInvalid, "invalid_wanted_languages", "the wanted languages are not valid")
 
 // LanguageOption is one ISO 639-1 language a wanted-language list may hold.
 type LanguageOption struct {
@@ -67,19 +67,23 @@ func knownLanguage(code domain.Language) bool {
 // validateLanguages accepts a non-empty list of distinct ISO 639-1 languages.
 func validateLanguages(langs []api.WantedLanguage) error {
 	if len(langs) == 0 {
-		return fmt.Errorf("%w: at least one language is required", ErrInvalidLanguages)
+		return ErrInvalidLanguages.With("at least one language is required")
 	}
 	seen := map[domain.Language]bool{}
 	for _, lang := range langs {
 		if !knownLanguage(lang.Language) {
-			return fmt.Errorf("%w: %q is not an ISO 639-1 language code", ErrInvalidLanguages, lang.Language)
+			return ErrInvalidLanguages.With("%q is not an ISO 639-1 language code", lang.Language)
 		}
 		if seen[lang.Language] {
-			return fmt.Errorf("%w: %q is listed twice", ErrInvalidLanguages, lang.Language)
+			return ErrInvalidLanguages.With("%q is listed twice", lang.Language)
 		}
 		seen[lang.Language] = true
 	}
 	return nil
+}
+
+func (s *Service) GlobalLanguages(ctx context.Context) ([]api.WantedLanguage, error) {
+	return s.repo.GlobalLanguages(ctx)
 }
 
 // SetGlobalLanguages replaces the global wanted-language list and publishes LanguagesChanged.

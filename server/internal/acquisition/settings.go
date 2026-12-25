@@ -7,6 +7,8 @@ import (
 
 	"magpie/internal/platform/owner"
 	"magpie/internal/platform/settings"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 // Defaults and ranges from 12-settings › Indexers and 01-architecture › Background work.
@@ -23,7 +25,15 @@ const (
 	MaxResultCache     = 120 * time.Minute
 )
 
-var ErrInvalidIndexerOptions = errors.New("acquisition: invalid indexer options")
+var ErrInvalidIndexerOptions = apperr.New(apperr.KindInvalid, "invalid_indexer_options", "the indexer options are not valid")
+
+// invalid is kind with every problem in its text, or nil without a problem.
+func invalid(kind *apperr.Error, problems []error) error {
+	if len(problems) == 0 {
+		return nil
+	}
+	return kind.With("%s", errors.Join(problems...))
+}
 
 // IndexerOptions apply to every indexer.
 type IndexerOptions struct {
@@ -52,10 +62,7 @@ func (o IndexerOptions) Validate() error {
 	if !within(o.ResultCache.Std(), 0, MaxResultCache) {
 		errs = append(errs, fmt.Errorf("result cache must be 0-%s", MaxResultCache))
 	}
-	if len(errs) > 0 {
-		return fmt.Errorf("%w: %w", ErrInvalidIndexerOptions, errors.Join(errs...))
-	}
-	return nil
+	return invalid(ErrInvalidIndexerOptions, errs)
 }
 
 func within(d, lowest, highest time.Duration) bool {

@@ -21,6 +21,8 @@ const (
 // Apps lists the sources in the order the migration reads them.
 var Apps = []App{AppSonarr, AppRadarr}
 
+func (App) Values() []App { return Apps }
+
 // Connection is where one app answers.
 type Connection struct {
 	URL    string `json:"url"`
@@ -394,3 +396,7 @@ const (
 	PathNotWritable PathAccess = "NOT_WRITABLE"
 	PathNotAbsolute PathAccess = "NOT_ABSOLUTE"
 )
+
+func (PathAccess) Values() []PathAccess {
+	return []PathAccess{PathOK, PathMissing, PathNotFolder, PathNotWritable, PathNotAbsolute}
+}

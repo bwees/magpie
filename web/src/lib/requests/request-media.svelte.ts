@@ -1,8 +1,8 @@
 import { SvelteMap } from 'svelte/reactivity';
-import type { DiscoverDetailResponse, RequestResponse } from '$lib/sdk';
+import type { DiscoverDetailResponse, MediaKind, RequestResponse } from '$lib/sdk';
 import { mediaKey } from './requests';
 
-type MediaLookup = (kind: string, tmdbId: number) => Promise<DiscoverDetailResponse>;
+type MediaLookup = (kind: MediaKind, tmdbId: number) => Promise<DiscoverDetailResponse>;
 
 /** Name, year and poster per requested movie or series. Each one is fetched once. */
 export class RequestMedia {

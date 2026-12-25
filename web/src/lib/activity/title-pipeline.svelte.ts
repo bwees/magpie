@@ -1,4 +1,4 @@
-import type { PipelineRowResponse, ProjectionUpdated } from '$lib/sdk';
+import type { PipelineRowResponse } from '$lib/sdk';
 import { DataBlock } from '$lib/data-block.svelte';
 import {
 	episodeStatus,
@@ -66,7 +66,7 @@ export class TitlePipeline {
 	connect(live: LiveEvents): () => void {
 		const unsubscribers = [
 			live.on(LiveEventType.PROJECTION_UPDATED, (message) => {
-				const update = message.data as ProjectionUpdated;
+				const update = message.data;
 				if (update.projection === Projection.PIPELINE && update.title === this.titleId) {
 					void this.block.refresh();
 				}

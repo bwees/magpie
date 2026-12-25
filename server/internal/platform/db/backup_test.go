@@ -85,7 +85,7 @@ func TestPruneBackupsKeepsNewestOfKind(t *testing.T) {
 	}
 }
 
-func TestStagedRestoreReplacesDatabaseOnOpen(t *testing.T) {
+func TestStagedRestoreReplacesTheDatabase(t *testing.T) {
 	td := newTestDB(t)
 	ctx := context.Background()
 	d := td.open(t)
@@ -112,6 +112,9 @@ func TestStagedRestoreReplacesDatabaseOnOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if err := ApplyStagedRestore(ctx, td.dir); err != nil {
+		t.Fatal(err)
+	}
 	restored := td.open(t)
 	var keys []string
 	if err := restored.Conn(ctx).Table("platform_settings").Order("key").Pluck("key", &keys).Error; err != nil {

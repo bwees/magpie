@@ -13,8 +13,10 @@ import (
 	platformapi "magpie/internal/platform/api"
 	"magpie/internal/platform/db"
 	"magpie/internal/platform/health"
-	"magpie/internal/platform/jobs"
 	"magpie/internal/platform/settings"
+
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/apperr"
 )
 
 // SecretMask stands in for a stored secret in responses. Sending it back keeps the stored value.
@@ -23,8 +25,8 @@ const SecretMask = "••••••••"
 const urlPathSeparator = "/"
 
 var (
-	ErrInvalidConnection = errors.New("invalid connection settings")
-	ErrNoDraft           = errors.New("the request has no values for that connection")
+	ErrInvalidConnection = apperr.New(apperr.KindInvalid, "invalid_connection", "the connection settings are not valid")
+	ErrUnknownService    = apperr.New(apperr.KindNotFound, "unknown_service", "no connection has that name")
 	categoryPattern      = regexp.MustCompile(`^[a-z0-9-]+$`)
 	urlSchemes           = map[string]bool{"http": true, "https": true}
 )
@@ -44,12 +46,12 @@ type Update struct {
 type Service struct {
 	db      *db.DB
 	store   *settings.Store
-	queue   jobs.Enqueuer
+	jobs    *gusset.Jobs
 	checker *health.Checker
 }
 
-func NewService(d *db.DB, store *settings.Store, queue jobs.Enqueuer, checker *health.Checker) *Service {
-	return &Service{db: d, store: store, queue: queue, checker: checker}
+func NewService(d *db.DB, store *settings.Store, jobs *gusset.Jobs, checker *health.Checker) *Service {
+	return &Service{db: d, store: store, jobs: jobs, checker: checker}
 }
 
 // Get returns the stored config with secrets masked.
@@ -74,16 +76,16 @@ func (s *Service) Save(ctx context.Context, update Update) (Connections, error) 
 
 	err = s.db.Write(ctx, func(ctx context.Context) error {
 		if err := errors.Join(
-			settings.TMDB.SetTx(ctx, next.TMDB),
-			settings.QBittorrent.SetTx(ctx, next.QBittorrent),
-			settings.Prowlarr.SetTx(ctx, next.Prowlarr),
-			settings.Jellyfin.SetTx(ctx, next.Jellyfin),
-			settings.OpenSubtitles.SetTx(ctx, next.OpenSubtitles),
+			settings.TMDB.Set(ctx, s.store, next.TMDB),
+			settings.QBittorrent.Set(ctx, s.store, next.QBittorrent),
+			settings.Prowlarr.Set(ctx, s.store, next.Prowlarr),
+			settings.Jellyfin.Set(ctx, s.store, next.Jellyfin),
+			settings.OpenSubtitles.Set(ctx, s.store, next.OpenSubtitles),
 		); err != nil {
 			return err
 		}
 		for _, service := range changed {
-			if err := s.queue.EnqueueTx(ctx, health.CheckTask{Service: service}); err != nil {
+			if err := s.jobs.Enqueue(ctx, health.CheckService{Service: service}); err != nil {
 				return err
 			}
 		}
@@ -107,7 +109,7 @@ func (s *Service) Probe(ctx context.Context, service platformapi.Service, draft 
 		return health.Check{}, err
 	}
 	if !slices.Contains(changed, service) {
-		return health.Check{}, fmt.Errorf("%w: %s", ErrNoDraft, service)
+		return health.Check{}, ErrInvalidConnection.With("the request has no values for %s", service)
 	}
 	return s.checker.ProbeDraft(ctx, service, next)
 }
@@ -129,14 +131,14 @@ func merge(stored Connections, update Update) (Connections, []platformapi.Servic
 			qb.Category = settings.DefaultQBittorrentCategory
 		}
 		if !categoryPattern.MatchString(qb.Category) {
-			return Connections{}, nil, fmt.Errorf("%w: qBittorrent category may use only a-z, 0-9 and -", ErrInvalidConnection)
+			return Connections{}, nil, ErrInvalidConnection.With("qBittorrent category may use only a-z, 0-9 and -")
 		}
 		qb.RemotePath, qb.LocalPath = strings.TrimSpace(qb.RemotePath), strings.TrimSpace(qb.LocalPath)
 		if (qb.RemotePath == "") != (qb.LocalPath == "") {
-			return Connections{}, nil, fmt.Errorf("%w: set both qBittorrent paths, or neither", ErrInvalidConnection)
+			return Connections{}, nil, ErrInvalidConnection.With("set both qBittorrent paths, or neither")
 		}
 		if qb.URL, err = normaliseURL(qb.URL); err != nil {
-			return Connections{}, nil, fmt.Errorf("%w: qBittorrent %w", ErrInvalidConnection, err)
+			return Connections{}, nil, ErrInvalidConnection.With("qBittorrent %s", err)
 		}
 		next.QBittorrent = qb
 		changed = append(changed, platformapi.ServiceQBittorrent)
@@ -144,7 +146,7 @@ func merge(stored Connections, update Update) (Connections, []platformapi.Servic
 	if update.Prowlarr != nil {
 		prowlarr := settings.ProwlarrConnection{APIKey: keepSecret(update.Prowlarr.APIKey, stored.Prowlarr.APIKey)}
 		if prowlarr.URL, err = normaliseURL(update.Prowlarr.URL); err != nil {
-			return Connections{}, nil, fmt.Errorf("%w: Prowlarr %w", ErrInvalidConnection, err)
+			return Connections{}, nil, ErrInvalidConnection.With("Prowlarr %s", err)
 		}
 		next.Prowlarr = prowlarr
 		changed = append(changed, platformapi.ServiceProwlarr)
@@ -152,7 +154,7 @@ func merge(stored Connections, update Update) (Connections, []platformapi.Servic
 	if update.Jellyfin != nil {
 		jellyfin := settings.JellyfinConnection{APIKey: keepSecret(update.Jellyfin.APIKey, stored.Jellyfin.APIKey)}
 		if jellyfin.URL, err = normaliseURL(update.Jellyfin.URL); err != nil {
-			return Connections{}, nil, fmt.Errorf("%w: Jellyfin %w", ErrInvalidConnection, err)
+			return Connections{}, nil, ErrInvalidConnection.With("Jellyfin %s", err)
 		}
 		next.Jellyfin = jellyfin
 		changed = append(changed, platformapi.ServiceJellyfin)

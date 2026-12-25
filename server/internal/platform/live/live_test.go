@@ -1,460 +1,225 @@
 package live
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
+	acquisitionapi "magpie/internal/acquisition/api"
+	activityapi "magpie/internal/activity/api"
+	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	identityapi "magpie/internal/identity/api"
-	"magpie/internal/platform/bus"
-	"magpie/internal/platform/config"
-	"magpie/internal/platform/httpserver"
+	libraryapi "magpie/internal/library/api"
+	"magpie/internal/platform/access"
+	platformapi "magpie/internal/platform/api"
+	"magpie/internal/platform/apptest"
+	"magpie/internal/platform/db"
+	requestsapi "magpie/internal/requests/api"
+	requeststest "magpie/internal/requests/api/contracttest"
 
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/gussettest"
 )
 
-const (
-	headerTestUser  = "X-Test-User"
-	headerTestAdmin = "X-Test-Admin"
-	waitForMessage  = 2 * time.Second
-	quietPeriod     = 100 * time.Millisecond
-	fastHeartbeat   = 30 * time.Millisecond
+const livePath = "/api" + Path
 
-	typeNotificationCreated = "activity.NotificationCreated"
-	typeSearchResults       = "acquisition.SearchResultsReceived"
-	typeSearchCompleted     = "acquisition.SearchCompleted"
-	typeFileImported        = "library.FileImported"
-)
-
-type notificationCreated struct {
-	User  domain.UserID   `json:"user"`
-	Title *domain.TitleID `json:"title,omitempty"`
-	Text  string          `json:"text"`
+type fixture struct {
+	t                               *testing.T
+	app                             *apptest.App
+	admin, requester, stranger      domain.Principal
+	myRequest, otherRequest         domain.RequestID
+	myTitle, otherTitle, quietTitle domain.TitleID
 }
 
-func (n notificationCreated) Recipient() domain.UserID { return n.User }
-
-type searchResults struct {
-	Search  domain.SearchID `json:"search"`
-	Indexer string          `json:"indexer"`
-}
-
-// searchCompleted names the title searched, which a requester of that title would otherwise see.
-type searchCompleted struct {
-	Search domain.SearchID `json:"search"`
-	Title  domain.TitleID  `json:"title"`
-}
-
-type fileImported struct {
-	Title domain.TitleID `json:"title"`
-}
-
-var (
-	admin     = domain.Principal{User: domain.NewID[domain.UserID](), Admin: true}
-	requester = domain.Principal{User: domain.NewID[domain.UserID]()}
-	stranger  = domain.NewID[domain.UserID]()
-)
-
-func testConfig() Config {
-	cfg := DefaultConfig
-	cfg.HeartbeatInterval = time.Hour
-	return cfg
-}
-
-// serve mounts the hub behind a stand-in for Identity's middleware that reads the principal from headers.
-func serve(t *testing.T, h *Hub) string {
+func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	mux := httpserver.Build(config.Env{}, httpserver.ModeServe, []httpserver.Controller{NewController(h)}).Mux
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if user := r.Header.Get(headerTestUser); user != "" {
-			p := domain.Principal{User: domain.UserID(user), Admin: r.Header.Get(headerTestAdmin) != ""}
-			r = r.WithContext(domain.WithPrincipal(r.Context(), p))
-		}
-		mux.ServeHTTP(w, r)
-	}))
-	t.Cleanup(func() {
-		h.Close()
-		srv.Close()
-	})
-	return "ws" + strings.TrimPrefix(srv.URL, "http") + httpserver.APIPrefix + Path
+	f := &fixture{
+		t:            t,
+		admin:        domain.Principal{User: domain.NewID[domain.UserID](), Admin: true},
+		requester:    domain.Principal{User: domain.NewID[domain.UserID]()},
+		stranger:     domain.Principal{User: domain.NewID[domain.UserID]()},
+		myRequest:    domain.NewID[domain.RequestID](),
+		otherRequest: domain.NewID[domain.RequestID](),
+		myTitle:      domain.NewID[domain.TitleID](),
+		otherTitle:   domain.NewID[domain.TitleID](),
+		quietTitle:   domain.NewID[domain.TitleID](),
+	}
+	requests := requeststest.NewFake(requeststest.Fixture{Requests: []requestsapi.Request{
+		{ID: f.myRequest, User: f.requester.User, Title: &f.myTitle, Status: requestsapi.StatusProcessing},
+		{ID: f.otherRequest, User: f.stranger.User, Title: &f.otherTitle, Status: requestsapi.StatusProcessing},
+	}})
+	f.app = apptest.New(t, []db.MigrationSet{}, NewController, access.NewFileGate, apptest.Value(requests))
+	return f
 }
 
-type socket struct {
-	t        *testing.T
-	conn     *websocket.Conn
-	messages chan LiveMessage
-	closed   chan error
+// connect opens the live connection of a user, and tells it what the page shows.
+func (f *fixture) connect(user domain.Principal, searches ...WatchedSearch) *gussettest.Live {
+	f.t.Helper()
+	screen := f.app.As(user).Live(livePath)
+	screen.Emit[gusset.None](WatchEvent, Watch{Searches: searches})
+	return screen
 }
 
-func dial(t *testing.T, url string, p domain.Principal) *socket {
-	t.Helper()
-	header := http.Header{headerTestUser: {string(p.User)}}
-	if p.Admin {
-		header.Set(headerTestAdmin, "1")
-	}
-	conn, _, err := websocket.Dial(context.Background(), url, &websocket.DialOptions{HTTPHeader: header})
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	s := &socket{t: t, conn: conn, messages: make(chan LiveMessage, 64), closed: make(chan error, 1)}
-	go func() {
-		for {
-			var msg LiveMessage
-			if err := wsjson.Read(context.Background(), conn, &msg); err != nil {
-				s.closed <- err
-				return
-			}
-			s.messages <- msg
-		}
-	}()
-	t.Cleanup(func() { _ = conn.CloseNow() })
-	return s
+func count[E domain.Message](screen *gussettest.Live) int {
+	var zero E
+	return len(screen.Events[E](zero.Type()))
 }
 
-func (s *socket) send(msg LiveClientMessage) {
-	s.t.Helper()
-	if err := wsjson.Write(context.Background(), s.conn, msg); err != nil {
-		s.t.Fatalf("send: %v", err)
+func TestEachUserGetsOnlyTheEventsThatTheyCanSee(t *testing.T) {
+	const adminOnly, all, own, mine = "admin only", "admin and all requests", "admin and owner", "admin, owner and all requests"
+	see := map[string]struct{ requester, viewer bool }{
+		adminOnly: {false, false}, all: {false, true}, own: {true, false}, mine: {true, true},
 	}
-}
-
-// next returns the next non-heartbeat message.
-func (s *socket) next() LiveMessage {
-	s.t.Helper()
-	for {
-		select {
-		case msg := <-s.messages:
-			if msg.Type != TypeHeartbeat {
-				return msg
-			}
-		case err := <-s.closed:
-			s.t.Fatalf("socket closed while waiting: %v", err)
-		case <-time.After(waitForMessage):
-			s.t.Fatal("no message")
-		}
-	}
-}
-
-func (s *socket) expectQuiet() {
-	s.t.Helper()
-	select {
-	case msg := <-s.messages:
-		s.t.Fatalf("unexpected message %+v", msg)
-	case <-time.After(quietPeriod):
-	}
-}
-
-// attach resumes from a stale epoch and waits for the reset that confirms the socket is attached.
-func (s *socket) attach() LiveMessage {
-	s.t.Helper()
-	s.send(LiveClientMessage{Op: OpResume, Epoch: "stale"})
-	msg := s.next()
-	if msg.Type != TypeReset {
-		s.t.Fatalf("first message %q, want %q", msg.Type, TypeReset)
-	}
-	return msg
-}
-
-func publish(h *Hub, eventType, aggregate string, payload any) {
-	h.Publish(bus.NewEvent(eventType, aggregate, payload))
-}
-
-func decode[T any](t *testing.T, msg LiveMessage) T {
-	t.Helper()
-	var v T
-	if err := json.Unmarshal(msg.Data, &v); err != nil {
-		t.Fatalf("decode %s: %v", msg.Type, err)
-	}
-	return v
-}
-
-func TestRequiresSignedInUser(t *testing.T) {
-	url := serve(t, newHub(testConfig(), RoleFilter{}))
-	_, resp, err := websocket.Dial(context.Background(), url, nil)
-	if err == nil {
-		t.Fatal("anonymous socket connected")
-	}
-	if resp == nil || resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("response = %v, want 401", resp)
-	}
-}
-
-func TestResumeReplaysMissedMessages(t *testing.T) {
-	h := newHub(testConfig(), RoleFilter{})
-	url := serve(t, h)
-	publish(h, typeFileImported, "t1", fileImported{Title: "t1"})
-	publish(h, typeFileImported, "t2", fileImported{Title: "t2"})
-
-	s := dial(t, url, admin)
-	s.send(LiveClientMessage{Op: OpResume, Epoch: h.epoch, Seq: 1})
-
-	replayed := s.next()
-	if replayed.Seq != 2 || decode[fileImported](t, replayed).Title != "t2" {
-		t.Fatalf("replayed %+v, want seq 2", replayed)
-	}
-	publish(h, typeFileImported, "t3", fileImported{Title: "t3"})
-	if live := s.next(); live.Seq != 3 || live.Epoch != h.epoch {
-		t.Fatalf("live message %+v, want seq 3 in epoch %s", live, h.epoch)
-	}
-}
-
-func TestResumeFromOtherEpochResets(t *testing.T) {
-	h := newHub(testConfig(), RoleFilter{})
-	url := serve(t, h)
-	publish(h, typeFileImported, "t1", fileImported{Title: "t1"})
-
-	for name, epoch := range map[string]string{"previous process": "01OLDEPOCH", "first connect": ""} {
-		t.Run(name, func(t *testing.T) {
-			s := dial(t, url, admin)
-			s.send(LiveClientMessage{Op: OpResume, Epoch: epoch, Seq: 1})
-
-			reset := s.next()
-			if reset.Type != TypeReset || reset.Epoch != h.epoch || reset.Seq != 1 {
-				t.Fatalf("got %+v, want reset to epoch %s seq 1", reset, h.epoch)
-			}
-		})
-	}
-}
-
-func TestResumeAfterSeqAgedOutResets(t *testing.T) {
-	h := newHub(testConfig(), RoleFilter{})
-	clock := time.Date(2026, 10, 11, 12, 0, 0, 0, time.UTC)
-	var mu sync.Mutex
-	h.now = func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }
-	url := serve(t, h)
-
-	publish(h, typeFileImported, "t1", fileImported{Title: "t1"})
-	mu.Lock()
-	clock = clock.Add(DefaultConfig.BufferWindow + time.Second)
-	mu.Unlock()
-	publish(h, typeFileImported, "t2", fileImported{Title: "t2"})
-
-	aged := dial(t, url, admin)
-	aged.send(LiveClientMessage{Op: OpResume, Epoch: h.epoch, Seq: 0})
-	if msg := aged.next(); msg.Type != TypeReset {
-		t.Fatalf("got %+v, want reset: seq 1 left the buffer", msg)
-	}
-
-	current := dial(t, url, admin)
-	current.send(LiveClientMessage{Op: OpResume, Epoch: h.epoch, Seq: 1})
-	if msg := current.next(); msg.Seq != 2 {
-		t.Fatalf("got %+v, want replay of seq 2", msg)
-	}
-}
-
-func TestResumeResetsWhenTheGapOutgrowsTheQueue(t *testing.T) {
 	cases := []struct {
-		name      string
-		missed    int
-		wantReset bool
+		name  string
+		event func(*fixture) domain.Message
+		count func(*gussettest.Live) int
+		want  string
 	}{
-		{"gap fits the queue", smallQueue, false},
-		{"gap larger than the queue", smallQueue + 1, true},
+		{"own request", func(f *fixture) domain.Message {
+			return requestsapi.RequestAvailable{Request: f.myRequest, User: f.requester.User, Title: f.otherTitle}
+		}, count[requestsapi.RequestAvailable], mine},
+		{"request of another user for the same title", func(f *fixture) domain.Message {
+			return requestsapi.RequestAvailable{Request: f.otherRequest, User: f.stranger.User, Title: f.myTitle}
+		}, count[requestsapi.RequestAvailable], all},
+		{"title that a request changed", func(f *fixture) domain.Message {
+			return catalogapi.MonitoringChanged{Title: f.myTitle, RequestID: &f.myRequest}
+		}, count[catalogapi.MonitoringChanged], mine},
+		{"requested title", func(f *fixture) domain.Message { return libraryapi.ItemAvailable{Title: f.myTitle} }, count[libraryapi.ItemAvailable], mine},
+		{"requested title of another user", func(f *fixture) domain.Message { return libraryapi.ItemAvailable{Title: f.otherTitle} }, count[libraryapi.ItemAvailable], all},
+		{"title without a request", func(f *fixture) domain.Message { return libraryapi.ItemAvailable{Title: f.quietTitle} }, count[libraryapi.ItemAvailable], adminOnly},
+		{"own issue", func(f *fixture) domain.Message {
+			return requestsapi.IssueReported{Title: f.quietTitle, User: f.requester.User}
+		}, count[requestsapi.IssueReported], own},
+		{"issue of another user", func(f *fixture) domain.Message {
+			return requestsapi.IssueReported{Title: f.myTitle, User: f.stranger.User}
+		}, count[requestsapi.IssueReported], adminOnly},
+		{"event about no title", func(*fixture) domain.Message {
+			return platformapi.ServiceHealthChanged{Service: platformapi.ServiceTMDB}
+		}, count[platformapi.ServiceHealthChanged], adminOnly},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := testConfig()
-			cfg.ClientQueue = smallQueue
-			h := newHub(cfg, RoleFilter{})
-			url := serve(t, h)
-			for range tc.missed {
-				publish(h, typeFileImported, "t1", fileImported{Title: "t1"})
-			}
+			f := newFixture(t)
+			viewer := domain.Principal{User: domain.NewID[domain.UserID](), Permissions: domain.Permissions{ViewOthersRequests: true}}
+			admin, requester, all := f.connect(f.admin), f.connect(f.requester), f.connect(viewer)
 
-			s := dial(t, url, admin)
-			s.send(LiveClientMessage{Op: OpResume, Epoch: h.epoch, Seq: 0})
+			f.app.Deliver(t, tc.event(f))
 
-			first := s.next()
-			if gotReset := first.Type == TypeReset; gotReset != tc.wantReset {
-				t.Fatalf("first message %+v, want reset %v", first, tc.wantReset)
+			if tc.count(admin) != 1 {
+				t.Error("the admin does not get the event")
 			}
-			if tc.wantReset && first.Seq != uint64(tc.missed) {
-				t.Fatalf("reset at seq %d, want %d", first.Seq, tc.missed)
+			if got := tc.count(requester) == 1; got != see[tc.want].requester {
+				t.Errorf("the requester gets the event: %v, want %s", got, tc.want)
 			}
-			if !tc.wantReset {
-				for range tc.missed - 1 {
-					s.next()
-				}
-			}
-			publish(h, typeFileImported, "t2", fileImported{Title: "t2"})
-			if live := s.next(); live.Seq != uint64(tc.missed+1) {
-				t.Fatalf("got %+v after the resume, want seq %d streamed live", live, tc.missed+1)
+			if got := tc.count(all) == 1; got != see[tc.want].viewer {
+				t.Errorf("the user who sees all requests gets the event: %v, want %s", got, tc.want)
 			}
 		})
 	}
 }
 
-func TestSearchEventsOnlyReachSubscribers(t *testing.T) {
-	h := newHub(testConfig(), RoleFilter{})
-	url := serve(t, h)
-	search := domain.NewID[domain.SearchID]()
+func TestANotificationReachesOnlyItsUser(t *testing.T) {
+	f := newFixture(t)
+	viewer := f.stranger
+	viewer.Permissions.ViewOthersRequests = true
+	admin, requester, other := f.connect(f.admin), f.connect(f.requester), f.connect(viewer)
 
-	subscribed := dial(t, url, admin)
-	subscribed.send(LiveClientMessage{Op: OpSubscribe, Topics: []string{SearchTopicPrefix + string(search)}})
-	subscribed.attach()
-	other := dial(t, url, admin)
-	other.attach()
+	f.app.Deliver(t, activityapi.NotificationCreated{User: f.requester.User, Title: "mine"})
+	f.app.Deliver(t, activityapi.NotificationCreated{User: f.admin.User, Title: "for the admin"})
 
-	publish(h, typeSearchResults, string(search), searchResults{Search: search, Indexer: "nyaa"})
-	publish(h, typeFileImported, "t1", fileImported{Title: "t1"})
-
-	got := subscribed.next()
-	if got.Type != typeSearchResults || got.Topic != SearchTopicPrefix+string(search) {
-		t.Fatalf("subscriber got %+v, want search results on its topic", got)
-	}
-	if got := subscribed.next(); got.Type != typeFileImported {
-		t.Fatalf("subscriber missed the broadcast: %+v", got)
-	}
-	if got := other.next(); got.Type != typeFileImported {
-		t.Fatalf("non-subscriber got %+v, want only the broadcast", got)
-	}
-
-	subscribed.send(LiveClientMessage{Op: OpUnsubscribe, Topics: []string{SearchTopicPrefix + string(search)}})
-	time.Sleep(quietPeriod)
-	publish(h, typeSearchResults, string(search), searchResults{Search: search})
-	subscribed.expectQuiet()
-}
-
-func TestSearchEventsReachOnlySubscribedAdmins(t *testing.T) {
-	roles := newRoleFixture()
-	h := newHub(testConfig(), roles.filter)
-	url := serve(t, h)
-	search := domain.NewID[domain.SearchID]()
-	topic := SearchTopicPrefix + string(search)
-
-	nosy := dial(t, url, requester)
-	nosy.send(LiveClientMessage{Op: OpSubscribe, Topics: []string{topic}})
-	nosy.attach()
-	watching := dial(t, url, admin)
-	watching.send(LiveClientMessage{Op: OpSubscribe, Topics: []string{topic}})
-	watching.attach()
-
-	publish(h, typeSearchCompleted, string(roles.myTitle), searchCompleted{Search: search, Title: roles.myTitle})
-
-	if got := watching.next(); got.Type != typeSearchCompleted || got.Topic != topic {
-		t.Fatalf("admin got %+v, want the completed search on its topic", got)
-	}
-	nosy.expectQuiet()
-}
-
-func TestResumeReplaysSearchEventsAfterReconnect(t *testing.T) {
-	h := newHub(testConfig(), RoleFilter{})
-	url := serve(t, h)
-	search := domain.NewID[domain.SearchID]()
-	topic := SearchTopicPrefix + string(search)
-
-	first := dial(t, url, admin)
-	first.send(LiveClientMessage{Op: OpSubscribe, Topics: []string{topic}})
-	first.attach()
-	publish(h, typeSearchResults, string(search), searchResults{Search: search, Indexer: "nyaa"})
-	seen := first.next()
-	_ = first.conn.CloseNow()
-	publish(h, typeSearchResults, string(search), searchResults{Search: search, Indexer: "beyond"})
-
-	again := dial(t, url, admin)
-	again.send(LiveClientMessage{Op: OpSubscribe, Topics: []string{topic}})
-	again.send(LiveClientMessage{Op: OpResume, Epoch: seen.Epoch, Seq: seen.Seq})
-	missed := again.next()
-	if missed.Topic != topic || decode[searchResults](t, missed).Indexer != "beyond" {
-		t.Fatalf("replayed %+v, want the answer missed while disconnected", missed)
-	}
-}
-
-func TestHeartbeatClosesAfterTwoMissedPongs(t *testing.T) {
-	cfg := testConfig()
-	cfg.HeartbeatInterval = fastHeartbeat
-	h := newHub(cfg, RoleFilter{})
-	url := serve(t, h)
-
-	silent := dial(t, url, admin)
-	answering := dial(t, url, admin)
-	go func() {
-		for msg := range answering.messages {
-			if msg.Type == TypeHeartbeat {
-				_ = wsjson.Write(context.Background(), answering.conn, LiveClientMessage{Op: OpPong})
-			}
+	for name, tc := range map[string]struct {
+		screen *gussettest.Live
+		want   string
+	}{"admin": {admin, "for the admin"}, "requester": {requester, "mine"}, "other user": {other, ""}} {
+		got := ""
+		for _, n := range tc.screen.Events[activityapi.NotificationCreated](activityapi.TypeNotificationCreated) {
+			got += n.Title
 		}
-	}()
-
-	var heartbeats []LiveMessage
-	select {
-	case err := <-silent.closed:
-		if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
-			t.Fatalf("closed with %v, want policy violation", err)
+		if got != tc.want {
+			t.Errorf("%s gets the notifications %q, want %q", name, got, tc.want)
 		}
-	case <-time.After(waitForMessage):
-		t.Fatal("silent socket was never closed")
-	}
-	for len(silent.messages) > 0 {
-		heartbeats = append(heartbeats, <-silent.messages)
-	}
-	if len(heartbeats) != missedPongLimit {
-		t.Errorf("silent socket got %d heartbeats before closing, want %d", len(heartbeats), missedPongLimit)
-	}
-
-	select {
-	case err := <-answering.closed:
-		t.Fatalf("answering socket closed: %v", err)
-	case <-time.After(10 * fastHeartbeat):
 	}
 }
 
-func TestRequesterSocketIsFiltered(t *testing.T) {
-	h := newHub(testConfig(), RoleFilter{})
-	url := serve(t, h)
-	s := dial(t, url, requester)
-	s.attach()
+func TestSearchResultsReachOnlyTheConnectionsThatWatchTheSearch(t *testing.T) {
+	f := newFixture(t)
+	manager := f.requester
+	manager.Permissions.ManageFiles = true
+	mine := WatchedSearch{Search: domain.NewID[domain.SearchID](), Title: f.myTitle}
+	theirs := WatchedSearch{Search: domain.NewID[domain.SearchID](), Title: f.otherTitle}
+	// The search of the other title, under the name of a title that the manager can see.
+	disguised := WatchedSearch{Search: theirs.Search, Title: f.myTitle}
+	watching, idle := f.connect(f.admin, mine, theirs), f.connect(f.admin)
+	managing, quiet := f.connect(manager, mine, disguised), f.connect(manager)
 
-	publish(h, typeNotificationCreated, string(stranger), notificationCreated{User: stranger, Text: "theirs"})
-	publish(h, typeNotificationCreated, string(requester.User), notificationCreated{User: requester.User, Text: "mine"})
+	publish := func() {
+		for _, s := range []WatchedSearch{mine, theirs} {
+			f.app.Deliver(t, acquisitionapi.SearchResultsReceived{Search: s.Search, Title: s.Title})
+			f.app.Deliver(t, acquisitionapi.SearchCompleted{Search: s.Search, Title: s.Title})
+		}
+	}
+	publish()
+	for name, tc := range map[string]struct {
+		screen *gussettest.Live
+		want   int
+	}{"admin who watches": {watching, 2}, "admin who does not watch": {idle, 0}, "manager who watches": {managing, 1}, "manager who does not watch": {quiet, 0}} {
+		results, completed := count[acquisitionapi.SearchResultsReceived](tc.screen), count[acquisitionapi.SearchCompleted](tc.screen)
+		if results != tc.want || completed != tc.want {
+			t.Errorf("%s gets %d results and %d ends, want %d", name, results, completed, tc.want)
+		}
+	}
 
-	got := s.next()
-	if got.Type != typeNotificationCreated || decode[notificationCreated](t, got).Text != "mine" {
-		t.Fatalf("requester got %+v, want only their own notification", got)
+	watching.Emit[gusset.None](WatchEvent, Watch{})
+	publish()
+	if got := count[acquisitionapi.SearchResultsReceived](watching); got != 2 {
+		t.Errorf("the admin has %d results after the dialog closed, want the 2 old ones", got)
 	}
 }
 
-func TestBusEventsReachTheGateway(t *testing.T) {
-	h := newHub(testConfig(), RoleFilter{})
-	b := bus.New()
-	b.Subscribe(h.Publish)
-	url := serve(t, h)
-	s := dial(t, url, admin)
-	s.attach()
+func TestAUserWatchesOnlyTheSearchesOfTitlesThatTheyManage(t *testing.T) {
+	f := newFixture(t)
+	manager := f.requester
+	manager.Permissions.ManageFiles = true
+	search := domain.NewID[domain.SearchID]()
 
-	b.Emit(bus.NewEvent(typeFileImported, "t1", fileImported{Title: "t1"}))
+	f.connect(manager).Fails("forbidden", WatchEvent, Watch{Searches: []WatchedSearch{{Search: search, Title: f.otherTitle}}})
+	f.connect(f.requester).Fails("forbidden", WatchEvent, Watch{Searches: []WatchedSearch{{Search: search, Title: f.myTitle}}})
 
-	if got := s.next(); got.Type != typeFileImported {
-		t.Fatalf("got %+v", got)
+	manager.Permissions.ViewOthersRequests = true
+	f.connect(manager, WatchedSearch{Search: search, Title: f.otherTitle})
+}
+
+func TestAChangeOfTheAccessEndsTheConnectionsOfTheUser(t *testing.T) {
+	f := newFixture(t)
+	requester, admin := f.connect(f.requester), f.connect(f.admin)
+
+	f.app.Deliver(t, identityapi.AccessChanged{User: f.requester.User})
+
+	if !requester.Closed() {
+		t.Error("the user of the change is still connected")
+	}
+	if admin.Closed() {
+		t.Error("the change ended the connection of a different user")
 	}
 }
 
-func TestSearchEventsReachFileManagersOfRequestedTitles(t *testing.T) {
-	roles := newRoleFixture()
-	roles.identity.Put(identityapi.User{
-		ID: requester.User, Username: "requester", Role: identityapi.RoleRequester,
-		Permissions: domain.Permissions{ManageFiles: true},
-	})
-	h := newHub(testConfig(), roles.filter)
-	url := serve(t, h)
-	mine, theirs := domain.NewID[domain.SearchID](), domain.NewID[domain.SearchID]()
-
-	manager := dial(t, url, requester)
-	manager.send(LiveClientMessage{Op: OpSubscribe, Topics: []string{SearchTopicPrefix + string(mine), SearchTopicPrefix + string(theirs)}})
-	manager.attach()
-
-	publish(h, typeSearchCompleted, string(roles.otherTitle), searchCompleted{Search: theirs, Title: roles.otherTitle})
-	publish(h, typeSearchCompleted, string(roles.myTitle), searchCompleted{Search: mine, Title: roles.myTitle})
-
-	if got := manager.next(); got.Topic != SearchTopicPrefix+string(mine) {
-		t.Fatalf("file manager got %+v, want only the search for their requested title", got)
+// A refused connection is an answer of Socket.IO, so this test sends its packets with long-polling.
+func TestAVisitorCannotConnect(t *testing.T) {
+	f := newFixture(t)
+	visitor, endpoint := f.app.Visitor().Root(), livePath+"/?EIO=4&transport=polling"
+	var open struct {
+		Sid string `json:"sid"`
 	}
-	manager.expectQuiet()
+	if err := json.Unmarshal(visitor.Do(http.MethodGet, endpoint, nil).Body.Bytes()[1:], &open); err != nil {
+		t.Fatal(err)
+	}
+	endpoint += "&sid=" + open.Sid
+	visitor.Send(httptest.NewRequest(http.MethodPost, endpoint, strings.NewReader("40")))
+	if answer := visitor.Do(http.MethodGet, endpoint, nil).Body.String(); !strings.HasPrefix(answer, "44") || !strings.Contains(answer, "unauthorized") {
+		t.Errorf("the server answers %s, want a refused connection", answer)
+	}
 }

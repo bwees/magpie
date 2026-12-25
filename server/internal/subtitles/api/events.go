@@ -18,7 +18,11 @@ const (
 	MissingNotOriginalLanguage MissingReason = "NOT_ORIGINAL_LANGUAGE"
 )
 
-// SubtitleAdded is durable. A subtitle was stored for a file.
+func (MissingReason) Values() []MissingReason {
+	return []MissingReason{MissingNoMatch, MissingQuotaExhausted, MissingWhisperFailed, MissingNotOriginalLanguage}
+}
+
+// SubtitleAdded: a subtitle was stored for a file.
 type SubtitleAdded struct {
 	MediaFile domain.MediaFileID `json:"mediaFile"`
 	Title     domain.TitleID     `json:"title"`
@@ -33,7 +37,7 @@ type SubtitleAdded struct {
 	Replaces bool `json:"replaces"`
 }
 
-// SubtitleMissing is durable. Published once per (file, language), when the language moves to MISSING.
+// SubtitleMissing: a language of a file moved to MISSING. Published once per (file, language).
 type SubtitleMissing struct {
 	MediaFile domain.MediaFileID `json:"mediaFile"`
 	Language  domain.Language    `json:"language"`
@@ -41,7 +45,7 @@ type SubtitleMissing struct {
 	Reason    MissingReason      `json:"reason"`
 }
 
-// CoverageSettled is durable. No wanted language for the file is PENDING, SEARCHING or WAITING_WHISPER any more.
+// CoverageSettled: no wanted language for the file is PENDING, SEARCHING or WAITING_WHISPER any more.
 // Drives the "Subs" chip on the title page.
 type CoverageSettled struct {
 	MediaFile domain.MediaFileID `json:"mediaFile"`
@@ -50,17 +54,14 @@ type CoverageSettled struct {
 	Missing   []domain.Language  `json:"missing"`
 }
 
-func (SubtitleAdded) Type() string          { return TypeSubtitleAdded }
-func (e SubtitleAdded) AggregateID() string { return string(e.MediaFile) }
-func (SubtitleAdded) Durable() bool         { return true }
+func (SubtitleAdded) Type() string   { return TypeSubtitleAdded }
+func (SubtitleAdded) Recorded() bool { return true }
 
-func (SubtitleMissing) Type() string          { return TypeSubtitleMissing }
-func (e SubtitleMissing) AggregateID() string { return string(e.MediaFile) }
-func (SubtitleMissing) Durable() bool         { return true }
+func (SubtitleMissing) Type() string   { return TypeSubtitleMissing }
+func (SubtitleMissing) Recorded() bool { return true }
 
-func (CoverageSettled) Type() string          { return TypeCoverageSettled }
-func (e CoverageSettled) AggregateID() string { return string(e.MediaFile) }
-func (CoverageSettled) Durable() bool         { return true }
+func (CoverageSettled) Type() string   { return TypeCoverageSettled }
+func (CoverageSettled) Recorded() bool { return true }
 
 // Messages lists every event and command this package declares, for the bus registry and the live schemas.
 func Messages() []domain.Message {

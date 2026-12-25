@@ -8,18 +8,11 @@ import (
 	"magpie/internal/acquisition/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 	requestsapi "magpie/internal/requests/api"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
-
-const handlerRegrabOnIssue = "acquisition.regrab-on-issue-action"
-
-func newIssueActionHandler(s *SearchService) bus.Handler {
-	return handle(handlerRegrabOnIssue, requestsapi.TypeIssueActionRequested, s.Regrab)
-}
 
 // Regrab answers an issue's REGRAB: it blocklists the release of the reported file for good, even a
 // transcoded one, and queues a REGRAB search for the episode or the movie.
@@ -27,7 +20,7 @@ func (s *SearchService) Regrab(ctx context.Context, e requestsapi.IssueActionReq
 	if e.Action != requestsapi.IssueActionRegrab {
 		return nil
 	}
-	first, err := claimRegrab(s.deps.DB.Conn(ctx), e.Issue, s.now().UTC())
+	first, err := claimRegrab(s.db.Conn(ctx), e.Issue, s.clock.Now().UTC())
 	if err != nil || !first {
 		return err
 	}
@@ -40,19 +33,19 @@ func (s *SearchService) Regrab(ctx context.Context, e requestsapi.IssueActionReq
 			return err
 		}
 	}
-	task := searchTask{Title: e.Title, Episodes: []domain.EpisodeID{}, Trigger: api.TriggerRegrab, Removed: e.RemovedDownloads}
+	request := SearchRequest{Title: e.Title, Episodes: []domain.EpisodeID{}, Trigger: api.TriggerRegrab, Removed: e.RemovedDownloads}
 	if e.Episode != nil {
-		task.Episodes = append(task.Episodes, *e.Episode)
+		request.Episodes = append(request.Episodes, *e.Episode)
 	}
-	return queueSearch(ctx, s.deps.Jobs, task, s.now().UTC())
+	return s.queue.add(ctx, request, 0)
 }
 
 // reportedFiles is the file covering the issue's episode, else every file of the title.
 func (s *SearchService) reportedFiles(ctx context.Context, e requestsapi.IssueActionRequested) ([]libraryapi.MediaFile, error) {
 	if e.Episode == nil {
-		return s.deps.Library.FilesForTitle(ctx, e.Title)
+		return s.library.FilesForTitle(ctx, e.Title)
 	}
-	f, err := s.deps.Library.FileForEpisode(ctx, *e.Episode)
+	f, err := s.library.FileForEpisode(ctx, *e.Episode)
 	if errors.Is(err, libraryapi.ErrNotFound) {
 		return nil, nil
 	}
@@ -63,19 +56,19 @@ func (s *SearchService) reportedFiles(ctx context.Context, e requestsapi.IssueAc
 // download is known, so an indexer that reports no hash can't offer it again. A scanned file with
 // neither is only searched again.
 func (s *SearchService) blocklistReported(ctx context.Context, f libraryapi.MediaFile) error {
-	indexer, err := sourceIndexer(s.deps.DB.Conn(ctx), f.Download)
+	indexer, err := sourceIndexer(s.db.Conn(ctx), f.Download)
 	if err != nil {
 		return err
 	}
-	entry := api.BlocklistEntry{Title: f.Title, InfoHash: f.InfoHash, ReleaseName: f.ReleaseName, Indexer: indexer, Reason: api.BlocklistIssue, At: s.now().UTC()}
+	entry := api.BlocklistEntry{Title: f.Title, InfoHash: f.InfoHash, ReleaseName: f.ReleaseName, Indexer: indexer, Reason: api.BlocklistIssue, At: s.clock.Now().UTC()}
 	if entry.InfoHash == "" && (indexer == "" || entry.ReleaseName == "") {
 		return nil
 	}
-	blocked, err := issueBlocked(s.deps.DB.Conn(ctx), entry)
+	blocked, err := issueBlocked(s.db.Conn(ctx), entry)
 	if err != nil || blocked {
 		return err
 	}
-	_, err = insertBlocklistEntry(s.deps.DB.Conn(ctx), entry)
+	_, err = insertBlocklistEntry(s.db.Conn(ctx), entry)
 	return err
 }
 

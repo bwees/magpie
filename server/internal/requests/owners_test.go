@@ -11,6 +11,7 @@ import (
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
 	librarytest "magpie/internal/library/api/contracttest"
+	"magpie/internal/platform/apptest"
 	"magpie/internal/requests/api"
 )
 
@@ -86,7 +87,7 @@ func TestRemovingATitleKeepsItForTheOtherOwners(t *testing.T) {
 	if removed := events[api.LastOwnerRemoved](h); len(removed) != 0 {
 		t.Errorf("LastOwnerRemoved = %+v, want none while the admin keeps the title", removed)
 	}
-	if tagged := h.jobs.tagged(); tagged[len(tagged)-1] != title {
+	if tagged := h.tagged(); tagged[len(tagged)-1] != title {
 		t.Errorf("tag tasks = %v, want the title tagged again", tagged)
 	}
 }
@@ -111,7 +112,7 @@ func TestRemovingATitleThatIsNotInYourLibraryIsNotFound(t *testing.T) {
 
 	rec := h.do(http.MethodDelete, libraryPath+string(title), nil, h.requester)
 
-	if rec.Code != http.StatusNotFound || decodeProblem(t, rec).Type != string(TypeNotInLibrary) {
+	if rec.Code != http.StatusNotFound || apptest.Problem(t, rec).Code != ErrNotOwner.Code {
 		t.Errorf("remove = %d: %s", rec.Code, rec.Body)
 	}
 	if got := h.owners(title); !slices.Equal(got, []domain.UserID{h.admin.User}) {
@@ -128,7 +129,7 @@ func TestATitleAddedWithoutARequestGoesToTheAdmins(t *testing.T) {
 	if got := h.owners(title); !slices.Equal(got, []domain.UserID{h.admin.User}) {
 		t.Errorf("owners = %v, want the admin", got)
 	}
-	if got := h.jobs.tagged(); !slices.Equal(got, []domain.TitleID{title}) {
+	if got := h.tagged(); !slices.Equal(got, []domain.TitleID{title}) {
 		t.Errorf("tag tasks = %v, want one for the title", got)
 	}
 }
@@ -169,7 +170,7 @@ func TestAChangedFileTagsItsTitleAgain(t *testing.T) {
 	h.deliver(libraryapi.FileTranscoded{MediaFile: file.ID})
 	h.deliver(libraryapi.FileRenamed{MediaFile: file.ID, Title: title})
 
-	if got := h.jobs.tagged(); !slices.Equal(got, []domain.TitleID{title, title, title}) {
+	if got := h.tagged(); !slices.Equal(got, []domain.TitleID{title, title, title}) {
 		t.Errorf("tag tasks = %v, want three for the title", got)
 	}
 }
@@ -179,7 +180,7 @@ func TestTagTitleSendsTheOwnersAndIgnoresAGoneTitle(t *testing.T) {
 	title := h.movieTitle(duneTmdb, true)
 	h.own(title, h.requester.User, h.other.User)
 
-	if err := h.service.TagTitle(context.Background(), title); err != nil {
+	if err := h.service.TagTitle(context.Background(), TagTitle{Title: title}); err != nil {
 		t.Fatal(err)
 	}
 	if got := h.jellyfin.tags[duneTmdb]; !slices.Equal(got, slices.Sorted(slices.Values([]domain.UserID{h.requester.User, h.other.User}))) {
@@ -188,7 +189,7 @@ func TestTagTitleSendsTheOwnersAndIgnoresAGoneTitle(t *testing.T) {
 
 	h.catalog.RemoveTitle(title)
 	h.jellyfin.err = ErrNotInJellyfin
-	if err := h.service.TagTitle(context.Background(), title); err != nil {
+	if err := h.service.TagTitle(context.Background(), TagTitle{Title: title}); err != nil {
 		t.Errorf("a removed title = %v, want nothing to do", err)
 	}
 }

@@ -11,8 +11,8 @@ import (
 // grab covers yet, each through the blocked-file check and its fallback. Releases waiting only on the delay
 // go to the pending queue. An ended season that accepted nothing is searched again episode by episode. The
 // search then completes, if every indexer answered.
-func (s *DownloadService) Settle(ctx context.Context, id domain.SearchID) error {
-	st, err := s.deps.Searches.find(id)
+func (s *DownloadService) Settle(ctx context.Context, job SettleSearch) error {
+	st, err := s.searches.find(job.Search)
 	if errors.Is(err, ErrSearchNotFound) {
 		return nil
 	}
@@ -54,22 +54,16 @@ func (s *DownloadService) searchEpisodesInstead(ctx context.Context, st *search,
 		!grabbingSearches.has(st.trigger) || st.isCancelled() || st.acceptedAny() {
 		return nil
 	}
-	return s.deps.DB.Write(context.WithoutCancel(ctx), func(ctx context.Context) error {
-		at := s.now().UTC()
-		for _, ep := range in.Searched {
-			task := searchTask{Title: in.Title.ID, Episodes: []domain.EpisodeID{ep.ID}, Trigger: st.trigger, Removed: in.Removed}
-			if err := queueSearchAt(ctx, s.deps.Jobs, task, at); err != nil {
-				return err
-			}
-			at = at.Add(MinSweepGap)
-		}
-		return nil
-	})
+	requests := make([]SearchRequest, 0, len(in.Searched))
+	for _, ep := range in.Searched {
+		requests = append(requests, SearchRequest{Title: in.Title.ID, Episodes: []domain.EpisodeID{ep.ID}, Trigger: st.trigger, Removed: in.Removed})
+	}
+	return s.queue.spread(context.WithoutCancel(ctx), requests)
 }
 
 func (s *DownloadService) finishSettle(ctx context.Context, st *search, held bool) error {
 	if step := st.finishSettle(held); step.completed {
-		return recordCompletion(context.WithoutCancel(ctx), s.deps.DB, s.deps.Bus, st, step.done, s.now().UTC())
+		return recordCompletion(context.WithoutCancel(ctx), s.db, s.events, st, step.done, s.clock.Now().UTC())
 	}
 	return nil
 }
@@ -102,7 +96,7 @@ func (s *DownloadService) grabEachItem(ctx context.Context, st *search) (itemSet
 // a grab made obsolete. It reports whether anything waits.
 func (s *DownloadService) hold(ctx context.Context, st *search, covered itemSet) (bool, error) {
 	waiting := st.heldReleases(func(d decidedRelease) bool { return !covered.overlaps(episodeIDs(d.Candidate)) })
-	now := s.now().UTC()
+	now := s.clock.Now().UTC()
 	held := make([]PendingRelease, 0, len(waiting))
 	for _, d := range waiting {
 		c := d.Candidate
@@ -111,20 +105,20 @@ func (s *DownloadService) hold(ctx context.Context, st *search, covered itemSet)
 			Trigger: st.trigger, Reason: d.Rejections[0].Reason, PublishAt: c.Item.PublishedAt, AddedAt: now,
 		})
 	}
-	err := s.deps.DB.Write(context.WithoutCancel(ctx), func(ctx context.Context) error {
+	err := s.db.Write(context.WithoutCancel(ctx), func(ctx context.Context) error {
 		if len(covered) > 0 {
-			if err := dropPending(s.deps.DB.Conn(ctx), st.input.Title.ID, covered); err != nil {
+			if err := dropPending(s.db.Conn(ctx), st.input.Title.ID, covered); err != nil {
 				return err
 			}
 		}
-		return holdReleases(s.deps.DB.Conn(ctx), held)
+		return holdReleases(s.db.Conn(ctx), held)
 	})
 	return len(held) > 0, err
 }
 
-// RemoveTitle takes a removed title's downloads out of qBittorrent, with their data when deleteFiles is set.
-func (s *DownloadService) RemoveTitle(ctx context.Context, title domain.TitleID, deleteFiles bool) error {
-	downloads, err := s.deps.Repo.titleDownloads(ctx, title)
+// RemoveTitle takes a removed title's downloads out of qBittorrent, with their data when DeleteFiles is set.
+func (s *DownloadService) RemoveTitle(ctx context.Context, job RemoveTitleDownloads) error {
+	downloads, err := s.repo.titleDownloads(ctx, job.Title)
 	if err != nil {
 		return err
 	}
@@ -132,7 +126,7 @@ func (s *DownloadService) RemoveTitle(ctx context.Context, title domain.TitleID,
 		if d.RemovedAt != nil {
 			continue
 		}
-		if _, err := s.Remove(ctx, d.ID, deleteFiles); err != nil {
+		if _, err := s.Remove(ctx, d.ID, job.DeleteFiles); err != nil {
 			return err
 		}
 	}

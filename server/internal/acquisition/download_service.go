@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"slices"
 	"sync"
@@ -13,14 +12,32 @@ import (
 	"magpie/internal/acquisition/api"
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
-	"magpie/internal/platform/bus"
 	"magpie/internal/platform/db"
 	"magpie/internal/platform/settings"
 
-	"go.uber.org/fx"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/apperr"
 )
 
-var ErrReleaseUnavailable = errors.New("acquisition: the release couldn't be fetched from its indexer")
+var (
+	ErrReleaseUnavailable     = apperr.New(apperr.KindUnavailable, "release_unavailable", "The release couldn't be fetched from its indexer")
+	ErrQBittorrentUnavailable = apperr.New(apperr.KindUnavailable, "qbittorrent_unavailable", "qBittorrent is unreachable")
+)
+
+func releaseUnavailable(err error) error {
+	return ErrReleaseUnavailable.With("The release couldn't be fetched from its indexer: %s", rootCause(err))
+}
+
+// qbittorrentError is what a person sees when the port failed.
+func qbittorrentError(err error) error {
+	switch {
+	case errors.Is(err, ErrUnauthorized):
+		return ErrQBittorrentUnavailable.With("qBittorrent rejected the API key")
+	case errors.Is(err, ErrUnavailable), errors.Is(err, ErrTimeout):
+		return ErrQBittorrentUnavailable.With("qBittorrent is unreachable: %s", rootCause(err))
+	}
+	return err
+}
 
 // GrabStatus is where a grab stands when the grab request answers.
 type GrabStatus string
@@ -33,6 +50,10 @@ const (
 	GrabRejected GrabStatus = "REJECTED"
 )
 
+func (GrabStatus) Values() []GrabStatus {
+	return []GrabStatus{GrabChecking, GrabDownloading, GrabRejected}
+}
+
 type GrabResult struct {
 	Status      GrabStatus
 	Download    *domain.DownloadID // set unless rejected
@@ -40,27 +61,22 @@ type GrabResult struct {
 	Next        *domain.DownloadID // the fallback grab after a rejection
 }
 
-type DownloadDeps struct {
-	fx.In
-
-	DB          *db.DB
-	Repo        *Repository
-	Catalog     catalogapi.Reader
-	Prowlarr    Prowlarr
-	QBittorrent QBittorrent
-	Location    DownloadLocation
-	Files       DownloadFiles
-	Store       *settings.Store
-	Bus         *bus.Bus
-	Jobs        searchJobs
-	Searches    *SearchRegistry
-}
-
 // DownloadService grabs releases into qBittorrent, checks their files, follows their progress and
 // falls back to the next cached release when one is rejected.
 type DownloadService struct {
-	deps DownloadDeps
-	now  func() time.Time
+	db          *db.DB
+	repo        *Repository
+	catalog     catalogapi.Reader
+	prowlarr    Prowlarr
+	qbittorrent QBittorrent
+	location    DownloadLocation
+	files       DownloadFiles
+	store       *settings.Store
+	events      *gusset.Events
+	jobs        *gusset.Jobs
+	clock       *gusset.Clock
+	searches    *SearchRegistry
+	queue       *SearchQueue
 
 	syncMu sync.Mutex
 	rid    int64
@@ -71,20 +87,21 @@ type DownloadService struct {
 	marks map[domain.DownloadID]progressMark
 	// savedMarks are the marks as last stored, so a restart resumes the stall and metadata clocks.
 	savedMarks map[domain.DownloadID]progressMark
-	// checking holds downloads with a check job queued, so the poll doesn't queue it twice.
-	checking map[domain.DownloadID]bool
 	// grabbing holds one lock per title, so two searches settling at once can't both grab its items.
 	grabbing map[domain.TitleID]*sync.Mutex
 }
 
-func NewDownloadService(deps DownloadDeps) *DownloadService {
+func NewDownloadService(
+	d *db.DB, repo *Repository, catalog catalogapi.Reader, prowlarr Prowlarr, qbittorrent QBittorrent, location DownloadLocation,
+	files DownloadFiles, store *settings.Store, events *gusset.Events, jobs *gusset.Jobs, clock *gusset.Clock,
+	searches *SearchRegistry, queue *SearchQueue,
+) *DownloadService {
 	return &DownloadService{
-		deps:       deps,
-		now:        time.Now,
+		db: d, repo: repo, catalog: catalog, prowlarr: prowlarr, qbittorrent: qbittorrent, location: location, files: files,
+		store: store, events: events, jobs: jobs, clock: clock, searches: searches, queue: queue,
 		live:       map[domain.DownloadID]api.DownloadProgressed{},
 		marks:      map[domain.DownloadID]progressMark{},
 		savedMarks: map[domain.DownloadID]progressMark{},
-		checking:   map[domain.DownloadID]bool{},
 		grabbing:   map[domain.TitleID]*sync.Mutex{},
 	}
 }
@@ -142,7 +159,7 @@ type grabSettings struct {
 }
 
 func (s *DownloadService) settings(ctx context.Context) (grabSettings, error) {
-	options, err := DownloadOptionsKey.Get(ctx, s.deps.Store)
+	options, err := DownloadOptionsKey.Get(ctx, s.store)
 	if err != nil {
 		return grabSettings{}, err
 	}
@@ -150,20 +167,20 @@ func (s *DownloadService) settings(ctx context.Context) (grabSettings, error) {
 	if err != nil {
 		return grabSettings{}, err
 	}
-	seeding, err := SeedingModeKey.Get(ctx, s.deps.Store)
+	seeding, err := SeedingModeKey.Get(ctx, s.store)
 	return grabSettings{options: options, blocked: blocked, seeding: seeding}, err
 }
 
 // CheckClient asks qBittorrent for its WebAPI version. Below 2.15 it returns ErrUnsupportedVersion.
 func (s *DownloadService) CheckClient(ctx context.Context) error {
-	_, err := s.deps.QBittorrent.Version(ctx)
-	return err
+	_, err := s.qbittorrent.Version(ctx)
+	return qbittorrentError(err)
 }
 
 // Grab sends a release from a search's cached results to qBittorrent. A rejected release needs
 // override, which skips the decision engine but not the blocked-file check.
 func (s *DownloadService) Grab(ctx context.Context, searchID domain.SearchID, releaseID domain.ReleaseID, override bool) (GrabResult, error) {
-	st, err := s.deps.Searches.find(searchID)
+	st, err := s.searches.find(searchID)
 	if err != nil {
 		return GrabResult{}, err
 	}
@@ -254,21 +271,21 @@ func (s *DownloadService) fallbackWhere(ctx context.Context, out *grabOutcome, c
 // downloads this outcome drops don't count as queued.
 func (s *DownloadService) recheck(ctx context.Context, out *grabOutcome, d decidedRelease) ([]api.Rejection, error) {
 	in := *out.search.input
-	in.Now = s.now()
+	in.Now = s.clock.Now()
 	in.Removed = slices.Concat(in.Removed, out.dropped())
-	title, err := s.deps.Catalog.Title(ctx, in.Title.ID)
+	title, err := s.catalog.Title(ctx, in.Title.ID)
 	if err != nil {
 		return nil, err
 	}
-	upgrades, err := titleUpgradesEnabled(ctx, s.deps.Store, title)
+	upgrades, err := titleUpgradesEnabled(ctx, s.store, title)
 	if err != nil {
 		return nil, err
 	}
 	in.UpgradesDisabled = !upgrades
-	if in.Blocklist, err = s.deps.Repo.Blocklist(ctx, in.Title.ID); err != nil {
+	if in.Blocklist, err = s.repo.Blocklist(ctx, in.Title.ID); err != nil {
 		return nil, err
 	}
-	downloads, err := s.deps.Repo.titleDownloads(ctx, in.Title.ID)
+	downloads, err := s.repo.titleDownloads(ctx, in.Title.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -294,18 +311,18 @@ type torrentSource struct {
 
 func (s *DownloadService) fetch(ctx context.Context, item TorznabItem) (torrentSource, error) {
 	if item.DownloadURL != "" {
-		payload, err := s.deps.Prowlarr.Download(ctx, item.DownloadURL)
+		payload, err := s.prowlarr.Download(ctx, item.DownloadURL)
 		switch {
 		case err == nil && payload.MagnetRedirect != "":
 			return torrentSource{magnet: payload.MagnetRedirect}, nil
 		case err == nil:
 			return torrentSource{torrent: payload.Torrent}, nil
 		case item.MagnetURI == "":
-			return torrentSource{}, fmt.Errorf("%w: %w", ErrReleaseUnavailable, err)
+			return torrentSource{}, releaseUnavailable(err)
 		}
 	}
 	if item.MagnetURI == "" {
-		return torrentSource{}, fmt.Errorf("%w: it has no download link", ErrReleaseUnavailable)
+		return torrentSource{}, releaseUnavailable(errors.New("it has no download link"))
 	}
 	return torrentSource{magnet: item.MagnetURI}, nil
 }
@@ -318,9 +335,9 @@ func (s *DownloadService) attempt(ctx context.Context, st *search, d decidedRele
 		return nil, nil, err
 	}
 	if source.torrent == nil {
-		hash, err := s.deps.QBittorrent.AddTorrent(ctx, AddRequest{Magnet: source.magnet, StopCondition: StopMetadataReceived})
+		hash, err := s.qbittorrent.AddTorrent(ctx, AddRequest{Magnet: source.magnet, StopCondition: StopMetadataReceived})
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, qbittorrentError(err)
 		}
 		st.noteHash(hash)
 		return s.newDownload(st, d, override, hash, hash, api.StateAwaitingMetadata, cfg), nil, nil
@@ -328,7 +345,7 @@ func (s *DownloadService) attempt(ctx context.Context, st *search, d decidedRele
 
 	meta, err := ParseTorrent(source.torrent)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, releaseUnavailable(err)
 	}
 	st.noteHash(meta.InfoHash)
 	if file, blocked := cfg.blocked.firstMatch(meta.Files); blocked {
@@ -336,9 +353,9 @@ func (s *DownloadService) attempt(ctx context.Context, st *search, d decidedRele
 		r.Reason, r.BlockedFile = api.RejectBlockedFile, &file
 		return nil, &r, nil
 	}
-	hash, err := s.deps.QBittorrent.AddTorrent(ctx, AddRequest{Torrent: source.torrent, StopCondition: StopNone})
+	hash, err := s.qbittorrent.AddTorrent(ctx, AddRequest{Torrent: source.torrent, StopCondition: StopNone})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, qbittorrentError(err)
 	}
 	return s.newDownload(st, d, override, hash, meta.InfoHash, api.StateDownloading, cfg), nil, nil
 }
@@ -381,7 +398,7 @@ func (s *DownloadService) newDownload(st *search, d decidedRelease, override boo
 			CFScore:     c.Eval.Score,
 			State:       state,
 			SeedingMode: seeding,
-			GrabbedAt:   s.now().UTC(),
+			GrabbedAt:   s.clock.Now().UTC(),
 		},
 		IndexerID: c.Indexer.ProwlarrID,
 		QbitHash:  qbitHash,
@@ -398,27 +415,38 @@ var droppable = []api.DownloadState{api.StateAwaitingMetadata, api.StateDownload
 // commit stores a grab outcome and publishes its events. When nothing was grabbed after a rejection,
 // it queues a fresh AUTO search for the rejected release's items.
 func (s *DownloadService) commit(ctx context.Context, out grabOutcome) error {
-	now := s.now().UTC()
+	now := s.clock.Now().UTC()
 	next := out.next()
-	err := s.deps.DB.Write(context.WithoutCancel(ctx), func(ctx context.Context) error {
-		if out.added != nil {
-			if err := insertDownload(s.deps.DB.Conn(ctx), *out.added); err != nil {
-				return err
-			}
-			if err := s.deps.Bus.Publish(ctx, bus.EventOf(grabbedEvent(*out.added))); err != nil {
-				return err
-			}
-		}
+	err := s.db.Write(context.WithoutCancel(ctx), func(ctx context.Context) error {
+		stored := make([]rejection, 0, len(out.rejections))
 		for _, r := range out.rejections {
-			if err := s.storeRejection(ctx, r, next, now); err != nil {
+			changed, err := s.storeRejection(ctx, r, now)
+			if err != nil {
+				return err
+			}
+			if changed {
+				stored = append(stored, r)
+			}
+		}
+		if out.added != nil {
+			if err := insertDownload(s.db.Conn(ctx), *out.added); err != nil {
+				return err
+			}
+			if err := s.events.Publish(ctx, grabbedEvent(*out.added)); err != nil {
+				return err
+			}
+		} else if len(out.rejections) > 0 {
+			first := out.rejections[0]
+			if err := s.queue.add(ctx, SearchRequest{Title: first.Title, Episodes: nonNil(first.Episodes), Trigger: api.TriggerAuto}, 0); err != nil {
 				return err
 			}
 		}
-		if out.added != nil || len(out.rejections) == 0 {
-			return nil
+		for _, r := range stored {
+			if err := s.publishRejection(ctx, r, next); err != nil {
+				return err
+			}
 		}
-		first := out.rejections[0]
-		return queueSearch(ctx, s.deps.Jobs, searchTask{Title: first.Title, Episodes: nonNil(first.Episodes), Trigger: api.TriggerAuto}, now)
+		return nil
 	})
 	if err != nil {
 		return err
@@ -434,13 +462,14 @@ func (s *DownloadService) commit(ctx context.Context, out grabOutcome) error {
 	return nil
 }
 
-func (s *DownloadService) storeRejection(ctx context.Context, r rejection, next *domain.DownloadID, now time.Time) error {
+// storeRejection reports false for a download that something else dropped first.
+func (s *DownloadService) storeRejection(ctx context.Context, r rejection, now time.Time) (bool, error) {
 	if r.Download != nil {
-		moved, err := moveDownload(s.deps.DB.Conn(ctx), r.Download.ID, droppable, map[string]any{
+		moved, err := moveDownload(s.db.Conn(ctx), r.Download.ID, droppable, map[string]any{
 			"state": cmp.Or(r.State, api.StateFailed), "removed_at": now, "failure": cmp.Or(r.Failure, string(r.Reason)),
 		})
 		if err != nil || !moved {
-			return err
+			return false, err
 		}
 	}
 	entry := api.BlocklistEntry{Title: r.Title, InfoHash: r.InfoHash, ReleaseName: r.Release, Indexer: r.Indexer, Reason: api.BlocklistReason(r.Reason), At: now}
@@ -448,9 +477,11 @@ func (s *DownloadService) storeRejection(ctx context.Context, r rejection, next 
 		expires := now.Add(TemporaryBlockFor)
 		entry.ExpiresAt = &expires
 	}
-	if _, err := insertBlocklistEntry(s.deps.DB.Conn(ctx), entry); err != nil {
-		return err
-	}
+	_, err := insertBlocklistEntry(s.db.Conn(ctx), entry)
+	return err == nil, err
+}
+
+func (s *DownloadService) publishRejection(ctx context.Context, r rejection, next *domain.DownloadID) error {
 	rejected := api.ReleaseRejected{
 		Title: r.Title, Release: r.Release, InfoHash: r.InfoHash, Indexer: r.Indexer,
 		Reason: r.Reason, BlockedFile: r.BlockedFile, Next: next,
@@ -460,11 +491,11 @@ func (s *DownloadService) storeRejection(ctx context.Context, r rejection, next 
 	}
 	if r.Download != nil && r.Failure != "" {
 		failed := api.DownloadFailed{Download: r.Download.ID, Title: r.Title, Reason: r.Failure}
-		if err := s.deps.Bus.Publish(ctx, bus.EventOf(failed)); err != nil {
+		if err := s.events.Publish(ctx, failed); err != nil {
 			return err
 		}
 	}
-	return s.deps.Bus.Publish(ctx, bus.EventOf(rejected))
+	return s.events.Publish(ctx, rejected)
 }
 
 func grabbedEvent(d download) api.ReleaseGrabbed {

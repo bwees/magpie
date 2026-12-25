@@ -11,9 +11,6 @@ import (
 	"magpie/internal/requests/api"
 )
 
-// ErrTitleNotFound is a season read for a Title that Catalog does not track.
-var ErrTitleNotFound = errors.New("requests: no such title")
-
 // SeasonState is what a requester needs to know to request one season of a tracked series.
 type SeasonState struct {
 	Number int

@@ -1,4 +1,4 @@
-import type { PipelineRowResponse, ProjectionUpdated } from '$lib/sdk';
+import type { PipelineRowResponse } from '$lib/sdk';
 import { DataBlock } from '$lib/data-block.svelte';
 import { LiveEventType, Projection, type LiveEvents } from '$lib/activity/activity-source';
 import { SDK_FEEDS, type ActivityFeeds } from '$lib/activity/feeds';
@@ -43,7 +43,7 @@ export class RecentlyActive {
 	watch(live: LiveEvents): () => void {
 		const stops = [
 			live.on(LiveEventType.PROJECTION_UPDATED, (message) => {
-				if ((message.data as ProjectionUpdated).projection === Projection.PIPELINE) {
+				if (message.data.projection === Projection.PIPELINE) {
 					void this.block.refresh();
 				}
 			}),

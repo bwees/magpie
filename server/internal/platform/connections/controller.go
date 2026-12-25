@@ -2,66 +2,53 @@ package connections
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
+	"magpie/internal/domain"
 	platformapi "magpie/internal/platform/api"
 	"magpie/internal/platform/health"
-	"magpie/internal/platform/httpserver"
-	"magpie/internal/platform/problem"
 	"magpie/internal/platform/settings"
 
-	"github.com/go-fuego/fuego"
-	"go.uber.org/fx"
-)
-
-const (
-	tagPlatform  = "platform"
-	pathService  = "service"
-	routeAll     = "/platform/connections"
-	routeProbe   = routeAll + "/{" + pathService + "}/probe"
-	serviceNames = "tmdb, qbittorrent, prowlarr, jellyfin or opensubtitles"
-
-	TypeInvalidConnection problem.Type = "urn:magpie:problem:invalid-connection"
-	TypeUnknownService    problem.Type = "urn:magpie:problem:unknown-service"
-)
-
-var Module = fx.Module("connections",
-	fx.Provide(
-		NewService,
-		httpserver.AsController(NewController),
-	),
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/web"
 )
 
 type ServiceHealthResponse struct {
-	Service platformapi.Service `json:"service" validate:"required"`
-	Status  health.Status       `json:"status" validate:"required"`
-	Version string              `json:"version" validate:"required"`
-	Detail  string              `json:"detail" validate:"required"`
-	Error   string              `json:"error" validate:"required"`
+	Service platformapi.Service `json:"service"`
+	Status  health.HealthStatus `json:"status"`
+	Version string              `json:"version"`
+	Detail  string              `json:"detail"`
+	Error   string              `json:"error"`
 	// CheckedAt is absent until the service is probed after a restart.
-	CheckedAt *time.Time `json:"checkedAt,omitempty"`
+	CheckedAt *time.Time `json:"checkedAt,omitzero"`
 }
 
 type ConnectionsResponse struct {
-	TMDB          settings.TMDBConnection          `json:"tmdb" validate:"required"`
-	QBittorrent   settings.QBittorrentConnection   `json:"qbittorrent" validate:"required"`
-	Prowlarr      settings.ProwlarrConnection      `json:"prowlarr" validate:"required"`
-	Jellyfin      settings.JellyfinConnection      `json:"jellyfin" validate:"required"`
-	OpenSubtitles settings.OpenSubtitlesConnection `json:"openSubtitles" validate:"required"`
-	Health        []ServiceHealthResponse          `json:"health" validate:"required"`
+	TMDB          settings.TMDBConnection          `json:"tmdb"`
+	QBittorrent   settings.QBittorrentConnection   `json:"qbittorrent"`
+	Prowlarr      settings.ProwlarrConnection      `json:"prowlarr"`
+	Jellyfin      settings.JellyfinConnection      `json:"jellyfin"`
+	OpenSubtitles settings.OpenSubtitlesConnection `json:"openSubtitles"`
+	Health        []ServiceHealthResponse          `json:"health"`
 }
 
 // UpdateConnectionsRequest changes only the services it names. A secret equal to the mask keeps the stored one.
 type UpdateConnectionsRequest struct {
-	TMDB          *settings.TMDBConnection          `json:"tmdb,omitempty"`
-	QBittorrent   *settings.QBittorrentConnection   `json:"qbittorrent,omitempty"`
-	Prowlarr      *settings.ProwlarrConnection      `json:"prowlarr,omitempty"`
-	Jellyfin      *settings.JellyfinConnection      `json:"jellyfin,omitempty"`
-	OpenSubtitles *settings.OpenSubtitlesConnection `json:"openSubtitles,omitempty"`
+	TMDB          *settings.TMDBConnection          `json:"tmdb,omitzero"`
+	QBittorrent   *settings.QBittorrentConnection   `json:"qbittorrent,omitzero"`
+	Prowlarr      *settings.ProwlarrConnection      `json:"prowlarr,omitzero"`
+	Jellyfin      *settings.JellyfinConnection      `json:"jellyfin,omitzero"`
+	OpenSubtitles *settings.OpenSubtitlesConnection `json:"openSubtitles,omitzero"`
+}
+
+// ProbeConnectionRequest has the draft for the service in the path.
+type ProbeConnectionRequest struct {
+	// Service is tmdb, qbittorrent, prowlarr, jellyfin or opensubtitles.
+	Service string `path:"service"`
+	UpdateConnectionsRequest
 }
 
 type Controller struct {
@@ -72,84 +59,36 @@ func NewController(s *Service) *Controller {
 	return &Controller{service: s}
 }
 
-func (c *Controller) Register(api *fuego.Server) {
-	fuego.Get(api, routeAll, c.get,
-		fuego.OptionOperationID("getConnections"),
-		fuego.OptionSummary("External service connections with masked secrets and health (admin)"),
-		fuego.OptionTags(tagPlatform),
-	)
-	fuego.Put(api, routeAll, c.save,
-		fuego.OptionOperationID("updateConnections"),
-		fuego.OptionSummary("Change the connections named in the body and re-check them (admin)"),
-		fuego.OptionTags(tagPlatform),
-	)
-	fuego.Post(api, routeProbe, c.probe,
-		fuego.OptionOperationID("probeConnection"),
-		fuego.OptionSummary("Probe unsaved values for one connection without saving them (admin)"),
-		fuego.OptionDescription("The body holds the draft for the named service. A masked secret uses the stored secret. "+
-			"The result does not change the stored health status."),
-		fuego.OptionTags(tagPlatform),
-		fuego.OptionPath(pathService, serviceNames),
-	)
+func (c *Controller) RegisterRoutes(r *web.Router) {
+	admin := web.Needs(domain.PermissionAdmin)
+	r.Get("/platform/connections", c.get, web.Route{Access: admin, ID: "getConnections", Summary: "External service connections with masked secrets and health (admin)"})
+	r.Put("/platform/connections", c.save, web.Route{Access: admin, ID: "updateConnections", Summary: "Change the connections named in the body and re-check them (admin)"})
+	r.Post("/platform/connections/{service}/probe", c.probe, web.Route{Access: admin, Status: http.StatusOK, ID: "probeConnection", Summary: "Probe unsaved values for one connection without saving them (admin)"})
 }
 
-func (c *Controller) probe(ctx fuego.ContextWithBody[UpdateConnectionsRequest]) (ServiceHealthResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return ServiceHealthResponse{}, err
-	}
-	service, err := serviceOf(ctx.PathParam(pathService))
-	if err != nil {
-		return ServiceHealthResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return ServiceHealthResponse{}, err
-	}
-	check, err := c.service.Probe(ctx.Context(), service, Update(body))
-	if errors.Is(err, ErrInvalidConnection) || errors.Is(err, ErrNoDraft) {
-		return ServiceHealthResponse{}, problem.New(TypeInvalidConnection, http.StatusBadRequest, err.Error())
-	}
-	if err != nil {
-		return ServiceHealthResponse{}, err
-	}
-	return healthResponse(check), nil
-}
-
-func serviceOf(name string) (platformapi.Service, error) {
-	service := platformapi.Service(strings.ToUpper(name))
+func (c *Controller) probe(ctx context.Context, in ProbeConnectionRequest) (ServiceHealthResponse, error) {
+	service := platformapi.Service(strings.ToUpper(in.Service))
 	if !slices.Contains(health.Services, service) {
-		return "", problem.New(TypeUnknownService, http.StatusNotFound, "no connection named "+name)
+		return ServiceHealthResponse{}, ErrUnknownService.With("no connection named %s", in.Service)
 	}
-	return service, nil
+	check, err := c.service.Probe(ctx, service, Update(in.UpdateConnectionsRequest))
+	return healthResponse(check), err
 }
 
-func (c *Controller) get(ctx fuego.ContextNoBody) (ConnectionsResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return ConnectionsResponse{}, err
-	}
-	connections, err := c.service.Get(ctx.Context())
+func (c *Controller) get(ctx context.Context, _ gusset.None) (ConnectionsResponse, error) {
+	connections, err := c.service.Get(ctx)
 	if err != nil {
 		return ConnectionsResponse{}, err
 	}
-	return c.response(ctx.Context(), connections)
+	return c.response(ctx, connections)
 }
 
-func (c *Controller) save(ctx fuego.ContextWithBody[UpdateConnectionsRequest]) (ConnectionsResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return ConnectionsResponse{}, err
-	}
-	body, err := ctx.Body()
+func (c *Controller) save(ctx context.Context, in UpdateConnectionsRequest) (ConnectionsResponse, error) {
+	connections, err := c.service.Save(ctx, Update(in))
 	if err != nil {
 		return ConnectionsResponse{}, err
 	}
-	connections, err := c.service.Save(ctx.Context(), Update(body))
-	if errors.Is(err, ErrInvalidConnection) {
-		return ConnectionsResponse{}, problem.New(TypeInvalidConnection, http.StatusBadRequest, err.Error())
-	}
-	if err != nil {
-		return ConnectionsResponse{}, err
-	}
-	return c.response(ctx.Context(), connections)
+	return c.response(ctx, connections)
 }
 
 func (c *Controller) response(ctx context.Context, connections Connections) (ConnectionsResponse, error) {

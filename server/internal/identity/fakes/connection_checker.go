@@ -19,7 +19,7 @@ func NewConnectionChecker() *ConnectionChecker {
 }
 
 // Set makes the next checks of service return status and the error text.
-func (c *ConnectionChecker) Set(service platformapi.Service, status health.Status, errText string) {
+func (c *ConnectionChecker) Set(service platformapi.Service, status health.HealthStatus, errText string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.checks[service] = health.Check{Service: service, Status: status, Error: errText}

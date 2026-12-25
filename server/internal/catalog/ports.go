@@ -2,11 +2,12 @@ package catalog
 
 import (
 	"context"
-	"errors"
 	"io"
 	"time"
 
 	"magpie/internal/domain"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 // TMDB is implemented by internal/adapters/tmdb. The adapter rate-limits to 40 requests/s and retries
@@ -34,9 +35,9 @@ type TMDB interface {
 }
 
 var (
-	ErrTmdbNotFound     = errors.New("tmdb: not found")
-	ErrTmdbUnauthorized = errors.New("tmdb: invalid api key")
-	ErrTmdbUnavailable  = errors.New("tmdb: unavailable") // after retries
+	ErrTmdbNotFound     = apperr.New(apperr.KindNotFound, "tmdb_not_found", "TMDB has no such title")
+	ErrTmdbUnauthorized = apperr.New(apperr.KindUnavailable, "tmdb_unauthorized", "TMDB is unavailable: it refused the API key")
+	ErrTmdbUnavailable  = apperr.New(apperr.KindUnavailable, "tmdb_unavailable", "TMDB is unavailable") // after retries
 )
 
 const (

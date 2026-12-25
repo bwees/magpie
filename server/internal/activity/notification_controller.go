@@ -1,241 +1,125 @@
 package activity
 
 import (
-	"errors"
-	"fmt"
-	"net/http"
+	"context"
 	"time"
 
 	"magpie/internal/activity/api"
-	"magpie/internal/platform/problem"
+	"magpie/internal/domain"
 
-	"github.com/go-fuego/fuego"
-)
-
-const (
-	queryUnread = "unread"
-	pathID      = "id"
-)
-
-const (
-	TypeInvalidNotificationURL     problem.Type = "urn:magpie:problem:invalid-notification-url"
-	TypeNotificationURLLimit       problem.Type = "urn:magpie:problem:notification-url-limit"
-	TypeNotificationKindNotAllowed problem.Type = "urn:magpie:problem:notification-kind-not-allowed"
-	TypeNotificationRejected       problem.Type = "urn:magpie:problem:notification-rejected"
-	TypeNotificationUnavailable    problem.Type = "urn:magpie:problem:notification-unavailable"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/patch"
 )
 
 type NotificationResponse struct {
-	ID        string    `json:"id" validate:"required"`
-	Kind      string    `json:"kind" validate:"required"`
-	Title     string    `json:"title" validate:"required"`
-	Body      string    `json:"body" validate:"required"`
-	Link      string    `json:"link" validate:"required"`
-	CreatedAt time.Time `json:"createdAt" validate:"required"`
-	Read      bool      `json:"read" validate:"required"`
+	ID        string    `json:"id"`
+	Kind      string    `json:"kind"`
+	Title     string    `json:"title"`
+	Body      string    `json:"body"`
+	Link      string    `json:"link"`
+	CreatedAt time.Time `json:"createdAt"`
+	Read      bool      `json:"read"`
 	// ResolvedAt is set once the problem the notification reported cleared; a resolved notification is not unread.
 	ResolvedAt *time.Time `json:"resolvedAt"`
 }
 
 type NotificationListResponse struct {
-	Notifications []NotificationResponse `json:"notifications" validate:"required"`
-	UnreadCount   int                    `json:"unreadCount" validate:"required"`
+	Notifications []NotificationResponse `json:"notifications"`
+	UnreadCount   int                    `json:"unreadCount"`
 }
 
 type NotificationKindResponse struct {
-	Kind  string `json:"kind" validate:"required"`
-	Label string `json:"label" validate:"required"`
-	Scope string `json:"scope" validate:"required"`
-	OptIn bool   `json:"optIn" validate:"required"`
+	Kind  string    `json:"kind"`
+	Label string    `json:"label"`
+	Scope KindScope `json:"scope"`
+	OptIn bool      `json:"optIn"`
 	// Default is true when a new URL starts subscribed to this kind.
-	Default bool `json:"default" validate:"required"`
+	Default bool `json:"default"`
 }
 
 type NotificationURLResponse struct {
-	ID         string     `json:"id" validate:"required"`
-	Label      string     `json:"label" validate:"required"`
-	MaskedURL  string     `json:"maskedUrl" validate:"required"`
-	Kinds      []string   `json:"kinds" validate:"required"`
-	CreatedAt  time.Time  `json:"createdAt" validate:"required"`
+	ID         string     `json:"id"`
+	Label      string     `json:"label"`
+	MaskedURL  string     `json:"maskedUrl"`
+	Kinds      []string   `json:"kinds"`
+	CreatedAt  time.Time  `json:"createdAt"`
 	LastSentAt *time.Time `json:"lastSentAt"`
-	LastError  string     `json:"lastError" validate:"required"`
+	LastError  string     `json:"lastError"`
 }
 
 type NotificationURLRequest struct {
-	Label string `json:"label"`
-	URL   string `json:"url" validate:"required"`
+	Label string `json:"label,omitzero"`
+	URL   string `json:"url"`
 	// Kinds left out or null starts the URL with the kinds marked default. An empty list subscribes to none.
-	Kinds []string `json:"kinds"`
+	Kinds patch.Field[[]string] `json:"kinds,omitzero"`
+	User  domain.Principal
 }
 
-// NotificationURLChangeRequest edits a URL's label or kinds; omitted or null fields stay as they are.
+// NotificationURLChangeRequest edits a URL's label or kinds. Fields left out stay as they are.
 type NotificationURLChangeRequest struct {
-	Label *string  `json:"label,omitempty"`
-	Kinds []string `json:"kinds"`
+	NotificationByID
+	Label *string  `json:"label,omitzero"`
+	Kinds []string `json:"kinds,omitzero"`
 }
 
-func (c *Controller) registerNotifications(server *fuego.Server) {
-	tags := fuego.OptionTags(tagActivity)
-	idPath := fuego.OptionPath(pathID, "ID")
-	fuego.Get(server, "/activity/notifications", c.notifications, tags,
-		fuego.OptionOperationID("listNotifications"),
-		fuego.OptionSummary("Your in-app notifications, newest first, and how many are unread"),
-		fuego.OptionQueryBool(queryUnread, "Only unread notifications"),
-		fuego.OptionQuery(queryBefore, "Only entries strictly older than this RFC 3339 time"),
-		fuego.OptionQueryInt(queryLimit, "At most this many entries (default 50, max 200)"),
-	)
-	fuego.Post(server, "/activity/notifications/{id}/read", c.markRead, tags, idPath,
-		fuego.OptionOperationID("markNotificationRead"), fuego.OptionSummary("Mark one of your notifications read"),
-		fuego.OptionDefaultStatusCode(http.StatusNoContent))
-	fuego.Post(server, "/activity/notifications/read-all", c.markAllRead, tags,
-		fuego.OptionOperationID("markAllNotificationsRead"), fuego.OptionSummary("Mark all your notifications read"),
-		fuego.OptionDefaultStatusCode(http.StatusNoContent))
-	fuego.Get(server, "/activity/notification-kinds", c.notificationKinds, tags,
-		fuego.OptionOperationID("listNotificationKinds"),
-		fuego.OptionSummary("The notification kinds your role may subscribe a URL to"))
-	fuego.Get(server, "/activity/notification-urls", c.notificationURLs, tags,
-		fuego.OptionOperationID("listNotificationUrls"), fuego.OptionSummary("Your notification URLs, masked"))
-	fuego.Post(server, "/activity/notification-urls", c.addNotificationURL, tags,
-		fuego.OptionOperationID("addNotificationUrl"),
-		fuego.OptionSummary(fmt.Sprintf("Add a shoutrrr URL (at most %d per user)", MaxNotificationURLs)),
-		fuego.OptionDefaultStatusCode(http.StatusCreated))
-	fuego.Patch(server, "/activity/notification-urls/{id}", c.updateNotificationURL, tags, idPath,
-		fuego.OptionOperationID("updateNotificationUrl"), fuego.OptionSummary("Change a URL's label or event kinds"))
-	fuego.Delete(server, "/activity/notification-urls/{id}", c.deleteNotificationURL, tags, idPath,
-		fuego.OptionOperationID("deleteNotificationUrl"), fuego.OptionSummary("Delete a notification URL"),
-		fuego.OptionDefaultStatusCode(http.StatusNoContent))
-	fuego.Post(server, "/activity/notification-urls/{id}/test", c.testNotificationURL, tags, idPath,
-		fuego.OptionOperationID("testNotificationUrl"), fuego.OptionSummary("Send a test message to a URL now"),
-		fuego.OptionDefaultStatusCode(http.StatusNoContent))
+// NotificationByID is a notification or a notification URL of the user.
+type NotificationByID struct {
+	ID   string `path:"id"`
+	User domain.Principal
 }
 
-func notificationProblem(err error) error {
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, ErrNotificationNotFound):
-		return problem.New(problem.TypeNotFound, http.StatusNotFound, "no such notification")
-	case errors.Is(err, ErrURLNotFound):
-		return problem.New(problem.TypeNotFound, http.StatusNotFound, "no such notification URL")
-	case errors.Is(err, ErrInvalidURL):
-		return problem.New(TypeInvalidNotificationURL, http.StatusUnprocessableEntity,
-			"That isn't a notification URL Magpie can use. Check the scheme and token.")
-	case errors.Is(err, ErrTooManyURLs):
-		return problem.New(TypeNotificationURLLimit, http.StatusUnprocessableEntity,
-			fmt.Sprintf("You can add at most %d notification URLs.", MaxNotificationURLs))
-	case errors.Is(err, ErrKindNotAllowed):
-		return problem.New(TypeNotificationKindNotAllowed, http.StatusUnprocessableEntity,
-			"One of the events isn't available to your account.")
-	case errors.Is(err, ErrRejected):
-		return problem.New(TypeNotificationRejected, http.StatusUnprocessableEntity, "The service refused the message: "+err.Error())
-	case errors.Is(err, ErrUnavailable):
-		return problem.New(TypeNotificationUnavailable, http.StatusBadGateway, "The service couldn't be reached: "+err.Error())
-	}
-	return err
+type ListNotificationsRequest struct {
+	Unread bool `query:"unread" doc:"Only unread notifications"`
+	PageQuery
+	User domain.Principal
 }
 
-func (c *Controller) notifications(ctx fuego.ContextNoBody) (NotificationListResponse, error) {
-	principal, err := viewer(ctx.Context())
-	if err != nil {
-		return NotificationListResponse{}, err
-	}
-	p, err := page(ctx)
-	if err != nil {
-		return NotificationListResponse{}, err
-	}
-	notifications, unread, err := c.service.Notifications(ctx.Context(), principal.User, ctx.QueryParamBool(queryUnread), p)
-	if err != nil {
-		return NotificationListResponse{}, err
-	}
-	return NotificationListResponse{Notifications: mapAll(notifications, notificationResponse), UnreadCount: unread}, nil
+type NotificationUser struct{ User domain.Principal }
+
+func (c *Controller) notifications(ctx context.Context, in ListNotificationsRequest) (NotificationListResponse, error) {
+	notifications, unread, err := c.service.Notifications(ctx, in.User.User, in.Unread, api.Page(in.PageQuery))
+	return NotificationListResponse{Notifications: mapAll(notifications, notificationResponse), UnreadCount: unread}, err
 }
 
-func (c *Controller) markRead(ctx fuego.ContextNoBody) (any, error) {
-	principal, err := viewer(ctx.Context())
-	if err != nil {
-		return nil, err
-	}
-	return nil, notificationProblem(c.service.MarkRead(ctx.Context(), principal.User, ctx.PathParam(pathID)))
+func (c *Controller) markRead(ctx context.Context, in NotificationByID) (gusset.None, error) {
+	return gusset.None{}, c.service.MarkRead(ctx, in.User.User, in.ID)
 }
 
-func (c *Controller) markAllRead(ctx fuego.ContextNoBody) (any, error) {
-	principal, err := viewer(ctx.Context())
-	if err != nil {
-		return nil, err
-	}
-	return nil, c.service.MarkAllRead(ctx.Context(), principal.User)
+func (c *Controller) markAllRead(ctx context.Context, in NotificationUser) (gusset.None, error) {
+	return gusset.None{}, c.service.MarkAllRead(ctx, in.User.User)
 }
 
-func (c *Controller) notificationKinds(ctx fuego.ContextNoBody) ([]NotificationKindResponse, error) {
-	principal, err := viewer(ctx.Context())
-	if err != nil {
-		return nil, err
-	}
-	return mapAll(KindsFor(principal.Admin), func(k KindSpec) NotificationKindResponse {
-		return NotificationKindResponse{
-			Kind: k.Kind, Label: k.Label, Scope: string(k.Scope), OptIn: k.OptIn, Default: k.Default(principal.Admin),
-		}
+func (c *Controller) notificationKinds(_ context.Context, in NotificationUser) ([]NotificationKindResponse, error) {
+	return mapAll(KindsFor(in.User.Admin), func(k KindSpec) NotificationKindResponse {
+		return NotificationKindResponse{Kind: k.Kind, Label: k.Label, Scope: k.Scope, OptIn: k.OptIn, Default: k.Default(in.User.Admin)}
 	}), nil
 }
 
-func (c *Controller) notificationURLs(ctx fuego.ContextNoBody) ([]NotificationURLResponse, error) {
-	principal, err := viewer(ctx.Context())
-	if err != nil {
-		return nil, err
-	}
-	urls, err := c.service.NotificationURLs(ctx.Context(), principal)
-	if err != nil {
-		return nil, err
-	}
-	return mapAll(urls, notificationURLResponse), nil
+func (c *Controller) notificationURLs(ctx context.Context, in NotificationUser) ([]NotificationURLResponse, error) {
+	urls, err := c.service.NotificationURLs(ctx, in.User)
+	return mapAll(urls, notificationURLResponse), err
 }
 
-func (c *Controller) addNotificationURL(ctx fuego.ContextWithBody[NotificationURLRequest]) (NotificationURLResponse, error) {
-	principal, err := viewer(ctx.Context())
-	if err != nil {
-		return NotificationURLResponse{}, err
+func (c *Controller) addNotificationURL(ctx context.Context, in NotificationURLRequest) (NotificationURLResponse, error) {
+	added := NewNotificationURL{Label: in.Label, URL: in.URL}
+	if in.Kinds.Value != nil {
+		added.Kinds = *in.Kinds.Value
 	}
-	body, err := ctx.Body()
-	if err != nil {
-		return NotificationURLResponse{}, err
-	}
-	added, err := c.service.AddNotificationURL(ctx.Context(), principal, NewNotificationURL(body))
-	if err != nil {
-		return NotificationURLResponse{}, notificationProblem(err)
-	}
-	return notificationURLResponse(added), nil
+	row, err := c.service.AddNotificationURL(ctx, in.User, added)
+	return notificationURLResponse(row), err
 }
 
-func (c *Controller) updateNotificationURL(ctx fuego.ContextWithBody[NotificationURLChangeRequest]) (NotificationURLResponse, error) {
-	principal, err := viewer(ctx.Context())
-	if err != nil {
-		return NotificationURLResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return NotificationURLResponse{}, err
-	}
-	updated, err := c.service.UpdateNotificationURL(ctx.Context(), principal, ctx.PathParam(pathID), NotificationURLChange(body))
-	if err != nil {
-		return NotificationURLResponse{}, notificationProblem(err)
-	}
-	return notificationURLResponse(updated), nil
+func (c *Controller) updateNotificationURL(ctx context.Context, in NotificationURLChangeRequest) (NotificationURLResponse, error) {
+	updated, err := c.service.UpdateNotificationURL(ctx, in.User, in.ID, NotificationURLChange{Label: in.Label, Kinds: in.Kinds})
+	return notificationURLResponse(updated), err
 }
 
-func (c *Controller) deleteNotificationURL(ctx fuego.ContextNoBody) (any, error) {
-	principal, err := viewer(ctx.Context())
-	if err != nil {
-		return nil, err
-	}
-	return nil, notificationProblem(c.service.DeleteNotificationURL(ctx.Context(), principal, ctx.PathParam(pathID)))
+func (c *Controller) deleteNotificationURL(ctx context.Context, in NotificationByID) (gusset.None, error) {
+	return gusset.None{}, c.service.DeleteNotificationURL(ctx, in.User, in.ID)
 }
 
-func (c *Controller) testNotificationURL(ctx fuego.ContextNoBody) (any, error) {
-	principal, err := viewer(ctx.Context())
-	if err != nil {
-		return nil, err
-	}
-	return nil, notificationProblem(c.service.TestNotificationURL(ctx.Context(), principal, ctx.PathParam(pathID)))
+func (c *Controller) testNotificationURL(ctx context.Context, in NotificationByID) (gusset.None, error) {
+	return gusset.None{}, c.service.TestNotificationURL(ctx, in.User, in.ID)
 }
 
 func notificationResponse(n api.Notification) NotificationResponse {

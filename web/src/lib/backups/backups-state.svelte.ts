@@ -1,9 +1,9 @@
 import { toast } from 'svelte-sonner';
 import { formatFullDate, formatSize } from '$lib/format';
 import {
+	apiBaseUrl,
 	apiErrorMessage,
 	createBackup,
-	getHealth,
 	listBackups,
 	restoreBackup,
 	type BackupResponse
@@ -36,8 +36,13 @@ export interface RestartWatch {
 	reload: () => void;
 }
 
+const READY_PATH = '/readyz';
+
 const browserRestart: RestartWatch = {
-	ping: () => getHealth(),
+	ping: async () => {
+		const answer = await fetch(apiBaseUrl + READY_PATH);
+		if (!answer.ok) throw new Error(answer.statusText);
+	},
 	wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 	reload: () => location.reload()
 };

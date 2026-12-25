@@ -2,10 +2,11 @@ package identity
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"magpie/internal/domain"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 // JellyfinAuth is implemented by internal/adapters/jellyfin. The Jellyfin access token returned at
@@ -41,8 +42,9 @@ type JellyfinUser struct {
 	IsAdministrator, IsDisabled bool
 }
 
+// The client sees only these texts, and not the error that an adapter wraps.
 var (
-	ErrInvalidCredentials = errors.New("jellyfin: invalid credentials")
-	ErrUnavailable        = errors.New("jellyfin: unavailable")
-	ErrExpired            = errors.New("jellyfin: quick connect secret expired")
+	ErrInvalidCredentials = apperr.New(apperr.KindUnauthorized, "invalid_credentials", "wrong Jellyfin username or password")
+	ErrUnavailable        = apperr.New(apperr.KindUnavailable, "jellyfin_unavailable", "Jellyfin is not reachable; the local admin can still sign in")
+	ErrExpired            = apperr.New(apperr.KindGone, "quick_connect_expired", "the Quick Connect code expired; start again")
 )

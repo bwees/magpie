@@ -141,6 +141,8 @@ const (
 
 var ReviewQueues = []ReviewQueue{QueueTitles, QueueNumbering, QueueClashes, QueueSpecs, QueueSeriesTypes}
 
+func (ReviewQueue) Values() []ReviewQueue { return ReviewQueues }
+
 type Reviews struct {
 	Titles      []TitleReview      `json:"titles"`
 	Numbering   []NumberingReview  `json:"numbering"`
@@ -157,6 +159,10 @@ const (
 	TitleDecideSplit TitleDecision = "SPLIT"
 	TitleDecideSkip  TitleDecision = "SKIP"
 )
+
+func (TitleDecision) Values() []TitleDecision {
+	return []TitleDecision{TitlePending, TitleDecideMatch, TitleDecideSplit, TitleDecideSkip}
+}
 
 // TitleReview is a title that didn't match TMDB by ID.
 type TitleReview struct {
@@ -177,6 +183,10 @@ const (
 	NumberingGroup   NumberingDecision = "GROUP"
 	NumberingAired   NumberingDecision = "AIRED"
 )
+
+func (NumberingDecision) Values() []NumberingDecision {
+	return []NumberingDecision{NumberingPending, NumberingGroup, NumberingAired}
+}
 
 // GroupOption is a TMDB episode group scored against Sonarr's season structure (1 = every season matches).
 type GroupOption struct {
@@ -205,6 +215,8 @@ const (
 	ClashProfile ClashKind = "PROFILE"
 )
 
+func (ClashKind) Values() []ClashKind { return []ClashKind{ClashFormat, ClashProfile} }
+
 type ClashChoice string
 
 const (
@@ -213,6 +225,10 @@ const (
 	ClashRadarr   ClashChoice = "RADARR"
 	ClashKeepBoth ClashChoice = "KEEP_BOTH"
 )
+
+func (ClashChoice) Values() []ClashChoice {
+	return []ClashChoice{ClashPending, ClashSonarr, ClashRadarr, ClashKeepBoth}
+}
 
 // Clash is a format or profile both apps have under one name with different contents.
 type Clash struct {
@@ -231,6 +247,10 @@ const (
 	SpecDropped SpecDecision = "DROP"
 	SpecEdited  SpecDecision = "EDIT"
 )
+
+func (SpecDecision) Values() []SpecDecision {
+	return []SpecDecision{SpecPending, SpecDropped, SpecEdited}
+}
 
 // SpecReview is a custom-format condition that didn't translate.
 type SpecReview struct {
@@ -255,6 +275,10 @@ const (
 	SeriesTypeImport  SeriesTypeDecision = "IMPORT"
 	SeriesTypeSkip    SeriesTypeDecision = "SKIP"
 )
+
+func (SeriesTypeDecision) Values() []SeriesTypeDecision {
+	return []SeriesTypeDecision{SeriesTypePending, SeriesTypeImport, SeriesTypeSkip}
+}
 
 // SeriesTypeReview is a daily or anime series, which Magpie imports only as a standard series.
 type SeriesTypeReview struct {

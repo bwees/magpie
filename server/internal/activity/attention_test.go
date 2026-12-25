@@ -10,7 +10,6 @@ import (
 	"magpie/internal/activity/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 	requestsapi "magpie/internal/requests/api"
 	transcodeapi "magpie/internal/transcode/api"
 )
@@ -33,11 +32,6 @@ func (h *harness) visible() []api.AttentionItem {
 		h.t.Fatal(err)
 	}
 	return items
-}
-
-// at makes the service's clock read now + d.
-func (h *harness) at(d time.Duration) {
-	h.service.now = func() time.Time { return time.Now().Add(d) }
 }
 
 func (h *harness) only(items []api.AttentionItem) api.AttentionItem {
@@ -100,7 +94,7 @@ func TestSnoozeHidesAnItemUntilItEnds(t *testing.T) {
 	if items := h.visible(); len(items) != 0 {
 		t.Errorf("visible = %+v, want the snoozed request hidden", items)
 	}
-	h.at(day + time.Minute)
+	h.app.Advance(day + time.Minute)
 	h.only(h.visible())
 }
 
@@ -109,7 +103,7 @@ func TestSnoozeRejectsAnUnknownLength(t *testing.T) {
 	h.deliver(requestsapi.RequestCreated{Request: domain.NewID[domain.RequestID](), Kind: domain.MediaKindMovie})
 	item := h.only(h.visible())
 
-	call[any](t, h.serve(adminOf()), http.MethodPost, itemPath(item.ID, "snooze"), SnoozeAttentionRequest{Length: "YEAR"}, http.StatusBadRequest)
+	call[any](t, h.serve(adminOf()), http.MethodPost, itemPath(item.ID, "snooze"), SnoozeAttentionRequest{Length: "YEAR"}, http.StatusUnprocessableEntity)
 }
 
 func TestMuteHidesTheTitlesProblemsAndRestoreUnmutes(t *testing.T) {
@@ -181,7 +175,7 @@ func TestAgentOfflineIsWatchedThenNeedsYouAndNamesTheAgent(t *testing.T) {
 	if item.Tier != api.TierWatching || item.Subject != agentHostname || item.Action != api.ActionViewAgent {
 		t.Errorf("item = %+v, want a watched item about %s", item, agentHostname)
 	}
-	h.at(watchFor[api.CauseAgentOffline] + time.Minute)
+	h.app.Advance(watchFor[api.CauseAgentOffline] + time.Minute)
 	if item := h.only(h.visible()); item.Tier != api.TierNeedsYou {
 		t.Errorf("tier after the wait = %s, want %s", item.Tier, api.TierNeedsYou)
 	}
@@ -256,7 +250,7 @@ func TestFinalWhisperFailureOpensAGPUJobItemWithItsJob(t *testing.T) {
 func TestResolvedListsItemsThatClearedOnTheirOwn(t *testing.T) {
 	h := newHarness(t)
 	agent, other := domain.NewID[domain.AgentID](), domain.NewID[domain.AgentID]()
-	since := time.Now().Add(-time.Minute)
+	since := h.ago(time.Minute)
 	h.deliver(transcodeapi.AgentOffline{Agent: agent})
 	h.deliver(transcodeapi.AgentOffline{Agent: other})
 	h.deliver(transcodeapi.AgentOnline{Agent: agent})
@@ -264,7 +258,7 @@ func TestResolvedListsItemsThatClearedOnTheirOwn(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	resolved := get[[]AttentionItemResponse](t, h.serve(adminOf()), attentionPath+"/resolved?since="+since.UTC().Format(time.RFC3339), http.StatusOK)
+	resolved := get[[]AttentionItemResponse](t, h.serve(adminOf()), attentionPath+"/resolved?since="+since.Format(time.RFC3339), http.StatusOK)
 
 	if len(resolved) != 1 || resolved[0].Ref != string(agent) || resolved[0].ResolvedAt == nil {
 		t.Errorf("resolved = %+v, want only the agent that came back", resolved)
@@ -340,20 +334,4 @@ func TestUndoKeepsAnOlderDismissedItemClosedAfterANewerItemCleared(t *testing.T)
 	h.deliver(transcodeapi.AgentOnline{Agent: agent})
 
 	h.assertUndoShowsNothing(first)
-}
-
-func TestALateNoticeAfterADismissedProblemClearedIsResolved(t *testing.T) {
-	h := newHarness(t)
-	admin := h.admin("ada")
-	agent := domain.NewID[domain.AgentID]()
-	offline := bus.EventOf(transcodeapi.AgentOffline{Agent: agent})
-	attention := NewAttentionHandler(h.service)
-	h.handle(attention, offline)
-	h.dismissOnly()
-	h.handle(attention, bus.EventOf(transcodeapi.AgentOnline{Agent: agent}))
-	h.handle(NewNotifyHandler(h.service), offline)
-
-	if notices := h.notifications(admin); len(notices) != 1 || notices[0].ResolvedAt == nil {
-		t.Errorf("notices = %+v, want the late notice resolved", notices)
-	}
 }

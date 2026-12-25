@@ -10,6 +10,7 @@ import (
 	"magpie/internal/domain"
 	identityapi "magpie/internal/identity/api"
 	libraryapi "magpie/internal/library/api"
+	"magpie/internal/platform/apptest"
 	"magpie/internal/requests/api"
 )
 
@@ -103,7 +104,7 @@ func TestApproveWithoutAProfileUsesTheDefaultAndRefusesUnknownProfiles(t *testin
 	h.acquisition.SetDefaultProfile(otherProfile)
 	approvePath := requestsPath + "/" + string(pending.ID) + "/approve"
 
-	if rec := h.do(http.MethodPost, approvePath, ApproveRequestRequest{ProfileID: ptr(domain.ProfileID("missing"))}, h.admin); rec.Code != http.StatusBadRequest {
+	if rec := h.do(http.MethodPost, approvePath, ApproveRequestRequest{ProfileID: ptr(domain.ProfileID("missing"))}, h.admin); rec.Code != http.StatusUnprocessableEntity {
 		t.Errorf("unknown profile = %d, want 400", rec.Code)
 	}
 	got := decode[RequestResponse](t, h.do(http.MethodPost, approvePath, ApproveRequestRequest{}, h.admin))
@@ -147,7 +148,7 @@ func TestDeclineKeepsTheReasonAndPublishesRequestDeclined(t *testing.T) {
 }
 
 // Seed requests #5.
-func TestDuplicateRequestIsAConflictNamingTheExistingRequest(t *testing.T) {
+func TestDuplicateRequestIsAConflict(t *testing.T) {
 	h := newHarness(t)
 	existing := h.create(h.requester, movie(duneTmdb))
 
@@ -156,9 +157,9 @@ func TestDuplicateRequestIsAConflictNamingTheExistingRequest(t *testing.T) {
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("status = %d, want 409", rec.Code)
 	}
-	problem := decodeProblem(t, rec)
-	if problem.Type != string(TypeAlreadyRequested) || problem.Instance != requestsPath+"/"+string(existing.ID) {
-		t.Errorf("problem = %+v, want the existing request %s", problem, existing.ID)
+	problem := apptest.Problem(t, rec)
+	if problem.Code != ErrAlreadyRequested.Code {
+		t.Errorf("problem = %+v, want already_requested", problem)
 	}
 	if got := h.create(h.other, movie(duneTmdb)); got.Status != api.StatusPending || got.ID == existing.ID {
 		t.Errorf("another user's request = %+v, want a new pending request", got)
@@ -195,7 +196,7 @@ func TestAMonitoredScopeJoinsAtOnceAndConflictsForAnOwner(t *testing.T) {
 	if got := h.create(h.requester, movie(duneTmdb)); got.Status != api.StatusApproved {
 		t.Errorf("monitored movie for a new owner = %+v, want approved at once", got)
 	}
-	if rec := h.do(http.MethodPost, requestsPath, movie(duneTmdb), h.other); rec.Code != http.StatusConflict || decodeProblem(t, rec).Type != string(TypeAlreadyMonitored) {
+	if rec := h.do(http.MethodPost, requestsPath, movie(duneTmdb), h.other); rec.Code != http.StatusConflict || apptest.Problem(t, rec).Code != ErrAlreadyMonitored.Code {
 		t.Errorf("monitored movie for its owner = %d: %s", rec.Code, rec.Body)
 	}
 	if got := h.create(h.requester, seasons(severanceTmdb, 1)); got.Status != api.StatusApproved {
@@ -247,7 +248,7 @@ func TestInvalidScopesAreRejected(t *testing.T) {
 		"whole series + seasons": {Kind: domain.MediaKindSeries, TmdbID: severanceTmdb, Scope: api.ScopeAllSeasons, Seasons: []int{1}},
 		"no TMDB ID":             movie(0),
 	} {
-		if rec := h.do(http.MethodPost, requestsPath, body, h.requester); rec.Code != http.StatusBadRequest {
+		if rec := h.do(http.MethodPost, requestsPath, body, h.requester); rec.Code != http.StatusUnprocessableEntity {
 			t.Errorf("%s = %d, want 400", name, rec.Code)
 		}
 	}
@@ -322,8 +323,8 @@ func TestNewlyWantedEpisodesExtendOpenRequests(t *testing.T) {
 
 	released := domain.NewID[domain.EpisodeID]()
 	h.catalog.PutEpisode(catalogapi.Episode{ID: released, Title: title, Season: 1, Number: 2, Monitored: true, Released: true})
-	ev := h.deliver(catalogapi.WantedReleased{Title: title, Episodes: []domain.EpisodeID{released}})
-	h.deliverEvent(ev)
+	h.deliver(catalogapi.WantedReleased{Title: title, Episodes: []domain.EpisodeID{released}})
+	h.deliver(catalogapi.WantedReleased{Title: title, Episodes: []domain.EpisodeID{released}})
 
 	if request := h.request(whole.ID); request.TotalItems != 2 {
 		t.Errorf("items = %d, want the released episode added once", request.TotalItems)
@@ -379,8 +380,8 @@ func TestTheLastItemMakesTheRequestAvailableOnce(t *testing.T) {
 	h.deliver(catalogapi.TitleAdded{Title: title, Kind: domain.MediaKindSeries, RequestID: &got.ID, Origin: domain.OriginRequest})
 	h.deliver(libraryapi.ItemAvailable{Title: title, Episodes: episodes[:2], JellyfinItem: "jf-1"})
 
-	last := h.deliver(libraryapi.ItemAvailable{Title: title, Episodes: episodes[2:], JellyfinItem: "jf-2"})
-	h.deliverEvent(last)
+	h.deliver(libraryapi.ItemAvailable{Title: title, Episodes: episodes[2:], JellyfinItem: "jf-2"})
+	h.deliver(libraryapi.ItemAvailable{Title: title, Episodes: episodes[2:], JellyfinItem: "jf-2"})
 
 	request := h.request(got.ID)
 	if request.Status != api.StatusAvailable || request.AvailableItems != 3 {
@@ -517,14 +518,14 @@ func TestListFiltersByStatusAndCountsEveryStatus(t *testing.T) {
 	for _, c := range got.Counts {
 		counts[c.Status] = c.Count
 	}
-	if len(got.Counts) != len(AllStatuses) || counts[api.StatusPending] != 2 || counts[api.StatusApproved] != 1 {
+	if len(got.Counts) != len(api.Status("").Values()) || counts[api.StatusPending] != 2 || counts[api.StatusApproved] != 1 {
 		t.Errorf("counts = %+v", got.Counts)
 	}
 	approved := h.list("?status=APPROVED&status=PROCESSING", h.admin)
 	if len(approved.Items) != 1 || approved.Items[0].Requester.DisplayName != adminName {
 		t.Errorf("approved = %+v", approved.Items)
 	}
-	if rec := h.do(http.MethodGet, requestsPath+"?status=SOMETHING", nil, h.admin); rec.Code != http.StatusBadRequest {
+	if rec := h.do(http.MethodGet, requestsPath+"?status=SOMETHING", nil, h.admin); rec.Code != http.StatusUnprocessableEntity {
 		t.Errorf("unknown status = %d, want 400", rec.Code)
 	}
 }

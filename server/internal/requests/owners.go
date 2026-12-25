@@ -7,27 +7,19 @@ import (
 
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
-	"magpie/internal/platform/jobs"
 	"magpie/internal/requests/api"
 
-	"github.com/mikestefanello/backlite"
-	"go.uber.org/fx"
+	"github.com/bwees/gusset/apperr"
 )
 
 const (
-	tagTitleQueueName   = "requests.tag-title"
-	tagLibraryQueueName = "requests.tag-library"
-
-	// Jellyfin finds a new file some minutes after Library reports it, so tagging a Title retries that long.
-	tagTitleAttempts = 10
-	tagTitleBackoff  = time.Minute
-
-	tagLibraryAttempts = 3
-	tagLibraryBackoff  = 5 * time.Minute
+	// Jellyfin finds a new file some minutes after Library reports it, so the job tries for that long.
+	tagTitleAttempts   = 7
 	tagLibraryInterval = 24 * time.Hour
+	tagLibraryTimeout  = time.Hour
 )
 
-var ErrNotOwner = errors.New("requests: the title is not in your library")
+var ErrNotOwner = apperr.New(apperr.KindNotFound, "not_in_library", "the title is not in your library")
 
 // Owner is a user who has a Title in their library.
 type Owner struct {
@@ -35,39 +27,9 @@ type Owner struct {
 	Name string
 }
 
-type tagTitleTask struct {
+// TagTitle is the job that sets the owner tags of one Title in Jellyfin.
+type TagTitle struct {
 	Title domain.TitleID `json:"title"`
-}
-
-func (tagTitleTask) Config() backlite.QueueConfig {
-	return backlite.QueueConfig{Name: tagTitleQueueName, MaxAttempts: tagTitleAttempts, Backoff: tagTitleBackoff}
-}
-
-type tagLibraryTask struct{}
-
-func (tagLibraryTask) Config() backlite.QueueConfig {
-	return backlite.QueueConfig{Name: tagLibraryQueueName, MaxAttempts: tagLibraryAttempts, Backoff: tagLibraryBackoff}
-}
-
-func newTagTitleQueue(s *Service) backlite.Queue {
-	return backlite.NewQueue(func(ctx context.Context, t tagTitleTask) error { return s.TagTitle(ctx, t.Title) })
-}
-
-func newTagLibraryQueue(s *Service) backlite.Queue {
-	return backlite.NewQueue(func(ctx context.Context, _ tagLibraryTask) error { return s.TagLibrary(ctx) })
-}
-
-func newTagLibraryPeriodic() jobs.Periodic {
-	return jobs.Periodic{
-		Name:     tagLibraryQueueName,
-		Schedule: func(context.Context) (jobs.Schedule, error) { return jobs.Every(tagLibraryInterval), nil },
-		Task:     func() backlite.Task { return tagLibraryTask{} },
-	}
-}
-
-// tagLibraryOnStart gives the Titles of an upgraded server their owners and tags at once.
-func tagLibraryOnStart(lc fx.Lifecycle, q jobs.Enqueuer) {
-	lc.Append(fx.StartHook(func(ctx context.Context) error { return q.Enqueue(ctx, tagLibraryTask{}) }))
 }
 
 // own adds the users to the Title's owners and, when that changes them, queues the Title's Jellyfin tags.
@@ -76,7 +38,7 @@ func (s *Service) own(ctx context.Context, title domain.TitleID, users []domain.
 	if err != nil || !added {
 		return err
 	}
-	return s.jobs.EnqueueTx(ctx, tagTitleTask{Title: title})
+	return s.jobs.Enqueue(ctx, TagTitle{Title: title})
 }
 
 // AdoptTitle gives a Title that entered Magpie without a request, from a library scan or a migration, to
@@ -136,7 +98,7 @@ func (s *Service) RemoveFromLibrary(ctx context.Context, user domain.UserID, tit
 		if len(left) == 0 {
 			return s.publish(ctx, api.LastOwnerRemoved{Title: title, User: user})
 		}
-		return s.jobs.EnqueueTx(ctx, tagTitleTask{Title: title})
+		return s.jobs.Enqueue(ctx, TagTitle{Title: title})
 	})
 }
 
@@ -164,7 +126,8 @@ func (s *Service) TitleOwners(ctx context.Context, title domain.TitleID) ([]Owne
 
 // TagTitle sets the Title's owner tags in Jellyfin. A Title that Catalog removed, or a Jellyfin connection
 // that is not set up, needs nothing.
-func (s *Service) TagTitle(ctx context.Context, id domain.TitleID) error {
+func (s *Service) TagTitle(ctx context.Context, job TagTitle) error {
+	id := job.Title
 	title, err := s.catalog.Title(ctx, id)
 	if errors.Is(err, catalogapi.ErrNotFound) {
 		return nil

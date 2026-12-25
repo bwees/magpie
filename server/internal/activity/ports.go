@@ -2,7 +2,8 @@ package activity
 
 import (
 	"context"
-	"errors"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 // NotificationSender is implemented by internal/adapters/shoutrrr (the nicholas-fedor fork).
@@ -20,8 +21,10 @@ type Message struct {
 	Link  string `json:"link"`
 }
 
+// A client sees these errors when it adds or tests a URL.
 var (
-	ErrInvalidURL  = errors.New("notify: invalid notification url")
-	ErrRejected    = errors.New("notify: rejected by the service")
-	ErrUnavailable = errors.New("notify: service unavailable")
+	ErrInvalidURL = apperr.New(apperr.KindInvalid, "invalid_notification_url",
+		"That isn't a notification URL Magpie can use. Check the scheme and token.")
+	ErrRejected    = apperr.New(apperr.KindInvalid, "notification_rejected", "The service refused the message")
+	ErrUnavailable = apperr.New(apperr.KindUnavailable, "notification_unavailable", "The service couldn't be reached")
 )

@@ -16,16 +16,17 @@ import (
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	"magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 	"magpie/internal/platform/owner"
 	"magpie/internal/platform/parse"
 	"magpie/internal/platform/settings"
+
+	"github.com/bwees/gusset"
 )
 
 const (
 	hiddenPrefix = "."
 	// scanStaleAfter lets a new scan start when one that claims to be running hasn't finished in this long,
-	// as after a crash.
+	// as after a crash. It is also the time limit of a scan, so two never overlap.
 	scanStaleAfter = time.Hour
 	// firstRevision is the revision of a scanned file's quality: nothing says it's a repack.
 	firstRevision = 1
@@ -89,19 +90,19 @@ func ptr[T any](v T) *T { return &v }
 
 // StartScan queues a library scan unless one is running.
 func (s *Service) StartScan(ctx context.Context) (ScanStatus, error) {
-	now := s.now().UTC()
-	err := s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		state, err := scanStateKey.GetTx(s.deps.DB.Conn(ctx))
+	now := s.clock.Now().UTC()
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		state, err := scanStateKey.Get(ctx, s.store)
 		if err != nil {
 			return err
 		}
 		if state.Running && state.StartedAt != nil && now.Sub(*state.StartedAt) < scanStaleAfter {
 			return nil
 		}
-		if err := scanStateKey.SetTx(ctx, ScanState{Running: true, StartedAt: &now}); err != nil {
+		if err := scanStateKey.Set(ctx, s.store, ScanState{Running: true, StartedAt: &now}); err != nil {
 			return err
 		}
-		return s.deps.Jobs.EnqueueTx(ctx, scanTask{})
+		return s.jobs.Enqueue(ctx, ScanLibrary{}, gusset.EnqueueOptions{Unique: true})
 	})
 	if err != nil {
 		return ScanStatus{}, err
@@ -111,46 +112,46 @@ func (s *Service) StartScan(ctx context.Context) (ScanStatus, error) {
 
 // ScanStatus is the last scan and the scan folders by status.
 func (s *Service) ScanStatus(ctx context.Context) (ScanStatus, error) {
-	state, err := scanStateKey.Get(ctx, s.deps.Store)
+	state, err := scanStateKey.Get(ctx, s.store)
 	if err != nil {
 		return ScanStatus{}, err
 	}
-	counts, err := s.deps.Repo.scanCounts(ctx)
+	counts, err := s.repo.scanCounts(ctx)
 	if err != nil {
 		return ScanStatus{}, err
 	}
-	options, err := scanOptionsKey.Get(ctx, s.deps.Store)
+	options, err := scanOptionsKey.Get(ctx, s.store)
 	return ScanStatus{ScanState: state, ScanCounts: counts, Options: options}, err
 }
 
 func (s *Service) SetScanOptions(ctx context.Context, options ScanOptions) error {
-	return scanOptionsKey.Set(ctx, s.deps.Store, options)
+	return scanOptionsKey.Set(ctx, s.store, options)
 }
 
-// RunScan walks the root folders and reports each top-level folder that holds no media file yet. The outcome
+// scan walks the root folders and reports each top-level folder that holds no media file yet. The outcome
 // is recorded even when a shutdown stops it, so the status never stays running.
-func (s *Service) RunScan(ctx context.Context) error {
+func (s *Service) scan(ctx context.Context, _ ScanLibrary) error {
 	reported, scanErr := s.scanRoots(ctx)
-	state, err := scanStateKey.Get(context.WithoutCancel(ctx), s.deps.Store)
+	state, err := scanStateKey.Get(context.WithoutCancel(ctx), s.store)
 	if err != nil {
 		return errors.Join(scanErr, err)
 	}
-	finished := s.now().UTC()
+	finished := s.clock.Now().UTC()
 	state.Running, state.FinishedAt, state.Reported, state.Error = false, &finished, reported, ""
 	if scanErr != nil {
 		state.Error = scanErr.Error()
 	}
-	return errors.Join(scanErr, scanStateKey.Set(context.WithoutCancel(ctx), s.deps.Store, state))
+	return errors.Join(scanErr, scanStateKey.Set(context.WithoutCancel(ctx), s.store, state))
 }
 
 // scanRoots publishes FolderFound for new folders and folders still waiting for Catalog, and relinks matched
 // folders that had no playable video before.
 func (s *Service) scanRoots(ctx context.Context) (int, error) {
-	roots, err := s.deps.Repo.RootFolders(ctx)
+	roots, err := s.repo.RootFolders(ctx)
 	if err != nil {
 		return 0, err
 	}
-	known, err := s.deps.Repo.scanFolders(ctx)
+	known, err := s.repo.scanFolders(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -187,35 +188,39 @@ func (s *Service) scanRoots(ctx context.Context) (int, error) {
 
 // reportFolders asks Catalog about each folder, or relinks one Catalog already matched.
 func (s *Service) reportFolders(ctx context.Context, folders []scanFolderRow) error {
-	now := s.now().UTC()
-	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+	now := s.clock.Now().UTC()
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		var events []domain.Message
 		for _, row := range folders {
 			matched := row.Status == ScanFolderIgnored && row.TitleID != nil
 			row.Status, row.UpdatedAt = ScanFolderFound, now
 			row.FoundAt = cmp.Or(row.FoundAt, now)
-			if err := saveScanFolder(s.deps.DB.Conn(ctx), row); err != nil {
+			if err := saveScanFolder(s.db.Conn(ctx), row); err != nil {
 				return err
 			}
 			if matched {
-				if err := s.deps.Jobs.EnqueueTx(ctx, linkTask{Folder: row.Path}); err != nil {
+				if err := s.queueLink(ctx, row.Path); err != nil {
 					return err
 				}
 				continue
 			}
 			title, year, hint := parseFolder(filepath.Base(row.Path), row.Kind)
-			found := api.FolderFound{Path: row.Path, Kind: row.Kind, ParsedTitle: title, Year: year, TmdbHint: hint}
-			if err := s.deps.Bus.Publish(ctx, bus.EventOf(found)); err != nil {
-				return err
-			}
+			events = append(events, api.FolderFound{Path: row.Path, Kind: row.Kind, ParsedTitle: title, Year: year, TmdbHint: hint})
 		}
-		return nil
+		return s.publish(ctx, events...)
 	})
+}
+
+// queueLink adds one link job for a folder, also when two events ask for it. Two links of one folder never run
+// at the same time.
+func (s *Service) queueLink(ctx context.Context, folder string) error {
+	return s.jobs.Enqueue(ctx, LinkScanFolder{Folder: folder}, gusset.EnqueueOptions{Unique: true})
 }
 
 // topFolders lists a root's folders, leaving out hidden ones such as the staging folder.
 func (s *Service) topFolders(root string) ([]string, error) {
 	var dirs []string
-	err := s.deps.Files.Walk(root, func(path string, info FileInfo) error {
+	err := s.files.Walk(root, func(path string, info FileInfo) error {
 		switch {
 		case path == root:
 			return nil
@@ -231,7 +236,7 @@ func (s *Service) topFolders(root string) ([]string, error) {
 
 // foldersHoldingFiles are the top-level folders that already hold a media file.
 func (s *Service) foldersHoldingFiles(ctx context.Context, roots []RootFolder) (map[string]bool, error) {
-	paths, err := s.deps.Repo.mediaFilePaths(ctx)
+	paths, err := s.repo.mediaFilePaths(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -262,7 +267,7 @@ func topFolderOf(root, path string) (string, bool) {
 // QueueLink records the title Catalog matched a scan folder to and queues linking its files, unless they
 // are linked already.
 func (s *Service) QueueLink(ctx context.Context, matched catalogapi.ScanFolderMatched) error {
-	row, err := scanFolderIn(s.deps.DB.Conn(ctx), matched.Folder)
+	row, err := scanFolderIn(s.db.Conn(ctx), matched.Folder)
 	switch {
 	case errors.Is(err, errScanFolderMissing):
 		if row, err = s.unreportedFolder(ctx, matched.Folder); err != nil {
@@ -273,22 +278,22 @@ func (s *Service) QueueLink(ctx context.Context, matched catalogapi.ScanFolderMa
 	case row.Status == ScanFolderLinked:
 		return nil
 	}
-	row.TitleID, row.Status, row.UpdatedAt = &matched.Title, ScanFolderFound, s.now().UTC()
-	if err := saveScanFolder(s.deps.DB.Conn(ctx), row); err != nil {
+	row.TitleID, row.Status, row.UpdatedAt = &matched.Title, ScanFolderFound, s.clock.Now().UTC()
+	if err := saveScanFolder(s.db.Conn(ctx), row); err != nil {
 		return err
 	}
-	return s.deps.Jobs.EnqueueTx(ctx, linkTask{Folder: matched.Folder})
+	return s.queueLink(ctx, matched.Folder)
 }
 
 // unreportedFolder is a scan folder row for a folder no scan reported, found by the root folder holding it.
 func (s *Service) unreportedFolder(ctx context.Context, folder string) (scanFolderRow, error) {
-	roots, err := s.deps.Repo.RootFolders(ctx)
+	roots, err := s.repo.RootFolders(ctx)
 	if err != nil {
 		return scanFolderRow{}, err
 	}
 	for _, root := range roots {
 		if filepath.Dir(folder) == root.Path {
-			now := s.now().UTC()
+			now := s.clock.Now().UTC()
 			return scanFolderRow{Path: folder, RootFolderID: root.ID, Kind: root.Kind, FoundAt: now}, nil
 		}
 	}
@@ -303,17 +308,18 @@ type linkPlan struct {
 	videos []plannedVideo
 }
 
-// LinkFolder links a matched folder's playable videos to its title where they are, or at the fixed naming
+// linkFolder links a matched folder's playable videos to its title where they are, or at the fixed naming
 // when the admin opted in, and publishes FileImported{LIBRARY_SCAN} for each. A folder with none is IGNORED.
-func (s *Service) LinkFolder(ctx context.Context, folder string) error {
-	row, err := scanFolderIn(s.deps.DB.Conn(ctx), folder)
+func (s *Service) linkFolder(ctx context.Context, job LinkScanFolder) error {
+	folder := job.Folder
+	row, err := scanFolderIn(s.db.Conn(ctx), folder)
 	if errors.Is(err, errScanFolderMissing) {
 		return nil
 	}
 	if err != nil || row.Status == ScanFolderLinked || row.TitleID == nil {
 		return err
 	}
-	title, err := s.deps.Catalog.Title(ctx, *row.TitleID)
+	title, err := s.catalog.Title(ctx, *row.TitleID)
 	if errors.Is(err, catalogapi.ErrNotFound) {
 		slog.WarnContext(ctx, "library: the title a scan folder matched is gone", "folder", folder, "title", *row.TitleID)
 		return nil
@@ -321,7 +327,7 @@ func (s *Service) LinkFolder(ctx context.Context, folder string) error {
 	if err != nil {
 		return err
 	}
-	roots, err := s.deps.Repo.RootFolders(ctx)
+	roots, err := s.repo.RootFolders(ctx)
 	if err != nil {
 		return err
 	}
@@ -334,11 +340,11 @@ func (s *Service) LinkFolder(ctx context.Context, folder string) error {
 		return err
 	}
 	if len(plan.videos) == 0 {
-		return s.deps.DB.Write(ctx, func(ctx context.Context) error {
-			return setScanFolderStatus(s.deps.DB.Conn(ctx), folder, ScanFolderIgnored, s.now().UTC())
+		return s.db.Write(ctx, func(ctx context.Context) error {
+			return setScanFolderStatus(s.db.Conn(ctx), folder, ScanFolderIgnored, s.clock.Now().UTC())
 		})
 	}
-	options, err := scanOptionsKey.Get(ctx, s.deps.Store)
+	options, err := scanOptionsKey.Get(ctx, s.store)
 	if err != nil {
 		return err
 	}
@@ -368,13 +374,13 @@ func (s *Service) planLink(ctx context.Context, plan *linkPlan) error {
 	if err != nil {
 		return err
 	}
-	stored, err := s.deps.Repo.mediaFilePaths(ctx)
+	stored, err := s.repo.mediaFilePaths(ctx)
 	if err != nil {
 		return err
 	}
 	var index episodeIndex
 	if plan.title.Kind == domain.MediaKindSeries {
-		if index.episodes, err = s.deps.Catalog.Episodes(ctx, plan.title.ID); err != nil {
+		if index.episodes, err = s.catalog.Episodes(ctx, plan.title.ID); err != nil {
 			return err
 		}
 	}
@@ -408,7 +414,7 @@ func (s *Service) planLink(ctx context.Context, plan *linkPlan) error {
 
 // scannedVideo probes a video and maps it to its episodes; ok is false for a sample or an episode it can't tell.
 func (s *Service) scannedVideo(ctx context.Context, title catalogapi.Title, source sourceFile, index episodeIndex) (plannedVideo, bool, error) {
-	info, err := s.deps.Prober.Probe(ctx, source.abs)
+	info, err := s.prober.Probe(ctx, source.abs)
 	if err != nil && !errors.Is(err, ErrProbeFailed) {
 		return plannedVideo{}, false, err
 	}
@@ -423,7 +429,7 @@ func (s *Service) scannedVideo(ctx context.Context, title catalogapi.Title, sour
 		video.episodes = refs(episodes)
 		minutes = cmp.Or(episodes[0].RuntimeMinutes, minutes)
 	}
-	return video, !isSample(info.Duration, time.Duration(minutes)*time.Minute), nil
+	return video, !isSample(info.Duration.Std(), time.Duration(minutes)*time.Minute), nil
 }
 
 // scannedSidecars are the subtitles beside a video, named after it, with a language in their names.
@@ -476,11 +482,11 @@ func (s *Service) inspect(ctx context.Context, videos []plannedVideo) ([]placedV
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		info, err := s.deps.Files.Stat(v.target)
+		info, err := s.files.Stat(v.target)
 		if err != nil {
 			return nil, err
 		}
-		osHash, err := s.deps.Hasher.OSHash(v.target)
+		osHash, err := s.hasher.OSHash(v.target)
 		if err != nil {
 			return nil, err
 		}
@@ -489,15 +495,16 @@ func (s *Service) inspect(ctx context.Context, videos []plannedVideo) ([]placedV
 	return placed, nil
 }
 
-// commitLink stores the videos as LIBRARY_SCAN media files with no download, publishes FileImported for each,
-// and marks the folder LINKED, all at once.
+// commitLink stores the videos as LIBRARY_SCAN media files with no download, marks the folder LINKED, and
+// publishes FileImported for each video, all at once.
 func (s *Service) commitLink(ctx context.Context, plan linkPlan, placed []placedVideo) error {
-	now := s.now().UTC()
-	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		row, err := scanFolderIn(s.deps.DB.Conn(ctx), plan.folder.Path)
+	now := s.clock.Now().UTC()
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		row, err := scanFolderIn(s.db.Conn(ctx), plan.folder.Path)
 		if err != nil || row.Status == ScanFolderLinked {
 			return err
 		}
+		var events []domain.Message
 		for _, v := range placed {
 			file := storedFile{
 				MediaFile: api.MediaFile{
@@ -509,14 +516,15 @@ func (s *Service) commitLink(ctx context.Context, plan linkPlan, placed []placed
 				RootFolderID: plan.root.ID,
 				ETag:         v.etag,
 			}
-			if err := insertMediaFile(s.deps.DB.Conn(ctx), file); err != nil {
+			if err := insertMediaFile(s.db.Conn(ctx), file); err != nil {
 				return err
 			}
-			if err := s.publishImported(ctx, importedEvent(file, v.sidecars)); err != nil {
-				return err
-			}
+			events = append(events, importedEvents(importedEvent(file, v.sidecars))...)
 		}
-		return setScanFolderStatus(s.deps.DB.Conn(ctx), plan.folder.Path, ScanFolderLinked, now)
+		if err := setScanFolderStatus(s.db.Conn(ctx), plan.folder.Path, ScanFolderLinked, now); err != nil {
+			return err
+		}
+		return s.publish(ctx, events...)
 	})
 }
 

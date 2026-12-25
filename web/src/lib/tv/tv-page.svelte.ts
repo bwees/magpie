@@ -75,11 +75,11 @@ const TITLE_SORTS: Record<TvSort, TitleSort> = {
 };
 
 /** Library events that change a series' coverage; each names its title. */
-const COVERAGE_EVENTS: string[] = [
+const COVERAGE_EVENTS = [
 	LibraryEvent.FILE_IMPORTED,
 	LibraryEvent.FILE_DELETED,
 	LibraryEvent.ITEM_AVAILABLE
-];
+] as const;
 
 /** One series with its coverage, once Library answered. */
 export interface SeriesRow {
@@ -224,7 +224,7 @@ export class TvPage {
 		stops.push(
 			...COVERAGE_EVENTS.map((type) =>
 				live.on(type, (message) => {
-					const title = (message.data as { title?: string }).title;
+					const title = message.data.title;
 					if (title && this.series.data.some((series) => series.id === title)) {
 						void this.#refreshCoverage(title);
 					}

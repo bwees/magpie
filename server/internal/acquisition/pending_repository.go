@@ -95,12 +95,6 @@ func pendingReleases(conn *gorm.DB, title domain.TitleID) ([]PendingRelease, err
 	return pendingFrom(rows)
 }
 
-func (r *Repository) hasPending(ctx context.Context) (bool, error) {
-	var found int64
-	err := r.db.Conn(ctx).Model(&pendingRow{}).Limit(1).Count(&found).Error
-	return found > 0, err
-}
-
 // holdReleases stores releases for later; one already held for the title is kept as it is.
 func holdReleases(tx *gorm.DB, held []PendingRelease) error {
 	for _, p := range held {
@@ -151,8 +145,8 @@ func deletePending(tx *gorm.DB, ids []string) error {
 }
 
 // claimSearchKey records a search job about to be queued. It is false when one with the key is still queued.
-func claimSearchKey(tx *gorm.DB, key string, at time.Time) (bool, error) {
-	result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&searchJobRow{Key: key, QueuedAt: at})
+func (r *Repository) claimSearchKey(ctx context.Context, key string, at time.Time) (bool, error) {
+	result := r.db.Conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&searchJobRow{Key: key, QueuedAt: at})
 	return result.RowsAffected > 0, result.Error
 }
 

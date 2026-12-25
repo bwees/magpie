@@ -2,18 +2,18 @@ package migrate
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"slices"
 
 	acquisitionapi "magpie/internal/acquisition/api"
 	"magpie/internal/domain"
 	"magpie/internal/platform/parse"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 var (
-	ErrUnknownReview   = errors.New("migrate: no such review item")
-	ErrInvalidDecision = errors.New("migrate: invalid decision")
+	ErrUnknownReview   = apperr.New(apperr.KindNotFound, "", "no such review item")
+	ErrInvalidDecision = apperr.New(apperr.KindInvalid, "invalid_decision", "the decision is not valid")
 )
 
 // Decision settles one review item. Only the fields of its queue are read.
@@ -30,14 +30,10 @@ type Decision struct {
 	SeriesType SeriesTypeDecision `json:"seriesType,omitempty"`
 }
 
-func invalid(format string, args ...any) error {
-	return fmt.Errorf("%w: %s", ErrInvalidDecision, fmt.Sprintf(format, args...))
-}
-
 func find[T any](items []T, id func(T) string, want string) (*T, error) {
 	i := slices.IndexFunc(items, func(x T) bool { return id(x) == want })
 	if i < 0 {
-		return nil, fmt.Errorf("%w: %s", ErrUnknownReview, want)
+		return nil, ErrUnknownReview.With("no review item %s", want)
 	}
 	return &items[i], nil
 }
@@ -55,7 +51,7 @@ func decide(ctx context.Context, tmdb TMDB, plan *Plan, d Decision) error {
 			return err
 		}
 		if !slices.Contains([]ClashChoice{ClashSonarr, ClashRadarr, ClashKeepBoth}, d.Clash) {
-			return invalid("unknown choice %q", d.Clash)
+			return ErrInvalidDecision.With("unknown choice %q", d.Clash)
 		}
 		clash.Choice = d.Clash
 		return nil
@@ -67,12 +63,12 @@ func decide(ctx context.Context, tmdb TMDB, plan *Plan, d Decision) error {
 			return err
 		}
 		if d.SeriesType != SeriesTypeImport && d.SeriesType != SeriesTypeSkip {
-			return invalid("unknown decision %q", d.SeriesType)
+			return ErrInvalidDecision.With("unknown decision %q", d.SeriesType)
 		}
 		review.Decision = d.SeriesType
 		return nil
 	}
-	return invalid("unknown queue %q", d.Queue)
+	return ErrInvalidDecision.With("unknown queue %q", d.Queue)
 }
 
 func decideTitle(ctx context.Context, tmdb TMDB, plan *Plan, d Decision) error {
@@ -82,7 +78,7 @@ func decideTitle(ctx context.Context, tmdb TMDB, plan *Plan, d Decision) error {
 	}
 	title := plan.title(domain.SourceKey(d.ID))
 	if title == nil {
-		return fmt.Errorf("%w: %s", ErrUnknownReview, d.ID)
+		return ErrUnknownReview.With("no review item %s", d.ID)
 	}
 	plan.dropSplit(title.Source)
 	switch {
@@ -97,7 +93,7 @@ func decideTitle(ctx context.Context, tmdb TMDB, plan *Plan, d Decision) error {
 			return err
 		}
 	default:
-		return invalid("%s needs one TMDB ID to match, or several to split a series", d.Title)
+		return ErrInvalidDecision.With("%s needs one TMDB ID to match, or several to split a series", d.Title)
 	}
 	review.Decision, review.Tmdb = d.Title, d.Tmdb
 	if review.Tmdb == nil {
@@ -179,14 +175,14 @@ func decideNumbering(ctx context.Context, tmdb TMDB, plan *Plan, d Decision) err
 	}
 	title := plan.title(domain.SourceKey(d.ID))
 	if title == nil || title.Series == nil {
-		return fmt.Errorf("%w: %s", ErrUnknownReview, d.ID)
+		return ErrUnknownReview.With("no review item %s", d.ID)
 	}
 	var group *TmdbGroup
 	switch d.Numbering {
 	case NumberingAired:
 	case NumberingGroup:
 		if !slices.ContainsFunc(review.Groups, func(g GroupOption) bool { return g.ID == d.Group }) {
-			return invalid("TMDB lists no group %q for this series", d.Group)
+			return ErrInvalidDecision.With("TMDB lists no group %q for this series", d.Group)
 		}
 		g, err := tmdb.EpisodeGroup(ctx, d.Group)
 		if err != nil {
@@ -194,7 +190,7 @@ func decideNumbering(ctx context.Context, tmdb TMDB, plan *Plan, d Decision) err
 		}
 		group = &g
 	default:
-		return invalid("unknown decision %q", d.Numbering)
+		return ErrInvalidDecision.With("unknown decision %q", d.Numbering)
 	}
 	show, err := fetchShow(ctx, tmdb, title.Tmdb)
 	if err != nil {
@@ -224,10 +220,10 @@ func decideSpec(plan *Plan, d Decision) error {
 		return nil
 	case SpecEdited:
 	default:
-		return invalid("unknown decision %q", d.Spec)
+		return ErrInvalidDecision.With("unknown decision %q", d.Spec)
 	}
 	if !validSpecValue(review.Kind, review.Options, d.Value) {
-		return invalid("%q isn't a value a %s condition takes", d.Value, review.Kind)
+		return ErrInvalidDecision.With("%q isn't a value a %s condition takes", d.Value, review.Kind)
 	}
 	review.Decision, review.Value = SpecEdited, d.Value
 	return nil
@@ -289,7 +285,7 @@ func skipQueue(plan *Plan, queue ReviewQueue) error {
 			}
 		}
 	default:
-		return invalid("unknown queue %q", queue)
+		return ErrInvalidDecision.With("unknown queue %q", queue)
 	}
 	return nil
 }

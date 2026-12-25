@@ -2,231 +2,133 @@
 package flows_test
 
 import (
-	"bytes"
-	"context"
-	"encoding/json"
+	"encoding/json/v2"
+	"fmt"
 	"net/http"
-	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	acquisitionfakes "magpie/internal/acquisition/fakes"
 	"magpie/internal/app"
-	"magpie/internal/domain"
 	"magpie/internal/identity"
-	"magpie/internal/platform/bus"
+	"magpie/internal/platform/apptest"
 	"magpie/internal/platform/config"
-	"magpie/internal/platform/db"
-	"magpie/internal/platform/httpserver"
+	"magpie/internal/platform/restart"
 
-	"github.com/go-fuego/fuego"
-	"go.uber.org/fx"
-	"go.uber.org/fx/fxtest"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/gussettest"
 )
 
 const (
-	// listenOnAnyPort lets parallel flow tests run without port clashes.
-	listenOnAnyPort = 0
-
-	// flowWithin bounds a wait for a chain of handlers and jobs; a passing flow never waits that long.
+	// flowWithin bounds a wait for a search or a transcode agent, which work outside the jobs in real time.
 	flowWithin = 30 * time.Second
 	pollEvery  = 20 * time.Millisecond
 
 	setupAdminPath    = "/api/identity/setup/admin"
 	testAdminUsername = "admin"
 	testAdminPassword = "flow test admin password"
-	contentTypeHeader = "Content-Type"
-	jsonContentType   = "application/json"
-
-	outboxTable        = "platform_outbox"
-	subscriptionsTable = "platform_subscriptions"
-	handlerQueueTable  = "platform_handler_queue"
 )
 
+// harness is the whole app with a browser. The browser is the local admin's after signInAsAdmin.
 type harness struct {
-	t          *testing.T
-	DB         *db.DB
-	Bus        *bus.Bus
-	dispatcher *bus.Dispatcher
-	server     *fuego.Server
-	session    *http.Cookie
+	*apptest.App
+	t     *testing.T
+	admin *gussettest.Client
 }
 
-// boot starts the whole app on a temp data dir. Flow tests pass fake adapters and extra handlers as options.
-func boot(t *testing.T, options ...fx.Option) *harness {
+// boot starts the whole app on a temp data dir. Each fake replaces the adapter with its methods. Prowlarr has no
+// indexers, because the sync at the start gives up without a connection.
+func boot(t *testing.T, fakes ...any) *harness {
 	t.Helper()
-	h := &harness{t: t}
-	all := append([]fx.Option{
-		app.Module,
-		fx.Supply(httpserver.ModeServe),
-		fx.Replace(config.Env{Port: listenOnAnyPort, DataDir: t.TempDir()}),
-		fx.Populate(&h.DB, &h.Bus, &h.dispatcher, &h.server),
-		fx.NopLogger,
-	}, options...)
+	return start(t, app.New(&restart.Request{}), append(fakes, acquisitionfakes.NewProwlarr())...)
+}
 
-	fxApp := fxtest.New(t, all...)
-	fxApp.RequireStart()
-	t.Cleanup(fxApp.RequireStop)
+func start(t *testing.T, build func(config.Config) gusset.App, fakes ...any) *harness {
+	t.Helper()
+	a := gussettest.New(t, build, gussettest.Options[config.Config]{Config: apptest.Configure(t), Fakes: fakes})
+	h := &harness{App: &apptest.App{App: a}, t: t}
+	h.admin = h.browser()
 	return h
 }
 
-func (h *harness) get(path string) *httptest.ResponseRecorder {
+// browser is a new client that is not signed in. It keeps the session cookie that it gets.
+func (h *harness) browser() *gussettest.Client {
 	h.t.Helper()
-	return h.do(http.MethodGet, path, nil)
+	return h.Visitor().Root()
 }
 
-// do sends body as JSON with the session cookie from signInAsAdmin, if any.
-func (h *harness) do(method, path string, body any) *httptest.ResponseRecorder {
+// send reads the answer to a request, which must have this status.
+func (h *harness) send[Out any](user *gussettest.Client, status int, method, path string, in any) (out Out) {
 	h.t.Helper()
-	var payload bytes.Buffer
-	if body != nil {
-		if err := json.NewEncoder(&payload).Encode(body); err != nil {
-			h.t.Fatal(err)
+	rec := user.Do(method, path, in)
+	if rec.Code != status {
+		h.t.Fatalf("%s %s = %d, want %d: %s", method, path, rec.Code, status, rec.Body)
+	}
+	if rec.Body.Len() > 0 {
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			h.t.Fatalf("%s %s: %v", method, path, err)
 		}
 	}
-	req := httptest.NewRequestWithContext(context.Background(), method, path, &payload)
-	req.Header.Set(contentTypeHeader, jsonContentType)
-	if h.session != nil {
-		req.AddCookie(h.session)
-	}
-	rec := httptest.NewRecorder()
-	h.server.Mux.ServeHTTP(rec, req)
-	return rec
+	return out
 }
 
-// signInAsAdmin runs first-run setup, so every later request carries the local admin's session.
-// Until setup runs, every API route except health answers 409.
+// signInAsAdmin runs first-run setup, so every later request of the admin's browser has a session. Until setup
+// runs, every API route answers 409.
 func (h *harness) signInAsAdmin() {
 	h.t.Helper()
-	rec := h.do(http.MethodPost, setupAdminPath, identity.CredentialsRequest{Username: testAdminUsername, Password: testAdminPassword})
-	if rec.Code != http.StatusOK {
-		h.t.Fatalf("setup admin = %d: %s", rec.Code, rec.Body)
-	}
-	for _, cookie := range rec.Result().Cookies() {
-		if cookie.Name == identity.SessionCookie {
-			h.session = cookie
-			return
-		}
-	}
-	h.t.Fatal("setup set no session cookie")
+	h.send[identity.MeResponse](h.admin, http.StatusOK, http.MethodPost, setupAdminPath, identity.CredentialsRequest{Username: testAdminUsername, Password: testAdminPassword})
 }
 
-// publish stores m in the outbox, as the context that owns it would.
-func (h *harness) publish(m domain.Message) {
-	h.t.Helper()
-	if err := h.DB.Write(context.Background(), func(ctx context.Context) error { return h.Bus.Publish(ctx, bus.EventOf(m)) }); err != nil {
-		h.t.Fatal(err)
-	}
+// published are the events of one type that match, oldest first.
+func (h *harness) published[E any](match func(E) bool) []E {
+	return slices.DeleteFunc(h.Events[E](), func(e E) bool { return !match(e) })
 }
 
-// outbox returns the payloads of every durable event of one type, oldest first.
-func (h *harness) outbox(eventType string) []string {
+// awaitEvent waits for the first event of one type that matches.
+func (h *harness) awaitEvent[E any](match func(E) bool) E {
 	h.t.Helper()
-	var payloads []string
-	err := h.DB.Conn(context.Background()).Table(outboxTable).Where("type = ?", eventType).Order("seq").Pluck("payload", &payloads).Error
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	return payloads
-}
-
-// published decodes the durable events of one type that match, oldest first.
-func published[T any](h *harness, eventType string, match func(T) bool) []T {
-	h.t.Helper()
-	var matched []T
-	for _, raw := range h.outbox(eventType) {
-		var ev T
-		if err := json.Unmarshal([]byte(raw), &ev); err != nil {
-			h.t.Fatal(err)
-		}
-		if match(ev) {
-			matched = append(matched, ev)
-		}
-	}
-	return matched
-}
-
-// awaitEvent waits for the first durable event of one type that matches.
-func awaitEvent[T any](h *harness, eventType string, match func(T) bool) T {
-	h.t.Helper()
-	var found []T
-	eventually(h.t, "a matching "+eventType, func() bool {
-		found = published(h, eventType, match)
+	var found []E
+	h.eventually(fmt.Sprintf("a matching %T", *new(E)), func() bool {
+		found = h.published(match)
 		return len(found) > 0
 	})
 	return found[0]
 }
 
-// redeliverAll rewinds every handler to the start of the outbox, as a crash before the cursors moved would,
-// so each durable event reaches its handlers a second time, and waits until they caught up again. A handler
-// still retrying an event keeps its place.
-func (h *harness) redeliverAll() {
+// repeat runs every job of one type again, as a crash before the job was marked done would.
+func (h *harness) repeat[J any]() {
 	h.t.Helper()
-	ctx := context.Background()
-	var latest int64
-	if err := h.DB.Conn(ctx).Table(outboxTable).Select("COALESCE(MAX(seq), 0)").Scan(&latest).Error; err != nil {
-		h.t.Fatal(err)
+	jobs := h.Jobs[J]()
+	if len(jobs) == 0 {
+		h.t.Fatalf("no %T to repeat", *new(J))
 	}
-	err := h.DB.Write(ctx, func(ctx context.Context) error {
-		retrying := h.DB.Conn(ctx).Table(handlerQueueTable).Select("handler")
-		return h.DB.Conn(ctx).Table(subscriptionsTable).Where("handler NOT IN (?)", retrying).Update("cursor", 0).Error
-	})
-	if err != nil {
-		h.t.Fatal(err)
+	for _, job := range jobs {
+		h.Enqueue(job)
 	}
-	h.dispatcher.Notify()
-	eventually(h.t, "every handler caught up with the outbox again", func() bool {
-		var behind int64
-		err := h.DB.Conn(ctx).Table(subscriptionsTable).Where("cursor < ?", latest).Count(&behind).Error
-		if err != nil {
-			h.t.Fatal(err)
-		}
-		return behind == 0
-	})
-}
-
-func decodeBody[T any](t *testing.T, code int, raw []byte, want int) T {
-	t.Helper()
-	if code != want {
-		t.Fatalf("status %d, want %d: %s", code, want, raw)
-	}
-	var v T
-	if err := json.Unmarshal(raw, &v); err != nil {
-		t.Fatal(err)
-	}
-	return v
-}
-
-// getJSON reads a 200 answer of path as T.
-func getJSON[T any](h *harness, path string) T {
-	h.t.Helper()
-	rec := h.get(path)
-	return decodeBody[T](h.t, rec.Code, rec.Body.Bytes(), http.StatusOK)
 }
 
 // eventually polls check until it holds or the flow had its time.
-func eventually(t *testing.T, what string, check func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(flowWithin)
-	for time.Now().Before(deadline) {
+func (h *harness) eventually(what string, check func() bool) {
+	h.t.Helper()
+	h.settles(what, func() []string {
 		if check() {
-			return
+			return nil
 		}
-		time.Sleep(pollEvery)
-	}
-	t.Fatalf("never: %s", what)
+		return []string{"not yet"}
+	})
 }
 
 // settles polls an end state's check until it finds no problems, and fails with the last ones it found.
-func settles(t *testing.T, what string, problems func() []string) {
-	t.Helper()
+func (h *harness) settles(what string, problems func() []string) {
+	h.t.Helper()
 	var last []string
-	deadline := time.Now().Add(flowWithin)
-	for time.Now().Before(deadline) {
+	for deadline := time.Now().Add(flowWithin); time.Now().Before(deadline); time.Sleep(pollEvery) {
+		h.Settle()
 		if last = problems(); len(last) == 0 {
 			return
 		}
-		time.Sleep(pollEvery)
 	}
-	t.Fatalf("%s never settled:\n%s", what, strings.Join(last, "\n"))
+	h.t.Fatalf("%s never settled:\n%s", what, strings.Join(last, "\n"))
 }

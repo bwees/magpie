@@ -9,7 +9,6 @@ import (
 	"magpie/internal/activity/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 	requestsapi "magpie/internal/requests/api"
 	transcodeapi "magpie/internal/transcode/api"
 )
@@ -23,29 +22,22 @@ const (
 	encodedPercent = 8
 )
 
-func (h *harness) withLive() *LiveProgress {
-	live := newLiveProgress()
-	h.service.live = live
-	return live
-}
-
 func TestPipelineShowsTheLiveDownloadProgress(t *testing.T) {
 	h := newHarness(t)
-	live := h.withLive()
 	title := h.movie()
 	download := domain.NewID[domain.DownloadID]()
 	h.deliver(titleAdded(title, domain.MediaKindMovie))
 	h.deliver(acquisitionapi.ReleaseGrabbed{Download: download, Title: title, Release: releaseName})
-	live.observe(bus.EventOf(acquisitionapi.DownloadProgressed{
-		Download: download, State: acquisitionapi.StateDownloading, Progress: halfway, SpeedBps: speedBps, ETA: timeLeft,
-	}))
+	h.app.Publish(acquisitionapi.DownloadProgressed{
+		Download: download, State: acquisitionapi.StateDownloading, Progress: halfway, SpeedBps: speedBps, ETA: domain.Duration(timeLeft),
+	})
 
 	rows := get[[]PipelineRowResponse](t, h.serve(&admin), "/api/activity/pipeline?title="+string(title), http.StatusOK)
 	if len(rows) != 1 {
 		t.Fatalf("rows = %+v, want 1", rows)
 	}
 	step := rows[0].Steps.Download
-	if step.State != string(api.StepRunning) || step.Release != releaseName || step.Phase != string(acquisitionapi.StateDownloading) {
+	if step.State != api.StepRunning || step.Release != releaseName || step.Phase != string(acquisitionapi.StateDownloading) {
 		t.Errorf("download step = %+v, want RUNNING DOWNLOADING with the release", step)
 	}
 	if step.Percent == nil || *step.Percent != halfwayPercent || step.SpeedBps == nil || *step.SpeedBps != speedBps ||
@@ -53,7 +45,6 @@ func TestPipelineShowsTheLiveDownloadProgress(t *testing.T) {
 		t.Errorf("row = %+v, want 42%% at 12 MB/s with 4 min left", rows[0])
 	}
 
-	live.observe(bus.EventOf(acquisitionapi.DownloadRemoved{Download: download, Title: title}))
 	h.deliver(acquisitionapi.DownloadRemoved{Download: download, Title: title})
 	if got := h.row(title); got.Steps.Download.State != api.StepNone {
 		t.Errorf("download step after removal = %+v, want NONE", got.Steps.Download)
@@ -63,13 +54,12 @@ func TestPipelineShowsTheLiveDownloadProgress(t *testing.T) {
 // HA05: the transcode step names its phase, so a new percent under a new phase is not read as a restart.
 func TestPipelineNamesTheTranscodePhase(t *testing.T) {
 	h := newHarness(t)
-	live := h.withLive()
 	title := h.movie()
 	file := availableMovie(h, title)
 	job, agent := domain.NewID[domain.JobID](), domain.NewID[domain.AgentID]()
 	h.deliver(transcodeapi.JobQueued{Job: job, Kind: transcodeapi.JobKindTranscode, MediaFile: file, Title: title})
 	h.deliver(transcodeapi.JobStarted{Job: job, Kind: transcodeapi.JobKindTranscode, MediaFile: file, Agent: agent})
-	live.observe(bus.EventOf(transcodeapi.JobProgressed{Job: job, MediaFile: file, Stage: transcodeapi.StateUploading, Progress: encoded}))
+	h.app.Publish(transcodeapi.JobProgressed{Job: job, MediaFile: file, Stage: transcodeapi.StateUploading, Progress: encoded})
 
 	rows, err := h.service.Pipeline(t.Context(), admin, title)
 	if err != nil {
@@ -90,15 +80,19 @@ func TestPipelineNamesTheTranscodePhase(t *testing.T) {
 }
 
 func TestLiveProgressForgetsAWhisperJobThatFinishesOrFails(t *testing.T) {
+	h := newHarness(t)
+	live := h.app.Get[*LiveProgress]()
 	job, file := domain.NewID[domain.JobID](), domain.NewID[domain.MediaFileID]()
 	for _, end := range []domain.Message{
 		transcodeapi.WhisperCompleted{Job: job, MediaFile: file},
 		transcodeapi.JobFailed{Job: job, Kind: transcodeapi.JobKindWhisper, MediaFile: file, Reason: leaseExpired},
 	} {
-		live := newLiveProgress()
-		live.observe(bus.EventOf(transcodeapi.JobProgressed{Job: job, MediaFile: file, Progress: encoded}))
+		h.app.Publish(transcodeapi.JobProgressed{Job: job, MediaFile: file, Progress: encoded})
+		if len(live.jobs) != 1 {
+			t.Fatalf("jobs = %+v, want the running one", live.jobs)
+		}
 
-		live.observe(bus.EventOf(end))
+		h.deliver(end)
 
 		if len(live.jobs) != 0 {
 			t.Errorf("jobs after %s = %+v, want none", end.Type(), live.jobs)
@@ -111,7 +105,7 @@ func TestRequestersDoNotSeeReleaseNamesInSteps(t *testing.T) {
 	title := h.movie()
 	movieWithFile(h, title)
 	rows := get[[]PipelineRowResponse](t, h.serve(requesterOf(h, title)), "/api/activity/pipeline?title="+string(title), http.StatusOK)
-	if len(rows) != 1 || rows[0].Steps.Download.Release != "" || rows[0].Steps.Download.State != string(api.StepDone) {
+	if len(rows) != 1 || rows[0].Steps.Download.Release != "" || rows[0].Steps.Download.State != api.StepDone {
 		t.Errorf("rows = %+v, want the done download step without its release", rows)
 	}
 }
@@ -137,11 +131,11 @@ func TestPipelineRequestsQueryReturnsEachRequestsStage(t *testing.T) {
 	me := h.serve(&domain.Principal{User: user})
 	rows := get[[]PipelineRowResponse](t, me,
 		"/api/activity/pipeline?requests="+string(allSeasons.ID)+"&requests="+string(seasonTwo.ID), http.StatusOK)
-	if len(rows) != 2 || *rows[0].RequestID != string(allSeasons.ID) || rows[0].Stage != string(api.StageRequested) ||
-		*rows[1].RequestID != string(seasonTwo.ID) || rows[1].Stage != string(api.StageDownloading) {
+	if len(rows) != 2 || *rows[0].RequestID != allSeasons.ID || rows[0].Stage != api.StageRequested ||
+		*rows[1].RequestID != seasonTwo.ID || rows[1].Stage != api.StageDownloading {
 		t.Errorf("rows = %+v, want all seasons REQUESTED then season 2 DOWNLOADING", rows)
 	}
-	get[any](t, me, "/api/activity/pipeline?requests="+string(seasonTwo.ID)+"&active=true", http.StatusBadRequest)
+	get[any](t, me, "/api/activity/pipeline?requests="+string(seasonTwo.ID)+"&active=true", http.StatusUnprocessableEntity)
 	stranger := h.serve(&domain.Principal{User: domain.NewID[domain.UserID]()})
 	if hidden := get[[]PipelineRowResponse](t, stranger, "/api/activity/pipeline?requests="+string(seasonTwo.ID), http.StatusOK); len(hidden) != 0 {
 		t.Errorf("stranger's rows = %+v, want none", hidden)

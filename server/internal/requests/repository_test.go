@@ -2,8 +2,6 @@ package requests
 
 import (
 	"context"
-	"encoding/json"
-	"net/http/httptest"
 	"reflect"
 	"testing"
 
@@ -92,20 +90,6 @@ func fixtureItems(r api.Request) []itemRow {
 		items = append(items, item)
 	}
 	return items
-}
-
-type problemBody struct {
-	Type     string `json:"type"`
-	Instance string `json:"instance"`
-}
-
-func decodeProblem(t *testing.T, rec *httptest.ResponseRecorder) problemBody {
-	t.Helper()
-	var p problemBody
-	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
-		t.Fatalf("decoding %s: %v", rec.Body, err)
-	}
-	return p
 }
 
 func equalApproved(a, b api.RequestApproved) bool {

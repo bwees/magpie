@@ -9,14 +9,15 @@ import (
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/db"
 )
 
 const migratedSuffix = " (Sonarr/Radarr)"
 
 // importedKinds is how each kind of history row reads: the event type it stands for, its severity and text.
 var importedKinds = map[api.ImportKind]struct {
-	eventType, severity, text string
+	eventType string
+	severity  api.Severity
+	text      string
 }{
 	api.ImportGrabbed:        {eventType: acquisitionapi.TypeReleaseGrabbed, severity: api.SeverityInfo, text: "Grabbed"},
 	api.ImportImported:       {eventType: libraryapi.TypeFileImported, severity: api.SeverityInfo, text: "Imported"},
@@ -24,46 +25,33 @@ var importedKinds = map[api.ImportKind]struct {
 	api.ImportFileDeleted:    {eventType: libraryapi.TypeFileDeleted, severity: api.SeverityInfo, text: "File deleted"},
 }
 
-// Importer writes Sonarr/Radarr history onto timelines and the global history with the rows' own
-// timestamps. It touches neither the pipeline, attention items nor notifications.
-type Importer struct {
-	repo    *Repository
-	db      *db.DB
-	catalog catalogapi.Reader
-	service *Service
-}
-
-var _ api.Importer = (*Importer)(nil)
-
-func NewImporter(p ServiceParams, s *Service) *Importer {
-	return &Importer{repo: p.Repository, db: p.DB, catalog: p.Catalog, service: s}
-}
-
-// ImportTimeline implements api.Importer. A row is stored under its source key, so importing it again
-// changes nothing. Rows of unknown kinds and of removed titles are left out.
-func (i *Importer) ImportTimeline(ctx context.Context, in []api.ImportTimelineEvent) error {
+// ImportTimeline implements api.Importer. It writes Sonarr/Radarr history onto timelines and the global history with
+// the rows' own timestamps, and touches neither the pipeline, attention items nor notifications. A row is stored
+// under its source key, so importing it again changes nothing. Rows of unknown kinds and of removed titles are left out.
+func (s *Service) ImportTimeline(ctx context.Context, in []api.ImportTimelineEvent) error {
 	names := map[domain.TitleID]string{}
 	for _, row := range in {
 		if _, seen := names[row.Title]; seen {
 			continue
 		}
-		title, err := i.catalog.Title(ctx, row.Title)
+		title, err := s.catalog.Title(ctx, row.Title)
 		if err != nil && !errors.Is(err, catalogapi.ErrNotFound) {
 			return err
 		}
 		names[row.Title] = title.Name
 	}
-	return i.db.Write(ctx, func(ctx context.Context) error {
+	return s.db.Write(ctx, func(ctx context.Context) error {
 		touched := map[domain.TitleID]bool{}
 		for _, row := range in {
 			kind, ok := importedKinds[row.Kind]
 			if !ok {
 				continue
 			}
-			if removed, err := i.repo.removed(ctx, row.Title); err != nil || removed {
-				if err != nil {
-					return err
-				}
+			removed, err := s.repo.removed(ctx, row.Title)
+			if err != nil {
+				return err
+			}
+			if removed {
 				continue
 			}
 			title := row.Title
@@ -72,31 +60,23 @@ func (i *Importer) ImportTimeline(ctx context.Context, in []api.ImportTimelineEv
 				TitleName: names[row.Title], Episodes: row.Episodes, Text: kind.text + migratedSuffix,
 				Detail: importedDetail(row), At: row.At,
 			}
-			timeline, err := newTimelineRow(title, entry)
-			if err != nil {
+			if err := s.repo.addTimeline(ctx, title, entry); err != nil {
 				return err
 			}
-			if err := i.repo.addTimeline(ctx, timeline); err != nil {
-				return err
-			}
-			history, err := newHistoryRow(entry)
-			if err != nil {
-				return err
-			}
-			if err := i.repo.addHistory(ctx, history); err != nil {
+			if err := s.repo.addHistory(ctx, entry); err != nil {
 				return err
 			}
 			touched[title] = true
 		}
 		for title := range touched {
-			if err := i.service.announce(ctx, api.ProjectionTimeline, &title); err != nil {
+			if err := s.announce(ctx, api.ProjectionTimeline, &title); err != nil {
 				return err
 			}
 		}
 		if len(touched) == 0 {
 			return nil
 		}
-		return i.service.announce(ctx, api.ProjectionHistory, nil)
+		return s.announce(ctx, api.ProjectionHistory, nil)
 	})
 }
 

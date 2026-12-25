@@ -1,10 +1,4 @@
-import type {
-	FileTranscoded,
-	MediaFileResponse,
-	PipelineRowResponse,
-	ProjectionUpdated,
-	TitleResponse
-} from '$lib/sdk';
+import type { MediaFileResponse, PipelineRowResponse, TitleResponse } from '$lib/sdk';
 import { DataBlock, type DataBlockState } from '$lib/data-block.svelte';
 import { filterResults, type BlockView } from '$lib/load-status';
 import { LiveEventType, Projection, type LiveEvents } from '$lib/activity/activity-source';
@@ -224,19 +218,19 @@ export class MoviesPage {
 		const stops = CATALOG_EVENTS.map((type) => live.on(type, () => void this.refresh()));
 		stops.push(
 			live.on(LiveEventType.PROJECTION_UPDATED, (message) => {
-				const update = message.data as ProjectionUpdated;
+				const update = message.data;
 				if (update.projection === Projection.PIPELINE && this.#known(update.title)) {
 					void this.#refreshStage(update.title);
 				}
 			}),
-			...[LibraryEvent.FILE_IMPORTED, LibraryEvent.FILE_DELETED].map((type) =>
+			...([LibraryEvent.FILE_IMPORTED, LibraryEvent.FILE_DELETED] as const).map((type) =>
 				live.on(type, (message) => {
-					const title = (message.data as { title?: string }).title;
+					const title = message.data.title;
 					if (this.#known(title)) void this.#refreshFiles(title);
 				})
 			),
 			live.on(LibraryEvent.FILE_TRANSCODED, (message) => {
-				const file = (message.data as FileTranscoded).mediaFile;
+				const file = message.data.mediaFile;
 				const title = Object.keys(this.files.data).find((id) =>
 					this.files.data[id].some((f) => f.id === file)
 				);

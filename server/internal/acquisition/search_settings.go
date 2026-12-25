@@ -2,12 +2,13 @@ package acquisition
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
 	"magpie/internal/platform/owner"
 	"magpie/internal/platform/settings"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 const day = 24 * time.Hour
@@ -36,7 +37,7 @@ const (
 	maxQueryTiers = 2
 )
 
-var ErrInvalidSchedules = errors.New("acquisition: invalid schedules")
+var ErrInvalidSchedules = apperr.New(apperr.KindInvalid, "invalid_schedules", "the schedules are not valid")
 
 // Schedules are the Settings → General → Schedules rows Acquisition owns.
 type Schedules struct {
@@ -55,22 +56,22 @@ var SchedulesKey = settings.NewKey(owner.Acquisition, "schedules", Schedules{
 var SearchOnAddKey = settings.NewKey(owner.Acquisition, "searchOnAdd", true)
 
 func (s *SearchService) Schedules(ctx context.Context) (Schedules, error) {
-	return SchedulesKey.Get(ctx, s.deps.Store)
+	return SchedulesKey.Get(ctx, s.store)
 }
 
 func (s *SearchService) SetSchedules(ctx context.Context, schedules Schedules) error {
 	if err := schedules.Validate(); err != nil {
 		return err
 	}
-	return SchedulesKey.Set(ctx, s.deps.Store, schedules)
+	return SchedulesKey.Set(ctx, s.store, schedules)
 }
 
 func (s *SearchService) SearchOnAdd(ctx context.Context) (bool, error) {
-	return SearchOnAddKey.Get(ctx, s.deps.Store)
+	return SearchOnAddKey.Get(ctx, s.store)
 }
 
 func (s *SearchService) SetSearchOnAdd(ctx context.Context, on bool) error {
-	return SearchOnAddKey.Set(ctx, s.deps.Store, on)
+	return SearchOnAddKey.Set(ctx, s.store, on)
 }
 
 func (s Schedules) Validate() error {
@@ -84,8 +85,5 @@ func (s Schedules) Validate() error {
 	if !within(s.CutoffSweepInterval.Std(), MinCutoffSweepInterval, MaxCutoffSweepInterval) {
 		errs = append(errs, fmt.Errorf("the cutoff-unmet sweep must run every %s-%s", MinCutoffSweepInterval, MaxCutoffSweepInterval))
 	}
-	if len(errs) > 0 {
-		return fmt.Errorf("%w: %w", ErrInvalidSchedules, errors.Join(errs...))
-	}
-	return nil
+	return invalid(ErrInvalidSchedules, errs)
 }

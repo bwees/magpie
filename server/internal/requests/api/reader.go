@@ -4,13 +4,14 @@ package api
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"magpie/internal/domain"
+
+	"github.com/bwees/gusset/apperr"
 )
 
-var ErrNotFound = errors.New("requests: not found")
+var ErrNotFound = apperr.ErrNotFound
 
 type Status string
 
@@ -23,6 +24,11 @@ const (
 	StatusDeclined           Status = "DECLINED"
 	StatusFailed             Status = "FAILED"
 )
+
+// Values lists every status in the order the UI counts them.
+func (Status) Values() []Status {
+	return []Status{StatusPending, StatusApproved, StatusProcessing, StatusPartiallyAvailable, StatusAvailable, StatusDeclined, StatusFailed}
+}
 
 // Request.Scope values.
 const (
@@ -85,6 +91,8 @@ type Reader interface {
 	// Owners returns the users who have the Title in their library, in no particular order. Empty slice if
 	// none.
 	Owners(ctx context.Context, title domain.TitleID) ([]domain.UserID, error)
+	// RequestedTitles returns the Titles with a non-declined request of the user, or of anybody.
+	RequestedTitles(ctx context.Context, user domain.UserID, anybody bool) ([]domain.TitleID, error)
 	// OpenIssues returns OPEN and ACTION_PENDING issues, newest first. A nil title means all Titles.
 	OpenIssues(ctx context.Context, title *domain.TitleID) ([]Issue, error)
 	// Issue returns one issue. ErrNotFound if unknown.

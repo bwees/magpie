@@ -12,7 +12,6 @@ import (
 	"magpie/internal/acquisition/fakes"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 )
 
 const (
@@ -58,23 +57,6 @@ func (f searchFixture) overrideIndexer(t *testing.T, change func(*acquisition.In
 	}
 }
 
-// deliverLibrary hands a Library event to Acquisition's handlers and runs the jobs they queued.
-func (f searchFixture) deliverLibrary(t *testing.T, m domain.Message) {
-	t.Helper()
-	for _, h := range acquisition.LibraryHandlers(f.downloads) {
-		if slices.Contains(h.EventTypes, m.Type()) {
-			f.deliver(t, h, bus.EventOf(m))
-		}
-	}
-	queued := f.jobs.queued()
-	f.jobs.drop(acquisition.IsImportJob)
-	for _, task := range queued {
-		if _, err := acquisition.RunDownloadTask(context.Background(), f.downloads, task); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 func imported(id domain.DownloadID) libraryapi.FileImported {
 	return libraryapi.FileImported{
 		MediaFile: domain.NewID[domain.MediaFileID](), Title: domain.NewID[domain.TitleID](),
@@ -95,7 +77,7 @@ func TestASeedingDownloadIsRemovedWithItsDataOnceTheRatioGoalIsMet(t *testing.T)
 	id := f.completedDownload(t, acceptedName)
 	hash := magnetHash(acceptedName)
 
-	f.deliverLibrary(t, imported(id))
+	f.app.Deliver(t, imported(id))
 	if len(f.qbit.Deletions()) != 0 {
 		t.Fatalf("deletions = %+v, want the torrent to keep seeding", f.qbit.Deletions())
 	}
@@ -120,7 +102,7 @@ func TestASeedingDownloadIsRemovedWithItsDataOnceTheRatioGoalIsMet(t *testing.T)
 	if d := f.download(t, id); d.State != api.StateImported || d.RemovedAt == nil {
 		t.Errorf("download = %+v, want IMPORTED and removed", d)
 	}
-	removed := payload[api.DownloadRemoved](t, f.events.waitFor(t, api.TypeDownloadRemoved, 1)[0])
+	removed := waitFor[api.DownloadRemoved](t, f, 1)[0]
 	if removed.Download != id {
 		t.Errorf("DownloadRemoved = %+v, want download %s", removed, id)
 	}
@@ -130,7 +112,7 @@ func TestTheSeedingTimeGoalAlsoRemovesTheDownload(t *testing.T) {
 	f := newSearchFixture(t)
 	id := f.completedDownload(t, acceptedName)
 	hash := magnetHash(acceptedName)
-	f.deliverLibrary(t, imported(id))
+	f.app.Deliver(t, imported(id))
 
 	f.qbit.Update(hash, func(tr *acquisition.Torrent) { tr.SeedingTime = globalDays*day - time.Minute })
 	f.checkGoals(t)
@@ -138,7 +120,7 @@ func TestTheSeedingTimeGoalAlsoRemovesTheDownload(t *testing.T) {
 		t.Fatal("removed before the seeding time goal")
 	}
 	f.qbit.Update(hash, func(tr *acquisition.Torrent) { tr.SeedingTime = globalDays * day })
-	f.checkGoals(t)
+	f.app.Advance(acquisition.SeedingGoalCheckInterval)
 
 	if !slices.Equal(f.qbit.Deletions(), []fakes.Deletion{{Hash: hash, DeleteFiles: true}}) {
 		t.Errorf("deletions = %+v", f.qbit.Deletions())
@@ -151,7 +133,7 @@ func TestAnIndexerGoalWinsOverTheGlobalGoal(t *testing.T) {
 	f.overrideIndexer(t, func(s *acquisition.IndexerSettings) { s.SeedRatio = &ratio })
 	id := f.completedDownload(t, acceptedName)
 	hash := magnetHash(acceptedName)
-	f.deliverLibrary(t, imported(id))
+	f.app.Deliver(t, imported(id))
 
 	f.qbit.Update(hash, func(tr *acquisition.Torrent) { tr.Ratio = ratio })
 	f.checkGoals(t)
@@ -167,8 +149,8 @@ func TestADontSeedDownloadIsRemovedWithItsFolderOnImport(t *testing.T) {
 	f.setSeeding(t, api.DontSeed)
 	id := f.completedDownload(t, acceptedName)
 
-	f.deliverLibrary(t, imported(id))
-	f.deliverLibrary(t, imported(id))
+	f.app.Deliver(t, imported(id))
+	f.app.Deliver(t, imported(id))
 
 	want := []fakes.Deletion{{Hash: magnetHash(acceptedName), DeleteFiles: true}}
 	if !slices.Equal(f.qbit.Deletions(), want) {
@@ -189,7 +171,7 @@ func TestAnIndexerOverrideKeepsSeedingDespiteAGlobalDontSeed(t *testing.T) {
 	f.overrideIndexer(t, func(s *acquisition.IndexerSettings) { s.SeedingOverride = acquisition.OverrideSeedUntilGoals })
 	id := f.completedDownload(t, acceptedName)
 
-	f.deliverLibrary(t, imported(id))
+	f.app.Deliver(t, imported(id))
 
 	if len(f.qbit.Deletions()) != 0 {
 		t.Errorf("deletions = %+v, want the torrent to stay", f.qbit.Deletions())
@@ -203,7 +185,7 @@ func TestDownloadCompletedCarriesTheIndexerOverride(t *testing.T) {
 
 	f.completedDownload(t, acceptedName)
 
-	completed := payload[api.DownloadCompleted](t, f.events.waitFor(t, api.TypeDownloadCompleted, 1)[0])
+	completed := waitFor[api.DownloadCompleted](t, f, 1)[0]
 	if completed.SeedingMode != api.DontSeed || completed.InfoHash != magnetHash(acceptedName) {
 		t.Errorf("DownloadCompleted = %+v, want DONT_SEED from the indexer and the info hash", completed)
 	}
@@ -211,7 +193,7 @@ func TestDownloadCompletedCarriesTheIndexerOverride(t *testing.T) {
 
 func TestDownloadOptionsCarryTheGlobalSeedingSettings(t *testing.T) {
 	f := newSearchFixture(t)
-	handler := serveSearches(f, admin())
+	handler := serve(f.app, admin())
 	const path = "/api/acquisition/download-options"
 
 	if got := decode[acquisition.DownloadOptionsResponse](t, do(handler, http.MethodGet, path, "")); got.SeedingMode != api.SeedUntilGoals ||
@@ -231,8 +213,8 @@ func TestDownloadOptionsCarryTheGlobalSeedingSettings(t *testing.T) {
 		`{"blockedFilesEnabled":true,"blockedPatterns":[],"metadataTimeoutMinutes":5,"stalledLimitMinutes":360,"seedingMode":"SOMETIMES","seedRatio":2,"seedDays":14}`,
 		`{"blockedFilesEnabled":true,"blockedPatterns":[],"metadataTimeoutMinutes":5,"stalledLimitMinutes":360,"seedingMode":"DONT_SEED","seedRatio":101,"seedDays":14}`,
 	} {
-		if rec := do(handler, http.MethodPut, path, bad); rec.Code != http.StatusBadRequest {
-			t.Errorf("PUT %s = %d, want 400", bad, rec.Code)
+		if rec := do(handler, http.MethodPut, path, bad); rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("PUT %s = %d, want 422", bad, rec.Code)
 		}
 	}
 }
@@ -242,7 +224,7 @@ func TestAFailedImportIsBlocklistedDeletedAndTheNextReleaseGrabbed(t *testing.T)
 	f := newSearchFixture(t)
 	id := f.completedDownload(t, acceptedName, otherName)
 
-	f.deliverLibrary(t, libraryapi.ImportFailed{Download: id, Reason: "Couldn't tell which episode it is"})
+	f.app.Deliver(t, libraryapi.ImportFailed{Download: id, Reason: "Couldn't tell which episode it is"})
 
 	hash := magnetHash(acceptedName)
 	if !slices.Equal(f.qbit.Deletions(), []fakes.Deletion{{Hash: hash, DeleteFiles: true}}) {
@@ -252,8 +234,8 @@ func TestAFailedImportIsBlocklistedDeletedAndTheNextReleaseGrabbed(t *testing.T)
 	if entry.InfoHash != hash {
 		t.Errorf("blocklist entry = %+v", entry)
 	}
-	grabbed := f.events.waitFor(t, api.TypeReleaseGrabbed, 2)
-	next := payload[api.ReleaseGrabbed](t, grabbed[1])
+	grabbed := waitFor[api.ReleaseGrabbed](t, f, 2)
+	next := grabbed[1]
 	if next.Release != otherName {
 		t.Errorf("next grab = %+v, want %s", next, otherName)
 	}
@@ -262,7 +244,7 @@ func TestAFailedImportIsBlocklistedDeletedAndTheNextReleaseGrabbed(t *testing.T)
 		t.Errorf("download = %+v, want IMPORT_FAILED and removed", d)
 	}
 
-	f.deliverLibrary(t, libraryapi.ImportFailed{Download: id, Reason: "again"})
+	f.app.Deliver(t, libraryapi.ImportFailed{Download: id, Reason: "again"})
 	if n := len(f.qbit.Deletions()); n != 1 {
 		t.Errorf("%d deletions after a second ImportFailed, want 1", n)
 	}
@@ -293,8 +275,8 @@ func TestAManualImportKeepsTheTorrentAndGrabsNothing(t *testing.T) {
 	id := f.completedDownload(t, acceptedName, otherName)
 	hash := magnetHash(acceptedName)
 
-	f.deliverLibrary(t, manualImport(id))
-	f.deliverLibrary(t, manualImport(id))
+	f.app.Deliver(t, manualImport(id))
+	f.app.Deliver(t, manualImport(id))
 
 	if d := f.download(t, id); d.State != api.StateImportPendingUser || d.RemovedAt != nil {
 		t.Errorf("download = %+v, want IMPORT_PENDING_USER and still in qBittorrent", d)
@@ -305,10 +287,10 @@ func TestAManualImportKeepsTheTorrentAndGrabsNothing(t *testing.T) {
 	if entries := f.blocklist(t); len(entries) != 0 {
 		t.Errorf("blocklist = %+v, want nothing", entries)
 	}
-	if n := len(f.events.ofType(api.TypeReleaseRejected)); n != 0 {
+	if n := len(f.app.Events[api.ReleaseRejected]()); n != 0 {
 		t.Errorf("%d ReleaseRejected, want none", n)
 	}
-	if n := len(f.events.ofType(api.TypeReleaseGrabbed)); n != 1 {
+	if n := len(f.app.Events[api.ReleaseGrabbed]()); n != 1 {
 		t.Errorf("%d ReleaseGrabbed, want only the first grab", n)
 	}
 
@@ -327,14 +309,9 @@ func TestAManualImportKeepsTheTorrentAndGrabsNothing(t *testing.T) {
 func TestAManualImportCountsAsQueuedForItsItems(t *testing.T) {
 	f := newSearchFixture(t)
 	id := f.completedDownload(t, acceptedName)
-	f.deliverLibrary(t, manualImport(id))
+	f.app.Deliver(t, manualImport(id))
 
-	f.start(t)
-	again := payload[api.SearchCompleted](t, f.events.waitFor(t, api.TypeSearchCompleted, 2)[1])
-	snapshot, err := f.searches.Search(again.Search)
-	if err != nil {
-		t.Fatal(err)
-	}
+	snapshot := f.finished(t, f.start(t).ID)
 	for _, r := range snapshot.Releases {
 		if !slices.ContainsFunc(r.Rejections, func(rej api.Rejection) bool { return rej.Reason == api.RejectAlreadyQueued }) {
 			t.Errorf("%s rejected for %+v, want ALREADY_QUEUED", r.Name, r.Rejections)
@@ -347,9 +324,9 @@ func TestMappingAWaitingImportMarksItImportedAndAppliesTheSeedingMode(t *testing
 	f := newSearchFixture(t)
 	f.setSeeding(t, api.DontSeed)
 	id := f.completedDownload(t, acceptedName)
-	f.deliverLibrary(t, manualImport(id))
+	f.app.Deliver(t, manualImport(id))
 
-	f.deliverLibrary(t, imported(id))
+	f.app.Deliver(t, imported(id))
 
 	want := []fakes.Deletion{{Hash: magnetHash(acceptedName), DeleteFiles: true}}
 	if !slices.Equal(f.qbit.Deletions(), want) {
@@ -364,10 +341,10 @@ func TestMappingAWaitingImportMarksItImportedAndAppliesTheSeedingMode(t *testing
 func TestRemovingAWaitingImportBlocklistsDeletesAndGrabsTheNext(t *testing.T) {
 	f := newSearchFixture(t)
 	id := f.completedDownload(t, acceptedName, otherName)
-	f.deliverLibrary(t, manualImport(id))
+	f.app.Deliver(t, manualImport(id))
 	removed := libraryapi.ImportRemoved{Download: id, Title: f.title.ID, ReleaseName: acceptedName}
 
-	f.deliverLibrary(t, removed)
+	f.app.Deliver(t, removed)
 
 	hash := magnetHash(acceptedName)
 	if !slices.Equal(f.qbit.Deletions(), []fakes.Deletion{{Hash: hash, DeleteFiles: true}}) {
@@ -376,7 +353,7 @@ func TestRemovingAWaitingImportBlocklistsDeletesAndGrabsTheNext(t *testing.T) {
 	if entry := f.assertBlocklisted(t, api.BlocklistImportFailed, nil); entry.InfoHash != hash {
 		t.Errorf("blocklist entry = %+v", entry)
 	}
-	next := payload[api.ReleaseGrabbed](t, f.events.waitFor(t, api.TypeReleaseGrabbed, 2)[1])
+	next := waitFor[api.ReleaseGrabbed](t, f, 2)[1]
 	if next.Release != otherName {
 		t.Errorf("next grab = %+v, want %s", next, otherName)
 	}
@@ -385,21 +362,21 @@ func TestRemovingAWaitingImportBlocklistsDeletesAndGrabsTheNext(t *testing.T) {
 		t.Errorf("download = %+v, want IMPORT_FAILED and removed", d)
 	}
 
-	f.deliverLibrary(t, removed)
+	f.app.Deliver(t, removed)
 	if n := len(f.qbit.Deletions()); n != 1 {
-		t.Errorf("%d deletions after a redelivered ImportRemoved, want 1", n)
+		t.Errorf("%d deletions after a second ImportRemoved, want 1", n)
 	}
 	if n := len(f.blocklist(t)); n != 1 {
-		t.Errorf("%d blocklist rows after a redelivered ImportRemoved, want 1", n)
+		t.Errorf("%d blocklist rows after a second ImportRemoved, want 1", n)
 	}
 }
 
 func TestRemovingAnImportedDownloadLeavesItAlone(t *testing.T) {
 	f := newSearchFixture(t)
 	id := f.completedDownload(t, acceptedName, otherName)
-	f.deliverLibrary(t, imported(id))
+	f.app.Deliver(t, imported(id))
 
-	f.deliverLibrary(t, libraryapi.ImportRemoved{Download: id, Title: f.title.ID, ReleaseName: acceptedName})
+	f.app.Deliver(t, libraryapi.ImportRemoved{Download: id, Title: f.title.ID, ReleaseName: acceptedName})
 
 	if len(f.qbit.Deletions()) != 0 {
 		t.Errorf("deletions = %+v, want the imported torrent kept", f.qbit.Deletions())
@@ -437,7 +414,7 @@ func TestASingleFileTorrentIsDeletedAfterImport(t *testing.T) {
 	f.setSeeding(t, api.DontSeed)
 	file := savePath + "/Movie.2024.mkv"
 
-	f.deliverLibrary(t, imported(f.finishedDownload(t, file)))
+	f.app.Deliver(t, imported(f.finishedDownload(t, file)))
 
 	if !slices.Equal(f.disk.removed, []string{file}) {
 		t.Errorf("removed = %v, want the torrent's file", f.disk.removed)
@@ -454,7 +431,7 @@ func TestAnImportThatDidntSucceedKeepsItsFolder(t *testing.T) {
 			f.setSeeding(t, api.DontSeed)
 			failure.Download = f.completedDownload(t, acceptedName)
 
-			f.deliverLibrary(t, failure)
+			f.app.Deliver(t, failure)
 
 			if len(f.qbit.Deletions()) != 0 || len(f.disk.removed) != 0 {
 				t.Errorf("deletions = %+v, removed = %v; want the data kept for a retry", f.qbit.Deletions(), f.disk.removed)
@@ -483,7 +460,7 @@ func TestOnlyPathsStrictlyInsideTheSavePathAreDeleted(t *testing.T) {
 
 	f := newSearchFixture(t)
 	f.setSeeding(t, api.DontSeed)
-	f.deliverLibrary(t, imported(f.finishedDownload(t, savePath)))
+	f.app.Deliver(t, imported(f.finishedDownload(t, savePath)))
 	if len(f.disk.removed) != 0 {
 		t.Errorf("removed = %v, want the save path itself left alone", f.disk.removed)
 	}

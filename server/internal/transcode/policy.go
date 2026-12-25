@@ -15,6 +15,8 @@ import (
 	"magpie/internal/platform/settings"
 	"magpie/internal/transcode/api"
 	"magpie/internal/transcode/api/agentproto"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 // Policy is the transcode target and the rules that pick which files are transcoded. Admins edit it
@@ -44,12 +46,8 @@ const (
 	// vmafSamples is how many 10-second windows the agent scores with VMAF.
 	vmafSamples = 6
 
-	MinCapMbps       = 1
-	MaxCapMbps       = 200
-	MinLowBitratePct = 10
-	MaxLowBitratePct = 100
-	MinSavingPct     = 0
-	MaxSavingPct     = 90
+	MinCapMbps = 1
+	MaxCapMbps = 200
 
 	kbpsPerMbps = 1000
 	// The VBV buffer holds this many seconds at the maximum rate.
@@ -73,40 +71,24 @@ var policyKey = settings.NewKey(owner.Transcode, "policy", Policy{
 	EncoderOverrides:  map[string]int{},
 })
 
-// ResolutionClasses from the largest frame down.
-var ResolutionClasses = []api.ResolutionClass{api.Resolution2160, api.Resolution1080, api.Resolution720, api.ResolutionSD}
-
-// TargetCodecs are the targets an admin can pick.
-var TargetCodecs = []api.TargetCodec{api.TargetHEVC10, api.TargetAV110}
-
+// validate checks the maps. The tags of UpdateTranscodeSettingsRequest check the single values.
 func (p Policy) validate() error {
-	if !slices.Contains(TargetCodecs, p.TargetCodec) {
-		return fmt.Errorf("%w: unknown target %q", ErrInvalidSetting, p.TargetCodec)
+	classes := api.ResolutionClass("").Values()
+	if len(p.CapsMbps) != len(classes) {
+		return apperr.Invalid("give a bitrate cap for each of %v", classes)
 	}
-	if !knownPreset(p.Preset) {
-		return fmt.Errorf("%w: unknown preset %q", ErrInvalidSetting, p.Preset)
-	}
-	if len(p.CapsMbps) != len(ResolutionClasses) {
-		return fmt.Errorf("%w: give a bitrate cap for each of %v", ErrInvalidSetting, ResolutionClasses)
-	}
-	for _, class := range ResolutionClasses {
+	for _, class := range classes {
 		if limit, ok := p.CapsMbps[class]; !ok || limit < MinCapMbps || limit > MaxCapMbps {
-			return fmt.Errorf("%w: the %s cap must be %d–%d Mbps", ErrInvalidSetting, class, MinCapMbps, MaxCapMbps)
+			return apperr.Invalid("the %s cap must be %d–%d Mbps", class, MinCapMbps, MaxCapMbps)
 		}
-	}
-	if p.LowBitratePct < MinLowBitratePct || p.LowBitratePct > MaxLowBitratePct {
-		return fmt.Errorf("%w: the low-bitrate threshold must be %d–%d%% of the cap", ErrInvalidSetting, MinLowBitratePct, MaxLowBitratePct)
-	}
-	if p.MinSavingPct < MinSavingPct || p.MinSavingPct > MaxSavingPct {
-		return fmt.Errorf("%w: the minimum saving must be %d–%d%%", ErrInvalidSetting, MinSavingPct, MaxSavingPct)
 	}
 	for encoder, value := range p.EncoderOverrides {
 		cal, ok := calibration.Encoders[encoder]
 		if !ok {
-			return fmt.Errorf("%w: unknown encoder %q", ErrInvalidSetting, encoder)
+			return apperr.Invalid("unknown encoder %q", encoder)
 		}
 		if !cal.Quality.contains(value) {
-			return fmt.Errorf("%w: %s %s must be %d–%d", ErrInvalidSetting, encoder, cal.Quality.Arg, cal.Quality.Min, cal.Quality.Max)
+			return apperr.Invalid("%s %s must be %d–%d", encoder, cal.Quality.Arg, cal.Quality.Min, cal.Quality.Max)
 		}
 	}
 	return nil

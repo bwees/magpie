@@ -14,14 +14,10 @@ import (
 	catalogtest "magpie/internal/catalog/api/contracttest"
 	"magpie/internal/domain"
 	identitytest "magpie/internal/identity/api/contracttest"
-	"magpie/internal/platform/bus"
+	"magpie/internal/platform/apptest"
 	"magpie/internal/platform/db"
-	"magpie/internal/platform/db/dbtest"
-	"magpie/internal/platform/settings"
 	requeststest "magpie/internal/requests/api/contracttest"
 	transcodetest "magpie/internal/transcode/api/contracttest"
-
-	"github.com/mikestefanello/backlite"
 )
 
 const (
@@ -29,25 +25,23 @@ const (
 	seriesName = "Severance"
 )
 
-// harness runs Activity's handlers against a migrated temp database, the way the dispatcher would.
+// harness runs Activity's service, handlers and routes against a migrated temp database, with in-memory Readers
+// of the other contexts.
 type harness struct {
 	t           *testing.T
+	app         *apptest.App
 	db          *db.DB
-	bus         *bus.Bus
 	catalog     *catalogtest.Fake
 	requests    *requeststest.Fake
 	identity    *identitytest.Fake
 	acquisition *acquisitiontest.Fake
 	transcode   *transcodetest.Fake
 	sender      *sender
-	jobs        *queued
 	repo        *Repository
 	service     *Service
-	repairer    *PipelineRepair
-	handlers    []bus.Handler
 
-	mu        sync.Mutex
-	published []bus.Event
+	// seenChanges and seenSends are how many the test has read.
+	seenChanges, seenSends int
 }
 
 // sender accepts URLs starting with validScheme and records what it sends. The fake in activity/fakes
@@ -95,83 +89,32 @@ func (s *sender) messages() []Message {
 	return slices.Clone(s.sent)
 }
 
-// queued records the tasks handlers enqueue instead of running them.
-type queued struct {
-	mu    sync.Mutex
-	tasks []backlite.Task
-}
-
-func (q *queued) Enqueue(_ context.Context, task backlite.Task) error {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	q.tasks = append(q.tasks, task)
-	return nil
-}
-
-func (q *queued) EnqueueTx(ctx context.Context, task backlite.Task) error {
-	return q.Enqueue(db.Tx(ctx).Statement.Context, task)
-}
-
-// sends returns the queued send tasks and forgets them.
-func (q *queued) sends() []sendTask {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	var sends []sendTask
-	for _, task := range q.tasks {
-		if send, ok := task.(sendTask); ok {
-			sends = append(sends, send)
-		}
-	}
-	q.tasks = nil
-	return sends
-}
-
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	d := dbtest.Open(t, Migrations())
-	b := bus.New()
 	h := &harness{
 		t:           t,
-		db:          d,
-		bus:         b,
 		catalog:     catalogtest.NewFake(catalogtest.Fixture{}),
 		requests:    requeststest.NewFake(requeststest.Fixture{}),
 		identity:    identitytest.NewFake(identitytest.Fixture{}),
 		acquisition: acquisitiontest.NewFake(acquisitiontest.Fixture{}),
 		transcode:   transcodetest.NewFake(transcodetest.Fixture{}),
 		sender:      &sender{},
-		jobs:        &queued{},
-		repo:        NewRepository(d),
 	}
-	h.service = NewService(ServiceParams{
-		Repository: h.repo,
-		DB:         d,
-		Bus:        b,
-		Catalog:    h.catalog,
-		Requests:   h.requests,
-		Identity:   h.identity,
-		Transcode:  h.transcode,
-		Settings:   settings.NewStore(d),
-		Sender:     h.sender,
-		Jobs:       h.jobs,
-	})
-	h.repairer = NewPipelineRepair(PipelineRepairParams{
-		Repository: h.repo, DB: d, Acquisition: h.acquisition, Transcode: h.transcode, Service: h.service,
-	})
-	h.handlers = []bus.Handler{
-		NewTimelineHandler(h.service),
-		NewHistoryHandler(h.service),
-		NewPipelineHandler(h.service),
-		NewAttentionHandler(h.service),
-		NewNotifyHandler(h.service),
-	}
-	unsubscribe := b.Subscribe(func(ev bus.Event) {
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		h.published = append(h.published, ev)
-	})
-	t.Cleanup(unsubscribe)
+	h.app = apptest.New(t, []db.MigrationSet{Migrations()},
+		NewRepository, NewLiveProgress, NewService, NewController,
+		apptest.Value(h.catalog), apptest.Value(h.requests), apptest.Value(h.identity), apptest.Value(h.acquisition),
+		apptest.Value(h.transcode), apptest.Value(h.sender),
+	)
+	h.db, h.repo, h.service = h.app.DB(), h.app.Get[*Repository](), h.app.Get[*Service]()
 	return h
+}
+
+// sends returns the sends queued since the last call.
+func (h *harness) sends() []SendNotification {
+	all := h.app.Jobs[SendNotification]()
+	sends := all[h.seenSends:]
+	h.seenSends = len(all)
+	return sends
 }
 
 // movie adds a movie to the catalog fake and returns its ID.
@@ -194,27 +137,10 @@ func (h *harness) series(numbering ...[2]int) (domain.TitleID, []domain.EpisodeI
 	return id, episodes
 }
 
-// deliver wraps m in a fresh event and hands it to every handler that subscribes to its type.
-func (h *harness) deliver(m domain.Message) bus.Event {
+// deliver publishes an event of another context, and waits for the jobs.
+func (h *harness) deliver(m domain.Message) {
 	h.t.Helper()
-	ev := bus.EventOf(m)
-	h.deliverEvent(ev)
-	return ev
-}
-
-func (h *harness) deliverEvent(ev bus.Event) {
-	h.t.Helper()
-	for _, handler := range h.handlers {
-		if !slices.Contains(handler.EventTypes, ev.Type) {
-			continue
-		}
-		err := h.db.Write(context.Background(), func(ctx context.Context) error {
-			return handler.Handle(ctx, ev)
-		})
-		if err != nil {
-			h.t.Fatalf("%s handling %s: %v", handler.Name, ev.Type, err)
-		}
-	}
+	h.app.Deliver(h.t, m)
 }
 
 func (h *harness) pipeline(title domain.TitleID) []api.PipelineRow {
@@ -263,27 +189,15 @@ func (h *harness) attention() []api.AttentionItem {
 	return items
 }
 
-// attentionChanges returns the AttentionChanged events published so far and forgets them.
+// attentionChanges returns the AttentionChanged events published since the last call.
 func (h *harness) attentionChanges() []api.AttentionChanged {
-	h.t.Helper()
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	var changes []api.AttentionChanged
-	for _, ev := range h.published {
-		if ev.Type != api.TypeAttentionChanged {
-			continue
-		}
-		change, err := bus.Decode[api.AttentionChanged](ev)
-		if err != nil {
-			h.t.Fatal(err)
-		}
-		changes = append(changes, change)
-	}
-	h.published = nil
+	all := h.app.Events[api.AttentionChanged]()
+	changes := all[h.seenChanges:]
+	h.seenChanges = len(all)
 	return changes
 }
 
-// ago returns a time d before now, truncated so it survives the database round trip.
-func ago(d time.Duration) time.Time {
-	return time.Now().UTC().Add(-d).Truncate(time.Millisecond)
+// ago returns a time d before now.
+func (h *harness) ago(d time.Duration) time.Time {
+	return h.app.Now().UTC().Add(-d)
 }

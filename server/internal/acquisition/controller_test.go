@@ -12,21 +12,20 @@ import (
 	"magpie/internal/acquisition"
 	"magpie/internal/acquisition/fakes"
 	"magpie/internal/domain"
-	"magpie/internal/platform/config"
-	"magpie/internal/platform/httpserver"
-	"magpie/internal/platform/problem"
+	"magpie/internal/platform/apptest"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 const prowlarrURL = "http://prowlarr:9696"
 
-func serve(t *testing.T, f fixture, principal *domain.Principal) http.Handler {
-	t.Helper()
-	mux := httpserver.Build(config.Env{}, httpserver.ModeServe, []httpserver.Controller{acquisition.NewController(f.service)}).Mux
+// serve answers requests of the principal, or of a visitor without one.
+func serve(app *apptest.App, principal *domain.Principal) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if principal != nil {
-			r = r.WithContext(domain.WithPrincipal(r.Context(), *principal))
+			r = r.WithContext(apptest.WithPrincipal(r.Context(), *principal))
 		}
-		mux.ServeHTTP(w, r)
+		app.ServeHTTP(w, r)
 	})
 }
 
@@ -53,6 +52,7 @@ func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 
 func TestIndexerEndpointsAreAdminOnly(t *testing.T) {
 	f := newFixture(t)
+	synced := f.prowlarr.Called(fakes.ProwlarrIndexers)
 	requester := &domain.Principal{User: domain.NewID[domain.UserID]()}
 	routes := []struct{ method, path, body string }{
 		{http.MethodGet, "/api/acquisition/indexers", ""},
@@ -65,14 +65,14 @@ func TestIndexerEndpointsAreAdminOnly(t *testing.T) {
 		principal *domain.Principal
 		want      int
 	}{"anonymous": {nil, http.StatusUnauthorized}, "requester": {requester, http.StatusForbidden}} {
-		handler := serve(t, f, tc.principal)
+		handler := serve(f.app, tc.principal)
 		for _, r := range routes {
 			if rec := do(handler, r.method, r.path, r.body); rec.Code != tc.want {
 				t.Errorf("%s %s %s = %d, want %d", name, r.method, r.path, rec.Code, tc.want)
 			}
 		}
 	}
-	if f.prowlarr.Called(fakes.ProwlarrIndexers) != 0 {
+	if f.prowlarr.Called(fakes.ProwlarrIndexers) != synced {
 		t.Error("a non-admin triggered a sync")
 	}
 }
@@ -81,7 +81,7 @@ func TestSyncNowListsAndUpdates(t *testing.T) {
 	f := newFixture(t)
 	f.prowlarr.SetWebURL(prowlarrURL)
 	f.prowlarr.AddIndexer(healthy(nyaa, "Nyaa", tvCaps))
-	handler := serve(t, f, admin())
+	handler := serve(f.app, admin())
 
 	rec := do(handler, http.MethodPost, "/api/acquisition/indexers/sync", "")
 	if rec.Code != http.StatusOK {
@@ -106,18 +106,13 @@ func TestSyncNowListsAndUpdates(t *testing.T) {
 	}
 
 	rec = do(handler, http.MethodPut, "/api/acquisition/indexers/1", `{"priority":51,"minSeeders":1,"seedingOverride":"USE_GLOBAL"}`)
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("priority 51 = %d, want 400", rec.Code)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("priority 51 = %d, want 422", rec.Code)
 	}
 	rec = do(handler, http.MethodPut, "/api/acquisition/indexers/99", `{"priority":10,"minSeeders":1,"seedingOverride":"USE_GLOBAL"}`)
-	if p := decode[problemBody](t, rec); rec.Code != http.StatusNotFound || p.Type != string(acquisition.TypeIndexerNotFound) {
+	if p := apptest.Problem(t, rec); rec.Code != http.StatusNotFound || p.Code != acquisition.ErrIndexerNotFound.Code {
 		t.Errorf("unknown indexer = %d %+v, want 404", rec.Code, p)
 	}
-}
-
-type problemBody struct {
-	Type   string `json:"type"`
-	Detail string `json:"detail"`
 }
 
 func TestSyncNowReportsProwlarrErrors(t *testing.T) {
@@ -125,21 +120,21 @@ func TestSyncNowReportsProwlarrErrors(t *testing.T) {
 		fmt.Errorf("Get \"http://prowlarr:9696/api/v1/indexer\": %w", errors.New("connection refused")))
 	cases := map[string]struct {
 		err    error
-		want   problem.Type
+		want   *apperr.Error
 		detail string
 	}{
-		"unreachable": {refused, acquisition.TypeProwlarrUnavailable, "Prowlarr is unreachable: connection refused"},
-		"bad API key": {acquisition.ErrUnauthorized, acquisition.TypeProwlarrUnauthorized, "Prowlarr rejected the API key"},
+		"unreachable": {refused, acquisition.ErrProwlarrUnavailable, "Prowlarr is unreachable: connection refused"},
+		"bad API key": {acquisition.ErrUnauthorized, acquisition.ErrProwlarrUnauthorized, "Prowlarr rejected the API key"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			f.prowlarr.FailNext(fakes.ProwlarrIndexers, tc.err)
-			handler := serve(t, f, admin())
+			handler := serve(f.app, admin())
 
 			rec := do(handler, http.MethodPost, "/api/acquisition/indexers/sync", "")
-			if p := decode[problemBody](t, rec); rec.Code != http.StatusBadGateway || p.Type != string(tc.want) || p.Detail != tc.detail {
-				t.Errorf("sync = %d %+v, want 502 %s %q", rec.Code, p, tc.want, tc.detail)
+			if p := apptest.Problem(t, rec); rec.Code != http.StatusServiceUnavailable || p.Code != tc.want.Code || p.Detail != tc.detail {
+				t.Errorf("sync = %d %+v, want 503 %s %q", rec.Code, p, tc.want.Code, tc.detail)
 			}
 
 			list := decode[acquisition.IndexerListResponse](t, do(handler, http.MethodGet, "/api/acquisition/indexers", ""))
@@ -152,7 +147,7 @@ func TestSyncNowReportsProwlarrErrors(t *testing.T) {
 
 func TestIndexerOptionsEndpoints(t *testing.T) {
 	f := newFixture(t)
-	handler := serve(t, f, admin())
+	handler := serve(f.app, admin())
 
 	got := decode[acquisition.IndexerOptionsResponse](t, do(handler, http.MethodGet, "/api/acquisition/indexer-options", ""))
 	if got != (acquisition.IndexerOptionsResponse{SyncIntervalMinutes: 60, SearchTimeoutSeconds: 60, ResultCacheMinutes: 30}) {
@@ -169,7 +164,7 @@ func TestIndexerOptionsEndpoints(t *testing.T) {
 	}
 
 	rec = do(handler, http.MethodPut, "/api/acquisition/indexer-options", `{"syncIntervalMinutes":60,"searchTimeoutSeconds":5,"resultCacheMinutes":30}`)
-	if rec.Code != http.StatusBadRequest {
-		t.Errorf("timeout 5 s = %d, want 400", rec.Code)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("timeout 5 s = %d, want 422", rec.Code)
 	}
 }

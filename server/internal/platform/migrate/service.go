@@ -14,11 +14,10 @@ import (
 
 	"magpie/internal/domain"
 	platformapi "magpie/internal/platform/api"
-	"magpie/internal/platform/bus"
 	"magpie/internal/platform/db"
-	"magpie/internal/platform/jobs"
 
-	"go.uber.org/fx"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/apperr"
 )
 
 // Phase is where the migration is.
@@ -34,6 +33,13 @@ const (
 	PhaseDone         Phase = "DONE"
 )
 
+func (Phase) Values() []Phase {
+	return []Phase{PhaseSetup, PhaseDryRunning, PhaseDryRunFailed, PhaseReview, PhaseCommitting, PhaseCommitFailed, PhaseDone}
+}
+
+// runTimeout is enough for a commit that copies files into renamed folders.
+const runTimeout = 24 * time.Hour
+
 // minSonarrMajor is the oldest Sonarr with custom formats and tmdbId.
 const minSonarrMajor = 4
 
@@ -46,10 +52,10 @@ const (
 const interruptedError = "Magpie stopped while this was running. Start it again; finished work is kept."
 
 var (
-	ErrUnsupportedVersion = errors.New("migrate: unsupported version")
-	ErrBusy               = errors.New("migrate: the dry run or commit is running")
-	ErrNotReady           = errors.New("migrate: not ready")
-	ErrNoSource           = errors.New("migrate: connect Sonarr or Radarr first")
+	ErrUnsupportedVersion = apperr.New(apperr.KindInvalid, "unsupported_version", "Magpie does not support this version")
+	ErrAppUnreachable     = apperr.New(apperr.KindUnavailable, "arr_unreachable", "the app does not answer")
+	ErrBusy               = apperr.New(apperr.KindConflict, "migration_busy", "the dry run or the commit is running")
+	ErrNotReady           = apperr.New(apperr.KindConflict, "migration_not_ready", "the import is not ready for this step")
 )
 
 // Source is one app the user connected, or skipped.
@@ -99,35 +105,34 @@ func (s Session) CanCommit() bool {
 	return planned && s.Plan != nil && s.Plan.Reviews.Cleared() && s.CutoverConfirmed
 }
 
-type Params struct {
-	fx.In
-
-	DB        *db.DB
-	Bus       *bus.Bus
-	Jobs      jobs.Enqueuer
-	Arr       Arr
-	TMDB      TMDB
-	Disk      Disk
-	Importers Importers
-}
-
 // Service runs the migration: it keeps the session, starts the dry run and commit jobs, and applies the
 // user's review decisions.
 type Service struct {
-	p      Params
-	mu     sync.Mutex
-	active atomic.Bool
-	live   atomic.Pointer[Progress]
-	now    func() time.Time
+	db        *db.DB
+	events    *gusset.Events
+	jobs      *gusset.Jobs
+	clock     *gusset.Clock
+	arr       Arr
+	tmdb      TMDB
+	disk      Disk
+	importers Importers
+
+	mu   sync.Mutex
+	live atomic.Pointer[Progress]
 }
 
-func NewService(p Params) *Service {
-	return &Service{p: p, now: time.Now}
+func NewService(d *db.DB, events *gusset.Events, jobs *gusset.Jobs, clock *gusset.Clock, arr Arr, tmdb TMDB, disk Disk, importers Importers) *Service {
+	return &Service{db: d, events: events, jobs: jobs, clock: clock, arr: arr, tmdb: tmdb, disk: disk, importers: importers}
+}
+
+// RegisterHandlers gives a run one attempt: a failed run shows in the wizard, and the user starts it again.
+func (s *Service) RegisterHandlers(h *gusset.Handlers) {
+	h.Job(s.run, gusset.HandlerOptions{Attempts: 1, Timeout: runTimeout, Workers: 1})
 }
 
 // State is the stored session with the running job's latest progress.
 func (s *Service) State(ctx context.Context) (Session, error) {
-	session, err := loadSession(s.p.DB.Conn(ctx))
+	session, err := loadSession(s.db.Conn(ctx))
 	if live := s.live.Load(); err == nil && session.running() && live != nil {
 		session.Progress = *live
 	}
@@ -139,8 +144,8 @@ func (s *Service) update(ctx context.Context, allowRunning bool, change func(ctx
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out Session
-	err := s.p.DB.Write(ctx, func(ctx context.Context) error {
-		session, err := loadSession(s.p.DB.Conn(ctx))
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		session, err := loadSession(s.db.Conn(ctx))
 		if err != nil {
 			return err
 		}
@@ -151,16 +156,13 @@ func (s *Service) update(ctx context.Context, allowRunning bool, change func(ctx
 			return err
 		}
 		out = session
-		return saveSession(s.p.DB.Conn(ctx), session, s.now().UTC())
+		return saveSession(s.db.Conn(ctx), session, s.clock.Now().UTC())
 	})
 	return out, err
 }
 
-// MarkInterrupted fails a job a crash or restart left running, so the user can start it again.
-func (s *Service) MarkInterrupted(ctx context.Context) error {
-	if s.active.Load() {
-		return nil
-	}
+// OnStart fails a run that a crash or a restart stopped, so the user can start it again.
+func (s *Service) OnStart(ctx context.Context) error {
 	_, err := s.update(ctx, true, func(ctx context.Context, session *Session) error {
 		switch session.Phase {
 		case PhaseDryRunning:
@@ -186,16 +188,16 @@ func (s *Service) Connect(ctx context.Context, req ConnectRequest) (Session, err
 	source := Source{App: req.App, Skipped: req.Skip, RootFolders: []string{}}
 	if !req.Skip {
 		req.Connection.URL = strings.TrimRight(strings.TrimSpace(req.Connection.URL), "/")
-		status, err := s.p.Arr.Status(ctx, req.App, req.Connection)
+		status, err := s.arr.Status(ctx, req.App, req.Connection)
 		if err != nil {
-			return Session{}, err
+			return Session{}, connectError(err)
 		}
 		if req.App == AppSonarr && majorVersion(status.Version) < minSonarrMajor {
-			return Session{}, fmt.Errorf("%w: Sonarr %s; Magpie imports from Sonarr 4.0 or later", ErrUnsupportedVersion, status.Version)
+			return Session{}, ErrUnsupportedVersion.With("Sonarr %s is too old. Magpie imports from Sonarr 4.0 or later", status.Version)
 		}
-		roots, err := s.p.Arr.RootFolders(ctx, req.App, req.Connection)
+		roots, err := s.arr.RootFolders(ctx, req.App, req.Connection)
 		if err != nil {
-			return Session{}, err
+			return Session{}, connectError(err)
 		}
 		for _, r := range roots {
 			source.RootFolders = append(source.RootFolders, r.Path)
@@ -214,6 +216,14 @@ func (s *Service) Connect(ctx context.Context, req ConnectRequest) (Session, err
 	})
 }
 
+// connectError shows the admin why an app did not accept the connection.
+func connectError(err error) error {
+	if errors.Is(err, ErrArrUnauthorized) || errors.Is(err, ErrArrUnreachable) || errors.Is(err, ErrArrWrongApp) {
+		return ErrAppUnreachable.With("%s", err)
+	}
+	return err
+}
+
 func majorVersion(version string) int {
 	major, _, _ := strings.Cut(version, ".")
 	n, err := strconv.Atoi(major)
@@ -225,7 +235,7 @@ func majorVersion(version string) int {
 
 // CheckPath says what the server can do with a folder.
 func (s *Service) CheckPath(path string) PathAccess {
-	return s.p.Disk.CheckFolder(path)
+	return s.disk.CheckFolder(path)
 }
 
 // SetPaths stores the rewrite of each root folder the apps listed.
@@ -256,8 +266,8 @@ func (s *Service) SetOptions(ctx context.Context, options Options) (Session, err
 	})
 }
 
-// migrationTask runs the dry run or the commit of one run.
-type migrationTask struct {
+// RunMigration does the dry run or the commit of one run.
+type RunMigration struct {
 	RunID string `json:"runId"`
 	Phase Phase  `json:"phase"`
 }
@@ -267,11 +277,11 @@ type migrationTask struct {
 func (s *Service) StartDryRun(ctx context.Context) (Session, error) {
 	return s.update(ctx, false, func(ctx context.Context, session *Session) error {
 		if session.Phase == PhaseDone || session.Phase == PhaseCommitFailed {
-			return fmt.Errorf("%w: the commit has started", ErrNotReady)
+			return ErrNotReady.With("the commit has started")
 		}
 		connected := slices.ContainsFunc(session.Sources, func(src Source) bool { return !src.Skipped })
 		if !connected {
-			return ErrNoSource
+			return ErrNotReady.With("connect Sonarr or Radarr first")
 		}
 		return s.queue(ctx, session, PhaseDryRunning)
 	})
@@ -281,7 +291,7 @@ func (s *Service) StartDryRun(ctx context.Context) (Session, error) {
 func (s *Service) StartCommit(ctx context.Context) (Session, error) {
 	return s.update(ctx, false, func(ctx context.Context, session *Session) error {
 		if !session.CanCommit() {
-			return fmt.Errorf("%w: run the dry run, settle every review queue and confirm the cutover first", ErrNotReady)
+			return ErrNotReady.With("run the dry run, settle every review queue and confirm the cutover first")
 		}
 		return s.queue(ctx, session, PhaseCommitting)
 	})
@@ -290,28 +300,28 @@ func (s *Service) StartCommit(ctx context.Context) (Session, error) {
 func (s *Service) queue(ctx context.Context, session *Session, phase Phase) error {
 	session.Phase, session.RunID, session.Error, session.FailedStep = phase, domain.NewID[string](), "", ""
 	session.Progress = Progress{}
-	return s.p.Jobs.EnqueueTx(ctx, migrationTask{RunID: session.RunID, Phase: phase})
+	return s.jobs.Enqueue(ctx, RunMigration{RunID: session.RunID, Phase: phase})
 }
 
 // Reset forgets the migration so it can start over. Whatever was committed stays.
 func (s *Service) Reset(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.p.DB.Write(ctx, func(ctx context.Context) error {
-		session, err := loadSession(s.p.DB.Conn(ctx))
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		session, err := loadSession(s.db.Conn(ctx))
 		if err != nil {
 			return err
 		}
 		if session.running() {
 			return ErrBusy
 		}
-		return deleteSession(s.p.DB.Conn(ctx))
+		return deleteSession(s.db.Conn(ctx))
 	})
 }
 
 // Decide applies a review decision.
 func (s *Service) Decide(ctx context.Context, d Decision) (Session, error) {
-	return s.reviewing(ctx, func(session *Session) error { return decide(ctx, s.p.TMDB, session.Plan, d) })
+	return s.reviewing(ctx, func(session *Session) error { return decide(ctx, s.tmdb, session.Plan, d) })
 }
 
 // SkipQueue settles every open item of a queue with its default.
@@ -322,7 +332,7 @@ func (s *Service) SkipQueue(ctx context.Context, queue ReviewQueue) (Session, er
 func (s *Service) reviewing(ctx context.Context, change func(*Session) error) (Session, error) {
 	return s.update(ctx, false, func(ctx context.Context, session *Session) error {
 		if session.Phase != PhaseReview || session.Plan == nil {
-			return fmt.Errorf("%w: there is no dry run to review", ErrNotReady)
+			return ErrNotReady.With("there is no dry run to review")
 		}
 		return change(session)
 	})
@@ -330,24 +340,21 @@ func (s *Service) reviewing(ctx context.Context, change func(*Session) error) (S
 
 // Search looks a title up on TMDB for the unmatched-titles queue.
 func (s *Service) Search(ctx context.Context, kind domain.MediaKind, query string) ([]TmdbCandidate, error) {
-	found, err := s.p.TMDB.Search(ctx, strings.TrimSpace(query))
+	found, err := s.tmdb.Search(ctx, strings.TrimSpace(query))
 	if err != nil {
 		return nil, err
 	}
 	return slices.DeleteFunc(found, func(c TmdbCandidate) bool { return c.Kind != kind }), nil
 }
 
-// Run runs a queued dry run or commit. A task whose run was replaced, or that MarkInterrupted failed,
-// does nothing.
-func (s *Service) Run(ctx context.Context, task migrationTask) error {
-	s.active.Store(true)
+// run does nothing for a job whose run was replaced, or that OnStart failed.
+func (s *Service) run(ctx context.Context, job RunMigration) error {
 	s.live.Store(nil)
-	defer s.active.Store(false)
 	session, err := s.State(ctx)
-	if err != nil || session.RunID != task.RunID || session.Phase != task.Phase {
+	if err != nil || session.RunID != job.RunID || session.Phase != job.Phase {
 		return err
 	}
-	if task.Phase == PhaseDryRunning {
+	if job.Phase == PhaseDryRunning {
 		return s.dryRun(ctx, session)
 	}
 	return s.commit(ctx, session)
@@ -359,8 +366,8 @@ func (s *Service) dryRun(ctx context.Context, session Session) error {
 		if src.Skipped {
 			continue
 		}
-		lib, err := s.p.Arr.Library(ctx, src.App, src.Connection, func(done, total int) {
-			s.progress(session.Phase, StepReading+"_"+string(src.App), done, total)
+		lib, err := s.arr.Library(ctx, src.App, src.Connection, func(done, total int) {
+			s.progress(ctx, session.Phase, StepReading+"_"+string(src.App), done, total)
 		})
 		if err != nil {
 			return s.fail(ctx, session.RunID, PhaseDryRunFailed, "", fmt.Errorf("reading %s: %w", appName(src.App), err))
@@ -368,9 +375,9 @@ func (s *Service) dryRun(ctx context.Context, session Session) error {
 		lib.App = src.App
 		libs = append(libs, lib)
 	}
-	planner := newPlanner(s.p.TMDB, s.p.Disk, session.Paths, func(done, total int) {
-		s.progress(session.Phase, StepMatching, done, total)
-	}, s.now)
+	planner := newPlanner(s.tmdb, s.disk, session.Paths, func(done, total int) {
+		s.progress(ctx, session.Phase, StepMatching, done, total)
+	}, s.clock.Now)
 	plan, err := planner.build(ctx, libs)
 	if err != nil {
 		return s.fail(ctx, session.RunID, PhaseDryRunFailed, "", err)
@@ -382,13 +389,13 @@ func (s *Service) dryRun(ctx context.Context, session Session) error {
 		current.Plan, current.Phase, current.Summary = plan, PhaseReview, nil
 		return nil
 	})
-	s.emit(PhaseReview, "", 0, 0)
+	s.emit(ctx, PhaseReview, "", 0, 0)
 	return err
 }
 
 func (s *Service) commit(ctx context.Context, session Session) error {
-	c := newCommitter(s.p.Importers, session.Plan, session.Options, func(step CommitStep, done, total int) {
-		s.progress(session.Phase, string(step), done, total)
+	c := newCommitter(s.importers, session.Plan, session.Options, func(step CommitStep, done, total int) {
+		s.progress(ctx, session.Phase, string(step), done, total)
 	})
 	summary, err := c.run(ctx)
 	if err != nil {
@@ -403,7 +410,7 @@ func (s *Service) commit(ctx context.Context, session Session) error {
 		current.Phase, current.Summary = PhaseDone, &summary
 		return nil
 	})
-	s.emit(PhaseDone, "", 0, 0)
+	s.emit(ctx, PhaseDone, "", 0, 0)
 	return err
 }
 
@@ -421,17 +428,21 @@ func (s *Service) fail(ctx context.Context, runID string, phase Phase, step Comm
 		current.Phase, current.Error, current.FailedStep = phase, message, step
 		return nil
 	})
-	s.emit(phase, string(step), 0, 0)
+	s.emit(ctx, phase, string(step), 0, 0)
 	return errors.Join(cause, err)
 }
 
 // progress keeps the job's position in memory, since storing the session for every batch would rewrite
 // the whole plan, and tells the wizard.
-func (s *Service) progress(phase Phase, step string, done, total int) {
+func (s *Service) progress(ctx context.Context, phase Phase, step string, done, total int) {
 	s.live.Store(&Progress{Step: step, Done: done, Total: total})
-	s.emit(phase, step, done, total)
+	s.emit(ctx, phase, step, done, total)
 }
 
-func (s *Service) emit(phase Phase, step string, done, total int) {
-	s.p.Bus.Emit(bus.EventOf(platformapi.MigrationProgressed{Phase: string(phase), Step: step, Done: done, Total: total}))
+// emit also works for a run that a shutdown stopped.
+func (s *Service) emit(ctx context.Context, phase Phase, step string, done, total int) {
+	progressed := platformapi.MigrationProgressed{Phase: string(phase), Step: step, Done: done, Total: total}
+	if err := s.events.Publish(context.WithoutCancel(ctx), progressed); err != nil {
+		slog.WarnContext(ctx, "the wizard does not see the migration progress", "error", err)
+	}
 }

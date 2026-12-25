@@ -25,7 +25,7 @@ type BlocklistView struct {
 
 // Downloads lists downloads still in qBittorrent, newest first.
 func (s *DownloadService) Downloads(ctx context.Context) ([]DownloadView, error) {
-	downloads, err := s.deps.Repo.activeDownloads(ctx)
+	downloads, err := s.repo.activeDownloads(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -38,24 +38,24 @@ func (s *DownloadService) Downloads(ctx context.Context) ([]DownloadView, error)
 }
 
 func (s *DownloadService) DownloadTitle(ctx context.Context, id domain.DownloadID) (domain.TitleID, error) {
-	d, err := s.deps.Repo.Download(ctx, id)
+	d, err := s.repo.Download(ctx, id)
 	return d.Title, err
 }
 
 // Remove takes a download out of qBittorrent, with its data when deleteData is set. Nothing is blocklisted.
 func (s *DownloadService) Remove(ctx context.Context, id domain.DownloadID, deleteData bool) (DownloadView, error) {
-	d, err := s.deps.Repo.Download(ctx, id)
+	d, err := s.repo.Download(ctx, id)
 	if err != nil {
 		return DownloadView{}, err
 	}
 	if d.RemovedAt == nil {
-		if err := s.deps.QBittorrent.Delete(ctx, deleteData, d.QbitHash); ignoreGone(err) != nil {
-			return DownloadView{}, err
+		if err := s.qbittorrent.Delete(ctx, deleteData, d.QbitHash); ignoreGone(err) != nil {
+			return DownloadView{}, qbittorrentError(err)
 		}
 		if err := s.markRemoved(ctx, d); err != nil {
 			return DownloadView{}, err
 		}
-		if d, err = s.deps.Repo.Download(ctx, id); err != nil {
+		if d, err = s.repo.Download(ctx, id); err != nil {
 			return DownloadView{}, err
 		}
 	}
@@ -74,7 +74,7 @@ func (s *DownloadService) view(ctx context.Context, d download, names titleNamer
 
 // Blocklist lists every entry, newest first, expired temporary entries included.
 func (s *DownloadService) Blocklist(ctx context.Context) ([]BlocklistView, error) {
-	entries, err := s.deps.Repo.Blocklist(ctx, "")
+	entries, err := s.repo.Blocklist(ctx, "")
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +88,7 @@ func (s *DownloadService) Blocklist(ctx context.Context) ([]BlocklistView, error
 
 // Unblock removes a blocklist entry, so its release can be grabbed again.
 func (s *DownloadService) Unblock(ctx context.Context, id string) (BlocklistView, error) {
-	e, err := s.deps.Repo.RemoveFromBlocklist(ctx, id)
+	e, err := s.repo.RemoveFromBlocklist(ctx, id)
 	if err != nil {
 		return BlocklistView{}, err
 	}
@@ -104,7 +104,7 @@ func (s *DownloadService) titleNames() titleNamer {
 		if name, ok := known[id]; ok {
 			return name
 		}
-		title, err := s.deps.Catalog.Title(ctx, id)
+		title, err := s.catalog.Title(ctx, id)
 		if err != nil && !errors.Is(err, catalogapi.ErrNotFound) {
 			return ""
 		}
@@ -114,14 +114,14 @@ func (s *DownloadService) titleNames() titleNamer {
 }
 
 func (s *DownloadService) Options(ctx context.Context) (DownloadOptions, error) {
-	return DownloadOptionsKey.Get(ctx, s.deps.Store)
+	return DownloadOptionsKey.Get(ctx, s.store)
 }
 
 func (s *DownloadService) SetOptions(ctx context.Context, o DownloadOptions) (DownloadOptions, error) {
 	if err := o.Validate(); err != nil {
 		return DownloadOptions{}, err
 	}
-	err := s.deps.DB.Write(ctx, func(ctx context.Context) error { return DownloadOptionsKey.SetTx(ctx, o) })
+	err := s.db.Write(ctx, func(ctx context.Context) error { return DownloadOptionsKey.Set(ctx, s.store, o) })
 	if err != nil {
 		return DownloadOptions{}, err
 	}

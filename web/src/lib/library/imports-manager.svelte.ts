@@ -6,7 +6,6 @@ import {
 	listImports,
 	removeImport,
 	retryImport,
-	type FileImported,
 	type ImportResponse,
 	type ManualImportRequest
 } from '$lib/sdk';
@@ -26,10 +25,8 @@ export interface Notifier {
 	error: (message: string, options?: { description?: string }) => void;
 }
 
-const STATUS_SEPARATOR = ',';
-
 const sdkApi: ImportsApi = {
-	list: () => listImports(STOPPED_IMPORTS.join(STATUS_SEPARATOR)),
+	list: () => listImports(STOPPED_IMPORTS),
 	retry: (download) => retryImport(download),
 	remove: (download) => removeImport(download),
 	map: (download, request) => importManually(download, request)
@@ -93,7 +90,7 @@ export class ImportsManager {
 			live.on(LibraryEvent.IMPORT_FAILED, reload),
 			live.on(LibraryEvent.IMPORT_REMOVED, reload),
 			live.on(LibraryEvent.FILE_IMPORTED, (m) => {
-				const download = (m.data as FileImported).download;
+				const download = m.data.download;
 				if (download && this.imports.some((imp) => imp.download === download)) reload();
 			}),
 			live.onReset(reload)

@@ -14,14 +14,15 @@ import (
 	libraryapi "magpie/internal/library/api"
 	requestsapi "magpie/internal/requests/api"
 
+	"github.com/bwees/gusset/apperr"
 	"github.com/oklog/ulid/v2"
 )
 
 var (
-	ErrNotASeries          = errors.New("catalog: title is not a series")
-	ErrUnknownEpisodeGroup = errors.New("catalog: TMDB lists no such episode group for this series")
-	ErrSeasonNotFound      = fmt.Errorf("%w: no such season", api.ErrNotFound)
-	ErrEpisodeNotFound     = fmt.Errorf("%w: no such episode", api.ErrNotFound)
+	ErrNotASeries          = apperr.New(apperr.KindConflict, "not_a_series", "only series have seasons and episode groups")
+	ErrUnknownEpisodeGroup = apperr.New(apperr.KindInvalid, "unknown_episode_group", "TMDB lists no such episode group for this series")
+	ErrSeasonNotFound      = apperr.New(apperr.KindNotFound, "season_not_found", "no such season")
+	ErrEpisodeNotFound     = apperr.New(apperr.KindNotFound, "episode_not_found", "no such episode")
 )
 
 // seasonPolicy says whether a season Catalog has no row for yet starts monitored.
@@ -144,7 +145,7 @@ func (s *Service) applySeries(ctx context.Context, row titleRow, snap seriesSnap
 		before[e.ID] = e.number()
 		index[e.TmdbEpisodeID] = i
 	}
-	now := s.now()
+	now := s.clock.Now()
 	changes := seriesChanges{moves: []api.EpisodeMove{}}
 	for _, season := range snap.seasons {
 		for _, tmdb := range season.Episodes {
@@ -337,14 +338,14 @@ func (s *Service) newSeriesRow(tmdb domain.TmdbID) titleRow {
 		Kind:             string(domain.MediaKindSeries),
 		TmdbID:           int64(tmdb),
 		ExternalIDSource: ExternalIDSourceTMDB,
-		AddedAt:          s.now().UTC(),
+		AddedAt:          s.clock.Now().UTC(),
 	}
 }
 
 // createSeries stores a new series with TMDB's metadata and episodes. Seasons the policy picks start
 // monitored, and episodes that have aired are released at once.
 func (s *Service) createSeries(ctx context.Context, row titleRow, snap seriesSnapshot, policy seasonPolicy) (titleRow, seriesChanges, error) {
-	now := s.now().UTC()
+	now := s.clock.Now().UTC()
 	if err := applySeriesMeta(&row, snap.series, now); err != nil {
 		return titleRow{}, seriesChanges{}, err
 	}
@@ -426,7 +427,7 @@ func (s *Service) refreshSeries(ctx context.Context, row titleRow) error {
 		if err != nil {
 			return err
 		}
-		if err := applySeriesMeta(&current, snap.series, s.now().UTC()); err != nil {
+		if err := applySeriesMeta(&current, snap.series, s.clock.Now().UTC()); err != nil {
 			return err
 		}
 		groupDropped := current.EpisodeGroupID != snap.groupID
@@ -515,7 +516,7 @@ func (s *Service) listedGroup(ctx context.Context, series domain.TmdbID, groupID
 		return TmdbEpisodeGroup{}, err
 	}
 	if !slices.ContainsFunc(listed, func(g TmdbEpisodeGroupSummary) bool { return g.ID == groupID }) {
-		return TmdbEpisodeGroup{}, fmt.Errorf("%w: %s", ErrUnknownEpisodeGroup, groupID)
+		return TmdbEpisodeGroup{}, ErrUnknownEpisodeGroup
 	}
 	return s.tmdb.EpisodeGroup(ctx, groupID)
 }
@@ -526,7 +527,7 @@ func (s *Service) seriesRow(ctx context.Context, id domain.TitleID) (titleRow, e
 		return titleRow{}, err
 	}
 	if domain.MediaKind(row.Kind) != domain.MediaKindSeries {
-		return titleRow{}, fmt.Errorf("%w: %s", ErrNotASeries, id)
+		return titleRow{}, ErrNotASeries
 	}
 	return row, nil
 }
@@ -537,7 +538,7 @@ func (s *Service) SetSeasonMonitored(ctx context.Context, id domain.TitleID, num
 }
 
 // SetScopeMonitored sets the monitoring of a storage scope: a movie, some seasons, or the whole series.
-// Only an explicit whole-series scope changes the series' own flag. ErrInvalidScope for an empty scope.
+// Only an explicit whole-series scope changes the series' own flag.
 func (s *Service) SetScopeMonitored(ctx context.Context, scope domain.StorageScope, monitored bool) (TitleView, error) {
 	title, err := s.repo.Title(ctx, scope.Title)
 	if err != nil {
@@ -556,9 +557,6 @@ func (s *Service) setSeasonsMonitored(ctx context.Context, id domain.TitleID, nu
 	return s.changeMonitoring(ctx, id, func(ctx context.Context) (func(episodeRow) bool, error) {
 		for _, number := range numbers {
 			season, err := s.repo.season(ctx, id, number)
-			if errors.Is(err, api.ErrNotFound) {
-				return nil, fmt.Errorf("%w: season %d of %s", ErrSeasonNotFound, number, id)
-			}
 			if err != nil {
 				return nil, err
 			}
@@ -574,9 +572,7 @@ func (s *Service) setSeasonsMonitored(ctx context.Context, id domain.TitleID, nu
 // SetEpisodeMonitored sets one episode's flag. Its season's flag stays as it is.
 func (s *Service) SetEpisodeMonitored(ctx context.Context, id domain.TitleID, episode domain.EpisodeID, monitored bool) (TitleView, error) {
 	return s.changeMonitoring(ctx, id, func(ctx context.Context) (func(episodeRow) bool, error) {
-		if _, err := s.repo.episode(ctx, id, episode); errors.Is(err, api.ErrNotFound) {
-			return nil, fmt.Errorf("%w: episode %s of %s", ErrEpisodeNotFound, episode, id)
-		} else if err != nil {
+		if _, err := s.repo.episode(ctx, id, episode); err != nil {
 			return nil, err
 		}
 		return func(e episodeRow) bool { return e.ID == string(episode) }, nil
@@ -657,12 +653,12 @@ func (s *Service) seriesMonitoringChanged(ctx context.Context, row titleRow) (ap
 	return event, nil
 }
 
-// releaseEpisodes marks episodes that have aired as released and publishes one WantedReleased per
-// monitored series for its monitored ones. A series is released once any episode is.
-func (s *Service) releaseEpisodes(ctx context.Context, now time.Time) error {
+// releaseEpisodes marks episodes that have aired as released and returns one WantedReleased per monitored
+// series for its monitored ones. A series is released once any episode is.
+func (s *Service) releaseEpisodes(ctx context.Context, now time.Time) ([]api.WantedReleased, error) {
 	rows, err := s.repo.airedUnreleased(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var titles []domain.TitleID
 	released := map[domain.TitleID][]domain.EpisodeID{}
@@ -672,7 +668,7 @@ func (s *Service) releaseEpisodes(ctx context.Context, now time.Time) error {
 		}
 		row.Released, row.ReleasedAt = true, ptr(now.UTC())
 		if err := s.repo.saveEpisodes(ctx, []episodeRow{row}); err != nil {
-			return err
+			return nil, err
 		}
 		title := domain.TitleID(row.TitleID)
 		if _, seen := released[title]; !seen {
@@ -683,23 +679,21 @@ func (s *Service) releaseEpisodes(ctx context.Context, now time.Time) error {
 			released[title] = append(released[title], domain.EpisodeID(row.ID))
 		}
 	}
+	var events []api.WantedReleased
 	for _, id := range titles {
 		row, err := s.repo.title(ctx, id)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !row.Released {
 			row.Released, row.ReleasedAt = true, ptr(now.UTC())
 			if err := s.repo.saveTitle(ctx, row); err != nil {
-				return err
+				return nil, err
 			}
 		}
-		if !row.Monitored || len(released[id]) == 0 {
-			continue
-		}
-		if err := s.publish(ctx, api.WantedReleased{Title: id, Episodes: released[id]}); err != nil {
-			return err
+		if row.Monitored && len(released[id]) > 0 {
+			events = append(events, api.WantedReleased{Title: id, Episodes: released[id]})
 		}
 	}
-	return nil
+	return events, nil
 }

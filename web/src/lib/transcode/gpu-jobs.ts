@@ -45,7 +45,7 @@ export enum JobEvent {
 }
 
 /** States in which an agent or the server is working on the job. */
-export const RUNNING_STATES: string[] = [
+export const RUNNING_STATES: JobResponse['state'][] = [
 	JobState.OFFERED,
 	JobState.LEASED,
 	JobState.FETCHING,
@@ -67,9 +67,9 @@ export const SLOT_STATES: string[] = [
 ];
 
 /** What the GPU work section asks the server for. The queue pages on its own; not-worth-it files show among the skips. */
-export const LISTED_STATES: string[] = [...RUNNING_STATES, JobState.FAILED];
+export const LISTED_STATES: JobResponse['state'][] = [...RUNNING_STATES, JobState.FAILED];
 
-export const QUEUE_STATES: string[] = [JobState.QUEUED];
+export const QUEUE_STATES: JobResponse['state'][] = [JobState.QUEUED];
 
 export const QUEUED_PAGE_SIZE = 10;
 
@@ -106,7 +106,7 @@ export function kindLabel(job: Pick<JobResponse, 'kind' | 'targetCodec' | 'langu
 	const detail =
 		job.kind === JobKind.WHISPER
 			? job.language && languageName(job.language)
-			: TARGET_LABELS[job.targetCodec];
+			: job.targetCodec && TARGET_LABELS[job.targetCodec];
 	return detail ? `${kind} · ${detail}` : kind;
 }
 

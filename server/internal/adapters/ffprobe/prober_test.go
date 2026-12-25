@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"magpie/internal/domain"
 	"magpie/internal/library"
 	"magpie/internal/library/api"
 )
@@ -25,13 +26,13 @@ func TestMediaInfoFromARecordedProbe(t *testing.T) {
 	}
 	info := out.mediaInfo()
 
-	if info.Container != "matroska" || info.Duration != 9312416*time.Millisecond || info.BitrateKbps != 25000 ||
+	if info.Container != "matroska" || info.Duration.Std() != 9312416*time.Millisecond || info.BitrateKbps != 25000 ||
 		info.Width != 3840 || info.Height != 2160 || info.HDR != api.HDR10 {
 		t.Errorf("info = %+v", info)
 	}
 	want := []api.Stream{
 		{Index: 0, Kind: api.StreamVideo, Codec: "hevc", Language: "en", Default: true, BitDepth: 10, BitrateKbps: 24000},
-		{Index: 1, Kind: api.StreamAudio, Codec: "eac3", Language: "de", Default: true, Channels: 6, BitrateKbps: 640, StartTime: 4 * time.Second},
+		{Index: 1, Kind: api.StreamAudio, Codec: "eac3", Language: "de", Default: true, Channels: 6, BitrateKbps: 640, StartTime: domain.Duration(4 * time.Second)},
 		{Index: 2, Kind: api.StreamSubtitle, Codec: "subrip", Language: "en", Forced: true},
 		{Index: 3, Kind: api.StreamSubtitle, Codec: "hdmv_pgs_subtitle", Language: "und", Image: true},
 	}
@@ -56,7 +57,7 @@ func TestProbeReadsARealFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Container != "matroska" || info.Width != 320 || info.Duration < time.Second || len(info.Streams) != 2 {
+	if info.Container != "matroska" || info.Width != 320 || info.Duration.Std() < time.Second || len(info.Streams) != 2 {
 		t.Errorf("info = %+v", info)
 	}
 	if info.Streams[1].Kind != api.StreamAudio || info.Streams[1].Language != "fr" {

@@ -72,9 +72,9 @@ export const FEATURE_COLUMNS: { column: FeatureColumn; label: string; title: str
 
 export function hasFeature(release: ReleaseDecision, column: FeatureColumn): boolean {
 	if (column === FeatureColumn.FREELEECH) return release.freeleech;
-	return (release.features ?? []).includes(column);
+	return release.features.includes(column);
 }
 
 export function rejectionText(release: ReleaseDecision): string {
-	return (release.rejections ?? []).map((r) => r.message).join('. ');
+	return release.rejections.map((r) => r.message).join('. ');
 }

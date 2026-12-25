@@ -3,7 +3,6 @@ package acquisition_test
 import (
 	"context"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -14,46 +13,17 @@ import (
 	"magpie/internal/domain"
 )
 
-// settleTasks waits for n queued automatic grabs and returns their searches.
-func (f searchFixture) settleTasks(t *testing.T, n int) []domain.SearchID {
-	t.Helper()
-	deadline := time.Now().Add(waitForEvent)
-	for time.Now().Before(deadline) {
-		ids := []domain.SearchID{}
-		for _, task := range f.jobs.queued() {
-			if id, ok := acquisition.SettleTaskOf(task); ok {
-				ids = append(ids, id)
-			}
-		}
-		if len(ids) >= n {
-			return ids
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatalf("fewer than %d automatic grabs were queued", n)
-	return nil
-}
-
 // Seed acquisition #44.
 func TestTwoSearchesSettlingAtOnceGrabTheTitleOnce(t *testing.T) {
 	const addLatency = 50 * time.Millisecond
 	f := newSearchFixture(t)
 	f.indexer(t, fastID, "Fast", idCaps, 0, release(acceptedName), release(otherName))
+	f.qbit.DelayMethod(fakes.QBittorrentAddTorrent, addLatency)
 	f.startAuto(t, api.TriggerAuto)
 	f.startAuto(t, api.TriggerUserAuto)
-	f.qbit.DelayMethod(fakes.QBittorrentAddTorrent, addLatency)
+	f.settle(t)
 
-	var settling sync.WaitGroup
-	for _, id := range f.settleTasks(t, 2) {
-		settling.Go(func() {
-			if err := f.downloads.Settle(context.Background(), id); err != nil {
-				t.Error(err)
-			}
-		})
-	}
-	settling.Wait()
-
-	if grabs := f.grabbed(t); len(grabs) != 1 {
+	if grabs := f.grabbed(); len(grabs) != 1 {
 		t.Errorf("grabs = %+v, want one: the second search must see the first one's grab", grabs)
 	}
 }
@@ -63,7 +33,7 @@ func TestAFallbackSkipsAReleaseBlocklistedSinceTheSearch(t *testing.T) {
 	f := newSearchFixture(t)
 	s := f.searched(t, f.torrentRelease(acceptedName, "Movie.exe"), release(otherName))
 	if _, err := f.repo.AddToBlocklist(context.Background(), api.BlocklistEntry{
-		Title: f.title.ID, ReleaseName: otherName, Indexer: "Fast", Reason: api.BlocklistUser, At: time.Now(),
+		Title: f.title.ID, ReleaseName: otherName, Indexer: "Fast", Reason: api.BlocklistUser, At: f.app.Now(),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +67,7 @@ func TestAnAutomaticGrabTrustsTheSeedersMostIndexersReport(t *testing.T) {
 	f.startAuto(t, api.TriggerAuto)
 	f.settle(t)
 
-	if grabs := f.grabbed(t); len(grabs) != 1 || grabs[0].Release != otherName {
+	if grabs := f.grabbed(); len(grabs) != 1 || grabs[0].Release != otherName {
 		t.Errorf("grabs = %+v, want %s: the others agree %s is dead", grabs, otherName, acceptedName)
 	}
 }
@@ -107,23 +77,18 @@ func TestAnEndedSeasonThatAcceptsNothingIsSearchedEpisodeByEpisode(t *testing.T)
 	s := newSeriesFixture(t)
 	s.indexer(t, fastID, "Fast", tvIDCaps, 0, release("Severance.S01E01.1080p.WEB-DL.DDP5.1.H.264-GRP"))
 	s.searchEpisodes(t, s.episodes...)
-	s.settle(t)
 
-	if grabs := s.grabbed(t); len(grabs) != 0 {
-		t.Fatalf("grabs = %+v, want none: a season search after the season ended wants a pack", grabs)
+	if done := s.completed(t); done.Outcome != api.OutcomeNothingAccepted {
+		t.Fatalf("SearchCompleted = %+v, want no grab: a season search after the season ended wants a pack", done)
 	}
-	later := s.jobs.laterTasks()
 	searched := []domain.EpisodeID{}
-	for i, task := range later {
-		req, ok := acquisition.SearchTaskOf(task.task)
-		if !ok || len(req.Episodes) != 1 || req.Trigger != api.TriggerAuto {
+	for _, req := range s.searchTasks() {
+		if len(req.Episodes) != 1 || req.Trigger != api.TriggerAuto {
 			t.Fatalf("queued %+v, want single-episode AUTO searches", req)
 		}
 		searched = append(searched, req.Episodes[0])
-		if i > 0 && task.at.Sub(later[i-1].at) < acquisition.MinSweepGap {
-			t.Errorf("searches %s apart, want at least %s", task.at.Sub(later[i-1].at), acquisition.MinSweepGap)
-		}
 	}
+	s.assertSpread(t, len(searched))
 	want := []domain.EpisodeID{s.episodes[0].ID, s.episodes[1].ID, s.episodes[2].ID}
 	if !slices.Equal(searched, want) {
 		t.Errorf("searched %v, want each episode of the season", searched)
@@ -136,15 +101,15 @@ func TestASeasonThatGrabsSomethingIsNotSearchedEpisodeByEpisode(t *testing.T) {
 	s.searchEpisodes(t, s.episodes...)
 	s.settle(t)
 
-	if len(s.grabbed(t)) != 1 || len(s.jobs.laterTasks()) != 0 {
-		t.Errorf("grabs %+v, later searches %+v; want the pack and no episode searches", s.grabbed(t), s.jobs.laterTasks())
+	if len(s.grabbed()) != 1 || len(s.searchTasks()) != 0 {
+		t.Errorf("grabs %+v, later searches %+v; want the pack and no episode searches", s.grabbed(), s.searchTasks())
 	}
 }
 
 // Seed acquisition #50.
 func TestASeriesSearchQueriesEachSeason(t *testing.T) {
 	s := newSeriesFixture(t)
-	aired := time.Now().AddDate(-1, 0, 0)
+	aired := s.app.Now().AddDate(-1, 0, 0)
 	s.catalog.PutEpisode(catalogapi.Episode{
 		ID: domain.NewID[domain.EpisodeID](), Title: s.title.ID, Season: 2, Number: 1, AiredSeason: 2, AiredNumber: 1,
 		AirDate: &aired, RuntimeMinutes: 50, Monitored: true, Released: true,
@@ -152,7 +117,7 @@ func TestASeriesSearchQueriesEachSeason(t *testing.T) {
 	s.indexer(t, fastID, "Fast", tvIDCaps, 0)
 
 	s.startAuto(t, api.TriggerUserAuto)
-	s.events.waitFor(t, api.TypeSearchResultsReceived, 1)
+	waitFor[api.SearchResultsReceived](t, s.searchFixture, 1)
 
 	seasons := []int{}
 	for _, q := range s.prowlarr.Queries(fastID) {

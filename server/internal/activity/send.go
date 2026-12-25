@@ -4,61 +4,52 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"time"
 
-	"github.com/mikestefanello/backlite"
+	"magpie/internal/domain"
+	identityapi "magpie/internal/identity/api"
 )
 
-const (
-	sendQueueName = "activity.send"
-	// Database errors retry through backlite; an unavailable service retries on sendRetryWaits instead.
-	sendQueueAttempts = 3
-	sendQueueBackoff  = time.Minute
-)
-
-// sendRetryWaits are the waits before each retry of an unavailable service: three attempts in all.
-var sendRetryWaits = []time.Duration{time.Minute, 5 * time.Minute}
-
-var errNotInJob = errors.New("activity: a delayed retry needs a running job")
-
-// sendTask delivers one notice to one URL. It names the URL by ID, so the secret stays out of the queue.
-type sendTask struct {
+// SendNotification delivers one notice to one URL. It names the URL by ID, so the secret stays out of the queue.
+type SendNotification struct {
 	URL     string  `json:"url"`
 	Kind    string  `json:"kind"`
 	Message Message `json:"message"`
-	// Retries are the waits left before giving up.
-	Retries []time.Duration `json:"retries"`
 }
 
-func newSendTask(url, kind string, m Message) sendTask {
-	return sendTask{URL: url, Kind: kind, Message: m, Retries: slices.Clone(sendRetryWaits)}
-}
-
-func (sendTask) Config() backlite.QueueConfig {
-	return backlite.QueueConfig{Name: sendQueueName, MaxAttempts: sendQueueAttempts, Backoff: sendQueueBackoff}
-}
-
-// retried is the task for the next attempt.
-func (t sendTask) retried() sendTask {
-	t.Retries = t.Retries[1:]
-	return t
-}
-
-// delayedEnqueue adds a task that runs after wait.
-type delayedEnqueue func(ctx context.Context, task backlite.Task, wait time.Duration) error
-
-// enqueueFromRunningJob uses the backlite client that is running the current job.
-func enqueueFromRunningJob(ctx context.Context, task backlite.Task, wait time.Duration) error {
-	client := backlite.FromContext(ctx)
-	if client == nil {
-		return errNotInJob
+// sendNotification stores a failure on the URL, and a delivery clears it. Only a service that is unavailable gets a
+// new attempt, because a service that refuses the message refuses it again.
+func (s *Service) sendNotification(ctx context.Context, job SendNotification) error {
+	row, err := s.repo.notificationURL(ctx, job.URL)
+	if errors.Is(err, ErrURLNotFound) {
+		return nil
 	}
-	_, err := client.Add(task).Ctx(ctx).Wait(wait).Save()
+	if err != nil {
+		return err
+	}
+	allowed, err := s.mayStillSend(ctx, row, job.Kind)
+	if err != nil || !allowed {
+		return err
+	}
+	err = s.send(ctx, row, job.Message)
+	if errors.Is(err, ErrRejected) || errors.Is(err, ErrInvalidURL) {
+		return nil
+	}
 	return err
 }
 
-func newSendQueue(s *Service) backlite.Queue {
-	return backlite.NewQueue(func(ctx context.Context, task sendTask) error {
-		return s.Deliver(ctx, task, enqueueFromRunningJob)
-	})
+// mayStillSend checks the URL still subscribes to kind and its owner may still hold it: a requester
+// demoted or a kind removed since the send was queued drops the send.
+func (s *Service) mayStillSend(ctx context.Context, row notificationURLRow, kind string) (bool, error) {
+	kinds, err := row.kinds()
+	if err != nil || !slices.Contains(kinds, kind) {
+		return false, err
+	}
+	owner, err := s.identity.User(ctx, domain.UserID(row.UserID))
+	if errors.Is(err, identityapi.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return !owner.Disabled && mayHold(owner.IsAdmin(), kind), nil
 }

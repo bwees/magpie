@@ -224,7 +224,8 @@ func summaryOf(rows []api.PipelineRow, seasons []int) (api.PipelineRow, bool) {
 	if len(rows) == 0 {
 		return api.PipelineRow{}, false
 	}
+	stages := api.Stage("").Values()
 	return slices.MinFunc(rows, func(a, b api.PipelineRow) int {
-		return cmp.Compare(slices.Index(api.Stages(), a.Stage), slices.Index(api.Stages(), b.Stage))
+		return cmp.Compare(slices.Index(stages, a.Stage), slices.Index(stages, b.Stage))
 	}), true
 }

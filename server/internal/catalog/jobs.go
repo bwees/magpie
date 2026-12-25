@@ -4,33 +4,26 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"strings"
 	"time"
 
 	"magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/jobs"
 	"magpie/internal/platform/settings"
 	requestsapi "magpie/internal/requests/api"
 
-	"github.com/mikestefanello/backlite"
+	"github.com/bwees/gusset"
 )
 
 const (
-	addTitleQueueName      = "catalog.add-title"
-	refreshTitleQueueName  = "catalog.refresh-title"
-	movieRefreshQueueName  = "catalog.refresh-movies"
-	seriesRefreshQueueName = "catalog.refresh-series"
-	releaseClockQueueName  = "catalog.release-clock"
-	matchFolderQueueName   = "catalog.match-folder"
-	removeTitleQueueName   = "catalog.remove-title"
-
-	periodicNameSeparator = "."
-
-	// Database errors retry through backlite; TMDB errors in add-title retry on addTitleRetries instead.
-	queueAttempts = 3
-	queueBackoff  = time.Minute
+	// attempts are for database errors. A TMDB error in addTitle and matchFound has its own waits.
+	attempts = 5
+	// titleTimeout is enough for a long series: TMDB needs one call for each season.
+	titleTimeout = 10 * time.Minute
+	// refreshTimeout is enough for a refresh of each Title in a large library.
+	refreshTimeout = 6 * time.Hour
+	// matchWorkers keeps a scan with thousands of folders from taking all the shared workers.
+	matchWorkers = 4
 )
 
 // addTitleRetries is the wait before each retry of a TMDB failure while adding a Title. Once they run
@@ -39,198 +32,68 @@ var addTitleRetries = []time.Duration{30 * time.Second, 2 * time.Minute, 10 * ti
 
 // A folder match waits for TMDB as long as it takes: from matchRetryFirst, doubling up to matchRetryMost.
 const (
-	matchRetryFirst  = 30 * time.Second
-	matchRetryMost   = time.Hour
+	matchRetryFirst  = settings.Duration(30 * time.Second)
+	matchRetryMost   = settings.Duration(time.Hour)
 	matchRetryFactor = 2
 )
 
-var errNotInJob = errors.New("catalog: a delayed retry needs a running job")
-
-type addTitleTask struct {
+// AddTitle fetches a requested Title from TMDB and adds it.
+type AddTitle struct {
 	Request requestsapi.RequestApproved `json:"request"`
-	// Retries are the waits left before giving up.
-	Retries []time.Duration `json:"retries"`
+	// Retry is the position in addTitleRetries of the wait after the next TMDB failure.
+	Retry int `json:"retry"`
 }
 
-func (addTitleTask) Config() backlite.QueueConfig {
-	return backlite.QueueConfig{Name: addTitleQueueName, MaxAttempts: queueAttempts, Backoff: queueBackoff}
-}
-
-type refreshTitleTask struct {
-	Title domain.TitleID `json:"title"`
-}
-
-func (refreshTitleTask) Config() backlite.QueueConfig {
-	return backlite.QueueConfig{Name: refreshTitleQueueName, MaxAttempts: queueAttempts, Backoff: queueBackoff}
-}
-
-// removeTitleTask removes a Title whose last owner removed it from their library.
-type removeTitleTask struct {
-	Title domain.TitleID `json:"title"`
-}
-
-func (removeTitleTask) Config() backlite.QueueConfig {
-	return backlite.QueueConfig{Name: removeTitleQueueName, MaxAttempts: queueAttempts, Backoff: queueBackoff}
-}
-
-func newRemoveTitleQueue(s *Service) backlite.Queue {
-	return backlite.NewQueue(func(ctx context.Context, task removeTitleTask) error {
-		err := s.RemoveTitle(ctx, task.Title)
-		if errors.Is(err, api.ErrNotFound) {
-			return nil
-		}
-		return err
-	})
-}
-
-type movieRefreshTask struct{}
-
-func (movieRefreshTask) Config() backlite.QueueConfig {
-	return backlite.QueueConfig{Name: movieRefreshQueueName, MaxAttempts: queueAttempts, Backoff: queueBackoff}
-}
-
-// seriesRefreshTask refreshes the series with one api.SeriesStatus*.
-type seriesRefreshTask struct {
-	Status string `json:"status"`
-}
-
-func (seriesRefreshTask) Config() backlite.QueueConfig {
-	return backlite.QueueConfig{Name: seriesRefreshQueueName, MaxAttempts: queueAttempts, Backoff: queueBackoff}
-}
-
-type releaseClockTask struct{}
-
-func (releaseClockTask) Config() backlite.QueueConfig {
-	return backlite.QueueConfig{Name: releaseClockQueueName, MaxAttempts: queueAttempts, Backoff: queueBackoff}
-}
-
-type matchFolderTask struct {
+// MatchFolder matches a folder that a library scan found.
+type MatchFolder struct {
 	Found libraryapi.FolderFound `json:"found"`
 	// Wait is how long to wait before retrying if TMDB fails again.
-	Wait time.Duration `json:"wait"`
+	Wait settings.Duration `json:"wait"`
 }
 
-func newMatchFolderTask(found libraryapi.FolderFound) matchFolderTask {
-	return matchFolderTask{Found: found, Wait: matchRetryFirst}
+// RefreshTitle reads one Title from TMDB again.
+type RefreshTitle struct {
+	Title domain.TitleID `json:"title"`
 }
 
-func (matchFolderTask) Config() backlite.QueueConfig {
-	return backlite.QueueConfig{Name: matchFolderQueueName, MaxAttempts: queueAttempts, Backoff: queueBackoff}
+// RemoveTitle removes a Title whose last owner removed it from their library.
+type RemoveTitle struct {
+	Title domain.TitleID `json:"title"`
 }
 
-// delayedEnqueue adds a task that runs after wait.
-type delayedEnqueue func(ctx context.Context, task backlite.Task, wait time.Duration) error
-
-// enqueueFromRunningJob uses the backlite client that is running the current job.
-func enqueueFromRunningJob(ctx context.Context, task backlite.Task, wait time.Duration) error {
-	client := backlite.FromContext(ctx)
-	if client == nil {
-		return errNotInJob
-	}
-	_, err := client.Add(task).Ctx(ctx).Wait(wait).Save()
-	return err
-}
-
-func newAddTitleQueue(s *Service) backlite.Queue {
-	return addTitleQueue(s, enqueueFromRunningJob)
-}
-
-func addTitleQueue(s *Service, later delayedEnqueue) backlite.Queue {
-	return backlite.NewQueue(func(ctx context.Context, task addTitleTask) error {
-		return addTitle(ctx, s, later, task)
-	})
-}
-
-// addTitle retries TMDB failures on the task's own schedule and then reports them; a Title TMDB doesn't
-// know fails at once.
-func addTitle(ctx context.Context, s *Service, later delayedEnqueue, task addTitleTask) error {
-	err := s.AddRequestedTitle(ctx, task.Request)
+// addTitle retries TMDB failures on its own schedule and then reports them; a Title TMDB doesn't know fails
+// at once.
+func (s *Service) addTitle(ctx context.Context, job AddTitle) error {
+	err := s.AddRequestedTitle(ctx, job.Request)
 	if err == nil || !isTmdbError(err) {
 		return err
 	}
-	if !errors.Is(err, ErrTmdbNotFound) && len(task.Retries) > 0 {
-		next := addTitleTask{Request: task.Request, Retries: task.Retries[1:]}
-		return later(ctx, next, task.Retries[0])
+	if !errors.Is(err, ErrTmdbNotFound) && job.Retry < len(addTitleRetries) {
+		next := AddTitle{Request: job.Request, Retry: job.Retry + 1}
+		return s.jobs.Enqueue(ctx, next, gusset.EnqueueOptions{Delay: addTitleRetries[job.Retry]})
 	}
-	return s.FailRequestedTitle(ctx, task.Request, err)
+	return s.FailRequestedTitle(ctx, job.Request, err)
 }
 
-func newMatchFolderQueue(s *Service) backlite.Queue {
-	return matchFolderQueue(s, enqueueFromRunningJob)
-}
-
-func matchFolderQueue(s *Service, later delayedEnqueue) backlite.Queue {
-	return backlite.NewQueue(func(ctx context.Context, task matchFolderTask) error {
-		return matchFolder(ctx, s, later, task)
-	})
-}
-
-// matchFolder retries TMDB failures with a growing wait; the folder stays queued until TMDB answers.
-func matchFolder(ctx context.Context, s *Service, later delayedEnqueue, task matchFolderTask) error {
-	err := s.MatchFolder(ctx, task.Found)
+// matchFound retries TMDB failures with a growing wait; the folder stays queued until TMDB answers.
+func (s *Service) matchFound(ctx context.Context, job MatchFolder) error {
+	err := s.MatchFolder(ctx, job.Found)
 	if err == nil || ctx.Err() != nil || errors.Is(err, ErrTmdbNotFound) || !isTmdbError(err) {
 		return err
 	}
-	slog.WarnContext(ctx, "catalog: TMDB failed while matching a library folder; retrying", "folder", task.Found.Path, "retry_in", task.Wait, "error", err)
-	next := matchFolderTask{Found: task.Found, Wait: min(task.Wait*matchRetryFactor, matchRetryMost)}
-	return later(ctx, next, task.Wait)
+	slog.WarnContext(ctx, "catalog: TMDB failed while matching a library folder; retrying", "folder", job.Found.Path, "retry_in", job.Wait.Std(), "error", err)
+	next := MatchFolder{Found: job.Found, Wait: min(job.Wait*matchRetryFactor, matchRetryMost)}
+	return s.jobs.Enqueue(ctx, next, gusset.EnqueueOptions{Delay: job.Wait.Std()})
 }
 
-func newRefreshTitleQueue(s *Service) backlite.Queue {
-	return backlite.NewQueue(func(ctx context.Context, task refreshTitleTask) error {
-		return s.pauseOnUnauthorized(ctx, s.RefreshTitle(ctx, task.Title))
-	})
+func (s *Service) refreshQueued(ctx context.Context, job RefreshTitle) error {
+	return s.pauseOnUnauthorized(ctx, s.RefreshTitle(ctx, job.Title))
 }
 
-func newMovieRefreshQueue(s *Service) backlite.Queue {
-	return backlite.NewQueue(func(ctx context.Context, _ movieRefreshTask) error { return s.RefreshMovies(ctx) })
-}
-
-func newReleaseClockQueue(s *Service) backlite.Queue {
-	return backlite.NewQueue(func(ctx context.Context, _ releaseClockTask) error { return s.RunReleaseClock(ctx) })
-}
-
-func newReleaseClockPeriodic(store *settings.Store) jobs.Periodic {
-	return jobs.Periodic{
-		Name:     releaseClockQueueName,
-		Schedule: jobs.EverySetting(store, releaseClockInterval),
-		Task:     func() backlite.Task { return releaseClockTask{} },
+func (s *Service) removeQueued(ctx context.Context, job RemoveTitle) error {
+	err := s.RemoveTitle(ctx, job.Title)
+	if errors.Is(err, api.ErrNotFound) {
+		return nil
 	}
-}
-
-func newSeriesRefreshQueue(s *Service) backlite.Queue {
-	return backlite.NewQueue(func(ctx context.Context, task seriesRefreshTask) error { return s.RefreshSeries(ctx, task.Status) })
-}
-
-func newMovieRefreshPeriodic(s *Service) jobs.Periodic {
-	return refreshPeriodic(s, movieRefreshQueueName, movieRefreshInterval, movieRefreshTask{})
-}
-
-// newSeriesRefreshPeriodic refreshes the series with one api.SeriesStatus* on that status' interval.
-func newSeriesRefreshPeriodic(s *Service, status string) jobs.Periodic {
-	name := seriesRefreshQueueName + periodicNameSeparator + strings.ToLower(status)
-	return refreshPeriodic(s, name, seriesRefreshInterval(status), seriesRefreshTask{Status: status})
-}
-
-func newContinuingSeriesRefreshPeriodic(s *Service) jobs.Periodic {
-	return newSeriesRefreshPeriodic(s, api.SeriesStatusContinuing)
-}
-
-func newEndedSeriesRefreshPeriodic(s *Service) jobs.Periodic {
-	return newSeriesRefreshPeriodic(s, api.SeriesStatusEnded)
-}
-
-// refreshPeriodic pauses while an invalid TMDB key has paused refreshing.
-func refreshPeriodic(s *Service, name string, key settings.Key[settings.Duration], task backlite.Task) jobs.Periodic {
-	interval := jobs.EverySetting(s.settings, key)
-	return jobs.Periodic{
-		Name: name,
-		Schedule: func(ctx context.Context) (jobs.Schedule, error) {
-			if paused, err := s.RefreshPaused(ctx); err != nil || paused {
-				return nil, err
-			}
-			return interval(ctx)
-		},
-		Task: func() backlite.Task { return task },
-	}
+	return err
 }

@@ -1,15 +1,16 @@
+import type { LiveEvents as Payloads } from '$lib/sdk';
 import type { LiveEvents } from '$lib/activity/activity-source';
-import type { LiveHandler, ResetListener } from './live-connection';
-import type { LiveMessage } from './protocol';
+import type { LiveEventName, LiveHandler, ResetListener } from './live-connection';
 
 /** An in-memory live socket for manager tests: emit hands a message to the handlers of its type. */
 export class FakeLive implements LiveEvents {
-	readonly handlers = new Map<string, Set<LiveHandler>>();
+	readonly handlers = new Map<string, Set<LiveHandler<never>>>();
 	readonly resets = new Set<ResetListener>();
-	readonly topics = new Set<string>();
+	/** The title of each followed search. */
+	readonly searches = new Map<string, string>();
 
-	on(type: string, handler: LiveHandler): () => void {
-		const handlers = this.handlers.get(type) ?? new Set<LiveHandler>();
+	on<Name extends LiveEventName>(type: Name, handler: LiveHandler<Name>): () => void {
+		const handlers = this.handlers.get(type) ?? new Set();
 		handlers.add(handler);
 		this.handlers.set(type, handlers);
 		return () => handlers.delete(handler);
@@ -20,17 +21,16 @@ export class FakeLive implements LiveEvents {
 		return () => this.resets.delete(listener);
 	}
 
-	subscribe(topic: string): void {
-		this.topics.add(topic);
+	async subscribe(search: string, title: string): Promise<void> {
+		this.searches.set(search, title);
 	}
 
-	unsubscribe(topic: string): void {
-		this.topics.delete(topic);
+	unsubscribe(search: string): void {
+		this.searches.delete(search);
 	}
 
-	emit(type: string, data: unknown = {}): void {
-		const message: LiveMessage = { seq: 1, epoch: 'E', type, topic: '', data };
-		this.handlers.get(type)?.forEach((handler) => handler(message));
+	emit<Name extends LiveEventName>(type: Name, data: Partial<Payloads[Name]> = {}): void {
+		this.handlers.get(type)?.forEach((handler) => handler({ data } as never));
 	}
 
 	reset(): void {

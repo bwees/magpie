@@ -37,7 +37,7 @@ depends = ["dev:server", "dev:web"]
 [tasks."openapi:export"]
 description = "Generate the OpenAPI spec from the Go server"
 dir = "server"
-run = "go run . -open-api"
+run = "go run . openapi > openapi.json"
 
 [tasks.openapi]
 description = "Export the OpenAPI spec and regenerate the web SDK client"

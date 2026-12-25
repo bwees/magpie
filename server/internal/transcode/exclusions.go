@@ -2,16 +2,8 @@ package transcode
 
 import (
 	"context"
-	"errors"
-	"slices"
 
 	"magpie/internal/domain"
-)
-
-var (
-	ExclusionScopes = []ExclusionScope{ExcludeTitle, ExcludeRootFolder}
-
-	ErrUnknownScope = errors.New("transcode: unknown exclusion scope")
 )
 
 // Exclusion keeps a title or a root folder out of transcoding.
@@ -20,15 +12,11 @@ type Exclusion struct {
 	Ref   string
 }
 
-func (e Exclusion) row() (exclusionRow, error) {
-	if !slices.Contains(ExclusionScopes, e.Scope) {
-		return exclusionRow{}, ErrUnknownScope
-	}
-	ref := e.Ref
+func (e Exclusion) row() exclusionRow {
 	if e.Scope == ExcludeRootFolder {
-		ref = cleanFolder(ref)
+		e.Ref = cleanFolder(e.Ref)
 	}
-	return exclusionRow{Scope: e.Scope, Ref: ref}, nil
+	return exclusionRow(e)
 }
 
 // Exclusions lists every exclusion, titles first.
@@ -47,10 +35,7 @@ func (s *JobService) Exclusions(ctx context.Context) ([]Exclusion, error) {
 // Exclude keeps a title or root folder out of transcoding: its queued jobs are cancelled and its files
 // skipped as EXCLUDED. Jobs agents already hold finish.
 func (s *JobService) Exclude(ctx context.Context, e Exclusion) error {
-	row, err := e.row()
-	if err != nil {
-		return err
-	}
+	row := e.row()
 	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		if err := s.deps.DB.Conn(ctx).Save(&row).Error; err != nil {
 			return err
@@ -61,10 +46,7 @@ func (s *JobService) Exclude(ctx context.Context, e Exclusion) error {
 
 // Include ends an exclusion and evaluates the files it kept out again.
 func (s *JobService) Include(ctx context.Context, e Exclusion) error {
-	row, err := e.row()
-	if err != nil {
-		return err
-	}
+	row := e.row()
 	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		if err := s.deps.DB.Conn(ctx).Where("scope = ? AND ref = ?", row.Scope, row.Ref).Delete(&exclusionRow{}).Error; err != nil {
 			return err
@@ -77,9 +59,9 @@ func (s *JobService) Include(ctx context.Context, e Exclusion) error {
 // it sweeps the backlog instead.
 func (s *JobService) reevaluate(ctx context.Context, row exclusionRow) error {
 	if row.Scope == ExcludeRootFolder {
-		return s.deps.Queue.EnqueueTx(ctx, sweepTask{})
+		return s.deps.Queue.Enqueue(ctx, SweepBacklog{}, sweepOnce)
 	}
-	policy, err := policyKey.GetTx(s.deps.DB.Conn(ctx))
+	policy, err := policyKey.Get(ctx, s.deps.Store)
 	if err != nil {
 		return err
 	}

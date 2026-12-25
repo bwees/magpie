@@ -3,6 +3,7 @@ package acquisition_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 	"time"
@@ -10,8 +11,13 @@ import (
 	"magpie/internal/acquisition"
 	"magpie/internal/acquisition/api"
 	"magpie/internal/acquisition/fakes"
-	"magpie/internal/platform/db/dbtest"
+	catalogtest "magpie/internal/catalog/api/contracttest"
+	librarytest "magpie/internal/library/api/contracttest"
+	"magpie/internal/platform/access"
+	"magpie/internal/platform/apptest"
+	"magpie/internal/platform/db"
 	"magpie/internal/platform/settings"
+	requeststest "magpie/internal/requests/api/contracttest"
 )
 
 const (
@@ -32,20 +38,34 @@ var (
 	}
 )
 
+// fixture is the complete Acquisition, with fakes for the outside systems and the other contexts.
 type fixture struct {
+	app      *apptest.App
 	service  *acquisition.Service
 	repo     *acquisition.Repository
-	prowlarr *fakes.Prowlarr
 	store    *settings.Store
+	prowlarr *fakes.Prowlarr
+	qbit     *fakes.QBittorrent
+	guides   *fakes.TrashGuides
+	disk     *downloadDisk
+	catalog  *catalogtest.Fake
+	library  *librarytest.Fake
 }
 
 func newFixture(t *testing.T) fixture {
 	t.Helper()
-	d := dbtest.Open(t, acquisition.Migrations())
-	repo := acquisition.NewRepository(d)
-	store := settings.NewStore(d)
-	prowlarr := fakes.NewProwlarr()
-	return fixture{service: acquisition.NewService(repo, prowlarr, store), repo: repo, prowlarr: prowlarr, store: store}
+	f := fixture{
+		prowlarr: fakes.NewProwlarr(), qbit: fakes.NewQBittorrent(), guides: fakes.NewTrashGuides(), disk: &downloadDisk{savePath: savePath},
+		catalog: catalogtest.NewFake(catalogtest.Fixture{}), library: librarytest.NewFake(librarytest.Fixture{}),
+	}
+	constructors := slices.Concat(slices.Collect(maps.Values(acquisition.Module.Layers))...)
+	f.app = apptest.New(t, []db.MigrationSet{acquisition.Migrations()}, append(constructors,
+		access.NewFileGate, apptest.Value(requeststest.NewFake(requeststest.Fixture{})), apptest.Value(f.catalog), apptest.Value(f.library),
+		apptest.Value(f.prowlarr), apptest.Value(f.qbit), apptest.Value(f.guides), apptest.Value(f.disk),
+	)...)
+	f.app.Settle() // the indexer sync of the start
+	f.service, f.repo, f.store = f.app.Get[*acquisition.Service](), f.app.Get[*acquisition.Repository](), f.app.Get[*settings.Store]()
+	return f
 }
 
 func (f fixture) sync(t *testing.T) {
@@ -67,6 +87,32 @@ func (f fixture) stored(t *testing.T, id int) acquisition.Indexer {
 func healthy(id int, name string, caps acquisition.TorznabCaps) acquisition.ProwlarrIndexer {
 	return acquisition.ProwlarrIndexer{ID: id, Name: name, Privacy: acquisition.PrivacyPublic, Caps: &caps,
 		Health: acquisition.ProwlarrHealth{AverageResponse: 420 * time.Millisecond}}
+}
+
+func TestTheIndexerSyncRunsAtTheStartAndThenFollowsItsSetting(t *testing.T) {
+	f := newFixture(t)
+	synced := func() int { return f.prowlarr.Called(fakes.ProwlarrIndexers) }
+	if synced() != 1 {
+		t.Errorf("%d syncs at the start, want one", synced())
+	}
+	f.app.Advance(time.Hour)
+	if synced() != 2 {
+		t.Errorf("%d syncs after an hour, want the second one", synced())
+	}
+
+	options := acquisition.IndexerOptionsKey.Default
+	options.SyncInterval = settings.Duration(6 * time.Hour)
+	if err := f.service.SetIndexerOptions(context.Background(), options); err != nil {
+		t.Fatal(err)
+	}
+	f.app.Advance(5 * time.Hour)
+	if synced() != 2 {
+		t.Errorf("%d syncs before the new interval passed, want no new one", synced())
+	}
+	f.app.Advance(time.Hour)
+	if synced() != 3 {
+		t.Errorf("%d syncs after the new interval, want the third one", synced())
+	}
 }
 
 func TestSyncAddsNewIndexersWithDefaults(t *testing.T) {

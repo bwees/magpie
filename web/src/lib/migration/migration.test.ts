@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpError } from '@oazapfts/runtime';
 import type { MigrationResponse, MigrationReviews } from '$lib/sdk';
+import { FakeLive } from '$lib/live/fake-live';
 import {
 	ArrApp,
 	commitPlan,
@@ -15,11 +16,10 @@ import {
 	MIGRATION_POLL_MS,
 	MigrationWizard,
 	PATH_CHECK_DEBOUNCE_MS,
-	type MigrationApi,
-	type MigrationLive
+	type MigrationApi
 } from './migration-wizard.svelte';
 
-const BAD_REQUEST = 400;
+const UNPROCESSABLE = 422;
 
 const SETUP: MigrationResponse = {
 	phase: MigrationPhase.SETUP,
@@ -102,18 +102,6 @@ function fakeApi(states: MigrationResponse[]): MigrationApi {
 	};
 }
 
-function fakeLive(): MigrationLive & { emit: (data: unknown) => void } {
-	let handler: ((message: { data: unknown }) => void) | undefined;
-	return {
-		on: (type, fn) => {
-			if (type === MIGRATION_PROGRESSED_EVENT) handler = fn as typeof handler;
-			return () => (handler = undefined);
-		},
-		onReset: () => () => undefined,
-		emit: (data) => handler?.({ data })
-	};
-}
-
 describe('MigrationWizard', () => {
 	beforeEach(() => vi.useFakeTimers());
 	afterEach(() => vi.useRealTimers());
@@ -152,7 +140,7 @@ describe('MigrationWizard', () => {
 		const api = fakeApi([SETUP]);
 		vi.mocked(api.connect).mockRejectedValueOnce(
 			new HttpError(
-				BAD_REQUEST,
+				UNPROCESSABLE,
 				{ detail: 'Sonarr 3.0.10; Magpie imports from Sonarr 4.0 or later' },
 				new Headers()
 			)
@@ -244,17 +232,27 @@ describe('MigrationWizard', () => {
 	it('moves the bar on live progress and reloads when the phase changes', async () => {
 		const running = { ...CONNECTED, phase: MigrationPhase.DRY_RUN_RUNNING };
 		const api = fakeApi([running, PLANNED]);
-		const live = fakeLive();
+		const live = new FakeLive();
 		const wizard = new MigrationWizard(api);
 		await wizard.load();
 		const stop = wizard.watch(live);
 		expect(wizard.step).toBe(WizardStep.DRY_RUN);
 
-		live.emit({ phase: MigrationPhase.DRY_RUN_RUNNING, step: 'MATCHING', done: 3, total: 4 });
+		live.emit(MIGRATION_PROGRESSED_EVENT, {
+			phase: MigrationPhase.DRY_RUN_RUNNING,
+			step: 'MATCHING',
+			done: 3,
+			total: 4
+		});
 		expect(wizard.state?.progress).toEqual({ step: 'MATCHING', done: 3, total: 4 });
 		expect(api.state).toHaveBeenCalledTimes(1);
 
-		live.emit({ phase: MigrationPhase.REVIEW, step: '', done: 0, total: 0 });
+		live.emit(MIGRATION_PROGRESSED_EVENT, {
+			phase: MigrationPhase.REVIEW,
+			step: '',
+			done: 0,
+			total: 0
+		});
 		await vi.waitFor(() => expect(wizard.phase).toBe(MigrationPhase.REVIEW));
 		stop();
 	});

@@ -2,6 +2,7 @@ package acquisition_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -15,13 +16,10 @@ import (
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
 	librarytest "magpie/internal/library/api/contracttest"
-	"magpie/internal/platform/bus"
-	"magpie/internal/platform/config"
-	"magpie/internal/platform/httpserver"
 	"magpie/internal/platform/parse"
 	"magpie/internal/platform/settings"
 
-	"github.com/mikestefanello/backlite"
+	"github.com/bwees/gusset"
 )
 
 // Seeds #4 and #5 run at a hundredth of their real timing.
@@ -106,56 +104,21 @@ func (f searchFixture) startAuto(t *testing.T, trigger api.SearchTrigger) acquis
 	return s
 }
 
-// settleQueued returns the search whose automatic grab was queued, if any.
-func (f searchFixture) settleQueued() (domain.SearchID, bool) {
-	for _, task := range f.jobs.queued() {
-		if id, ok := acquisition.SettleTaskOf(task); ok {
-			return id, true
-		}
-	}
-	return "", false
-}
-
-func (f searchFixture) waitForSettle(t *testing.T) domain.SearchID {
-	t.Helper()
-	deadline := time.Now().Add(waitForEvent)
-	for time.Now().Before(deadline) {
-		if id, ok := f.settleQueued(); ok {
-			return id
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatal("no automatic grab was queued")
-	return ""
-}
-
-// settle runs the queued automatic grab, as its job would.
+// settle waits until every automatic grab ran, also the ones of the searches that a grab queued.
 func (f searchFixture) settle(t *testing.T) {
 	t.Helper()
-	id := f.waitForSettle(t)
-	f.jobs.drop(func(task backlite.Task) bool { _, ok := acquisition.SettleTaskOf(task); return ok })
-	if err := f.downloads.Settle(context.Background(), id); err != nil {
-		t.Fatal(err)
-	}
+	registry := f.app.Get[*acquisition.SearchRegistry]()
+	until(t, "an automatic grab", func() bool {
+		f.app.Settle()
+		return !registry.Settling()
+	})
 }
 
-func (f searchFixture) grabbed(t *testing.T) []api.ReleaseGrabbed {
-	t.Helper()
-	list := []api.ReleaseGrabbed{}
-	for _, ev := range f.events.ofType(api.TypeReleaseGrabbed) {
-		list = append(list, payload[api.ReleaseGrabbed](t, ev))
-	}
-	return list
-}
+func (f searchFixture) grabbed() []api.ReleaseGrabbed { return f.app.Events[api.ReleaseGrabbed]() }
 
+// searchTasks are the searches that were queued to run in the background.
 func (f searchFixture) searchTasks() []acquisition.SearchRequest {
-	list := []acquisition.SearchRequest{}
-	for _, task := range f.jobs.queued() {
-		if req, ok := acquisition.SearchTaskOf(task); ok {
-			list = append(list, req)
-		}
-	}
-	return list
+	return f.app.Jobs[acquisition.SearchRequest]()
 }
 
 func (f searchFixture) pending(t *testing.T) []acquisition.PendingRelease {
@@ -167,13 +130,10 @@ func (f searchFixture) pending(t *testing.T) []acquisition.PendingRelease {
 	return list
 }
 
-// deliver runs a handler on one event, inside a transaction as the dispatcher does.
-func (f searchFixture) deliver(t *testing.T, h bus.Handler, ev bus.Event) {
+func (f searchFixture) readFeed(t *testing.T) {
 	t.Helper()
-	ctx := context.Background()
-	if err := f.db.Write(ctx, func(ctx context.Context) error { return h.Handle(ctx, ev) }); err != nil {
-		t.Fatal(err)
-	}
+	f.app.Enqueue(acquisition.ReadFeed{Indexer: fastID})
+	f.settle(t)
 }
 
 func published(name string, age time.Duration, now time.Time) acquisition.TorznabItem {
@@ -193,8 +153,8 @@ func TestAnAutomaticSearchWaitsForEveryIndexerThenGrabsTheBest(t *testing.T) {
 	f.indexer(t, stuckID, "Last", idCaps, lastAnswer)
 
 	started := f.startAuto(t, api.TriggerAuto)
-	f.events.waitFor(t, api.TypeSearchResultsReceived, 1)
-	if _, queued := f.settleQueued(); queued {
+	waitFor[api.SearchResultsReceived](t, f, 1)
+	if len(f.app.Jobs[acquisition.SettleSearch]()) != 0 {
 		t.Fatal("grabbed after the first answer, before the other indexers")
 	}
 	f.settle(t)
@@ -204,11 +164,11 @@ func TestAnAutomaticSearchWaitsForEveryIndexerThenGrabsTheBest(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, run := range snapshot.Indexers {
-		if run.Status == acquisition.IndexerPending {
+		if run.Status == api.IndexerPending {
 			t.Errorf("%s still pending when the grab ran", run.Indexer.Name)
 		}
 	}
-	grabs := f.grabbed(t)
+	grabs := f.grabbed()
 	if len(grabs) != 1 || grabs[0].Release != cutoffName || grabs[0].Trigger != api.TriggerAuto {
 		t.Fatalf("grabs = %+v, want only %s", grabs, cutoffName)
 	}
@@ -232,7 +192,7 @@ func TestAnAutomaticSearchGrabsWhenTheSettleWindowPasses(t *testing.T) {
 	if snapshot, _ := f.searches.Search(started.ID); snapshot.Completed {
 		t.Error("the search completed before its stuck indexer timed out")
 	}
-	if grabs := f.grabbed(t); len(grabs) != 1 || grabs[0].Release != belowCutoffName {
+	if grabs := f.grabbed(); len(grabs) != 1 || grabs[0].Release != belowCutoffName {
 		t.Fatalf("grabs = %+v, want %s", grabs, belowCutoffName)
 	}
 	if done := f.completed(t); done.Outcome != api.OutcomeGrabbed || !slices.Equal(done.FailedIndexers, []string{"Stuck"}) {
@@ -251,13 +211,12 @@ func TestTurningUpgradesOffDuringASearchStopsItsUpgradeGrab(t *testing.T) {
 			f.indexer(t, stuckID, "Stuck", idCaps, neverAnswers)
 
 			f.startAuto(t, api.TriggerAuto)
-			f.waitForSettle(t)
 			if err := acquisition.UpgradesEnabledKey.Set(context.Background(), f.store, !off); err != nil {
 				t.Fatal(err)
 			}
 			f.settle(t)
 
-			if grabs := f.grabbed(t); (len(grabs) == 0) != off {
+			if grabs := f.grabbed(); (len(grabs) == 0) != off {
 				t.Errorf("grabs = %+v with upgrades turned off %v", grabs, off)
 			}
 		})
@@ -279,7 +238,7 @@ func TestAReleaseAtCutoffWithTheMaximumScoreIsGrabbedEarly(t *testing.T) {
 	if waited := time.Since(begin); waited >= longWindow {
 		t.Errorf("grabbed after %s, want before the settle window", waited)
 	}
-	if grabs := f.grabbed(t); len(grabs) != 1 || grabs[0].Release != bestName || grabs[0].CFScore != tierHighScore {
+	if grabs := f.grabbed(); len(grabs) != 1 || grabs[0].Release != bestName || grabs[0].CFScore != tierHighScore {
 		t.Errorf("grabs = %+v, want %s at %d", grabs, bestName, tierHighScore)
 	}
 }
@@ -288,12 +247,12 @@ func TestAUserAutomaticSearchIgnoresTheDelay(t *testing.T) {
 	f := newSearchFixture(t)
 	f.useTieredProfile(t)
 	f.setDelay(t, twoHours)
-	f.indexer(t, fastID, "Fast", idCaps, 0, published(belowCutoffName, 0, time.Now()))
+	f.indexer(t, fastID, "Fast", idCaps, 0, published(belowCutoffName, 0, f.app.Now()))
 
 	f.startAuto(t, api.TriggerUserAuto)
 	f.settle(t)
 
-	if grabs := f.grabbed(t); len(grabs) != 1 || grabs[0].Trigger != api.TriggerUserAuto {
+	if grabs := f.grabbed(); len(grabs) != 1 || grabs[0].Trigger != api.TriggerUserAuto {
 		t.Errorf("grabs = %+v, want one USER_AUTO grab", grabs)
 	}
 	if done := f.completed(t); done.Outcome != api.OutcomeGrabbed {
@@ -325,7 +284,7 @@ func TestSearchCompletedOutcome(t *testing.T) {
 		f := newSearchFixture(t)
 		f.useTieredProfile(t)
 		f.setDelay(t, twoHours)
-		f.indexer(t, fastID, "Fast", idCaps, 0, published(belowCutoffName, halfAnHour, time.Now()))
+		f.indexer(t, fastID, "Fast", idCaps, 0, published(belowCutoffName, halfAnHour, f.app.Now()))
 		f.startAuto(t, api.TriggerAuto)
 		f.settle(t)
 		if done := f.completed(t); done.Outcome != api.OutcomePendingDelay || done.Grabbed != nil {
@@ -334,7 +293,7 @@ func TestSearchCompletedOutcome(t *testing.T) {
 		if held := f.pending(t); len(held) != 1 || held[0].Release.Title != belowCutoffName {
 			t.Errorf("pending = %+v, want the delayed release", held)
 		}
-		if grabs := f.grabbed(t); len(grabs) != 0 {
+		if grabs := f.grabbed(); len(grabs) != 0 {
 			t.Errorf("grabbed %+v during the delay", grabs)
 		}
 	})
@@ -344,7 +303,7 @@ func TestSearchCompletedOutcome(t *testing.T) {
 		f.startAuto(t, api.TriggerAuto)
 		f.settle(t)
 		done := f.completed(t)
-		if grabs := f.grabbed(t); done.Outcome != api.OutcomeGrabbed || len(grabs) != 1 || *done.Grabbed != grabs[0].Download {
+		if grabs := f.grabbed(); done.Outcome != api.OutcomeGrabbed || len(grabs) != 1 || *done.Grabbed != grabs[0].Download {
 			t.Errorf("SearchCompleted = %+v with grabs %+v, want GRABBED with the grab", done, grabs)
 		}
 	})
@@ -363,41 +322,32 @@ func TestTheDelayHoldsAReleaseUntilItsTimeThenGrabsTheBestPending(t *testing.T) 
 	f := newSearchFixture(t)
 	f.useTieredProfile(t)
 	f.setDelay(t, twoHours)
-	now := time.Now()
 	f.indexer(t, fastID, "Fast", idCaps, 0)
-	f.prowlarr.SetRSS(fastID, published(belowCutoffName, halfAnHour, now))
+	f.prowlarr.SetRSS(fastID, published(belowCutoffName, halfAnHour, f.app.Now()))
 
-	if err := f.searches.SyncFeed(context.Background(), fastID); err != nil {
-		t.Fatal(err)
-	}
-	f.settle(t)
+	f.readFeed(t)
 	if held := f.pending(t); len(held) != 1 || held[0].Trigger != api.TriggerRSS {
 		t.Fatalf("pending = %+v, want the RSS release held", held)
 	}
-	if grabs := f.grabbed(t); len(grabs) != 0 {
+	if grabs := f.grabbed(); len(grabs) != 0 {
 		t.Fatalf("grabbed %+v during the delay", grabs)
 	}
 
-	acquisition.SetSearchClock(f.searches, func() time.Time { return now.Add(twoHours - halfAnHour - time.Minute) })
-	if err := f.searches.ReviewPending(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if _, queued := f.settleQueued(); queued || len(f.pending(t)) != 1 {
+	f.app.Advance(twoHours - halfAnHour - time.Minute)
+	f.settle(t)
+	if len(f.grabbed()) != 0 || len(f.pending(t)) != 1 {
 		t.Fatal("the pending release was taken before its delay passed")
 	}
 
-	acquisition.SetSearchClock(f.searches, func() time.Time { return now.Add(twoHours - halfAnHour + time.Minute) })
-	if err := f.searches.ReviewPending(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	f.app.Advance(2 * time.Minute)
 	f.settle(t)
-	if grabs := f.grabbed(t); len(grabs) != 1 || grabs[0].Release != belowCutoffName || grabs[0].Trigger != api.TriggerRSS {
+	if grabs := f.grabbed(); len(grabs) != 1 || grabs[0].Release != belowCutoffName || grabs[0].Trigger != api.TriggerRSS {
 		t.Errorf("grabs = %+v, want the pending release grabbed by RSS", grabs)
 	}
 	if held := f.pending(t); len(held) != 0 {
 		t.Errorf("pending = %+v, want it emptied", held)
 	}
-	if n := len(f.events.ofType(api.TypeSearchStarted)); n != 0 {
+	if n := len(f.app.Events[api.SearchStarted]()); n != 0 {
 		t.Errorf("RSS published %d SearchStarted", n)
 	}
 }
@@ -408,14 +358,11 @@ func TestAReleaseMeetingTheCutoffBypassesTheDelay(t *testing.T) {
 	f.useTieredProfile(t)
 	f.setDelay(t, twoHours)
 	f.indexer(t, fastID, "Fast", idCaps, 0)
-	f.prowlarr.SetRSS(fastID, published(cutoffName, halfAnHour, time.Now()))
+	f.prowlarr.SetRSS(fastID, published(cutoffName, halfAnHour, f.app.Now()))
 
-	if err := f.searches.SyncFeed(context.Background(), fastID); err != nil {
-		t.Fatal(err)
-	}
-	f.settle(t)
+	f.readFeed(t)
 
-	if grabs := f.grabbed(t); len(grabs) != 1 || grabs[0].Release != cutoffName {
+	if grabs := f.grabbed(); len(grabs) != 1 || grabs[0].Release != cutoffName {
 		t.Errorf("grabs = %+v, want %s at once", grabs, cutoffName)
 	}
 	if held := f.pending(t); len(held) != 0 {
@@ -426,34 +373,36 @@ func TestAReleaseMeetingTheCutoffBypassesTheDelay(t *testing.T) {
 func TestRSSIgnoresReleasesForTitlesNobodyWants(t *testing.T) {
 	f := newSearchFixture(t)
 	f.indexer(t, fastID, "Fast", idCaps, 0)
-	other := published("Another.Film.2024.1080p.WEB-DL.DDP5.1.H.264-GRP", 0, time.Now())
-	show := published("Movie.Title.S01E01.1080p.WEB-DL.DDP5.1.H.264-GRP", 0, time.Now())
+	other := published("Another.Film.2024.1080p.WEB-DL.DDP5.1.H.264-GRP", 0, f.app.Now())
+	show := published("Movie.Title.S01E01.1080p.WEB-DL.DDP5.1.H.264-GRP", 0, f.app.Now())
 	show.Categories = []int{tvCategory}
 	f.prowlarr.SetRSS(fastID, other, show)
 
-	if err := f.searches.SyncFeed(context.Background(), fastID); err != nil {
-		t.Fatal(err)
-	}
-	if _, queued := f.settleQueued(); queued {
+	f.readFeed(t)
+	if len(f.app.Jobs[acquisition.SettleSearch]()) != 0 {
 		t.Error("RSS matched a release to no wanted title")
 	}
 }
 
-func (f searchFixture) addTitle(t *testing.T, origin domain.Origin) bus.Event {
+func (f searchFixture) addTitle(t *testing.T, origin domain.Origin) catalogapi.TitleAdded {
 	t.Helper()
 	f.title.Origin = origin
 	f.catalog.PutTitle(f.title)
-	return bus.EventOf(catalogapi.TitleAdded{Title: f.title.ID, Kind: f.title.Kind, Released: f.title.Released, Origin: origin})
+	return catalogapi.TitleAdded{Title: f.title.ID, Kind: f.title.Kind, Released: f.title.Released, Origin: origin}
 }
 
-// Seed acquisition #14: a redelivered TitleAdded doesn't queue a second search.
+// Seed acquisition #14: a second reason for a search that is still queued doesn't queue it again.
 func TestTitleAddedQueuesOneAutomaticSearch(t *testing.T) {
 	f := newSearchFixture(t)
-	handler := acquisition.NewTitleAddedHandler(f.searches)
 	added := f.addTitle(t, domain.OriginRequest)
 
-	f.deliver(t, handler, added)
-	f.deliver(t, handler, added)
+	err := f.app.DB().Write(context.Background(), func(ctx context.Context) error {
+		events := f.app.Get[*gusset.Events]()
+		return errors.Join(events.Publish(ctx, added), events.Publish(ctx, catalogapi.WantedReleased{Title: f.title.ID}))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	tasks := f.searchTasks()
 	if len(tasks) != 1 || tasks[0].Title != f.title.ID || tasks[0].Trigger != api.TriggerAuto || len(tasks[0].Episodes) != 0 {
@@ -465,7 +414,7 @@ func TestTitleAddedQueuesOneAutomaticSearch(t *testing.T) {
 func TestTitlesFromAScanOrMigrationAreNotSearchedOnAdd(t *testing.T) {
 	for _, origin := range []domain.Origin{domain.OriginLibraryScan, domain.OriginMigration} {
 		f := newSearchFixture(t)
-		f.deliver(t, acquisition.NewTitleAddedHandler(f.searches), f.addTitle(t, origin))
+		f.app.Deliver(t, f.addTitle(t, origin))
 		if tasks := f.searchTasks(); len(tasks) != 0 {
 			t.Errorf("%s: search jobs = %+v, want none", origin, tasks)
 		}
@@ -477,7 +426,7 @@ func TestTitleAddedRespectsTheSearchOnAddSetting(t *testing.T) {
 	if err := acquisition.SearchOnAddKey.Set(context.Background(), f.store, false); err != nil {
 		t.Fatal(err)
 	}
-	f.deliver(t, acquisition.NewTitleAddedHandler(f.searches), f.addTitle(t, domain.OriginManual))
+	f.app.Deliver(t, f.addTitle(t, domain.OriginManual))
 	if tasks := f.searchTasks(); len(tasks) != 0 {
 		t.Errorf("search jobs = %+v, want none with search on add off", tasks)
 	}
@@ -487,14 +436,14 @@ func TestTitleAddedRespectsTheSearchOnAddSetting(t *testing.T) {
 func TestAnUnreleasedMovieIsSearchedOnceItIsReleased(t *testing.T) {
 	f := newSearchFixture(t)
 	f.title.Released = false
-	f.deliver(t, acquisition.NewTitleAddedHandler(f.searches), f.addTitle(t, domain.OriginRequest))
+	f.app.Deliver(t, f.addTitle(t, domain.OriginRequest))
 	if tasks := f.searchTasks(); len(tasks) != 0 {
 		t.Fatalf("search jobs = %+v before the release date", tasks)
 	}
 
 	f.title.Released = true
 	f.catalog.PutTitle(f.title)
-	f.deliver(t, acquisition.NewWantedReleasedHandler(f.searches), bus.EventOf(catalogapi.WantedReleased{Title: f.title.ID}))
+	f.app.Deliver(t, catalogapi.WantedReleased{Title: f.title.ID})
 
 	if tasks := f.searchTasks(); len(tasks) != 1 || tasks[0].Trigger != api.TriggerAuto {
 		t.Errorf("search jobs = %+v, want one AUTO search", tasks)
@@ -503,13 +452,8 @@ func TestAnUnreleasedMovieIsSearchedOnceItIsReleased(t *testing.T) {
 
 func TestASearchJobLetsTheSameSearchBeQueuedAgain(t *testing.T) {
 	f := newSearchFixture(t)
-	handler := acquisition.NewWantedReleasedHandler(f.searches)
-	f.deliver(t, handler, bus.EventOf(catalogapi.WantedReleased{Title: f.title.ID}))
-
-	if err := f.searches.RunSearchJob(context.Background(), f.searchTasks()[0]); err != nil {
-		t.Fatal(err)
-	}
-	f.deliver(t, handler, bus.EventOf(catalogapi.WantedReleased{Title: f.title.ID}))
+	f.app.Deliver(t, catalogapi.WantedReleased{Title: f.title.ID})
+	f.app.Deliver(t, catalogapi.WantedReleased{Title: f.title.ID})
 
 	if tasks := f.searchTasks(); len(tasks) != 2 {
 		t.Errorf("search jobs = %+v, want a second one after the first ran", tasks)
@@ -530,7 +474,7 @@ func newSeriesFixture(t *testing.T) seriesFixture {
 		External: domain.ExternalIDs{Tmdb: showTmdb}, RuntimeMinutes: 50, Monitored: true, Released: true,
 	}
 	f.catalog.PutTitle(f.title)
-	aired := time.Now().AddDate(0, -1, 0)
+	aired := f.app.Now().AddDate(0, -1, 0)
 	s := seriesFixture{searchFixture: f}
 	for number := 1; number <= 3; number++ {
 		ep := catalogapi.Episode{
@@ -566,7 +510,7 @@ func TestAPackCoversItsEpisodesAndEachEpisodeIsGrabbedOnce(t *testing.T) {
 		s.indexer(t, fastID, "Fast", tvIDCaps, 0, release(first), release(pack), release(second))
 		s.searchEpisodes(t, s.episodes[0], s.episodes[1])
 		s.settle(t)
-		if grabs := s.grabbed(t); len(grabs) != 1 || grabs[0].Release != pack || len(grabs[0].Episodes) != 3 {
+		if grabs := s.grabbed(); len(grabs) != 1 || grabs[0].Release != pack || len(grabs[0].Episodes) != 3 {
 			t.Errorf("grabs = %+v, want only the pack", grabs)
 		}
 	})
@@ -576,7 +520,7 @@ func TestAPackCoversItsEpisodesAndEachEpisodeIsGrabbedOnce(t *testing.T) {
 		s.searchEpisodes(t, s.episodes[0], s.episodes[1])
 		s.settle(t)
 		names := []string{}
-		for _, g := range s.grabbed(t) {
+		for _, g := range s.grabbed() {
 			names = append(names, g.Release)
 		}
 		slices.Sort(names)
@@ -591,10 +535,9 @@ func TestMonitoringChangesSearchNewItemsAndDropPendingReleases(t *testing.T) {
 	unaired := s.episodes[2]
 	unaired.Released = false
 	s.catalog.PutEpisode(unaired)
-	handler := acquisition.NewMonitoringChangedHandler(s.searches)
 
 	added := []domain.EpisodeID{s.episodes[0].ID, unaired.ID}
-	s.deliver(t, handler, bus.EventOf(catalogapi.MonitoringChanged{Title: s.title.ID, Added: added}))
+	s.app.Deliver(t, catalogapi.MonitoringChanged{Title: s.title.ID, Added: added})
 	tasks := s.searchTasks()
 	if len(tasks) != 1 || !slices.Equal(tasks[0].Episodes, []domain.EpisodeID{s.episodes[0].ID}) {
 		t.Fatalf("search jobs = %+v, want the released episode only", tasks)
@@ -602,13 +545,13 @@ func TestMonitoringChangesSearchNewItemsAndDropPendingReleases(t *testing.T) {
 
 	s.useTieredProfile(t)
 	s.setDelay(t, twoHours)
-	s.indexer(t, fastID, "Fast", tvIDCaps, 0, published("Severance.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP", 0, time.Now()))
+	s.indexer(t, fastID, "Fast", tvIDCaps, 0, published("Severance.S01E02.1080p.WEB-DL.DDP5.1.H.264-GRP", 0, s.app.Now()))
 	s.searchEpisodes(t, s.episodes[1])
 	s.settle(t)
 	if held := s.pending(t); len(held) != 1 {
 		t.Fatalf("pending = %+v, want the delayed episode release", held)
 	}
-	s.deliver(t, handler, bus.EventOf(catalogapi.MonitoringChanged{Title: s.title.ID, Removed: []domain.EpisodeID{s.episodes[1].ID}}))
+	s.app.Deliver(t, catalogapi.MonitoringChanged{Title: s.title.ID, Removed: []domain.EpisodeID{s.episodes[1].ID}})
 	if held := s.pending(t); len(held) != 0 {
 		t.Errorf("pending = %+v, want the unmonitored episode's release dropped", held)
 	}
@@ -618,7 +561,7 @@ func TestTitleRemovedCancelsSearchesDropsPendingAndRemovesDownloads(t *testing.T
 	f := newSearchFixture(t)
 	f.useTieredProfile(t)
 	f.setDelay(t, twoHours)
-	f.indexer(t, fastID, "Fast", idCaps, 0, published(belowCutoffName, 0, time.Now()))
+	f.indexer(t, fastID, "Fast", idCaps, 0, published(belowCutoffName, 0, f.app.Now()))
 	f.startAuto(t, api.TriggerAuto)
 	f.settle(t)
 	if held := f.pending(t); len(held) != 1 {
@@ -626,7 +569,7 @@ func TestTitleRemovedCancelsSearchesDropsPendingAndRemovesDownloads(t *testing.T
 	}
 	f.indexer(t, slowID, "Other", idCaps, 0, release(cutoffName))
 	f.start(t)
-	snapshot, err := f.searches.Search(payload[api.SearchCompleted](t, f.events.waitFor(t, api.TypeSearchCompleted, 2)[1]).Search)
+	snapshot, err := f.searches.Search(waitFor[api.SearchCompleted](t, f, 2)[1].Search)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -634,29 +577,36 @@ func TestTitleRemovedCancelsSearchesDropsPendingAndRemovesDownloads(t *testing.T
 	f.indexer(t, stuckID, "Stuck", idCaps, neverAnswers)
 	running := f.start(t)
 
-	f.deliver(t, acquisition.NewTitleRemovedHandler(f.searches), bus.EventOf(catalogapi.TitleRemoved{Title: f.title.ID, DeleteFiles: true}))
+	f.app.Deliver(t, catalogapi.TitleRemoved{Title: f.title.ID, DeleteFiles: true})
 
-	cancelled := f.events.waitFor(t, api.TypeSearchCompleted, 3)[2]
-	if done := payload[api.SearchCompleted](t, cancelled); done.Search != running.ID || !slices.Contains(done.FailedIndexers, "Stuck") {
+	cancelled := waitFor[api.SearchCompleted](t, f, 3)[2]
+	if done := cancelled; done.Search != running.ID || !slices.Contains(done.FailedIndexers, "Stuck") {
 		t.Errorf("SearchCompleted = %+v, want the running search cancelled", done)
 	}
 	if held := f.pending(t); len(held) != 0 {
 		t.Errorf("pending = %+v, want none", held)
 	}
-	var removal *acquisition.TitleRemoval
-	for _, task := range f.jobs.queued() {
-		if r, ok := acquisition.TitleRemovalOf(task); ok {
-			removal = &r
+	want := []fakes.Deletion{{Hash: magnetHash(cutoffName), DeleteFiles: true}}
+	if d := f.download(t, *grabbed.Download); d.RemovedAt == nil || !slices.Equal(f.qbit.Deletions(), want) {
+		t.Errorf("download = %+v, deletions = %+v; want it removed from qBittorrent with its files", d, f.qbit.Deletions())
+	}
+}
+
+// assertSpread checks that the n searches queued now start one after the other, MinSweepGap apart.
+func (f searchFixture) assertSpread(t *testing.T, n int) {
+	t.Helper()
+	f.app.Settle()
+	started := func() int { return len(f.app.Events[api.SearchStarted]()) }
+	before := started() - 1 // the first one doesn't wait
+	for i := 1; i < n; i++ {
+		f.app.Advance(acquisition.MinSweepGap - time.Second)
+		if got := started() - before; got != i {
+			t.Errorf("%d searches started less than %s after search %d", got-i, acquisition.MinSweepGap, i)
 		}
-	}
-	if removal == nil || removal.Title != f.title.ID || !removal.DeleteFiles {
-		t.Fatalf("removal job = %+v, want one deleting files", removal)
-	}
-	if err := f.downloads.RemoveTitle(context.Background(), removal.Title, removal.DeleteFiles); err != nil {
-		t.Fatal(err)
-	}
-	if d := f.download(t, *grabbed.Download); d.RemovedAt == nil || f.qbit.Called(fakes.QBittorrentDelete) != 1 {
-		t.Errorf("download = %+v, want it removed from qBittorrent", d)
+		f.app.Advance(time.Second)
+		if got := started() - before; got != i+1 {
+			t.Errorf("%d searches started after %d gaps, want %d", got, i, i+1)
+		}
 	}
 }
 
@@ -669,7 +619,7 @@ func TestBacklogSweepsQueueMissingAndCutoffUnmetItemsTwoSecondsPerQuery(t *testi
 		Origin: domain.OriginDownload,
 	}
 	s.library.Put(librarytest.StoredFile{File: file})
-	s.deliverScores(t, libraryapi.FileImported{
+	s.app.Deliver(t, libraryapi.FileImported{
 		MediaFile: file.ID, Title: file.Title, Episodes: file.Episodes, Path: file.Path, Quality: file.Quality,
 		ReleaseName: file.ReleaseName, Origin: file.Origin,
 	})
@@ -677,29 +627,47 @@ func TestBacklogSweepsQueueMissingAndCutoffUnmetItemsTwoSecondsPerQuery(t *testi
 	if err := s.searches.SweepMissing(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	missing := s.jobs.laterTasks()
+	missing := s.searchTasks()
 	if len(missing) != 2 {
 		t.Fatalf("missing sweep queued %d searches, want the movie and the two missing episodes", len(missing))
 	}
-	if gap := missing[1].at.Sub(missing[0].at); gap < acquisition.MinSweepGap {
-		t.Errorf("searches %s apart, want at least %s", gap, acquisition.MinSweepGap)
-	}
+	s.assertSpread(t, len(missing))
 	if err := s.searches.SweepCutoffUnmet(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	cutoff := s.jobs.laterTasks()[len(missing):]
+	cutoff := s.searchTasks()[len(missing):]
 	if len(cutoff) != 1 {
 		t.Fatalf("cutoff sweep queued %d searches, want the 720p episode", len(cutoff))
 	}
-	if req, _ := acquisition.SearchTaskOf(cutoff[0].task); !slices.Equal(req.Episodes, []domain.EpisodeID{s.episodes[0].ID}) {
-		t.Errorf("cutoff search = %+v, want episode 1", req)
+	if !slices.Equal(cutoff[0].Episodes, []domain.EpisodeID{s.episodes[0].ID}) {
+		t.Errorf("cutoff search = %+v, want episode 1", cutoff[0])
+	}
+}
+
+func TestTheSchedulesRunAfterTheirIntervals(t *testing.T) {
+	f := newSearchFixture(t)
+	f.indexer(t, fastID, "Fast", idCaps, 0)
+
+	f.app.Advance(acquisition.DefaultRSSInterval)
+	if feeds, searches := f.prowlarr.Called(fakes.ProwlarrRSS), f.searchTasks(); feeds != 1 || len(searches) != 0 {
+		t.Errorf("%d RSS reads and searches %+v after %s, want one RSS read", feeds, searches, acquisition.DefaultRSSInterval)
+	}
+	if f.guides.Called(fakes.TrashGuidesCustomFormats) != 0 {
+		t.Error("TRaSH synced before a day passed")
+	}
+	f.app.Advance(acquisition.DefaultMissingSweepInterval)
+	if searches := f.searchTasks(); len(searches) != 1 || searches[0].Title != f.title.ID {
+		t.Errorf("searches = %+v, want the missing movie swept", searches)
+	}
+	if f.guides.Called(fakes.TrashGuidesCustomFormats) == 0 {
+		t.Error("TRaSH didn't sync after a day")
 	}
 }
 
 func TestStartingANonInteractiveSearchRunsAUserAutomaticSearch(t *testing.T) {
 	f := newSearchFixture(t)
 	f.indexer(t, stuckID, "Stuck", idCaps, neverAnswers)
-	handler := serveSearches(f, admin())
+	handler := serve(f.app, admin())
 
 	rec := do(handler, http.MethodPost, "/api/acquisition/searches", `{"title":"`+string(f.title.ID)+`","interactive":false}`)
 	if rec.Code != http.StatusCreated {
@@ -710,21 +678,10 @@ func TestStartingANonInteractiveSearchRunsAUserAutomaticSearch(t *testing.T) {
 	}
 }
 
-func serveAutomaticSearch(f searchFixture, principal *domain.Principal) http.Handler {
-	controllers := []httpserver.Controller{acquisition.NewAutomaticSearchController(f.searches)}
-	mux := httpserver.Build(config.Env{}, httpserver.ModeServe, controllers).Mux
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if principal != nil {
-			r = r.WithContext(domain.WithPrincipal(r.Context(), *principal))
-		}
-		mux.ServeHTTP(w, r)
-	})
-}
-
 func TestAutomaticSearchSettingsAreAdminOnly(t *testing.T) {
 	f := newSearchFixture(t)
 	requester := &domain.Principal{User: domain.NewID[domain.UserID]()}
-	handler := serveAutomaticSearch(f, requester)
+	handler := serve(f.app, requester)
 	for _, path := range []string{"/api/acquisition/schedules", "/api/acquisition/search-options"} {
 		if rec := do(handler, http.MethodGet, path, ""); rec.Code != http.StatusForbidden {
 			t.Errorf("GET %s = %d, want 403", path, rec.Code)
@@ -734,7 +691,7 @@ func TestAutomaticSearchSettingsAreAdminOnly(t *testing.T) {
 
 func TestSchedulesAndSearchOptionsAreValidated(t *testing.T) {
 	f := newSearchFixture(t)
-	handler := serveAutomaticSearch(f, admin())
+	handler := serve(f.app, admin())
 
 	if rec := do(handler, http.MethodGet, "/api/acquisition/schedules", ""); rec.Code != http.StatusOK {
 		t.Fatalf("get schedules = %d", rec.Code)
@@ -747,8 +704,8 @@ func TestSchedulesAndSearchOptionsAreValidated(t *testing.T) {
 		`{"rssIntervalMinutes":15,"missingSweepDays":8,"cutoffSweepDays":7}`,
 		`{"rssIntervalMinutes":15,"missingSweepDays":1,"cutoffSweepDays":31}`,
 	} {
-		if rec := do(handler, http.MethodPut, "/api/acquisition/schedules", body); rec.Code != http.StatusBadRequest {
-			t.Errorf("PUT %s = %d, want 400", body, rec.Code)
+		if rec := do(handler, http.MethodPut, "/api/acquisition/schedules", body); rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("PUT %s = %d, want 422", body, rec.Code)
 		}
 	}
 	rec := do(handler, http.MethodPut, "/api/acquisition/schedules", `{"rssIntervalMinutes":30,"missingSweepDays":2,"cutoffSweepDays":14}`)

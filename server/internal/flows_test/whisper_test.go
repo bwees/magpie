@@ -17,7 +17,7 @@ import (
 	subtitlesfakes "magpie/internal/subtitles/fakes"
 	"magpie/internal/transcode/api/agentproto"
 
-	"go.uber.org/fx"
+	"github.com/bwees/gusset"
 )
 
 const (
@@ -50,7 +50,7 @@ func newWhisperFlow(t *testing.T) *whisperFlow {
 	}
 	file := libraryapi.MediaFile{
 		ID: domain.NewID[domain.MediaFileID](), Title: title.ID, RootFolder: root, Path: video, Size: int64(len(content)),
-		Origin: domain.OriginDownload, ImportedAt: time.Now(),
+		Origin: domain.OriginDownload, ImportedAt: time.Date(2024, time.June, 1, 0, 0, 0, 0, time.UTC),
 		MediaInfo: libraryapi.MediaInfo{Container: "matroska", Streams: []libraryapi.Stream{
 			{Index: 0, Kind: libraryapi.StreamVideo, Codec: "h264"},
 			{Index: 1, Kind: libraryapi.StreamAudio, Codec: "aac", Language: english},
@@ -58,13 +58,9 @@ func newWhisperFlow(t *testing.T) *whisperFlow {
 	}
 	catalog := catalogtest.NewFake(catalogtest.Fixture{Titles: []catalogapi.Title{title}, GlobalLanguages: []catalogapi.WantedLanguage{{Language: english}}})
 	library := librarytest.NewFake(librarytest.Fixture{Files: []librarytest.StoredFile{{File: file, ETag: "flow-etag"}}})
-	h := boot(t, withAgentSecret(),
-		fx.Decorate(func(catalogapi.Reader) catalogapi.Reader { return catalog }),
-		fx.Decorate(func(libraryapi.Reader) libraryapi.Reader { return library }),
-		fx.Decorate(func(subtitles.OpenSubtitles) subtitles.OpenSubtitles { return subtitlesfakes.NewOpenSubtitles() }),
-	)
+	h := boot(t, catalog, library, subtitlesfakes.NewOpenSubtitles())
 	h.signInAsAdmin()
-	if getJSON[subtitles.SubtitleSettingsBody](h, subtitleSettingsPath).WhisperEnabled {
+	if h.admin.Get[subtitles.SubtitleSettingsBody](subtitleSettingsPath, nil).WhisperEnabled {
 		t.Fatal("Whisper is on in a fresh install")
 	}
 	h.enableWhisper()
@@ -74,23 +70,21 @@ func newWhisperFlow(t *testing.T) *whisperFlow {
 // enableWhisper turns Whisper on, as the admin does once an agent can run it; it is off on a fresh install.
 func (h *harness) enableWhisper() {
 	h.t.Helper()
-	cfg := getJSON[subtitles.SubtitleSettingsBody](h, subtitleSettingsPath)
+	cfg := h.admin.Get[subtitles.SubtitleSettingsBody](subtitleSettingsPath, nil)
 	cfg.WhisperEnabled = true
-	if rec := h.do(http.MethodPut, subtitleSettingsPath, cfg); rec.Code != http.StatusOK {
-		h.t.Fatalf("turning Whisper on = %d: %s", rec.Code, rec.Body)
-	}
+	h.send[gusset.None](h.admin, http.StatusOK, http.MethodPut, subtitleSettingsPath, cfg)
 }
 
 func (f *whisperFlow) imported() {
 	f.t.Helper()
-	f.publish(libraryapi.FileImported{
+	f.Deliver(f.t, libraryapi.FileImported{
 		MediaFile: f.file.ID, Title: f.file.Title, Path: f.file.Path, MediaInfo: f.file.MediaInfo, Origin: domain.OriginDownload,
 	})
 }
 
 func (f *whisperFlow) subtitles() subtitles.FileSubtitlesResponse {
 	f.t.Helper()
-	return getJSON[subtitles.FileSubtitlesResponse](f.harness, "/api/subtitles/files/"+string(f.file.ID))
+	return f.admin.Get[subtitles.FileSubtitlesResponse]("/api/subtitles/files/"+string(f.file.ID), nil)
 }
 
 // Flow 5: Subtitles finds no provider match, asks Transcode for Whisper, an agent writes the subtitle,
@@ -122,10 +116,11 @@ func TestWhisperWritesTheOriginalLanguageSubtitle(t *testing.T) {
 			t.Fatalf("sidecar %s = %q, %v; subtitles = %+v", sidecar, content, err, got)
 		}
 	}
-	eventually(t, "the Whisper subtitle reaches the Files tab", satisfied)
-	awaitEvent(f.harness, subtitlesapi.TypeCoverageSettled, func(e subtitlesapi.CoverageSettled) bool { return e.MediaFile == f.file.ID })
+	f.eventually("the Whisper subtitle reaches the Files tab", satisfied)
+	f.awaitEvent(func(e subtitlesapi.CoverageSettled) bool { return e.MediaFile == f.file.ID })
 	assertSidecar()
 
-	f.redeliverAll()
+	f.repeat[subtitles.StoreWhisper]()
+	f.repeat[subtitles.SearchFile]()
 	assertSidecar()
 }

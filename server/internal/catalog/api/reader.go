@@ -4,13 +4,14 @@ package api
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"magpie/internal/domain"
+
+	"github.com/bwees/gusset/apperr"
 )
 
-var ErrNotFound = errors.New("catalog: not found")
+var ErrNotFound = apperr.ErrNotFound
 
 // Title.SeriesStatus values; movies have "".
 const (

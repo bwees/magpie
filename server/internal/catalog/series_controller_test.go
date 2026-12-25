@@ -9,6 +9,7 @@ import (
 	"magpie/internal/catalog"
 	"magpie/internal/catalog/api"
 	"magpie/internal/domain"
+	"magpie/internal/platform/apptest"
 	requestsapi "magpie/internal/requests/api"
 )
 
@@ -22,7 +23,7 @@ func TestPatchSeasonSetsItsMonitoring(t *testing.T) {
 	h := newHarness(t)
 	title := addSeries(t, h, seriesRequest(profileP, requestsapi.ScopeAllSeasons), airedSeasons()...)
 
-	rec := h.request(http.MethodPatch, titlePath(title.ID)+"/seasons/1", catalog.UpdateMonitoredRequest{Monitored: false}, admin)
+	rec := h.request(http.MethodPatch, titlePath(title.ID)+"/seasons/1", catalog.UpdateSeasonRequest{Monitored: false}, admin)
 	got := decodeJSON[catalog.TitleResponse](t, rec)
 
 	for _, season := range got.Seasons {
@@ -33,10 +34,10 @@ func TestPatchSeasonSetsItsMonitoring(t *testing.T) {
 			t.Errorf("season 1 = %+v", season)
 		}
 	}
-	if rec := h.request(http.MethodPatch, titlePath(title.ID)+"/seasons/7", catalog.UpdateMonitoredRequest{Monitored: true}, admin); rec.Code != http.StatusNotFound {
+	if rec := h.request(http.MethodPatch, titlePath(title.ID)+"/seasons/7", catalog.UpdateSeasonRequest{Monitored: true}, admin); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown season status %d", rec.Code)
 	}
-	if rec := h.request(http.MethodPatch, titlePath(title.ID)+"/seasons/one", catalog.UpdateMonitoredRequest{Monitored: true}, admin); rec.Code != http.StatusBadRequest {
+	if rec := h.request(http.MethodPatch, titlePath(title.ID)+"/seasons/one", catalog.UpdateSeasonRequest{Monitored: true}, admin); rec.Code != http.StatusUnprocessableEntity {
 		t.Errorf("non-numeric season status %d", rec.Code)
 	}
 }
@@ -47,8 +48,8 @@ func TestPutScopeMonitoring(t *testing.T) {
 	path := titlesPath + "/monitoring"
 
 	empty := catalog.SetScopeMonitoredRequest{Scope: domain.StorageScope{Title: title.ID, Seasons: []int{}}}
-	if rec := h.request(http.MethodPut, path, empty, admin); rec.Code != http.StatusBadRequest {
-		t.Errorf("empty scope status %d, want 400", rec.Code)
+	if got := apptest.Problem(t, h.request(http.MethodPut, path, empty, admin)); got.Status != http.StatusUnprocessableEntity || got.Code != "invalid_scope" {
+		t.Errorf("empty scope = %+v, want 422 invalid_scope", got)
 	}
 	seasonTwo := catalog.SetScopeMonitoredRequest{Scope: domain.StorageScope{Title: title.ID, Seasons: []int{2}}}
 	if rec := h.request(http.MethodPut, path, seasonTwo, requester); rec.Code != http.StatusForbidden {
@@ -70,13 +71,13 @@ func TestPatchEpisodeSetsItsMonitoring(t *testing.T) {
 	title := addSeries(t, h, seriesRequest(profileP, requestsapi.ScopeAllSeasons), airedSeasons()...)
 	special, _ := h.repo.EpisodeByNumber(t.Context(), title.ID, specials, 1)
 
-	rec := h.request(http.MethodPatch, titlePath(title.ID)+"/episodes/"+string(special.ID), catalog.UpdateMonitoredRequest{Monitored: true}, admin)
+	rec := h.request(http.MethodPatch, titlePath(title.ID)+"/episodes/"+string(special.ID), catalog.UpdateEpisodeRequest{Monitored: true}, admin)
 	decodeJSON[catalog.TitleResponse](t, rec)
 
 	if got, _ := h.repo.Episode(t.Context(), special.ID); !got.Monitored {
 		t.Error("special not monitored")
 	}
-	if rec := h.request(http.MethodPatch, titlePath(title.ID)+"/episodes/unknown", catalog.UpdateMonitoredRequest{Monitored: true}, admin); rec.Code != http.StatusNotFound {
+	if rec := h.request(http.MethodPatch, titlePath(title.ID)+"/episodes/unknown", catalog.UpdateEpisodeRequest{Monitored: true}, admin); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown episode status %d", rec.Code)
 	}
 }
@@ -96,7 +97,7 @@ func TestEpisodeGroupRoutes(t *testing.T) {
 	if got := decodeJSON[catalog.TitleResponse](t, rec); got.EpisodeGroupID != splitGroupID || len(got.Seasons) != 2 {
 		t.Errorf("title = %+v", got)
 	}
-	if rec := h.request(http.MethodPut, titlePath(title.ID)+"/episode-group", catalog.SelectEpisodeGroupRequest{GroupID: "nope"}, admin); rec.Code != http.StatusBadRequest {
+	if rec := h.request(http.MethodPut, titlePath(title.ID)+"/episode-group", catalog.SelectEpisodeGroupRequest{GroupID: "nope"}, admin); rec.Code != http.StatusUnprocessableEntity {
 		t.Errorf("unknown group status %d", rec.Code)
 	}
 	movie := addMovie(t, h, conclave())
@@ -121,7 +122,7 @@ func TestLanguagesRoutes(t *testing.T) {
 	if got := decodeJSON[catalog.WantedLanguagesResponse](t, rec); !slices.Equal(got.Languages, want) {
 		t.Errorf("saved = %+v", got.Languages)
 	}
-	if rec := h.request(http.MethodPut, languagesPath, catalog.UpdateWantedLanguagesRequest{Languages: []catalog.WantedLanguageEntry{}}, admin); rec.Code != http.StatusBadRequest {
+	if rec := h.request(http.MethodPut, languagesPath, catalog.UpdateWantedLanguagesRequest{Languages: []catalog.WantedLanguageEntry{}}, admin); rec.Code != http.StatusUnprocessableEntity {
 		t.Errorf("empty list status %d", rec.Code)
 	}
 	if rec := h.request(http.MethodPut, languagesPath, catalog.UpdateWantedLanguagesRequest{Languages: want}, requester); rec.Code != http.StatusForbidden {
@@ -134,8 +135,8 @@ func TestTitleLanguagesRoute(t *testing.T) {
 	title := addMovie(t, h, conclave())
 	override := []catalog.WantedLanguageEntry{{Language: "ja"}}
 
-	rec := h.request(http.MethodPut, titlePath(title.ID)+"/languages", catalog.UpdateTitleLanguagesRequest{Languages: override}, admin)
-	if got := decodeJSON[catalog.TitleResponse](t, rec); !slices.Equal(got.LanguagesOverride, override) {
+	rec := h.request(http.MethodPut, titlePath(title.ID)+"/languages", catalog.UpdateTitleLanguagesRequest{Languages: &override}, admin)
+	if got := decodeJSON[catalog.TitleResponse](t, rec); got.LanguagesOverride == nil || !slices.Equal(*got.LanguagesOverride, override) {
 		t.Errorf("override = %+v", got.LanguagesOverride)
 	}
 
@@ -155,8 +156,8 @@ func TestSeriesRoutesRefuseRequesters(t *testing.T) {
 	path := titlePath(title.ID)
 
 	for name, status := range map[string]int{
-		"season":    h.request(http.MethodPatch, path+"/seasons/"+strconv.Itoa(1), catalog.UpdateMonitoredRequest{}, requester).Code,
-		"episode":   h.request(http.MethodPatch, path+"/episodes/"+string(episode.ID), catalog.UpdateMonitoredRequest{}, requester).Code,
+		"season":    h.request(http.MethodPatch, path+"/seasons/"+strconv.Itoa(1), catalog.UpdateSeasonRequest{}, requester).Code,
+		"episode":   h.request(http.MethodPatch, path+"/episodes/"+string(episode.ID), catalog.UpdateEpisodeRequest{}, requester).Code,
 		"group":     h.request(http.MethodPut, path+"/episode-group", catalog.SelectEpisodeGroupRequest{}, requester).Code,
 		"languages": h.request(http.MethodPut, path+"/languages", catalog.UpdateTitleLanguagesRequest{}, requester).Code,
 	} {
@@ -208,5 +209,4 @@ func TestRefreshingASeriesIsQueued(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
-	h.runJobs()
 }

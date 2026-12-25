@@ -2,55 +2,10 @@ package library
 
 import (
 	"context"
-	"time"
 
-	"magpie/internal/domain"
 	"magpie/internal/library/api/contracttest"
-	"magpie/internal/platform/bus"
 	"magpie/internal/platform/db"
-
-	"github.com/mikestefanello/backlite"
 )
-
-var (
-	NewDownloadCompletedHandler   = newDownloadCompletedHandler
-	NewTranscodeVerifiedHandler   = newTranscodeVerifiedHandler
-	NewScanFolderMatchedHandler   = newScanFolderMatchedHandler
-	NewEpisodeGroupChangedHandler = newEpisodeGroupChangedHandler
-	NewTitleRemovedHandler        = newTitleRemovedHandler
-)
-
-// RunSwapTask runs a queued swap task. It reports false for a task of another queue.
-func RunSwapTask(ctx context.Context, s *Service, task backlite.Task) (bool, error) {
-	t, ok := task.(swapTask)
-	if !ok {
-		return false, nil
-	}
-	return true, s.Swap(ctx, t.Verified)
-}
-
-// RunTask runs a task Library queued; later receives the retries an import books. It reports false for
-// a task of another context.
-func RunTask(ctx context.Context, s *Service, task backlite.Task, later func(backlite.Task, time.Duration)) (bool, error) {
-	switch t := task.(type) {
-	case importTask:
-		return true, s.runImport(ctx, t, func(_ context.Context, next backlite.Task, wait time.Duration) error {
-			later(next, wait)
-			return nil
-		})
-	case scanTask:
-		return true, s.RunScan(ctx)
-	case linkTask:
-		return true, s.LinkFolder(ctx, t.Folder)
-	case renameTask:
-		return true, s.RenameForGroup(ctx, t.Change)
-	case removeTitleTask:
-		return true, s.RemoveTitle(ctx, t.Title, t.DeleteFiles)
-	}
-	return false, nil
-}
-
-func SetClock(s *Service, now func() time.Time) { s.now = now }
 
 // SeedFiles stores contract-suite files, with a root folder per distinct root path.
 func SeedFiles(ctx context.Context, d *db.DB, files []contracttest.StoredFile) error {
@@ -79,9 +34,4 @@ func SeedFiles(ctx context.Context, d *db.DB, files []contracttest.StoredFile) e
 		}
 		return nil
 	})
-}
-
-// Handle runs a bus handler on one message in its own transaction, as the dispatcher would.
-func Handle(ctx context.Context, d *db.DB, h bus.Handler, m domain.Message) error {
-	return d.Write(ctx, func(ctx context.Context) error { return h.Handle(ctx, bus.EventOf(m)) })
 }

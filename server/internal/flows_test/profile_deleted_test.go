@@ -10,6 +10,8 @@ import (
 	"magpie/internal/catalog"
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
+
+	"github.com/bwees/gusset"
 )
 
 const (
@@ -22,7 +24,7 @@ const (
 
 func (s *stack) presetProfile(preset acquisitionapi.QualityPreset) domain.ProfileID {
 	s.t.Helper()
-	summaries := getJSON[[]acquisition.ProfileSummaryResponse](s.harness, profilesPath)
+	summaries := s.admin.Get[[]acquisition.ProfileSummaryResponse](profilesPath, nil)
 	i := slices.IndexFunc(summaries, func(p acquisition.ProfileSummaryResponse) bool { return p.Preset == preset })
 	if i < 0 {
 		s.t.Fatalf("profiles = %+v, want the %s preset", summaries, preset)
@@ -34,22 +36,18 @@ func (s *stack) presetProfile(preset acquisitionapi.QualityPreset) domain.Profil
 func TestDeletingAProfileMovesItsTitlesToTheDefaultAndTheyStillSearch(t *testing.T) {
 	s := newStack(t)
 	s.movieOnTMDB(profileFlowTmdb, profileFlowName, movieYear)
-	s.request(s.session, profileFlowTmdb)
+	s.request(s.admin, profileFlowTmdb)
 	title := s.titleAdded(profileFlowTmdb)
 	uhd := s.presetProfile(acquisitionapi.Preset2160p)
-	if rec := s.do(http.MethodPatch, catalogTitlesPath+string(title), catalog.UpdateTitleRequest{ProfileID: &uhd}); rec.Code != http.StatusOK {
-		t.Fatalf("move title to 2160p = %d: %s", rec.Code, rec.Body)
-	}
+	s.send[gusset.None](s.admin, http.StatusOK, http.MethodPatch, catalogTitlesPath+string(title), catalog.UpdateTitleRequest{ProfileID: &uhd})
 
-	if rec := s.do(http.MethodDelete, profilesPath+"/"+string(uhd), nil); rec.Code != http.StatusNoContent {
-		t.Fatalf("delete profile = %d: %s", rec.Code, rec.Body)
-	}
+	s.send[gusset.None](s.admin, http.StatusNoContent, http.MethodDelete, profilesPath+"/"+string(uhd), nil)
 
-	fallback := getJSON[acquisition.AcquisitionSettingsResponse](s.harness, acquisitionSettings).DefaultProfileID
-	awaitEvent(s.harness, catalogapi.TypeProfileChanged, func(e catalogapi.ProfileChanged) bool {
+	fallback := s.admin.Get[acquisition.AcquisitionSettingsResponse](acquisitionSettings, nil).DefaultProfileID
+	s.awaitEvent(func(e catalogapi.ProfileChanged) bool {
 		return e == catalogapi.ProfileChanged{Title: title, From: uhd, To: fallback}
 	})
-	if got := getJSON[catalog.TitleResponse](s.harness, catalogTitlesPath+string(title)); got.ProfileID != fallback {
+	if got := s.admin.Get[catalog.TitleResponse](catalogTitlesPath+string(title), nil); got.ProfileID != fallback {
 		t.Errorf("title profile = %s, want the default %s", got.ProfileID, fallback)
 	}
 	if search := s.searchByHand(title); search.Profile.ID != fallback {

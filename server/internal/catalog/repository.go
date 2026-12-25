@@ -117,8 +117,8 @@ type languageRow struct {
 
 func (languageRow) TableName() string { return "catalog_languages" }
 
-// Repository stores Catalog's tables and implements api.Reader. Reads take a connection so the service can
-// read inside its own write transaction.
+// Repository stores Catalog's tables and implements api.Reader. Each query joins the transaction of ctx, so
+// the service can read inside its own write transaction.
 type Repository struct {
 	db *db.DB
 }
@@ -175,7 +175,7 @@ func (r *Repository) Episodes(ctx context.Context, title domain.TitleID) ([]api.
 
 func (r *Repository) Episode(ctx context.Context, id domain.EpisodeID) (api.Episode, error) {
 	var row episodeRow
-	if err := first(r.db.Conn(ctx).Where("id = ?", id), &row); err != nil {
+	if err := first(r.db.Conn(ctx).Where("id = ?", id), &row, ErrEpisodeNotFound); err != nil {
 		return api.Episode{}, err
 	}
 	return row.toAPI(), nil
@@ -184,7 +184,7 @@ func (r *Repository) Episode(ctx context.Context, id domain.EpisodeID) (api.Epis
 func (r *Repository) EpisodeByNumber(ctx context.Context, title domain.TitleID, season, number int) (api.Episode, error) {
 	var row episodeRow
 	query := r.db.Conn(ctx).Where("title_id = ? AND season_number = ? AND episode_number = ?", title, season, number)
-	if err := first(query, &row); err != nil {
+	if err := first(query, &row, ErrEpisodeNotFound); err != nil {
 		return api.Episode{}, err
 	}
 	return row.toAPI(), nil
@@ -253,7 +253,7 @@ func (r *Repository) WantedEpisodeIDs(ctx context.Context, scopes []api.WantedSc
 
 func (r *Repository) ImagePath(ctx context.Context, title domain.TitleID, kind string) (string, error) {
 	var row imageRow
-	if err := first(r.db.Conn(ctx).Where("title_id = ? AND kind = ?", title, kind), &row); err != nil {
+	if err := first(r.db.Conn(ctx).Where("title_id = ? AND kind = ?", title, kind), &row, ErrImageNotFound); err != nil {
 		return "", err
 	}
 	return row.LocalPath, nil
@@ -309,6 +309,10 @@ const (
 	// TitleSortNextAiring: the soonest next episode first; titles without one follow by name.
 	TitleSortNextAiring TitleSort = "NEXT_AIRING"
 )
+
+func (TitleSort) Values() []TitleSort {
+	return []TitleSort{TitleSortName, TitleSortAdded, TitleSortYear, TitleSortNextAiring}
+}
 
 // SeriesSummary is what a series row on the TV page shows besides the Title itself.
 type SeriesSummary struct {
@@ -371,13 +375,13 @@ type TitleQuery struct {
 
 func (r *Repository) title(ctx context.Context, id domain.TitleID) (titleRow, error) {
 	var row titleRow
-	err := first(r.db.Conn(ctx).Where("id = ?", id), &row)
+	err := first(r.db.Conn(ctx).Where("id = ?", id), &row, ErrTitleNotFound)
 	return row, err
 }
 
 func (r *Repository) titleByTmdb(ctx context.Context, kind domain.MediaKind, id domain.TmdbID) (titleRow, error) {
 	var row titleRow
-	err := first(r.db.Conn(ctx).Where("kind = ? AND tmdb_id = ?", kind, id), &row)
+	err := first(r.db.Conn(ctx).Where("kind = ? AND tmdb_id = ?", kind, id), &row, ErrTitleNotFound)
 	return row, err
 }
 
@@ -431,7 +435,7 @@ func (r *Repository) titleEpisodes(ctx context.Context, title domain.TitleID) ([
 
 func (r *Repository) episode(ctx context.Context, title domain.TitleID, id domain.EpisodeID) (episodeRow, error) {
 	var row episodeRow
-	err := first(r.db.Conn(ctx).Where("title_id = ? AND id = ?", title, id), &row)
+	err := first(r.db.Conn(ctx).Where("title_id = ? AND id = ?", title, id), &row, ErrEpisodeNotFound)
 	return row, err
 }
 
@@ -459,7 +463,7 @@ func (r *Repository) seasonRows(ctx context.Context, title domain.TitleID) ([]se
 
 func (r *Repository) season(ctx context.Context, title domain.TitleID, number int) (seasonRow, error) {
 	var row seasonRow
-	err := first(r.db.Conn(ctx).Where("title_id = ? AND number = ?", title, number), &row)
+	err := first(r.db.Conn(ctx).Where("title_id = ? AND number = ?", title, number), &row, ErrSeasonNotFound)
 	return row, err
 }
 
@@ -538,10 +542,11 @@ func (r *Repository) deleteImage(ctx context.Context, title domain.TitleID, kind
 	return r.db.Conn(ctx).Where("title_id = ? AND kind = ?", title, kind).Delete(&imageRow{}).Error
 }
 
-func first(query *gorm.DB, dest any) error {
+// first reads one row, or returns missing.
+func first(query *gorm.DB, dest any, missing error) error {
 	err := query.Take(dest).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return api.ErrNotFound
+		return missing
 	}
 	return err
 }

@@ -14,24 +14,24 @@ type Reader struct {
 	repo *Repository
 }
 
-var _ api.Reader = Reader{}
+var _ api.Reader = (*Reader)(nil)
 
-func NewReader(q *QualityRepository, r *Repository) Reader {
-	return Reader{QualityRepository: q, repo: r}
+func NewReader(q *QualityRepository, r *Repository) *Reader {
+	return &Reader{QualityRepository: q, repo: r}
 }
 
-func (r Reader) ActiveDownloads(ctx context.Context) ([]api.Download, error) {
+func (r *Reader) ActiveDownloads(ctx context.Context) ([]api.Download, error) {
 	return r.repo.ActiveDownloads(ctx)
 }
 
-func (r Reader) DownloadsForTitle(ctx context.Context, title domain.TitleID) ([]api.Download, error) {
+func (r *Reader) DownloadsForTitle(ctx context.Context, title domain.TitleID) ([]api.Download, error) {
 	return r.repo.DownloadsForTitle(ctx, title)
 }
 
-func (r Reader) Blocklist(ctx context.Context, title domain.TitleID) ([]api.BlocklistEntry, error) {
+func (r *Reader) Blocklist(ctx context.Context, title domain.TitleID) ([]api.BlocklistEntry, error) {
 	return r.repo.Blocklist(ctx, title)
 }
 
-func (r Reader) CutoffStatus(ctx context.Context, file domain.MediaFileID) (api.CutoffStatus, error) {
+func (r *Reader) CutoffStatus(ctx context.Context, file domain.MediaFileID) (api.CutoffStatus, error) {
 	return r.repo.CutoffStatus(ctx, file)
 }

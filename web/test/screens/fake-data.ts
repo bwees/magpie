@@ -212,7 +212,7 @@ enum RequestScope {
 /** Values the Go side owns but the web app has no enum for. */
 const SEARCH_INDEXER = { DONE: 'DONE', PENDING: 'PENDING', FAILED: 'FAILED' } as const;
 const SEARCH_TRIGGER_INTERACTIVE = 'INTERACTIVE';
-const GRAB_TRIGGER = 'AUTOMATIC';
+const GRAB_TRIGGER = 'AUTO';
 const NOTIFICATION_KIND = 'TITLE_AVAILABLE';
 
 export const TITLE_ACCESS: TitleAccessResponse = { manageFiles: true };
@@ -1002,7 +1002,7 @@ function job(overrides: Partial<JobResponse>): JobResponse {
 		prefetched: false,
 		progress: 0.41,
 		queuedAt: ago(HOUR_MS),
-		targetCodec: 'HEVC',
+		targetCodec: 'HEVC_10',
 		language: '',
 		...overrides
 	};
@@ -1211,7 +1211,7 @@ function release(overrides: Partial<ReleaseDecision>): ReleaseDecision {
 		features: [],
 		freeleech: false,
 		rank: 1,
-		rejections: null,
+		rejections: [],
 		seeders: 128,
 		sizeBytes: 78 * GIB,
 		publishedAt: ago(DAY_MS),
@@ -1279,7 +1279,11 @@ export const SEARCH: SearchResponse = {
 			seeders: 2048,
 			sizeBytes: 2.1 * GIB,
 			rejections: [
-				{ reason: 'FORMAT_SCORE', message: 'Format score -10000 below minimum 0', temporary: false }
+				{
+					reason: 'FORMAT_SCORE_TOO_LOW',
+					message: 'Format score -10000 below minimum 0',
+					temporary: false
+				}
 			]
 		})
 	]

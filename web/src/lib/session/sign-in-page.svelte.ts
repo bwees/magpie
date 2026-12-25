@@ -1,9 +1,9 @@
 import {
 	apiErrorMessage,
-	apiProblemType,
+	apiProblemCode,
 	getSignInMethods,
 	pollQuickConnect,
-	ProblemType,
+	ProblemCode,
 	signInJellyfin,
 	signInLocal,
 	startQuickConnect,
@@ -51,26 +51,26 @@ const LOCAL_ONLY: SignInMethodsResponse = {
 };
 
 const SIGN_IN_ERRORS: Partial<Record<string, SignInError>> = {
-	[ProblemType.INVALID_CREDENTIALS]: {
+	[ProblemCode.INVALID_CREDENTIALS]: {
 		kind: SignInErrorKind.INVALID_CREDENTIALS,
 		message: 'Wrong username or password.'
 	},
-	[ProblemType.JELLYFIN_UNAVAILABLE]: {
+	[ProblemCode.JELLYFIN_UNAVAILABLE]: {
 		kind: SignInErrorKind.JELLYFIN_UNAVAILABLE,
 		message: 'Jellyfin is not reachable right now.'
 	},
-	[ProblemType.JELLYFIN_USER_DISABLED]: {
+	[ProblemCode.JELLYFIN_USER_DISABLED]: {
 		kind: SignInErrorKind.DISABLED,
 		message: 'This Jellyfin account is disabled.'
 	},
-	[ProblemType.USER_DISABLED]: {
+	[ProblemCode.USER_DISABLED]: {
 		kind: SignInErrorKind.DISABLED,
 		message: 'This account is disabled in Magpie. Ask an admin to turn it back on.'
 	}
 };
 
 export function signInErrorFor(error: unknown): SignInError {
-	const known = SIGN_IN_ERRORS[apiProblemType(error) ?? ''];
+	const known = SIGN_IN_ERRORS[apiProblemCode(error) ?? ''];
 	return known ?? { kind: SignInErrorKind.OTHER, message: apiErrorMessage(error) };
 }
 
@@ -185,7 +185,7 @@ export class SignInPage {
 
 	#quickConnectFailed(error: unknown): void {
 		this.stop();
-		if (apiProblemType(error) === ProblemType.QUICK_CONNECT_EXPIRED) {
+		if (apiProblemCode(error) === ProblemCode.QUICK_CONNECT_EXPIRED) {
 			this.quickConnectStep = QuickConnectStep.EXPIRED;
 			return;
 		}

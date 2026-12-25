@@ -1,29 +1,28 @@
-// Package restart stops the app gracefully and starts the same binary again in its place.
+// Package restart stops the application gracefully, and main then starts the same binary again in its place.
 package restart
 
 import (
 	"sync/atomic"
 
-	"go.uber.org/fx"
+	"github.com/bwees/gusset"
 )
 
+// Request tells main that the application asked for a restart.
+type Request struct{ asked atomic.Bool }
+
+func (r *Request) Asked() bool { return r.asked.Load() }
+
 type Restarter struct {
-	shutdowner fx.Shutdowner
-	requested  atomic.Bool
+	process *gusset.Process
+	request *Request
 }
 
-var Module = fx.Module("restart", fx.Provide(New))
-
-func New(shutdowner fx.Shutdowner) *Restarter {
-	return &Restarter{shutdowner: shutdowner}
+func New(process *gusset.Process, request *Request) *Restarter {
+	return &Restarter{process: process, request: request}
 }
 
-// Restart stops the app; main then re-executes the binary once every stop hook has run.
-func (r *Restarter) Restart() error {
-	r.requested.Store(true)
-	return r.shutdowner.Shutdown()
-}
-
-func (r *Restarter) Requested() bool {
-	return r != nil && r.requested.Load()
+// Restart asks for a stop. It returns at once, so the response of the request still leaves.
+func (r *Restarter) Restart() {
+	r.request.asked.Store(true)
+	r.process.Stop()
 }

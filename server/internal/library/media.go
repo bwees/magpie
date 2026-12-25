@@ -19,6 +19,8 @@ const (
 	FileIgnored  FileKind = "IGNORED"
 )
 
+func (FileKind) Values() []FileKind { return []FileKind{FileVideo, FileSubtitle, FileIgnored} }
+
 var (
 	videoExtensions    = []string{".mkv", ".mp4", ".m4v", ".avi", ".ts"}
 	subtitleExtensions = []string{".srt", ".ass", ".ssa", ".sub", ".idx", ".sup", ".vtt"}

@@ -110,7 +110,7 @@ export class DownloadsManager {
 	watch(live: DownloadsLive): () => void {
 		const reload = () => void this.load();
 		const stops = [
-			live.on(DownloadEvent.PROGRESSED, (m) => this.#progress(m.data as DownloadProgressed)),
+			live.on(DownloadEvent.PROGRESSED, (m) => this.#progress(m.data)),
 			live.on(DownloadEvent.GRABBED, reload),
 			live.on(DownloadEvent.REJECTED, reload),
 			live.on(DownloadEvent.COMPLETED, reload),

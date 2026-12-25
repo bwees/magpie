@@ -1,7 +1,6 @@
 package acquisition_test
 
 import (
-	"context"
 	"slices"
 	"testing"
 
@@ -10,11 +9,8 @@ import (
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
 	librarytest "magpie/internal/library/api/contracttest"
-	"magpie/internal/platform/bus"
 	"magpie/internal/platform/parse"
 	requestsapi "magpie/internal/requests/api"
-
-	"github.com/mikestefanello/backlite"
 )
 
 const reportedHash = "3a929e0159bfe761ca2f4b0b3b8dfe0de806c9d9"
@@ -34,31 +30,22 @@ func (f searchFixture) regrab(t *testing.T) {
 	f.regrabIssue(t, domain.NewID[domain.IssueID]())
 }
 
-// regrabIssue delivers the issue's REGRAB in a fresh envelope, as a repeated action would arrive.
+// regrabIssue publishes the issue's REGRAB.
 func (f searchFixture) regrabIssue(t *testing.T, issue domain.IssueID, removed ...domain.DownloadID) {
 	t.Helper()
 	action := requestsapi.IssueActionRequested{Issue: issue, Title: f.title.ID, Action: requestsapi.IssueActionRegrab, RemovedDownloads: removed}
-	f.deliver(t, acquisition.NewIssueActionHandler(f.searches), bus.EventOf(action))
+	f.app.Deliver(t, action)
 }
 
-// runQueuedSearch runs the one queued search job and returns its snapshot once it completed.
-func (f searchFixture) runQueuedSearch(t *testing.T, completedBefore int) acquisition.SearchSnapshot {
+// regrabbed waits for the one REGRAB search and returns it.
+func (f searchFixture) regrabbed(t *testing.T) acquisition.SearchSnapshot {
 	t.Helper()
-	tasks := f.searchTasks()
-	if len(tasks) != 1 {
-		t.Fatalf("searches = %+v, want one queued", tasks)
-	}
-	f.jobs.drop(func(task backlite.Task) bool { _, ok := acquisition.SearchTaskOf(task); return ok })
-	if err := f.searches.RunSearchJob(context.Background(), tasks[0]); err != nil {
-		t.Fatal(err)
-	}
 	f.settle(t)
-	done := payload[api.SearchCompleted](t, f.events.waitFor(t, api.TypeSearchCompleted, completedBefore+1)[completedBefore])
-	snapshot, err := f.searches.Search(done.Search)
-	if err != nil {
-		t.Fatal(err)
+	started := slices.DeleteFunc(f.app.Events[api.SearchStarted](), func(e api.SearchStarted) bool { return e.Trigger != api.TriggerRegrab })
+	if len(started) != 1 {
+		t.Fatalf("searches = %+v, want one REGRAB search", started)
 	}
-	return snapshot
+	return f.finished(t, started[0].Search)
 }
 
 func rejectionReasons(r api.ReleaseDecision) []api.RejectionReason {
@@ -90,12 +77,8 @@ func TestATranscodedFileIsNotUpgradedButARegrabReplacesIt(t *testing.T) {
 	if len(tasks) != 1 || tasks[0].Trigger != api.TriggerRegrab || tasks[0].Title != f.title.ID {
 		t.Fatalf("searches = %+v, want one REGRAB search", tasks)
 	}
-	f.jobs.drop(func(task backlite.Task) bool { _, ok := acquisition.SearchTaskOf(task); return ok })
-	if err := f.searches.RunSearchJob(context.Background(), tasks[0]); err != nil {
-		t.Fatal(err)
-	}
 	f.settle(t)
-	if grabs := f.grabbed(t); len(grabs) != 1 || grabs[0].Release != high2160p || grabs[0].Trigger != api.TriggerRegrab {
+	if grabs := f.grabbed(); len(grabs) != 1 || grabs[0].Release != high2160p || grabs[0].Trigger != api.TriggerRegrab {
 		t.Errorf("grabs = %+v, want the REGRAB search to grab %s", grabs, high2160p)
 	}
 }
@@ -125,7 +108,7 @@ func TestARegrabBlocksTheReleaseAtAnIndexerThatReportsNoHash(t *testing.T) {
 	f.library.Put(librarytest.StoredFile{File: file})
 
 	f.regrab(t)
-	snapshot := f.runQueuedSearch(t, 1)
+	snapshot := f.regrabbed(t)
 
 	entries := slices.DeleteFunc(f.blocklist(t), func(e api.BlocklistEntry) bool { return e.Reason != api.BlocklistIssue })
 	if len(entries) != 1 || entries[0].InfoHash != magnetHash(acceptedName) || entries[0].Indexer != "Fast" {
@@ -148,14 +131,14 @@ func TestARegrabRunsOncePerIssue(t *testing.T) {
 	issue := domain.NewID[domain.IssueID]()
 
 	f.regrabIssue(t, issue)
-	f.runQueuedSearch(t, 1)
+	f.regrabbed(t)
 	f.regrabIssue(t, issue)
 
 	if entries := f.blocklist(t); len(entries) != 1 {
 		t.Errorf("blocklist = %+v, want one ISSUE entry", entries)
 	}
-	if tasks := f.searchTasks(); len(tasks) != 0 {
-		t.Errorf("searches after the repeat = %+v, want none", tasks)
+	if tasks := f.searchTasks(); len(tasks) != 1 {
+		t.Errorf("searches after the repeat = %+v, want only the first", tasks)
 	}
 }
 
@@ -163,10 +146,10 @@ func TestARegrabRunsOncePerIssue(t *testing.T) {
 func TestARegrabDoesNotWaitForADownloadTheAdminRemoved(t *testing.T) {
 	f := newSearchFixture(t)
 	waiting := f.completedDownload(t, acceptedName)
-	f.deliverLibrary(t, manualImport(waiting))
+	f.app.Deliver(t, manualImport(waiting))
 
 	f.regrabIssue(t, domain.NewID[domain.IssueID](), waiting)
-	snapshot := f.runQueuedSearch(t, 1)
+	snapshot := f.regrabbed(t)
 
 	if len(snapshot.Releases) == 0 {
 		t.Fatal("the REGRAB search found nothing")
@@ -182,10 +165,10 @@ func TestARegrabDoesNotWaitForADownloadTheAdminRemoved(t *testing.T) {
 func TestARegrabStillWaitsForADownloadNobodyRemoved(t *testing.T) {
 	f := newSearchFixture(t)
 	waiting := f.completedDownload(t, acceptedName)
-	f.deliverLibrary(t, manualImport(waiting))
+	f.app.Deliver(t, manualImport(waiting))
 
 	f.regrab(t)
-	snapshot := f.runQueuedSearch(t, 1)
+	snapshot := f.regrabbed(t)
 
 	if len(snapshot.Releases) == 0 {
 		t.Fatal("the REGRAB search found nothing")

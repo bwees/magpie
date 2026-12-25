@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/url"
 	"slices"
-	"time"
 
 	acquisitionapi "magpie/internal/acquisition/api"
 	"magpie/internal/activity/api"
@@ -13,90 +12,73 @@ import (
 	"magpie/internal/domain"
 	identityapi "magpie/internal/identity/api"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 	"magpie/internal/platform/config"
 	"magpie/internal/platform/db"
-	"magpie/internal/platform/jobs"
 	"magpie/internal/platform/settings"
 	requestsapi "magpie/internal/requests/api"
 	transcodeapi "magpie/internal/transcode/api"
 
-	"go.uber.org/fx"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/apperr"
 )
 
 // ErrTitleHidden is returned when a requester asks about a title they didn't request.
-var ErrTitleHidden = errors.New("activity: title not visible to this user")
-
-// refDefiningTypes are the events that say which title and episodes a search, download or file belongs to.
-var refDefiningTypes = map[string]refKind{
-	acquisitionapi.TypeSearchStarted:     refSearch,
-	acquisitionapi.TypeReleaseGrabbed:    refDownload,
-	acquisitionapi.TypeDownloadCompleted: refDownload,
-	libraryapi.TypeFileImported:          refMediaFile,
-}
-
-type ServiceParams struct {
-	fx.In
-
-	Repository *Repository
-	DB         *db.DB
-	Bus        *bus.Bus
-	Catalog    catalogapi.Reader
-	Requests   requestsapi.Reader
-	Identity   identityapi.Reader
-	Transcode  transcodeapi.Reader
-	Settings   *settings.Store
-	Sender     NotificationSender
-	Jobs       jobs.Enqueuer
-	Env        config.Env
-	// Live is optional: without it, pipeline reads leave the live values unset.
-	Live *LiveProgress `optional:"true"`
-}
+var ErrTitleHidden = apperr.New(apperr.KindNotFound, "", "no activity for this title")
 
 type Service struct {
-	repo      *Repository
-	db        *db.DB
-	bus       *bus.Bus
-	catalog   catalogapi.Reader
-	requests  requestsapi.Reader
-	identity  identityapi.Reader
-	transcode transcodeapi.Reader
-	settings  *settings.Store
-	sender    NotificationSender
-	jobs      jobs.Enqueuer
-	// baseURL makes external notification links absolute; nil leaves them out.
-	baseURL *url.URL
-	live    *LiveProgress
-	now     func() time.Time
+	repo        *Repository
+	db          *db.DB
+	events      *gusset.Events
+	jobs        *gusset.Jobs
+	clock       *gusset.Clock
+	settings    *settings.Store
+	live        *LiveProgress
+	catalog     catalogapi.Reader
+	requests    requestsapi.Reader
+	identity    identityapi.Reader
+	acquisition acquisitionapi.Reader
+	transcode   transcodeapi.Reader
+	sender      NotificationSender
+	// baseURL makes external notification links absolute. Without a host, the messages have no link.
+	baseURL url.URL
 }
 
-func NewService(p ServiceParams) *Service {
+var _ api.Importer = (*Service)(nil)
+
+func NewService(
+	repo *Repository, d *db.DB, events *gusset.Events, jobs *gusset.Jobs, clock *gusset.Clock,
+	store *settings.Store, live *LiveProgress, catalog catalogapi.Reader, requests requestsapi.Reader, identity identityapi.Reader,
+	acquisition acquisitionapi.Reader, transcode transcodeapi.Reader, sender NotificationSender, c config.Config,
+) *Service {
 	return &Service{
-		repo:      p.Repository,
-		db:        p.DB,
-		bus:       p.Bus,
-		catalog:   p.Catalog,
-		requests:  p.Requests,
-		identity:  p.Identity,
-		transcode: p.Transcode,
-		settings:  p.Settings,
-		sender:    p.Sender,
-		jobs:      p.Jobs,
-		baseURL:   p.Env.BaseURL,
-		live:      p.Live,
-		now:       time.Now,
+		repo: repo, db: d, events: events, jobs: jobs, clock: clock, settings: store, live: live,
+		catalog: catalog, requests: requests, identity: identity, acquisition: acquisition, transcode: transcode,
+		sender: sender, baseURL: c.BaseURL,
 	}
 }
 
-// RecordTimeline writes the event onto its title's timeline. TitleRemoved deletes the timeline instead.
-func (s *Service) RecordTimeline(ctx context.Context, ev bus.Event) error {
-	d, err := s.described(ctx, ev)
-	if err != nil || d.Title == nil {
+// recordEntry writes the event to the timeline of its title and to the global history.
+func (s *Service) recordEntry(ctx context.Context, ev event) error {
+	d, err := s.described(ctx, ev.Message)
+	if err != nil {
 		return err
 	}
-	title := *d.Title
-	if ev.Type == catalogapi.TypeTitleRemoved {
-		if err := s.repo.markRemoved(ctx, title, ev.OccurredAt); err != nil {
+	entry := api.TimelineEntry{
+		EventID: ev.ID, Type: ev.Type(), Severity: d.Severity, Title: d.Title, Episodes: d.Episodes, Topic: d.Topic, TopicName: d.TopicName,
+		Text: d.Text, Detail: d.Detail, At: ev.At,
+	}
+	if entry.Title != nil {
+		if err := s.recordTimeline(ctx, ev, *entry.Title, entry); err != nil {
+			return err
+		}
+	}
+	return s.recordHistory(ctx, ev, entry)
+}
+
+// recordTimeline adds the entry to the title's timeline. TitleRemoved deletes the timeline instead.
+func (s *Service) recordTimeline(ctx context.Context, ev event, title domain.TitleID, entry api.TimelineEntry) error {
+	if _, ok := ev.Message.(catalogapi.TitleRemoved); ok {
+		if err := s.repo.markRemoved(ctx, title, ev.At); err != nil {
 			return err
 		}
 		if err := s.repo.deleteTimeline(ctx, title); err != nil {
@@ -107,79 +89,51 @@ func (s *Service) RecordTimeline(ctx context.Context, ev bus.Event) error {
 	if removed, err := s.repo.removed(ctx, title); err != nil || removed {
 		return err
 	}
-	row, err := newTimelineRow(title, entryOf(ev, d))
-	if err != nil {
-		return err
-	}
-	if err := s.repo.addTimeline(ctx, row); err != nil {
+	if err := s.repo.addTimeline(ctx, title, entry); err != nil {
 		return err
 	}
 	return s.announce(ctx, api.ProjectionTimeline, &title)
 }
 
-// RecordHistory writes every event into the global history, with the title's name as it is now.
-func (s *Service) RecordHistory(ctx context.Context, ev bus.Event) error {
-	d, err := s.described(ctx, ev)
-	if err != nil {
-		return err
-	}
-	entry := entryOf(ev, d)
-	entry.Title = d.Title
-	if err := s.historyNames(ctx, ev, &entry); err != nil {
+// recordHistory adds the entry to the global history, with the title's name as it is now.
+func (s *Service) recordHistory(ctx context.Context, ev event, entry api.TimelineEntry) error {
+	if err := s.historyNames(ctx, ev.Message, &entry); err != nil {
 		return err
 	}
 	if entry.Title != nil {
 		title, err := s.catalog.Title(ctx, *entry.Title)
-		switch {
-		case errors.Is(err, catalogapi.ErrNotFound):
-		case err != nil:
+		if err != nil && !errors.Is(err, catalogapi.ErrNotFound) {
 			return err
-		default:
-			entry.TitleName = title.Name
 		}
+		entry.TitleName = title.Name
 	}
-	row, err := newHistoryRow(entry)
-	if err != nil {
-		return err
-	}
-	if err := s.repo.addHistory(ctx, row); err != nil {
+	if err := s.repo.addHistory(ctx, entry); err != nil {
 		return err
 	}
 	return s.announce(ctx, api.ProjectionHistory, nil)
 }
 
-// UpdatePipeline applies the event's facet changes to the rows it targets and recomputes their stage.
-func (s *Service) UpdatePipeline(ctx context.Context, ev bus.Event) error {
-	if err := s.rememberRefs(ctx, ev); err != nil {
-		return err
+// updatePipeline applies the event's facet changes to the rows it targets and recomputes their stage.
+func (s *Service) updatePipeline(ctx context.Context, ev event) error {
+	switch e := ev.Message.(type) {
+	case catalogapi.TitleRemoved:
+		return s.removePipeline(ctx, ev, e.Title)
+	case catalogapi.EpisodeGroupChanged:
+		return s.renumber(ctx, e)
 	}
-	switch ev.Type {
-	case catalogapi.TypeTitleRemoved:
-		return s.removePipeline(ctx, ev)
-	case catalogapi.TypeEpisodeGroupChanged:
-		return s.renumber(ctx, ev)
-	}
-	changesOf, ok := pipelineChanges[ev.Type]
+	changesOf, ok := pipelineChanges[ev.Type()]
 	if !ok {
 		return nil
 	}
-	changes, err := changesOf(ev)
-	if err != nil {
-		return err
-	}
 	var touched []domain.TitleID
-	for _, change := range changes {
+	for _, change := range changesOf(ev.Message) {
 		rows, err := s.targetRows(ctx, change)
 		if err != nil {
 			return err
 		}
 		for i := range rows {
-			applied, err := applyChange(&rows[i], change, ev)
-			if err != nil {
+			if err := applyChange(&rows[i], change, ev); err != nil {
 				return err
-			}
-			if !applied {
-				continue
 			}
 			if err := s.repo.savePipelineRow(ctx, &rows[i]); err != nil {
 				return err
@@ -198,7 +152,7 @@ func (s *Service) UpdatePipeline(ctx context.Context, ev bus.Event) error {
 }
 
 // pipelineChanged opens or clears the title's PIPELINE_FAILED item and announces its pipeline.
-func (s *Service) pipelineChanged(ctx context.Context, ev bus.Event, title domain.TitleID) error {
+func (s *Service) pipelineChanged(ctx context.Context, ev event, title domain.TitleID) error {
 	failed, err := s.repo.titleFailures(ctx, title)
 	if err != nil {
 		return err
@@ -209,20 +163,13 @@ func (s *Service) pipelineChanged(ctx context.Context, ev bus.Event, title domai
 	return s.announce(ctx, api.ProjectionPipeline, &title)
 }
 
-// UpdateAttention opens and clears attention items. PIPELINE_FAILED items follow the pipeline instead.
-func (s *Service) UpdateAttention(ctx context.Context, ev bus.Event) error {
-	if err := s.rememberRefs(ctx, ev); err != nil {
-		return err
-	}
-	changesOf, ok := attentionChanges[ev.Type]
+// updateAttention opens and clears attention items. PIPELINE_FAILED items follow the pipeline instead.
+func (s *Service) updateAttention(ctx context.Context, ev event) error {
+	changesOf, ok := attentionChanges[ev.Type()]
 	if !ok {
 		return nil
 	}
-	changes, err := changesOf(ev)
-	if err != nil {
-		return err
-	}
-	for _, change := range changes {
+	for _, change := range changesOf(ev.Message) {
 		if err := s.applyAttention(ctx, ev, change); err != nil {
 			return err
 		}
@@ -236,23 +183,13 @@ func (s *Service) PruneHistory(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return s.repo.pruneHistory(ctx, s.now().AddDate(0, 0, -days))
+	return s.repo.pruneHistory(ctx, s.clock.Now().AddDate(0, 0, -days))
 }
 
-func entryOf(ev bus.Event, d description) api.TimelineEntry {
-	return api.TimelineEntry{
-		EventID: ev.ID, Type: ev.Type, Severity: d.Severity, Episodes: d.Episodes, Topic: d.Topic, TopicName: d.TopicName,
-		Text: d.Text, Detail: d.Detail, At: ev.OccurredAt,
-	}
-}
-
-// described renders ev and fills in its title and episodes from what earlier events said about its
+// described renders m and fills in its title and episodes from what earlier events said about its
 // file, download or search.
-func (s *Service) described(ctx context.Context, ev bus.Event) (description, error) {
-	if err := s.rememberRefs(ctx, ev); err != nil {
-		return description{}, err
-	}
-	d := describe(ev)
+func (s *Service) described(ctx context.Context, m domain.Message) (description, error) {
+	d := describe(m)
 	if d.Title != nil && len(d.Episodes) > 0 {
 		return d, nil
 	}
@@ -287,55 +224,32 @@ func ptrValue[T ~string](p *T) string {
 	return string(*p)
 }
 
-// rememberRefs records which title and episodes a new search, download or file belongs to.
-// Every handler records them, so none depends on another handler's progress.
-func (s *Service) rememberRefs(ctx context.Context, ev bus.Event) error {
-	kind, ok := refDefiningTypes[ev.Type]
-	if !ok {
-		return nil
+// rememberRefs records which title and episodes a new search, download or file belongs to, for the later
+// events that carry only its ID.
+func (s *Service) rememberRefs(ctx context.Context, m domain.Message) error {
+	switch e := m.(type) {
+	case acquisitionapi.SearchStarted:
+		return s.repo.remember(ctx, refSearch, string(e.Search), e.Title, e.Episodes)
+	case acquisitionapi.ReleaseGrabbed:
+		return s.repo.remember(ctx, refDownload, string(e.Download), e.Title, e.Episodes)
+	case acquisitionapi.DownloadCompleted:
+		return s.repo.remember(ctx, refDownload, string(e.Download), e.Title, e.Episodes)
+	case libraryapi.FileImported:
+		return s.repo.remember(ctx, refMediaFile, string(e.MediaFile), e.Title, episodeIDs(e.Episodes))
 	}
-	d := describe(ev)
-	if d.Title == nil {
-		return nil
-	}
-	ref := map[refKind]string{
-		refSearch:    ptrValue(d.Search),
-		refDownload:  ptrValue(d.Download),
-		refMediaFile: ptrValue(d.MediaFile),
-	}[kind]
-	if ref == "" {
-		return nil
-	}
-	return s.repo.remember(ctx, kind, ref, *d.Title, d.Episodes)
+	return nil
 }
 
-func (s *Service) removePipeline(ctx context.Context, ev bus.Event) error {
-	removed, err := bus.Decode[catalogapi.TitleRemoved](ev)
-	if err != nil {
+func (s *Service) removePipeline(ctx context.Context, ev event, title domain.TitleID) error {
+	if err := s.repo.deletePipeline(ctx, title); err != nil {
 		return err
 	}
-	if err := s.repo.markRemoved(ctx, removed.Title, ev.OccurredAt); err != nil {
-		return err
-	}
-	if err := s.repo.deletePipeline(ctx, removed.Title); err != nil {
-		return err
-	}
-	if err := s.applyAttention(ctx, ev, pipelineAttention(removed.Title, nil)); err != nil {
-		return err
-	}
-	return s.announce(ctx, api.ProjectionPipeline, &removed.Title)
+	return s.pipelineChanged(ctx, ev, title)
 }
 
-func (s *Service) renumber(ctx context.Context, ev bus.Event) error {
-	changed, err := bus.Decode[catalogapi.EpisodeGroupChanged](ev)
-	if err != nil {
-		return err
-	}
+func (s *Service) renumber(ctx context.Context, changed catalogapi.EpisodeGroupChanged) error {
 	for _, move := range changed.Moves {
-		err := s.db.Conn(ctx).Model(&pipelineRow{}).
-			Where("title_id = ? AND episode_id = ?", changed.Title, move.Episode).
-			Updates(map[string]any{"season": move.ToSeason, "number": move.ToNo}).Error
-		if err != nil {
+		if err := s.repo.renumber(ctx, changed.Title, move); err != nil {
 			return err
 		}
 	}
@@ -431,29 +345,20 @@ func (s *Service) numbering(ctx context.Context, title domain.TitleID, keys []st
 	return numbers, nil
 }
 
-// applyChange applies change to row unless the row has already seen a newer event (or this one).
-func applyChange(row *pipelineRow, change pipelineChange, ev bus.Event) (bool, error) {
-	if ev.ID <= row.LastEventID {
-		return false, nil
-	}
+func applyChange(row *pipelineRow, change pipelineChange, ev event) error {
 	f, err := row.facets()
 	if err != nil {
-		return false, err
+		return err
 	}
-	f.At = ev.OccurredAt.UTC()
+	f.At = ev.At
 	change.Apply(&f)
-	if err := row.setFacets(f); err != nil {
-		return false, err
-	}
-	row.LastEventID, row.UpdatedAt = ev.ID, ev.OccurredAt.UTC()
-	return true, nil
+	row.LastEventID, row.UpdatedAt = ev.ID, ev.At
+	return row.setFacets(f)
 }
 
-// announce tells live views, once the transaction of ctx commits, that a projection changed.
+// announce tells live views that a projection changed.
 func (s *Service) announce(ctx context.Context, projection string, title *domain.TitleID) error {
-	return db.AfterCommit(ctx, func() {
-		s.bus.Emit(bus.EventOf(api.ProjectionUpdated{Projection: projection, Title: title}))
-	})
+	return s.events.Publish(ctx, api.ProjectionUpdated{Projection: projection, Title: title})
 }
 
 // mayView reports whether viewer may see a title's activity: admins see all, requesters the titles they

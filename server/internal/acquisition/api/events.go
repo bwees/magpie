@@ -30,13 +30,23 @@ const (
 	TriggerRegrab      SearchTrigger = "REGRAB"
 )
 
+func (SearchTrigger) Values() []SearchTrigger {
+	return []SearchTrigger{TriggerRSS, TriggerAuto, TriggerUserAuto, TriggerInteractive, TriggerRegrab}
+}
+
 type IndexerRunStatus string
 
 const (
+	// IndexerPending is an indexer that hasn't answered yet. Only a snapshot has it, never an event.
+	IndexerPending IndexerRunStatus = "PENDING"
 	IndexerDone    IndexerRunStatus = "DONE"
 	IndexerFailed  IndexerRunStatus = "FAILED"
 	IndexerSkipped IndexerRunStatus = "SKIPPED" // no ID support and the title search found nothing
 )
+
+func (IndexerRunStatus) Values() []IndexerRunStatus {
+	return []IndexerRunStatus{IndexerPending, IndexerDone, IndexerFailed, IndexerSkipped}
+}
 
 type SearchOutcome string
 
@@ -49,6 +59,10 @@ const (
 	// OutcomeReleasesFound: an interactive search found accepted releases and leaves the pick to the user.
 	OutcomeReleasesFound SearchOutcome = "RELEASES_FOUND"
 )
+
+func (SearchOutcome) Values() []SearchOutcome {
+	return []SearchOutcome{OutcomeGrabbed, OutcomeNothingAccepted, OutcomeNoReleases, OutcomePendingDelay, OutcomeReleasesFound}
+}
 
 type DownloadState string
 
@@ -66,12 +80,21 @@ const (
 	StateRemoved           DownloadState = "REMOVED"
 )
 
+func (DownloadState) Values() []DownloadState {
+	return []DownloadState{
+		StateAwaitingMetadata, StateDownloading, StateStalled, StateCompleted, StateSeeding, StateImported,
+		StateImportPendingUser, StateImportFailed, StateFailed, StateRemoved,
+	}
+}
+
 type SeedingMode string
 
 const (
 	SeedUntilGoals SeedingMode = "SEED_UNTIL_GOALS" // Library hardlinks (copy fallback)
 	DontSeed       SeedingMode = "DONT_SEED"        // Library moves
 )
+
+func (SeedingMode) Values() []SeedingMode { return []SeedingMode{SeedUntilGoals, DontSeed} }
 
 // ReleaseFeature is a picture or sound feature that a release name tags.
 type ReleaseFeature string
@@ -82,6 +105,10 @@ const (
 	FeatureAtmos         ReleaseFeature = "ATMOS"
 	FeatureLosslessAudio ReleaseFeature = "LOSSLESS_AUDIO"
 )
+
+func (ReleaseFeature) Values() []ReleaseFeature {
+	return []ReleaseFeature{FeatureDolbyVision, FeatureHDR, FeatureAtmos, FeatureLosslessAudio}
+}
 
 // RejectionReason names the decision-engine spec that rejected a release, or why a grabbed release was dropped.
 type RejectionReason string
@@ -126,6 +153,20 @@ const (
 	RejectDownloadFailed       RejectionReason = "DOWNLOAD_FAILED"
 )
 
+func (RejectionReason) Values() []RejectionReason {
+	return []RejectionReason{
+		RejectUnknownTitle, RejectUnknownEpisode, RejectUnableToParse, RejectQualityNotAllowed,
+		RejectFormatScoreTooLow, RejectLanguageNotWanted, RejectUnknownRuntime, RejectSizeTooSmall,
+		RejectSizeTooLarge, RejectSample, RejectRawDisk, RejectSplitEpisode, RejectBlocklisted,
+		RejectAlreadyImported, RejectNotEnoughSeeders, RejectIndexerBackoff, RejectUpgradeNotAllowed,
+		RejectNotAnUpgrade, RejectRepackDifferentGroup, RejectProperNotWanted, RejectSameEpisodesGrabbed,
+		RejectAlreadyQueued, RejectInHistory, RejectSeasonNotFullyAired, RejectSeasonNotWanted, RejectSeasonPackOnly,
+		RejectNotMonitored, RejectSearchMismatch, RejectNotReleased, RejectDelayed, RejectPending,
+		RejectNotEnoughSpace, RejectBlockedFile, RejectMetadataTimeout, RejectStalled, RejectImportFailed,
+		RejectDownloadFailed,
+	}
+}
+
 type SearchStarted struct {
 	Search      domain.SearchID    `json:"search"`
 	Title       domain.TitleID     `json:"title"`
@@ -135,11 +176,10 @@ type SearchStarted struct {
 	Indexers    []string           `json:"indexers"` // names queried
 }
 
-func (SearchStarted) Type() string          { return TypeSearchStarted }
-func (e SearchStarted) AggregateID() string { return string(e.Title) }
-func (SearchStarted) Durable() bool         { return true }
+func (SearchStarted) Type() string   { return TypeSearchStarted }
+func (SearchStarted) Recorded() bool { return true }
 
-// SearchResultsReceived is ephemeral: one per indexer answer (or failure). Never persisted; drives the
+// SearchResultsReceived is not in the history: one per indexer answer (or failure). Never persisted; drives the
 // live search dialog.
 type SearchResultsReceived struct {
 	Search   domain.SearchID   `json:"search"`
@@ -150,9 +190,8 @@ type SearchResultsReceived struct {
 	Releases []ReleaseDecision `json:"releases"`
 }
 
-func (SearchResultsReceived) Type() string          { return TypeSearchResultsReceived }
-func (e SearchResultsReceived) AggregateID() string { return string(e.Search) }
-func (SearchResultsReceived) Durable() bool         { return false }
+func (SearchResultsReceived) Type() string   { return TypeSearchResultsReceived }
+func (SearchResultsReceived) Recorded() bool { return false }
 
 type ReleaseDecision struct {
 	Release     domain.ReleaseID `json:"release"` // stable per (search, indexer, guid)
@@ -188,9 +227,8 @@ type SearchCompleted struct {
 	Grabbed *domain.DownloadID `json:"grabbed"` // set when Outcome = GRABBED
 }
 
-func (SearchCompleted) Type() string          { return TypeSearchCompleted }
-func (e SearchCompleted) AggregateID() string { return string(e.Title) }
-func (SearchCompleted) Durable() bool         { return true }
+func (SearchCompleted) Type() string   { return TypeSearchCompleted }
+func (SearchCompleted) Recorded() bool { return true }
 
 type ReleaseGrabbed struct {
 	Download domain.DownloadID  `json:"download"`
@@ -205,9 +243,8 @@ type ReleaseGrabbed struct {
 	Override bool               `json:"override"` // user grabbed a rejected release
 }
 
-func (ReleaseGrabbed) Type() string          { return TypeReleaseGrabbed }
-func (e ReleaseGrabbed) AggregateID() string { return string(e.Title) }
-func (ReleaseGrabbed) Durable() bool         { return true }
+func (ReleaseGrabbed) Type() string   { return TypeReleaseGrabbed }
+func (ReleaseGrabbed) Recorded() bool { return true }
 
 type ReleaseRejected struct {
 	Title    domain.TitleID `json:"title"`
@@ -222,24 +259,22 @@ type ReleaseRejected struct {
 	Next     *domain.DownloadID `json:"next"` // the fallback grab, if one was made
 }
 
-func (ReleaseRejected) Type() string          { return TypeReleaseRejected }
-func (e ReleaseRejected) AggregateID() string { return string(e.Title) }
-func (ReleaseRejected) Durable() bool         { return true }
+func (ReleaseRejected) Type() string   { return TypeReleaseRejected }
+func (ReleaseRejected) Recorded() bool { return true }
 
-// DownloadProgressed is ephemeral: emitted on each qBittorrent poll that changes progress or state.
+// DownloadProgressed is not in the history: emitted on each qBittorrent poll that changes progress or state.
 type DownloadProgressed struct {
 	Download  domain.DownloadID `json:"download"`
 	State     DownloadState     `json:"state"` // AWAITING_METADATA, DOWNLOADING, STALLED, COMPLETED, SEEDING
 	Progress  float64           `json:"progress"`
 	SpeedBps  int64             `json:"speedBps"`
 	UploadBps int64             `json:"uploadBps"`
-	ETA       time.Duration     `json:"eta"`
+	ETA       domain.Duration   `json:"eta"`
 	Ratio     float64           `json:"ratio"`
 }
 
-func (DownloadProgressed) Type() string          { return TypeDownloadProgressed }
-func (e DownloadProgressed) AggregateID() string { return string(e.Download) }
-func (DownloadProgressed) Durable() bool         { return false }
+func (DownloadProgressed) Type() string   { return TypeDownloadProgressed }
+func (DownloadProgressed) Recorded() bool { return false }
 
 // DownloadFile is one file of a finished torrent, relative to ContentPath.
 type DownloadFile struct {
@@ -261,9 +296,8 @@ type DownloadCompleted struct {
 	SeedingMode SeedingMode        `json:"seedingMode"`
 }
 
-func (DownloadCompleted) Type() string          { return TypeDownloadCompleted }
-func (e DownloadCompleted) AggregateID() string { return string(e.Title) }
-func (DownloadCompleted) Durable() bool         { return true }
+func (DownloadCompleted) Type() string   { return TypeDownloadCompleted }
+func (DownloadCompleted) Recorded() bool { return true }
 
 type DownloadFailed struct {
 	Download domain.DownloadID `json:"download"`
@@ -271,19 +305,17 @@ type DownloadFailed struct {
 	Reason   string            `json:"reason"` // qBittorrent error/missingFiles, stalled past limit, etc.
 }
 
-func (DownloadFailed) Type() string          { return TypeDownloadFailed }
-func (e DownloadFailed) AggregateID() string { return string(e.Title) }
-func (DownloadFailed) Durable() bool         { return true }
+func (DownloadFailed) Type() string   { return TypeDownloadFailed }
+func (DownloadFailed) Recorded() bool { return true }
 
-// DownloadRemoved is durable: a download left qBittorrent, removed by Magpie, a user or qBittorrent itself.
+// DownloadRemoved: a download left qBittorrent, removed by Magpie, a user or qBittorrent itself.
 type DownloadRemoved struct {
 	Download domain.DownloadID `json:"download"`
 	Title    domain.TitleID    `json:"title"`
 }
 
-func (DownloadRemoved) Type() string          { return TypeDownloadRemoved }
-func (e DownloadRemoved) AggregateID() string { return string(e.Title) }
-func (DownloadRemoved) Durable() bool         { return true }
+func (DownloadRemoved) Type() string   { return TypeDownloadRemoved }
+func (DownloadRemoved) Recorded() bool { return true }
 
 type CutoffMet struct {
 	File     domain.MediaFileID `json:"file"`
@@ -294,9 +326,8 @@ type CutoffMet struct {
 	Origin   domain.Origin      `json:"origin"` // copied from FileImported: DOWNLOAD | LIBRARY_SCAN | MIGRATION
 }
 
-func (CutoffMet) Type() string          { return TypeCutoffMet }
-func (e CutoffMet) AggregateID() string { return string(e.Title) }
-func (CutoffMet) Durable() bool         { return true }
+func (CutoffMet) Type() string   { return TypeCutoffMet }
+func (CutoffMet) Recorded() bool { return true }
 
 // ProfileDeleted names the profile that takes over the deleted one's titles: the default profile at the time.
 type ProfileDeleted struct {
@@ -304,11 +335,10 @@ type ProfileDeleted struct {
 	ReplacedBy domain.ProfileID `json:"replacedBy"`
 }
 
-func (ProfileDeleted) Type() string          { return TypeProfileDeleted }
-func (e ProfileDeleted) AggregateID() string { return string(e.Profile) }
-func (ProfileDeleted) Durable() bool         { return true }
+func (ProfileDeleted) Type() string   { return TypeProfileDeleted }
+func (ProfileDeleted) Recorded() bool { return true }
 
-// Messages lists every event and command this package declares, for the bus registry and the live schemas.
+// Messages lists every event and command this package declares, for the history and the live events.
 func Messages() []domain.Message {
 	return []domain.Message{
 		SearchStarted{}, SearchResultsReceived{}, SearchCompleted{},

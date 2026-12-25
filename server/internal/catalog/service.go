@@ -11,10 +11,17 @@ import (
 	acquisitionapi "magpie/internal/acquisition/api"
 	"magpie/internal/catalog/api"
 	"magpie/internal/domain"
-	"magpie/internal/platform/bus"
 	"magpie/internal/platform/db"
 	"magpie/internal/platform/settings"
 	requestsapi "magpie/internal/requests/api"
+
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/apperr"
+)
+
+var (
+	ErrTitleNotFound = apperr.New(apperr.KindNotFound, "title_not_found", "no such title")
+	ErrImageNotFound = apperr.New(apperr.KindNotFound, "image_not_found", "no such image in the cache")
 )
 
 const (
@@ -35,15 +42,19 @@ var imageKinds = []string{api.ImageKindPoster, api.ImageKindBackdrop, api.ImageK
 type Service struct {
 	repo     *Repository
 	db       *db.DB
-	bus      *bus.Bus
+	events   *gusset.Events
+	jobs     *gusset.Jobs
+	clock    *gusset.Clock
 	tmdb     TMDB
 	settings *settings.Store
 	images   *ImageCache
-	now      func() time.Time
 }
 
-func NewService(repo *Repository, d *db.DB, b *bus.Bus, tmdb TMDB, store *settings.Store, images *ImageCache) *Service {
-	return &Service{repo: repo, db: d, bus: b, tmdb: tmdb, settings: store, images: images, now: time.Now}
+func NewService(
+	repo *Repository, d *db.DB, events *gusset.Events, jobs *gusset.Jobs, clock *gusset.Clock,
+	tmdb TMDB, store *settings.Store, images *ImageCache,
+) *Service {
+	return &Service{repo: repo, db: d, events: events, jobs: jobs, clock: clock, tmdb: tmdb, settings: store, images: images}
 }
 
 // TitleView is a Title as the HTTP layer shows it.
@@ -196,7 +207,7 @@ func (s *Service) MonitorTracked(ctx context.Context, req requestsapi.RequestApp
 	return true, s.monitorForRequest(ctx, row, req)
 }
 
-// monitorForRequest is a no-op for the request that created the Title, so a redelivered request adds nothing.
+// monitorForRequest is a no-op for the request that created the Title, so a job that runs again adds nothing.
 func (s *Service) monitorForRequest(ctx context.Context, row titleRow, req requestsapi.RequestApproved) error {
 	if row.RequestID != nil && *row.RequestID == string(req.Request) {
 		return nil
@@ -308,7 +319,7 @@ func isTmdbError(err error) bool {
 }
 
 func (s *Service) movieRow(movie TmdbMovie, region string) (titleRow, error) {
-	now := s.now().UTC()
+	now := s.clock.Now().UTC()
 	aliases, err := encodeAliases(movie.AlternativeTitles)
 	if err != nil {
 		return titleRow{}, err
@@ -349,11 +360,12 @@ func applyMovie(row *titleRow, movie TmdbMovie, region string, now time.Time) {
 // RunReleaseClock marks movies and episodes whose release point has passed as released and publishes one
 // WantedReleased per monitored Title. Unmonitored ones are marked without an event.
 func (s *Service) RunReleaseClock(ctx context.Context) error {
-	local := s.now()
+	local := s.clock.Now()
 	now := local.UTC()
 	movie, unreleased := domain.MediaKindMovie, false
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		if err := s.releaseEpisodes(ctx, local); err != nil {
+		released, err := s.releaseEpisodes(ctx, local)
+		if err != nil {
 			return err
 		}
 		rows, err := s.repo.titleRows(ctx, TitleQuery{Filter: api.TitleFilter{Kind: &movie, Released: &unreleased}})
@@ -368,10 +380,12 @@ func (s *Service) RunReleaseClock(ctx context.Context) error {
 			if err := s.repo.saveTitle(ctx, row); err != nil {
 				return err
 			}
-			if !row.Monitored {
-				continue
+			if row.Monitored {
+				released = append(released, api.WantedReleased{Title: domain.TitleID(row.ID), Episodes: []domain.EpisodeID{}})
 			}
-			if err := s.publish(ctx, api.WantedReleased{Title: domain.TitleID(row.ID), Episodes: []domain.EpisodeID{}}); err != nil {
+		}
+		for _, event := range released {
+			if err := s.publish(ctx, event); err != nil {
 				return err
 			}
 		}
@@ -384,11 +398,18 @@ func (s *Service) RefreshMovies(ctx context.Context) error {
 	return s.refreshTitles(ctx, TitleQuery{Filter: api.TitleFilter{Kind: ptr(domain.MediaKindMovie)}}, movieRefreshInterval)
 }
 
-// RefreshSeries refreshes series with an api.SeriesStatus* on that status' schedule: continuing series
-// daily, ended ones weekly. See refreshTitles.
-func (s *Service) RefreshSeries(ctx context.Context, status string) error {
-	query := TitleQuery{Filter: api.TitleFilter{Kind: ptr(domain.MediaKindSeries)}, SeriesStatus: status}
-	return s.refreshTitles(ctx, query, seriesRefreshInterval(status))
+// RefreshContinuingSeries refreshes the series that can get new episodes. See refreshTitles.
+func (s *Service) RefreshContinuingSeries(ctx context.Context) error {
+	return s.refreshSeriesWith(ctx, api.SeriesStatusContinuing, continuingSeriesRefreshInterval)
+}
+
+// RefreshEndedSeries refreshes the ended series, which change less often. See refreshTitles.
+func (s *Service) RefreshEndedSeries(ctx context.Context) error {
+	return s.refreshSeriesWith(ctx, api.SeriesStatusEnded, endedSeriesRefreshInterval)
+}
+
+func (s *Service) refreshSeriesWith(ctx context.Context, status string, interval settings.Key[settings.Duration]) error {
+	return s.refreshTitles(ctx, TitleQuery{Filter: api.TitleFilter{Kind: ptr(domain.MediaKindSeries)}, SeriesStatus: status}, interval)
 }
 
 // refreshTitles refreshes the Titles TMDB reports as changed within the run's interval and any not fully
@@ -402,7 +423,7 @@ func (s *Service) refreshTitles(ctx context.Context, query TitleQuery, intervalK
 	if err != nil {
 		return err
 	}
-	now := s.now().UTC()
+	now := s.clock.Now().UTC()
 	changedIDs, err := s.tmdb.Changes(ctx, *query.Filter.Kind, now.Add(-min(interval.Std(), changesWindow)))
 	if err != nil {
 		return s.pauseOnUnauthorized(ctx, err)
@@ -444,12 +465,15 @@ func (s *Service) pauseOnUnauthorized(ctx context.Context, err error) error {
 
 // ResumeRefresh clears the pause set by an invalid TMDB key.
 func (s *Service) ResumeRefresh(ctx context.Context) error {
-	return refreshPaused.SetTx(ctx, false)
+	return refreshPaused.Set(ctx, s.settings, false)
 }
 
-// RefreshPaused reports whether an invalid key paused metadata refresh.
-func (s *Service) RefreshPaused(ctx context.Context) (bool, error) {
-	return refreshPaused.Get(ctx, s.settings)
+// QueueRefresh refreshes a Title in the background.
+func (s *Service) QueueRefresh(ctx context.Context, id domain.TitleID) error {
+	if _, err := s.repo.title(ctx, id); err != nil {
+		return err
+	}
+	return s.jobs.Enqueue(ctx, RefreshTitle{Title: id})
 }
 
 // RefreshTitle re-reads a Title's metadata and images from TMDB.
@@ -479,7 +503,7 @@ func (s *Service) RefreshTitle(ctx context.Context, id domain.TitleID) error {
 			return err
 		}
 		current.Aliases = aliases
-		applyMovie(&current, movie, meta.ReleaseRegion, s.now().UTC())
+		applyMovie(&current, movie, meta.ReleaseRegion, s.clock.Now().UTC())
 		return s.repo.saveTitle(ctx, current)
 	})
 	if err != nil {
@@ -511,7 +535,7 @@ func (s *Service) cacheImages(ctx context.Context, id domain.TitleID, wanted Tmd
 	for _, row := range rows {
 		cached[row.Kind] = row
 	}
-	staleBefore := s.now().UTC().AddDate(0, -imageMaxAgeMonths, 0)
+	staleBefore := s.clock.Now().UTC().AddDate(0, -imageMaxAgeMonths, 0)
 
 	var errs []error
 	for _, kind := range imageKinds {
@@ -538,7 +562,7 @@ func (s *Service) downloadImage(ctx context.Context, id domain.TitleID, kind, pa
 		if _, err := s.repo.title(ctx, id); err != nil {
 			return err
 		}
-		return s.repo.saveImage(ctx, imageRow{TitleID: string(id), Kind: kind, TmdbPath: path, LocalPath: local, FetchedAt: s.now().UTC()})
+		return s.repo.saveImage(ctx, imageRow{TitleID: string(id), Kind: kind, TmdbPath: path, LocalPath: local, FetchedAt: s.clock.Now().UTC()})
 	})
 }
 
@@ -792,5 +816,5 @@ func (s *Service) UpdateSettings(ctx context.Context, m MetadataSettings) (Metad
 }
 
 func (s *Service) publish(ctx context.Context, m domain.Message) error {
-	return s.bus.Publish(ctx, bus.EventOf(m))
+	return s.events.Publish(ctx, m)
 }

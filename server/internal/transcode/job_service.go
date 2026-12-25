@@ -15,27 +15,27 @@ import (
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 	"magpie/internal/platform/db"
 	"magpie/internal/platform/settings"
 	"magpie/internal/transcode/api"
 	"magpie/internal/transcode/api/agentproto"
 
-	"go.uber.org/fx"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/apperr"
 )
 
 var (
-	ErrJobFinished   = errors.New("transcode: the job has already finished")
-	ErrJobNotFailed  = errors.New("transcode: only a failed or not-worth-it job can be retried or dismissed")
-	ErrNotLeased     = errors.New("transcode: the job isn't leased to this agent")
+	ErrJobFinished   = apperr.New(apperr.KindConflict, "job_finished", "the job has already finished")
+	ErrJobNotFailed  = apperr.New(apperr.KindConflict, "job_not_failed", "only a failed or not-worth-it job can be retried or dismissed")
+	ErrNotLeased     = apperr.New(apperr.KindConflict, "job_not_leased", "the job isn't leased to this agent")
 	errUnknownDevice = errors.New("transcode: the agent has no such device")
 )
 
-type JobDeps struct {
-	fx.In
-
+type jobDeps struct {
 	DB       *db.DB
-	Bus      *bus.Bus
+	Events   *gusset.Events
+	Queue    *gusset.Jobs
+	Clock    *gusset.Clock
 	Jobs     *JobRepository
 	Agents   *AgentRepository
 	Hub      *AgentHub
@@ -44,7 +44,6 @@ type JobDeps struct {
 	Catalog  catalogapi.Reader
 	Files    FileStat
 	Prober   MediaProber
-	Queue    TaskQueue
 	Gate     *TransferGate
 	Lifetime *Lifetime
 	Wake     *Wake
@@ -54,13 +53,24 @@ type JobDeps struct {
 // JobService runs jobs through their states: queueing on cutoff, offering to agents, leases,
 // results, server-side verification, the swap outcome, cancellation and retries.
 type JobService struct {
-	deps JobDeps
-	now  func() time.Time
+	deps jobDeps
 }
 
-func NewJobService(deps JobDeps) *JobService {
-	return &JobService{deps: deps, now: func() time.Time { return time.Now().UTC() }}
+func NewJobService(
+	d *db.DB, events *gusset.Events, queue *gusset.Jobs, clock *gusset.Clock,
+	jobs *JobRepository, agents *AgentRepository, hub *AgentHub, store *settings.Store,
+	library libraryapi.Reader, catalog catalogapi.Reader, files FileStat, prober MediaProber,
+	gate *TransferGate, lifetime *Lifetime, wake *Wake, timings Timings,
+) *JobService {
+	return &JobService{deps: jobDeps{
+		DB: d, Events: events, Queue: queue, Clock: clock,
+		Jobs: jobs, Agents: agents, Hub: hub, Store: store,
+		Library: library, Catalog: catalog, Files: files, Prober: prober,
+		Gate: gate, Lifetime: lifetime, Wake: wake, Timings: timings,
+	}}
 }
+
+func (s *JobService) now() time.Time { return s.deps.Clock.Now().UTC() }
 
 // clearAssignment frees a job from its agent and device.
 func clearAssignment(changes map[string]any) map[string]any {
@@ -73,12 +83,12 @@ func clearAssignment(changes map[string]any) map[string]any {
 }
 
 // afterCommit runs fn in the background once the transaction of ctx commits, so a handler never waits on an agent or the disk.
-func (s *JobService) afterCommit(ctx context.Context, fn func(ctx context.Context)) error {
-	return db.AfterCommit(ctx, func() { s.deps.Lifetime.Go(fn) })
+func (s *JobService) afterCommit(ctx context.Context, fn func(ctx context.Context)) {
+	gusset.AfterCommit(ctx, func() { s.deps.Lifetime.Go(fn) })
 }
 
-func (s *JobService) kickAfterCommit(ctx context.Context) error {
-	return db.AfterCommit(ctx, s.deps.Wake.Kick)
+func (s *JobService) kickAfterCommit(ctx context.Context) {
+	gusset.AfterCommit(ctx, s.deps.Wake.Kick)
 }
 
 const emptyAgents = "[]"
@@ -121,10 +131,11 @@ func (s *JobService) QueueWhisper(ctx context.Context, run api.RunAgentJob) erro
 		return err
 	}
 	queued := api.JobQueued{Job: row.ID, Kind: row.Kind, MediaFile: row.MediaFileID, Title: row.TitleID, Origin: row.Origin}
-	if err := s.deps.Bus.Publish(ctx, bus.EventOf(queued)); err != nil {
+	if err := s.deps.Events.Publish(ctx, queued); err != nil {
 		return err
 	}
-	return s.kickAfterCommit(ctx)
+	s.kickAfterCommit(ctx)
+	return nil
 }
 
 // Accept leases an offered job to the agent that accepted it. An agent accepting a job that isn't
@@ -152,7 +163,7 @@ func (s *JobService) Accept(ctx context.Context, agent domain.AgentID, accept ag
 			return err
 		}
 		started := api.JobStarted{Job: row.ID, Kind: row.Kind, MediaFile: row.MediaFileID, Agent: agent, Attempt: row.Attempt}
-		return s.deps.Bus.Publish(ctx, bus.EventOf(started))
+		return s.deps.Events.Publish(ctx, started)
 	})
 	if err != nil || leased {
 		return err
@@ -200,7 +211,8 @@ func (s *JobService) requeueOffer(ctx context.Context, row jobRow, avoid *domain
 	if _, err := moveJob(s.deps.DB.Conn(ctx), row.ID, []api.JobState{api.StateOffered}, changes); err != nil {
 		return err
 	}
-	return s.kickAfterCommit(ctx)
+	s.kickAfterCommit(ctx)
+	return nil
 }
 
 // Heartbeat extends the lease of every job the agent reports and records its stage and progress. A job
@@ -234,7 +246,7 @@ func (s *JobService) Heartbeat(ctx context.Context, agent domain.AgentID, heartb
 				return err
 			}
 			progressed = append(progressed, api.JobProgressed{
-				Job: row.ID, MediaFile: row.MediaFileID, Stage: state, Progress: held.Progress, Speed: held.Speed, ETA: held.ETA,
+				Job: row.ID, MediaFile: row.MediaFileID, Stage: state, Progress: held.Progress, Speed: held.Speed, ETA: domain.Duration(held.ETA),
 				Prefetched: row.Prefetch,
 			})
 		}
@@ -248,7 +260,9 @@ func (s *JobService) Heartbeat(ctx context.Context, agent domain.AgentID, heartb
 		if p.Stage == api.StateUploading {
 			s.deps.Gate.Release(TransferHolder{Job: p.Job, Direction: DirectionSource})
 		}
-		s.deps.Bus.Emit(bus.EventOf(p))
+		if err := s.deps.Events.Publish(ctx, p); err != nil {
+			slog.WarnContext(ctx, "transcode: publishing job progress", "job", p.Job, "error", err)
+		}
 	}
 	for _, job := range strays {
 		s.sendCancel(ctx, agent, job, "the job isn't leased to this agent")
@@ -308,10 +322,12 @@ func (s *JobService) uploaded(ctx context.Context, row jobRow, result agentproto
 	if err := endAttempt(s.deps.DB.Conn(ctx), row, outcomeUploaded, "", now); err != nil {
 		return err
 	}
-	if err := s.deps.Queue.EnqueueTx(ctx, verifyTask{Job: row.ID}); err != nil {
+	if err := s.deps.Queue.Enqueue(ctx, VerifyUpload{Job: row.ID}); err != nil {
 		return err
 	}
-	return s.releaseAfterCommit(ctx, row.ID)
+	s.kickAfterCommit(ctx)
+	gusset.AfterCommit(ctx, func() { s.deps.Gate.ReleaseJob(row.ID) })
+	return nil
 }
 
 func (s *JobService) notWorthIt(ctx context.Context, row jobRow, result agentproto.JobResult) error {
@@ -330,7 +346,7 @@ func (s *JobService) notWorthIt(ctx context.Context, row jobRow, result agentpro
 	if err := endAttempt(s.deps.DB.Conn(ctx), row, outcomeNotWorthIt, result.Error, now); err != nil {
 		return err
 	}
-	policy, err := policyKey.GetTx(s.deps.DB.Conn(ctx))
+	policy, err := policyKey.Get(ctx, s.deps.Store)
 	if err != nil {
 		return err
 	}
@@ -341,7 +357,8 @@ func (s *JobService) notWorthIt(ctx context.Context, row jobRow, result agentpro
 	if err := s.skip(ctx, row.MediaFileID, api.SkipNotWorthIt, detail, policy); err != nil {
 		return err
 	}
-	return s.cleanUpAfterCommit(ctx, row, nil)
+	s.cleanUpAfterCommit(ctx, row, nil)
+	return nil
 }
 
 // failAttempt ends the current attempt. A retryable failure queues the next attempt after a backoff,
@@ -387,10 +404,11 @@ func (s *JobService) failAttempt(ctx context.Context, row jobRow, f failure) err
 		return err
 	}
 	failed := api.JobFailed{Job: row.ID, Kind: row.Kind, MediaFile: row.MediaFileID, Reason: f.reason, Final: last, Language: row.Language}
-	if err := s.deps.Bus.Publish(ctx, bus.EventOf(failed)); err != nil {
+	if err := s.deps.Events.Publish(ctx, failed); err != nil {
 		return err
 	}
-	return s.cleanUpAfterCommit(ctx, row, nil)
+	s.cleanUpAfterCommit(ctx, row, nil)
+	return nil
 }
 
 // excludeRepeatOffender adds the job's agent to its exclusions once it has failed the job twice, or at
@@ -413,24 +431,15 @@ func (s *JobService) excludeRepeatOffender(ctx context.Context, row jobRow, cras
 
 // cleanUpAfterCommit frees what a job that left an agent held: its transfer slots, its staged output and,
 // when cancel is set, the agent's copy of the job.
-func (s *JobService) cleanUpAfterCommit(ctx context.Context, row jobRow, cancel *agentproto.Cancel) error {
-	if err := s.kickAfterCommit(ctx); err != nil {
-		return err
-	}
-	return s.afterCommit(ctx, func(ctx context.Context) {
+func (s *JobService) cleanUpAfterCommit(ctx context.Context, row jobRow, cancel *agentproto.Cancel) {
+	s.kickAfterCommit(ctx)
+	s.afterCommit(ctx, func(ctx context.Context) {
 		s.deps.Gate.ReleaseJob(row.ID)
 		if cancel != nil && row.AgentID != nil {
 			s.sendCancel(ctx, *row.AgentID, cancel.Job, cancel.Reason)
 		}
 		removeStaged(ctx, row.StagingPath)
 	})
-}
-
-func (s *JobService) releaseAfterCommit(ctx context.Context, job domain.JobID) error {
-	if err := s.kickAfterCommit(ctx); err != nil {
-		return err
-	}
-	return db.AfterCommit(ctx, func() { s.deps.Gate.ReleaseJob(job) })
 }
 
 func removeStaged(ctx context.Context, path string) {
@@ -464,7 +473,7 @@ func (s *JobService) Cancel(ctx context.Context, id domain.JobID, reason string)
 			return err
 		}
 		failed := api.JobFailed{Job: row.ID, Kind: row.Kind, MediaFile: row.MediaFileID, Reason: reason, Final: true, Language: row.Language}
-		return s.deps.Bus.Publish(ctx, bus.EventOf(failed))
+		return s.deps.Events.Publish(ctx, failed)
 	})
 }
 
@@ -483,7 +492,7 @@ func (s *JobService) cancelTx(ctx context.Context, row jobRow, reason string) er
 	}
 	if row.Kind == api.JobKindTranscode {
 		cancelled := api.JobCancelled{Job: row.ID, MediaFile: row.MediaFileID, Reason: reason}
-		if err := s.deps.Bus.Publish(ctx, bus.EventOf(cancelled)); err != nil {
+		if err := s.deps.Events.Publish(ctx, cancelled); err != nil {
 			return err
 		}
 	}
@@ -491,7 +500,8 @@ func (s *JobService) cancelTx(ctx context.Context, row jobRow, reason string) er
 	if slices.Contains(slotStates, row.State) {
 		cancel = &agentproto.Cancel{Job: row.ID, Reason: reason}
 	}
-	return s.cleanUpAfterCommit(ctx, row, cancel)
+	s.cleanUpAfterCommit(ctx, row, cancel)
+	return nil
 }
 
 // CancelForFile cancels every unfinished job of a file that left the library.
@@ -583,7 +593,8 @@ func (s *JobService) Retry(ctx context.Context, id domain.JobID) error {
 		if err != nil {
 			return err
 		}
-		return s.kickAfterCommit(ctx)
+		s.kickAfterCommit(ctx)
+		return nil
 	})
 }
 
@@ -607,9 +618,7 @@ func (s *JobService) Swapped(ctx context.Context, transcoded libraryapi.FileTran
 		if err := endAttempt(s.deps.DB.Conn(ctx), row, outcomeSwapped, "", now); err != nil {
 			return err
 		}
-		if err := s.afterCommit(ctx, func(ctx context.Context) { removeStaged(ctx, row.StagingPath) }); err != nil {
-			return err
-		}
+		s.afterCommit(ctx, func(ctx context.Context) { removeStaged(ctx, row.StagingPath) })
 	}
 	return nil
 }

@@ -5,7 +5,7 @@ import type { DownloadOptionsRequest, DownloadOptionsResponse } from '$lib/sdk';
 import { patternError, timeoutsError, zeroGoalWarning } from './download-options';
 import { DownloadOptionsManager, type DownloadOptionsApi } from './download-options-manager.svelte';
 
-const BAD_REQUEST = 400;
+const UNPROCESSABLE = 422;
 
 const STORED: DownloadOptionsResponse = {
 	blockedFilesEnabled: true,
@@ -168,7 +168,7 @@ describe('DownloadOptionsManager', () => {
 		expect(api.sent[0].blockedFilesEnabled).toBe(false);
 
 		vi.mocked(api.set).mockRejectedValueOnce(
-			new HttpError(BAD_REQUEST, { detail: 'invalid pattern' }, new Headers())
+			new HttpError(UNPROCESSABLE, { detail: 'invalid pattern' }, new Headers())
 		);
 		await manager.setEnabled(true);
 		expect(notify.error).toHaveBeenCalledWith('invalid pattern');

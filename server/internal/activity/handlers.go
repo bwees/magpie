@@ -1,69 +1,70 @@
 package activity
 
 import (
-	"slices"
+	"context"
+	"errors"
+	"fmt"
+	"time"
 
-	acquisitionapi "magpie/internal/acquisition/api"
-	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
-	identityapi "magpie/internal/identity/api"
-	libraryapi "magpie/internal/library/api"
-	platformapi "magpie/internal/platform/api"
-	"magpie/internal/platform/bus"
-	requestsapi "magpie/internal/requests/api"
-	subtitlesapi "magpie/internal/subtitles/api"
-	transcodeapi "magpie/internal/transcode/api"
+
+	"github.com/bwees/gusset"
 )
 
 const (
-	handlerTimeline  = "activity.timeline"
-	handlerHistory   = "activity.history"
-	handlerPipeline  = "activity.pipeline"
-	handlerAttention = "activity.attention"
-	handlerNotify    = "activity.notify"
+	pruneTimes    = "@every 24h"
+	pruneAttempts = 7
+	// repairAttempts and sendAttempts give the other side some minutes to come back.
+	repairAttempts = 5
+	sendAttempts   = 5
 )
 
-// DurableEventTypes are the events Activity records: every durable event other contexts and the platform
-// publish. Commands have one owner, and Activity's own events only restate what it recorded.
-func DurableEventTypes() []string {
-	var types []string
-	for _, m := range slices.Concat(
-		platformapi.Messages(),
-		identityapi.Messages(),
-		catalogapi.Messages(),
-		requestsapi.Messages(),
-		libraryapi.Messages(),
-		acquisitionapi.Messages(),
-		subtitlesapi.Messages(),
-		transcodeapi.Messages(),
-	) {
-		if m.Durable() && !isCommand(m) {
-			types = append(types, m.Type())
+func (s *Service) RegisterHandlers(h *gusset.Handlers) {
+	h.AnyEvent(s.record)
+	h.Job(s.sendNotification, gusset.HandlerOptions{Attempts: sendAttempts})
+	h.Job(s.repairPipeline, gusset.HandlerOptions{Attempts: repairAttempts})
+	h.Schedule(pruneTimes, s.prune, gusset.HandlerOptions{Attempts: pruneAttempts})
+}
+
+// OnStart repairs the pipeline once per boot, so an upgrade frees the rows earlier releases left behind.
+func (s *Service) OnStart(ctx context.Context) error {
+	return s.jobs.Enqueue(ctx, RepairPipeline{}, gusset.EnqueueOptions{Unique: true})
+}
+
+func (s *Service) prune(ctx context.Context) error {
+	return errors.Join(s.PruneHistory(ctx), s.PruneNotifications(ctx))
+}
+
+type eventID string
+
+// event is one recorded message, with the ID and the time that its rows get. IDs sort in the order of the events.
+type event struct {
+	domain.Message
+	ID string
+	At time.Time
+}
+
+func (s *Service) newEvent(m domain.Message) event {
+	return event{Message: m, ID: string(domain.NewID[eventID]()), At: s.clock.Now().UTC()}
+}
+
+// record puts an event in the timeline, the history, the pipeline, the attention items and the notifications.
+// It runs in the transaction of the publisher, so an error here also undoes the publisher's change.
+func (s *Service) record(ctx context.Context, published any) error {
+	m, ok := published.(domain.Message)
+	if !ok || !m.Recorded() {
+		return nil
+	}
+	if err := s.rememberRefs(ctx, m); err != nil {
+		return err
+	}
+	ev := s.newEvent(m)
+	for _, step := range []func(context.Context, event) error{
+		s.recordEntry, s.updatePipeline, s.updateAttention, s.notify,
+	} {
+		if err := step(ctx, ev); err != nil {
+			return fmt.Errorf("activity: recording %s: %w", m.Type(), err)
 		}
 	}
-	return types
-}
-
-func isCommand(m domain.Message) bool {
-	return m.Type() == transcodeapi.TypeRunAgentJob
-}
-
-func NewTimelineHandler(s *Service) bus.Handler {
-	return bus.Handler{Name: handlerTimeline, EventTypes: DurableEventTypes(), Handle: s.RecordTimeline}
-}
-
-func NewHistoryHandler(s *Service) bus.Handler {
-	return bus.Handler{Name: handlerHistory, EventTypes: DurableEventTypes(), Handle: s.RecordHistory}
-}
-
-func NewPipelineHandler(s *Service) bus.Handler {
-	return bus.Handler{Name: handlerPipeline, EventTypes: DurableEventTypes(), Handle: s.UpdatePipeline}
-}
-
-func NewAttentionHandler(s *Service) bus.Handler {
-	return bus.Handler{Name: handlerAttention, EventTypes: DurableEventTypes(), Handle: s.UpdateAttention}
-}
-
-func NewNotifyHandler(s *Service) bus.Handler {
-	return bus.Handler{Name: handlerNotify, EventTypes: DurableEventTypes(), Handle: s.Notify}
+	return nil
 }

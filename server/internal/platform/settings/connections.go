@@ -23,8 +23,8 @@ type QBittorrentConnection struct {
 	Category string `json:"category"`
 	// RemotePath is where qBittorrent's downloads sit as qBittorrent sees them, and LocalPath the same
 	// folder as Magpie sees it. Both empty when the paths match.
-	RemotePath string `json:"remotePath,omitempty"`
-	LocalPath  string `json:"localPath,omitempty"`
+	RemotePath string `json:"remotePath,omitzero"`
+	LocalPath  string `json:"localPath,omitzero"`
 }
 
 type ProwlarrConnection struct {

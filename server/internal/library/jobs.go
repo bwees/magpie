@@ -5,75 +5,104 @@ import (
 	"errors"
 	"time"
 
+	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
+	"magpie/internal/platform/settings"
+	transcodeapi "magpie/internal/transcode/api"
 
-	"github.com/mikestefanello/backlite"
+	"github.com/bwees/gusset"
+	"gorm.io/gorm"
 )
 
 const (
-	importQueueName = "library.import"
-	// Database errors and shutdowns retry through backlite; file errors retry on importRetries instead.
-	importQueueAttempts = 3
-	importQueueBackoff  = time.Minute
+	diskAttempts = 5
+	// A failed scan shows in its status and the admin starts another, so it isn't retried.
+	scanAttempts = 1
+
+	// importTimeout is for the copy of a season pack to a slow disk.
+	importTimeout = 12 * time.Hour
+	// swapTimeout is for the hash of one large file.
+	swapTimeout = 2 * time.Hour
+	// linkTimeout is for the probes of all episodes of a series.
+	linkTimeout = 6 * time.Hour
+	// metadataTimeout is for work that opens no large file: a rename, a delete or a stat of many files.
+	metadataTimeout = time.Hour
+
+	// linkWorkers keeps the probes of a large scan away from the shared workers.
+	linkWorkers = 4
 )
 
 // importRetries are the waits before each retry of an import that hit a file error. Once they run out,
 // the import fails and ImportFailed is published.
-var importRetries = []time.Duration{30 * time.Second, 2 * time.Minute, 10 * time.Minute}
-
-var errNotInJob = errors.New("library: a delayed retry needs a running job")
-
-// importTask imports one download. It is keyed by the download: the imports row says whether it ran.
-type importTask struct {
-	Download domain.DownloadID `json:"download"`
-	// Retries are the waits left before giving up.
-	Retries []time.Duration `json:"retries"`
+var importRetries = []settings.Duration{
+	settings.Duration(30 * time.Second), settings.Duration(2 * time.Minute), settings.Duration(10 * time.Minute),
 }
 
-func newImportTask(id domain.DownloadID) importTask {
-	return importTask{Download: id, Retries: importRetries}
-}
-
-func (importTask) Config() backlite.QueueConfig {
-	return backlite.QueueConfig{Name: importQueueName, MaxAttempts: importQueueAttempts, Backoff: importQueueBackoff}
-}
-
-// delayedEnqueue adds a task that runs after wait.
-type delayedEnqueue func(ctx context.Context, task backlite.Task, wait time.Duration) error
-
-// enqueueFromRunningJob uses the backlite client that is running the current job.
-func enqueueFromRunningJob(ctx context.Context, task backlite.Task, wait time.Duration) error {
-	client := backlite.FromContext(ctx)
-	if client == nil {
-		return errNotInJob
+type (
+	// ImportDownload imports one download. The imports row says whether it ran.
+	ImportDownload struct {
+		Download domain.DownloadID `json:"download"`
+		// Retries are the waits left before giving up.
+		Retries []settings.Duration `json:"retries"`
 	}
-	_, err := client.Add(task).Ctx(ctx).Wait(wait).Save()
-	return err
+	// SwapTranscode swaps one verified transcode into the library.
+	SwapTranscode struct {
+		Verified transcodeapi.TranscodeVerified `json:"verified"`
+	}
+	ScanLibrary struct{}
+	// LinkScanFolder links one matched scan folder. The status of the scan folder says whether it ran.
+	LinkScanFolder struct {
+		Folder string `json:"folder"`
+	}
+	RenameEpisodes struct {
+		Change catalogapi.EpisodeGroupChanged `json:"change"`
+	}
+	// RemoveTitleFiles drops a removed title's files, deleting them from disk when DeleteFiles is set.
+	RemoveTitleFiles struct {
+		Title       domain.TitleID `json:"title"`
+		DeleteFiles bool           `json:"deleteFiles"`
+	}
+	// RestampETags stamps the files that have no ETag; the empty column says which still need it.
+	RestampETags struct{}
+)
+
+// OrderKey keeps the renumberings of one series in their order, because each one starts from the numbers that
+// the last one gave.
+func (j RenameEpisodes) OrderKey() string { return "library.rename:" + string(j.Change.Title) }
+
+func newImport(id domain.DownloadID) ImportDownload {
+	return ImportDownload{Download: id, Retries: importRetries}
 }
 
-func newImportQueue(s *Service) backlite.Queue {
-	return backlite.NewQueue(func(ctx context.Context, task importTask) error {
-		return s.runImport(ctx, task, enqueueFromRunningJob)
-	})
-}
-
-// runImport imports a download. A problem the user must solve fails it at once; a file error is retried
-// on the task's schedule, then fails it. A shutdown hands the error to backlite, which retries the task.
-func (s *Service) runImport(ctx context.Context, task importTask, later delayedEnqueue) error {
-	err := s.importDownload(ctx, task.Download)
+// runImport imports a download. A problem the user must solve fails it at once. A file error is retried on the
+// job's schedule, then fails it. After a shutdown, gusset runs the job again.
+func (s *Service) runImport(ctx context.Context, job ImportDownload) error {
+	err := s.importDownload(ctx, job.Download)
+	if err == nil || errors.Is(ctx.Err(), context.Canceled) {
+		return err
+	}
+	// An import that used all its time must still record its failure.
+	ctx = context.WithoutCancel(ctx)
 	var problem *importProblem
 	switch {
-	case err == nil:
-		return nil
 	case errors.As(err, &problem):
-		return s.failImport(ctx, task.Download, problem)
-	case ctx.Err() != nil:
-		return err
-	case len(task.Retries) > 0:
-		if err := s.noteAttempt(ctx, task.Download, err); err != nil {
+		return s.failImport(ctx, job.Download, problem)
+	case len(job.Retries) > 0:
+		return s.retryLater(ctx, job, err)
+	}
+	return s.failImport(ctx, job.Download, failed(err.Error(), nil))
+}
+
+// retryLater records a failed attempt and books the next one.
+func (s *Service) retryLater(ctx context.Context, job ImportDownload, cause error) error {
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		_, err := moveImport(s.db.Conn(ctx), job.Download, []ImportStatus{ImportPending}, map[string]any{
+			"last_error": cause.Error(), "attempts": gorm.Expr("attempts + 1"), "updated_at": s.clock.Now().UTC(),
+		})
+		if err != nil {
 			return err
 		}
-		return later(ctx, importTask{Download: task.Download, Retries: task.Retries[1:]}, task.Retries[0])
-	}
-	return s.failImport(ctx, task.Download, failed(err.Error(), nil))
+		next := ImportDownload{Download: job.Download, Retries: job.Retries[1:]}
+		return s.jobs.Enqueue(ctx, next, gusset.EnqueueOptions{Delay: job.Retries[0].Std()})
+	})
 }

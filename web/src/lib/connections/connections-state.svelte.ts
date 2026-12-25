@@ -99,9 +99,7 @@ export class ConnectionsState implements UnsavedSection {
 	constructor(live?: LiveConnection) {
 		if (live) {
 			this.#stopListening.push(
-				live.on(SERVICE_HEALTH_CHANGED, (message) =>
-					this.applyHealthChange(message.data as ServiceHealthChanged)
-				),
+				live.on(SERVICE_HEALTH_CHANGED, (message) => this.applyHealthChange(message.data)),
 				live.onReset(() => this.load())
 			);
 		}

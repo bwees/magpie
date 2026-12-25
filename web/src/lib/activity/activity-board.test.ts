@@ -18,6 +18,7 @@ import { JobState } from '$lib/transcode/gpu-jobs';
 import type { LiveEvents } from './activity-source';
 import { ActivityBoard, ActivitySheet, type BoardParts } from './activity-board.svelte';
 import { HistoryCategory } from './event-kinds';
+import { Severity } from './pipeline';
 import { HistoryPage, type HistorySource } from './history-page.svelte';
 
 const AGENT = 'agent-1';
@@ -200,7 +201,7 @@ describe('ActivityBoard', () => {
 			eventId,
 			at,
 			type: 'library.FileImported',
-			severity: 'INFO',
+			severity: Severity.INFO,
 			episodes: [],
 			text: 'Imported',
 			detail: '',

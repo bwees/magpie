@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"magpie/internal/platform/migrate"
+
+	"github.com/bwees/gusset"
 )
 
 const migrationPath = "/api/platform/migration"
@@ -32,32 +34,18 @@ func TestTheImportWizardConnectsSonarr4AndRefusesSonarr3(t *testing.T) {
 	h := boot(t)
 	h.signInAsAdmin()
 
-	rec := h.get(migrationPath)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET migration = %d: %s", rec.Code, rec.Body)
-	}
-	var state migrate.MigrationResponse
-	if err := json.Unmarshal(rec.Body.Bytes(), &state); err != nil || state.Phase != migrate.PhaseSetup || state.CanCommit {
-		t.Fatalf("state = %+v, %v; want SETUP", state, err)
+	state := h.admin.Get[migrate.MigrationResponse](migrationPath, nil)
+	if state.Phase != migrate.PhaseSetup || state.CanCommit {
+		t.Fatalf("state = %+v, want SETUP", state)
 	}
 
 	old := migrate.MigrationConnectRequest{App: migrate.AppSonarr, URL: sonarrAt(t, "3.0.10.1567"), APIKey: "key"}
-	if rec := h.do(http.MethodPut, migrationPath+"/connections", old); rec.Code != http.StatusBadRequest {
-		t.Fatalf("Sonarr 3 = %d: %s, want 400", rec.Code, rec.Body)
-	}
+	h.send[gusset.None](h.admin, http.StatusUnprocessableEntity, http.MethodPut, migrationPath+"/connections", old)
 
 	current := migrate.MigrationConnectRequest{App: migrate.AppSonarr, URL: sonarrAt(t, "4.0.20.3014"), APIKey: "key"}
-	rec = h.do(http.MethodPut, migrationPath+"/connections", current)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("Sonarr 4 = %d: %s", rec.Code, rec.Body)
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &state); err != nil {
-		t.Fatal(err)
-	}
+	state = h.send[migrate.MigrationResponse](h.admin, http.StatusOK, http.MethodPut, migrationPath+"/connections", current)
 	if len(state.Sources) != 1 || state.Sources[0].Version != "4.0.20.3014" || len(state.Paths) != 1 || state.Paths[0].From != "/tv" {
 		t.Fatalf("state = %+v, want Sonarr 4 connected with its /tv root to map", state)
 	}
-	if rec := h.do(http.MethodPost, migrationPath+"/commit", nil); rec.Code != http.StatusConflict {
-		t.Fatalf("commit before a dry run = %d, want 409", rec.Code)
-	}
+	h.send[gusset.None](h.admin, http.StatusConflict, http.MethodPost, migrationPath+"/commit", nil)
 }

@@ -3,52 +3,44 @@ package subtitles
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 	"magpie/internal/platform/db"
-	"magpie/internal/platform/jobs"
 	"magpie/internal/platform/settings"
 	"magpie/internal/subtitles/api"
 
-	"github.com/mikestefanello/backlite"
-	"go.uber.org/fx"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/apperr"
 )
 
 var (
-	ErrEmbedded          = errors.New("subtitles: an embedded track can't be removed")
-	ErrCandidateNotFound = errors.New("subtitles: OpenSubtitles no longer offers that subtitle")
+	ErrNotFound            = apperr.New(apperr.KindNotFound, "subtitles_file_not_found", "Subtitles knows no such media file")
+	ErrSubtitleNotFound    = apperr.New(apperr.KindNotFound, "subtitle_not_found", "No such subtitle")
+	ErrEmbedded            = apperr.New(apperr.KindConflict, "embedded_subtitle", "An embedded track is part of the video and can't be removed")
+	ErrCandidateNotFound   = apperr.New(apperr.KindNotFound, "subtitle_candidate_not_found", "OpenSubtitles no longer offers that subtitle. Search again.")
+	ErrQuotaExhausted      = apperr.New(apperr.KindTooManyRequests, "subtitle_quota_exhausted", "No OpenSubtitles downloads left today")
+	ErrOpenSubtitlesPaused = apperr.New(apperr.KindUnavailable, "opensubtitles_paused", authProblem)
+	ErrOpenSubtitlesFailed = apperr.New(apperr.KindUnavailable, "opensubtitles_unavailable", "OpenSubtitles didn't answer. Try again in a minute.")
 )
-
-// TaskQueue queues Subtitles' jobs, some of them for later. *jobs.Queue implements it.
-type TaskQueue interface {
-	jobs.Enqueuer
-	EnqueueTxAt(ctx context.Context, task backlite.Task, at time.Time) error
-}
-
-type Deps struct {
-	fx.In
-
-	DB            *db.DB
-	Repo          *Repository
-	Store         *settings.Store
-	Catalog       catalogapi.Reader
-	Library       libraryapi.Reader
-	OpenSubtitles OpenSubtitles
-	Syncer        Syncer
-	Sidecars      SidecarFiles
-	Bus           *bus.Bus
-	Jobs          TaskQueue
-}
 
 // Service keeps every media file's subtitles in line with its wanted languages.
 type Service struct {
-	deps Deps
-	now  func() time.Time
+	db            *db.DB
+	repo          *Repository
+	store         *settings.Store
+	events        *gusset.Events
+	jobs          *gusset.Jobs
+	clock         *gusset.Clock
+	catalog       catalogapi.Reader
+	library       libraryapi.Reader
+	openSubtitles OpenSubtitles
+	syncer        Syncer
+	sidecars      SidecarFiles
 
 	// fileLocks serialise the searches of one file, so two passes never download the same track.
 	fileLocks sync.Map
@@ -56,8 +48,14 @@ type Service struct {
 	drainLock sync.Mutex
 }
 
-func NewService(deps Deps) *Service {
-	return &Service{deps: deps, now: time.Now}
+func NewService(
+	d *db.DB, repo *Repository, store *settings.Store, events *gusset.Events, jobs *gusset.Jobs, clock *gusset.Clock,
+	catalog catalogapi.Reader, library libraryapi.Reader, openSubtitles OpenSubtitles, syncer Syncer, sidecars SidecarFiles,
+) *Service {
+	return &Service{
+		db: d, repo: repo, store: store, events: events, jobs: jobs, clock: clock,
+		catalog: catalog, library: library, openSubtitles: openSubtitles, syncer: syncer, sidecars: sidecars,
+	}
 }
 
 func (s *Service) lockFile(file domain.MediaFileID) func() {
@@ -68,14 +66,11 @@ func (s *Service) lockFile(file domain.MediaFileID) func() {
 }
 
 func (s *Service) Settings(ctx context.Context) (Settings, error) {
-	return SettingsKey.Get(ctx, s.deps.Store)
+	return SettingsKey.Get(ctx, s.store)
 }
 
-func (s *Service) SetSettings(ctx context.Context, next Settings) (Settings, error) {
-	if err := next.Validate(); err != nil {
-		return Settings{}, err
-	}
-	return next, SettingsKey.Set(ctx, s.deps.Store, next)
+func (s *Service) SetSettings(ctx context.Context, next Settings) error {
+	return SettingsKey.Set(ctx, s.store, next)
 }
 
 // QuotaView is the OpenSubtitles quota badge. Remaining is nil until OpenSubtitles first reports it.
@@ -88,12 +83,12 @@ type QuotaView struct {
 }
 
 func (s *Service) Quota(ctx context.Context) (QuotaView, error) {
-	sess, err := session(s.deps.DB.Conn(ctx))
+	sess, err := session(s.db.Conn(ctx))
 	if err != nil {
 		return QuotaView{}, err
 	}
 	view := QuotaView{Remaining: sess.DownloadsRemaining, ResetAt: sess.ResetAt, VIP: sess.VIP}
-	if paused, until := sess.paused(s.now()); paused {
+	if paused, until := sess.paused(s.clock.Now()); paused {
 		view.PausedUntil, view.Problem = &until, sess.Problem
 	}
 	return view, nil
@@ -107,7 +102,7 @@ type FileView struct {
 
 // File returns what Subtitles knows about a media file; an unknown file has no subtitles and no coverage.
 func (s *Service) File(ctx context.Context, file domain.MediaFileID) (FileView, error) {
-	st, _, err := s.deps.Repo.state(ctx, file)
+	st, _, err := s.repo.state(ctx, file)
 	if err != nil {
 		return FileView{}, err
 	}
@@ -116,7 +111,7 @@ func (s *Service) File(ctx context.Context, file domain.MediaFileID) (FileView, 
 
 // FileTitle returns the title a media file belongs to. ErrNotFound if Library doesn't know the file.
 func (s *Service) FileTitle(ctx context.Context, file domain.MediaFileID) (domain.TitleID, error) {
-	f, err := s.deps.Library.File(ctx, file)
+	f, err := s.library.File(ctx, file)
 	if errors.Is(err, libraryapi.ErrNotFound) {
 		return "", ErrNotFound
 	}
@@ -125,7 +120,7 @@ func (s *Service) FileTitle(ctx context.Context, file domain.MediaFileID) (domai
 
 // SubtitleTitle returns the title of the media file a subtitle belongs to.
 func (s *Service) SubtitleTitle(ctx context.Context, id SubtitleID) (domain.TitleID, error) {
-	sub, err := subtitle(s.deps.DB.Conn(ctx), id)
+	sub, err := subtitle(s.db.Conn(ctx), id)
 	if err != nil {
 		return "", err
 	}
@@ -139,38 +134,30 @@ func nonNil[T any](list []T) []T {
 	return list
 }
 
-func (s *Service) publish(ctx context.Context, m domain.Message) error {
-	return s.deps.Bus.Publish(ctx, bus.EventOf(m))
-}
-
-// settle records whether a file still has work in progress and publishes CoverageSettled when the last
-// in-progress track finishes.
-func (s *Service) settle(ctx context.Context, file domain.MediaFileID) error {
-	st, ok, err := loadState(s.deps.DB.Conn(ctx), file)
-	if err != nil || !ok {
+// settle records whether a file still has work in progress and then publishes the events, with CoverageSettled
+// after them when the last in-progress track finished. A handler of an event thus sees all rows.
+func (s *Service) settle(ctx context.Context, file domain.MediaFileID, events ...domain.Message) error {
+	st, known, err := loadState(s.db.Conn(ctx), file)
+	if err != nil {
 		return err
 	}
-	inProgress := false
-	for _, row := range st.Wanted {
-		inProgress = inProgress || row.Status.InProgress()
+	inProgress := slices.ContainsFunc(st.Wanted, func(row wantedRow) bool { return row.Status.InProgress() })
+	if known && st.File.Settled == inProgress {
+		st.File.Settled = !inProgress
+		if err := saveFile(s.db.Conn(ctx), st.File); err != nil {
+			return err
+		}
+		if !inProgress {
+			satisfied, missing := settledLanguages(st.Wanted)
+			events = append(events, api.CoverageSettled{MediaFile: file, Title: st.File.TitleID, Satisfied: satisfied, Missing: missing})
+		}
 	}
-	if inProgress == !st.File.Settled {
-		return nil
+	for _, e := range events {
+		if err := s.events.Publish(ctx, e); err != nil {
+			return err
+		}
 	}
-	st.File.Settled = !inProgress
-	if err := saveFile(s.deps.DB.Conn(ctx), st.File); err != nil {
-		return err
-	}
-	if inProgress {
-		return nil
-	}
-	satisfied, missing := settledLanguages(st.Wanted)
-	return s.publish(ctx, api.CoverageSettled{MediaFile: file, Title: st.File.TitleID, Satisfied: satisfied, Missing: missing})
-}
-
-// queueSearch books a search of the file's open tracks, now or at a later time.
-func (s *Service) queueSearch(ctx context.Context, file domain.MediaFileID, priority Priority, at time.Time) error {
-	return s.deps.Jobs.EnqueueTxAt(ctx, searchTask{MediaFile: file, Priority: priority}, at)
+	return nil
 }
 
 // hasOpenTrack reports whether any row still needs a search.

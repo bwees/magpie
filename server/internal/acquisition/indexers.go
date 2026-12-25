@@ -1,11 +1,13 @@
 package acquisition
 
 import (
-	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"magpie/internal/acquisition/api"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 // IndexerStatus is how an indexer looked at the last sync with Prowlarr.
@@ -18,6 +20,10 @@ const (
 	IndexerGone IndexerStatus = "GONE"
 )
 
+func (IndexerStatus) Values() []IndexerStatus {
+	return []IndexerStatus{IndexerOK, IndexerFailing, IndexerGone}
+}
+
 // SeedingOverride replaces the global after-download mode for one indexer's releases.
 type SeedingOverride string
 
@@ -27,12 +33,8 @@ const (
 	OverrideDontSeed                       = SeedingOverride(api.DontSeed)
 )
 
-func (o SeedingOverride) Valid() bool {
-	switch o {
-	case OverrideUseGlobal, OverrideSeedUntilGoals, OverrideDontSeed:
-		return true
-	}
-	return false
+func (SeedingOverride) Values() []SeedingOverride {
+	return []SeedingOverride{OverrideUseGlobal, OverrideSeedUntilGoals, OverrideDontSeed}
 }
 
 // Ranges from 12-settings › Indexers.
@@ -48,7 +50,10 @@ const (
 	MaxSeedDays  = 365
 )
 
-var ErrInvalidIndexerSettings = errors.New("acquisition: invalid indexer settings")
+var (
+	ErrInvalidIndexerSettings = apperr.New(apperr.KindInvalid, "invalid_indexer_settings", "the indexer settings are not valid")
+	ErrIndexerNotFound        = apperr.New(apperr.KindNotFound, "indexer_not_found", "no such indexer")
+)
 
 // IndexerSettings is Magpie's layer on top of an indexer configured in Prowlarr.
 type IndexerSettings struct {
@@ -71,7 +76,7 @@ func (s IndexerSettings) Validate() error {
 	if s.MinSeeders < 0 || s.MinSeeders > MaxMinSeeders {
 		errs = append(errs, fmt.Errorf("minimum seeders must be 0-%d", MaxMinSeeders))
 	}
-	if !s.SeedingOverride.Valid() {
+	if !slices.Contains(s.SeedingOverride.Values(), s.SeedingOverride) {
 		errs = append(errs, fmt.Errorf("unknown seeding override %q", s.SeedingOverride))
 	}
 	if s.SeedRatio != nil && (*s.SeedRatio < 0 || *s.SeedRatio > MaxSeedRatio) {
@@ -80,10 +85,7 @@ func (s IndexerSettings) Validate() error {
 	if s.SeedDays != nil && (*s.SeedDays < 0 || *s.SeedDays > MaxSeedDays) {
 		errs = append(errs, fmt.Errorf("seed days must be 0-%d", MaxSeedDays))
 	}
-	if len(errs) > 0 {
-		return fmt.Errorf("%w: %w", ErrInvalidIndexerSettings, errors.Join(errs...))
-	}
-	return nil
+	return invalid(ErrInvalidIndexerSettings, errs)
 }
 
 // Indexer is one Prowlarr indexer as Acquisition stores it.

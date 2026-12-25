@@ -4,29 +4,9 @@ import (
 	"context"
 	"errors"
 
-	acquisitionapi "magpie/internal/acquisition/api"
-	activityapi "magpie/internal/activity/api"
-	"magpie/internal/adapters/arr"
 	"magpie/internal/catalog"
-	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
-	libraryapi "magpie/internal/library/api"
 	"magpie/internal/platform/migrate"
-
-	"go.uber.org/fx"
-)
-
-// Migration is the Sonarr/Radarr import job with its ports and the contexts' Importers.
-var Migration = fx.Options(
-	migrate.Module,
-	fx.Provide(
-		fx.Annotate(arr.New, fx.As(new(migrate.Arr))),
-		func(t catalog.TMDB) migrate.TMDB { return migrationTMDB{tmdb: t} },
-		func() migrate.Disk { return migrate.OSDisk{} },
-		func(c catalogapi.Importer, a acquisitionapi.Importer, l libraryapi.Importer, ac activityapi.Importer) migrate.Importers {
-			return migrate.Importers{Catalog: c, Acquisition: a, Library: l, Activity: ac}
-		},
-	),
 )
 
 // matchingLanguage is TMDB's default language; the migration reads names only to match titles.
@@ -36,6 +16,8 @@ const matchingLanguage = ""
 type migrationTMDB struct {
 	tmdb catalog.TMDB
 }
+
+func newMigrationTMDB(tmdb catalog.TMDB) migrationTMDB { return migrationTMDB{tmdb: tmdb} }
 
 func notFound(err error) error {
 	if errors.Is(err, catalog.ErrTmdbNotFound) {

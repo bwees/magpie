@@ -21,7 +21,6 @@ const (
 	JellyfinAuthQuickConnectPoll             scripted.Method = "JellyfinAuth.QuickConnectPoll"
 	JellyfinAuthAuthenticateWithQuickConnect scripted.Method = "JellyfinAuth.AuthenticateWithQuickConnect"
 
-	quickConnectLifetime  = 10 * time.Minute
 	quickConnectCodeSpace = 1_000_000
 	quickConnectCodeShape = "%06d"
 )
@@ -31,10 +30,12 @@ type jellyfinAccount struct {
 	password string
 }
 
+// quickConnectExpiry is later than the time of a test. ExpireQuickConnect ends a session.
+var quickConnectExpiry = time.Date(2100, time.January, 1, 0, 0, 0, 0, time.UTC)
+
 type quickConnectSession struct {
-	code      string
-	expiresAt time.Time
-	approved  *identity.JellyfinUser
+	code     string
+	approved *identity.JellyfinUser
 }
 
 type quickConnectSecret string
@@ -44,7 +45,6 @@ type JellyfinAuth struct {
 	scripted.Script
 
 	mu           sync.Mutex
-	now          func() time.Time
 	enabled      bool
 	accounts     map[string]jellyfinAccount
 	quickConnect map[string]*quickConnectSession
@@ -55,7 +55,6 @@ var _ identity.JellyfinAuth = (*JellyfinAuth)(nil)
 // NewJellyfinAuth starts with no accounts and Quick Connect enabled.
 func NewJellyfinAuth() *JellyfinAuth {
 	return &JellyfinAuth{
-		now:          time.Now,
 		enabled:      true,
 		accounts:     map[string]jellyfinAccount{},
 		quickConnect: map[string]*quickConnectSession{},
@@ -141,9 +140,9 @@ func (f *JellyfinAuth) QuickConnectInitiate(ctx context.Context) (identity.Quick
 	qc := identity.QuickConnect{
 		Code:      fmt.Sprintf(quickConnectCodeShape, rand.IntN(quickConnectCodeSpace)),
 		Secret:    string(domain.NewID[quickConnectSecret]()),
-		ExpiresAt: f.now().Add(quickConnectLifetime),
+		ExpiresAt: quickConnectExpiry,
 	}
-	f.quickConnect[qc.Secret] = &quickConnectSession{code: qc.Code, expiresAt: qc.ExpiresAt}
+	f.quickConnect[qc.Secret] = &quickConnectSession{code: qc.Code}
 	return qc, nil
 }
 
@@ -178,7 +177,7 @@ func (f *JellyfinAuth) AuthenticateWithQuickConnect(ctx context.Context, secret 
 
 func (f *JellyfinAuth) session(secret string) (*quickConnectSession, error) {
 	session, ok := f.quickConnect[secret]
-	if !ok || !f.now().Before(session.expiresAt) {
+	if !ok {
 		return nil, identity.ErrExpired
 	}
 	return session, nil

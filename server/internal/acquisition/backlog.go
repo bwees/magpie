@@ -38,11 +38,11 @@ func (s *SearchService) SweepMissing(ctx context.Context) error {
 // may still be upgraded, whether it was downloaded, scanned or migrated.
 func (s *SearchService) SweepCutoffUnmet(ctx context.Context) error {
 	return s.sweep(ctx, func(ctx context.Context, w wantedTitle) ([]catalogapi.Episode, bool, error) {
-		upgrades, err := titleUpgradesEnabled(ctx, s.deps.Store, w.title)
+		upgrades, err := titleUpgradesEnabled(ctx, s.store, w.title)
 		if err != nil || !upgrades {
 			return nil, false, err
 		}
-		below, err := upgradableFileScores(s.deps.DB.Conn(ctx), w.title.ID)
+		below, err := upgradableFileScores(s.db.Conn(ctx), w.title.ID)
 		if err != nil {
 			return nil, false, err
 		}
@@ -59,20 +59,20 @@ func (s *SearchService) SweepCutoffUnmet(ctx context.Context) error {
 
 func (s *SearchService) sweep(ctx context.Context, pick sweepPick) error {
 	monitored := true
-	titles, err := s.deps.Catalog.Titles(ctx, catalogapi.TitleFilter{Monitored: &monitored})
+	titles, err := s.catalog.Titles(ctx, catalogapi.TitleFilter{Monitored: &monitored})
 	if err != nil {
 		return err
 	}
-	tasks := []searchTask{}
+	requests := []SearchRequest{}
 	for _, t := range titles {
-		episodes, wanted, err := s.deps.Catalog.Wanted(ctx, t.ID)
+		episodes, wanted, err := s.catalog.Wanted(ctx, t.ID)
 		if err != nil {
 			return err
 		}
 		if !wanted {
 			continue
 		}
-		files, err := s.deps.Library.FilesForTitle(ctx, t.ID)
+		files, err := s.library.FilesForTitle(ctx, t.ID)
 		if err != nil {
 			return err
 		}
@@ -81,41 +81,26 @@ func (s *SearchService) sweep(ctx context.Context, pick sweepPick) error {
 			return err
 		}
 		if t.Kind == domain.MediaKindSeries {
-			tasks = append(tasks, seasonSearches(t.ID, picked)...)
+			requests = append(requests, seasonSearches(t.ID, picked)...)
 		} else if movie {
-			tasks = append(tasks, searchTask{Title: t.ID, Trigger: api.TriggerAuto})
+			requests = append(requests, SearchRequest{Title: t.ID, Trigger: api.TriggerAuto})
 		}
 	}
-	return s.queueSpread(ctx, tasks)
+	return s.queue.spread(ctx, requests)
 }
 
 // seasonSearches batches episodes into one search per season.
-func seasonSearches(title domain.TitleID, episodes []catalogapi.Episode) []searchTask {
-	tasks := []searchTask{}
+func seasonSearches(title domain.TitleID, episodes []catalogapi.Episode) []SearchRequest {
+	requests := []SearchRequest{}
 	seasons := []int{}
 	for _, ep := range episodes {
 		i := slices.Index(seasons, ep.Season)
 		if i < 0 {
 			seasons = append(seasons, ep.Season)
-			tasks = append(tasks, searchTask{Title: title, Episodes: []domain.EpisodeID{}, Trigger: api.TriggerAuto})
-			i = len(tasks) - 1
+			requests = append(requests, SearchRequest{Title: title, Episodes: []domain.EpisodeID{}, Trigger: api.TriggerAuto})
+			i = len(requests) - 1
 		}
-		tasks[i].Episodes = append(tasks[i].Episodes, ep.ID)
+		requests[i].Episodes = append(requests[i].Episodes, ep.ID)
 	}
-	return tasks
-}
-
-// queueSpread queues searches MinSweepGap apart, so no indexer gets more than one query per IndexerQueryGap.
-func (s *SearchService) queueSpread(ctx context.Context, tasks []searchTask) error {
-	start := s.now().UTC()
-	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		at := start
-		for _, t := range tasks {
-			if err := queueSearchAt(ctx, s.deps.Jobs, t, at); err != nil {
-				return err
-			}
-			at = at.Add(MinSweepGap)
-		}
-		return nil
-	})
+	return requests
 }

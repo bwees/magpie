@@ -14,23 +14,21 @@ import (
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 	"magpie/internal/platform/db"
-	"magpie/internal/platform/jobs"
 	"magpie/internal/platform/parse"
 	"magpie/internal/platform/settings"
 
-	"github.com/mikestefanello/backlite"
-	"go.uber.org/fx"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/apperr"
 )
 
 var (
-	ErrSearchNotFound  = errors.New("acquisition: search not found")
-	ErrTitleNotFound   = errors.New("acquisition: title not found")
-	ErrInvalidSearch   = errors.New("acquisition: invalid search")
-	ErrReleaseNotFound = errors.New("acquisition: release not found in the search")
-	ErrReleaseRejected = errors.New("acquisition: the release was rejected; grab it with override")
-	ErrAlreadyGrabbed  = errors.New("acquisition: the release was already grabbed from this search")
+	ErrSearchNotFound  = apperr.New(apperr.KindNotFound, "search_not_found", "The search expired or never existed")
+	ErrTitleNotFound   = apperr.New(apperr.KindNotFound, "title_not_found", "No such title")
+	ErrInvalidSearch   = apperr.New(apperr.KindInvalid, "invalid_search", "the search is not valid")
+	ErrReleaseNotFound = apperr.New(apperr.KindNotFound, "release_not_found", "The release isn't in this search's results")
+	ErrReleaseRejected = apperr.New(apperr.KindConflict, "release_rejected", "The release was rejected; use Override to grab it anyway")
+	ErrAlreadyGrabbed  = apperr.New(apperr.KindConflict, "release_already_grabbed", "This release was already grabbed from this search")
 )
 
 // Messages shown for an indexer that FAILED or was SKIPPED.
@@ -40,35 +38,15 @@ const (
 	messageTimeout   = "No answer in %s"
 )
 
-// SearchRequest starts a search for a title, or for some of a series' episodes.
+// SearchRequest starts a search for a title, or for some of a series' episodes. It is also the job that does
+// this in the background.
 type SearchRequest struct {
-	Title    domain.TitleID
-	Episodes []domain.EpisodeID
-	Trigger  api.SearchTrigger
-	// Removed are downloads the user removed for this search; the specs don't count them as queued or recent.
-	Removed []domain.DownloadID
-}
-
-type SearchDeps struct {
-	fx.In
-
-	DB          *db.DB
-	Repo        *Repository
-	Quality     *QualityRepository
-	Catalog     catalogapi.Reader
-	Library     libraryapi.Reader
-	Prowlarr    Prowlarr
-	QBittorrent QBittorrent
-	Store       *settings.Store
-	Bus         *bus.Bus
-	Searches    *SearchRegistry
-	Jobs        searchJobs
-}
-
-// searchJobs queues the jobs searching starts: the automatic grab, more searches, some of them for later.
-type searchJobs interface {
-	jobs.Enqueuer
-	EnqueueTxAt(ctx context.Context, task backlite.Task, at time.Time) error
+	Title    domain.TitleID     `json:"title"`
+	Episodes []domain.EpisodeID `json:"episodes"`
+	Trigger  api.SearchTrigger  `json:"trigger"`
+	// Removed are downloads the user removed for this search, which may not be dropped yet; the specs don't
+	// count them as queued or recent.
+	Removed []domain.DownloadID `json:"removed,omitzero"`
 }
 
 // grabsOnItsOwn are the triggers whose searches grab without the user.
@@ -77,8 +55,19 @@ var grabsOnItsOwn = triggerSet{api.TriggerRSS, api.TriggerAuto, api.TriggerUserA
 // SearchService fans a search out to every indexer, decides each release as its indexer answers, and
 // keeps the results in memory for the result-cache time.
 type SearchService struct {
-	deps SearchDeps
-	now  func() time.Time
+	db          *db.DB
+	repo        *Repository
+	quality     *QualityRepository
+	catalog     catalogapi.Reader
+	library     libraryapi.Reader
+	prowlarr    Prowlarr
+	qbittorrent QBittorrent
+	store       *settings.Store
+	events      *gusset.Events
+	jobs        *gusset.Jobs
+	clock       *gusset.Clock
+	searches    *SearchRegistry
+	queue       *SearchQueue
 
 	life    context.Context
 	stop    context.CancelFunc
@@ -103,31 +92,34 @@ type indexerAnswer struct {
 	asked bool
 }
 
-func NewSearchService(deps SearchDeps) *SearchService {
+func NewSearchService(
+	d *db.DB, repo *Repository, quality *QualityRepository, catalog catalogapi.Reader, library libraryapi.Reader,
+	prowlarr Prowlarr, qbittorrent QBittorrent, store *settings.Store, events *gusset.Events, jobs *gusset.Jobs,
+	clock *gusset.Clock, searches *SearchRegistry, queue *SearchQueue,
+) *SearchService {
 	life, stop := context.WithCancel(context.Background())
 	return &SearchService{
-		deps:    deps,
-		now:     time.Now,
-		life:    life,
-		stop:    stop,
-		results: map[string]cachedResult{},
+		db: d, repo: repo, quality: quality, catalog: catalog, library: library, prowlarr: prowlarr, qbittorrent: qbittorrent,
+		store: store, events: events, jobs: jobs, clock: clock, searches: searches, queue: queue,
+		life: life, stop: stop, results: map[string]cachedResult{},
 	}
 }
 
-// Close cancels every search and waits for its indexer queries to return.
-func (s *SearchService) Close() {
+// OnStop cancels every search and waits for its indexer queries to return.
+func (s *SearchService) OnStop(context.Context) error {
 	s.stop()
-	for _, st := range s.deps.Searches.all() {
+	for _, st := range s.searches.all() {
 		st.stopTimers()
 	}
 	s.running.Wait()
+	return nil
 }
 
 func (s *SearchService) newSearch(req SearchRequest, in *decisionInput, options IndexerOptions) *search {
 	st := &search{
 		id:          domain.NewID[domain.SearchID](),
 		trigger:     req.Trigger,
-		startedAt:   s.now().UTC(),
+		startedAt:   s.clock.Now().UTC(),
 		input:       in,
 		cacheFor:    options.ResultCache.Std(),
 		keys:        map[releaseKey]bool{},
@@ -138,7 +130,7 @@ func (s *SearchService) newSearch(req SearchRequest, in *decisionInput, options 
 		st.settle = settleWaiting
 	}
 	st.ctx, st.cancel = context.WithCancel(s.life)
-	st.emit = func(e api.SearchResultsReceived) { s.deps.Bus.Emit(bus.EventOf(e)) }
+	st.emit = func(e api.SearchResultsReceived) { emit(context.WithoutCancel(s.life), s.events, e) }
 	return st
 }
 
@@ -147,7 +139,7 @@ func (s *SearchService) keep(st *search, options IndexerOptions) {
 	st.mu.Lock()
 	st.expiry = time.AfterFunc(searchRetention(options), func() { s.expire(st) })
 	st.mu.Unlock()
-	s.deps.Searches.add(st)
+	s.searches.add(st)
 }
 
 // Start records the search, publishes SearchStarted and asks every indexer whose caps cover the title's
@@ -158,15 +150,15 @@ func (s *SearchService) Start(ctx context.Context, req SearchRequest) (SearchSna
 	if err != nil {
 		return SearchSnapshot{}, err
 	}
-	options, err := IndexerOptionsKey.Get(ctx, s.deps.Store)
+	options, err := IndexerOptionsKey.Get(ctx, s.store)
 	if err != nil {
 		return SearchSnapshot{}, err
 	}
-	window, err := SettleWindowKey.Get(ctx, s.deps.Store)
+	window, err := SettleWindowKey.Get(ctx, s.store)
 	if err != nil {
 		return SearchSnapshot{}, err
 	}
-	indexers, err := s.deps.Repo.Indexers(ctx, false)
+	indexers, err := s.repo.Indexers(ctx, false)
 	if err != nil {
 		return SearchSnapshot{}, err
 	}
@@ -175,7 +167,7 @@ func (s *SearchService) Start(ctx context.Context, req SearchRequest) (SearchSna
 	names := []string{}
 	for _, ix := range indexers {
 		if ix.Caps.covers(target.Title.Kind) {
-			st.runs = append(st.runs, IndexerRun{Indexer: ix, Status: IndexerPending})
+			st.runs = append(st.runs, IndexerRun{Indexer: ix, Status: api.IndexerPending})
 			names = append(names, ix.Name)
 		}
 	}
@@ -188,11 +180,11 @@ func (s *SearchService) Start(ctx context.Context, req SearchRequest) (SearchSna
 		Interactive: req.Trigger == api.TriggerInteractive,
 		Indexers:    names,
 	}
-	err = s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		if err := insertSearch(s.deps.DB.Conn(ctx), started, st.startedAt); err != nil {
+	err = s.db.Write(ctx, func(ctx context.Context) error {
+		if err := insertSearch(s.db.Conn(ctx), started, st.startedAt); err != nil {
 			return err
 		}
-		return s.deps.Bus.Publish(ctx, bus.EventOf(started))
+		return s.events.Publish(ctx, started)
 	})
 	if err != nil {
 		st.cancel()
@@ -232,7 +224,7 @@ func (st *search) stepNow() searchStep {
 // follow does what a change to a search asked for.
 func (s *SearchService) follow(st *search, step searchStep) {
 	if step.settle {
-		if err := s.deps.Jobs.Enqueue(context.WithoutCancel(s.life), settleTask{Search: st.id}); err != nil {
+		if err := s.jobs.Enqueue(context.WithoutCancel(s.life), SettleSearch{Search: st.id}); err != nil {
 			slog.Error("queueing the automatic grab; the search completes without one", "search", st.id, "error", err)
 			s.follow(st, st.finishSettle(false))
 		}
@@ -243,19 +235,16 @@ func (s *SearchService) follow(st *search, step searchStep) {
 }
 
 func (s *SearchService) decisionInput(ctx context.Context, req SearchRequest) (*decisionInput, searchTarget, error) {
-	title, err := s.deps.Catalog.Title(ctx, req.Title)
-	if errors.Is(err, catalogapi.ErrNotFound) {
-		return nil, searchTarget{}, ErrTitleNotFound
-	}
+	title, err := s.catalog.Title(ctx, req.Title)
 	if err != nil {
-		return nil, searchTarget{}, err
+		return nil, searchTarget{}, titleGone(err)
 	}
 	target := searchTarget{Title: title}
-	in := &decisionInput{Trigger: req.Trigger, Now: s.now(), Title: title, Removed: req.Removed}
+	in := &decisionInput{Trigger: req.Trigger, Now: s.clock.Now(), Title: title, Removed: req.Removed}
 
 	if title.Kind == domain.MediaKindSeries {
-		if in.Episodes, err = s.deps.Catalog.Episodes(ctx, title.ID); err != nil {
-			return nil, searchTarget{}, err
+		if in.Episodes, err = s.catalog.Episodes(ctx, title.ID); err != nil {
+			return nil, searchTarget{}, titleGone(err)
 		}
 	}
 	if target.Episodes, err = pickEpisodes(in.Episodes, req.Episodes); err != nil {
@@ -266,49 +255,57 @@ func (s *SearchService) decisionInput(ctx context.Context, req SearchRequest) (*
 		return nil, searchTarget{}, err
 	}
 
-	if in.Profile, err = s.deps.Quality.TitleProfile(ctx, title); err != nil {
+	if in.Profile, err = s.quality.TitleProfile(ctx, title); err != nil {
 		return nil, searchTarget{}, err
 	}
-	upgrades, err := titleUpgradesEnabled(ctx, s.deps.Store, title)
+	upgrades, err := titleUpgradesEnabled(ctx, s.store, title)
 	if err != nil {
 		return nil, searchTarget{}, err
 	}
 	in.UpgradesDisabled = !upgrades
-	files, err := s.deps.Library.FilesForTitle(ctx, title.ID)
+	files, err := s.library.FilesForTitle(ctx, title.ID)
 	if err != nil {
 		return nil, searchTarget{}, err
 	}
 	in.Files = scoreFiles(files, title, in.Profile)
-	if in.Blocklist, err = s.deps.Repo.Blocklist(ctx, title.ID); err != nil {
+	if in.Blocklist, err = s.repo.Blocklist(ctx, title.ID); err != nil {
 		return nil, searchTarget{}, err
 	}
-	downloads, err := s.deps.Repo.titleDownloads(ctx, title.ID)
+	downloads, err := s.repo.titleDownloads(ctx, title.ID)
 	if err != nil {
 		return nil, searchTarget{}, err
 	}
 	in.Queue, in.History = in.grabsOf(downloads)
-	held, err := s.deps.Repo.PendingReleases(ctx, title.ID)
+	held, err := s.repo.PendingReleases(ctx, title.ID)
 	if err != nil {
 		return nil, searchTarget{}, err
 	}
 	in.Pending = pendingGrabs(held, title, in.Profile)
 	in.MaxScore = in.Profile.MaxAttainableScore()
-	delay, err := DefaultDelayKey.Get(ctx, s.deps.Store)
+	delay, err := DefaultDelayKey.Get(ctx, s.store)
 	if err != nil {
 		return nil, searchTarget{}, err
 	}
 	in.Delay = delay.Std()
-	if in.MaximumSize, err = MaximumSizeKey.Get(ctx, s.deps.Store); err != nil {
+	if in.MaximumSize, err = MaximumSizeKey.Get(ctx, s.store); err != nil {
 		return nil, searchTarget{}, err
 	}
 	in.FreeSpace = sync.OnceValues(s.freeSpace)
 	return in, target, nil
 }
 
+// titleGone is ErrTitleNotFound for a title that Catalog no longer has, also when it left while the search started.
+func titleGone(err error) error {
+	if errors.Is(err, catalogapi.ErrNotFound) {
+		return ErrTitleNotFound
+	}
+	return err
+}
+
 func (s *SearchService) wantedLanguages(ctx context.Context, title domain.TitleID) ([]domain.Language, error) {
-	wanted, err := s.deps.Catalog.WantedLanguages(ctx, title)
+	wanted, err := s.catalog.WantedLanguages(ctx, title)
 	if err != nil {
-		return nil, err
+		return nil, titleGone(err)
 	}
 	languages := make([]domain.Language, 0, len(wanted))
 	for _, w := range wanted {
@@ -323,7 +320,7 @@ func pickEpisodes(all []catalogapi.Episode, ids []domain.EpisodeID) ([]catalogap
 	for _, id := range ids {
 		i := slices.IndexFunc(all, func(ep catalogapi.Episode) bool { return ep.ID == id })
 		if i < 0 {
-			return nil, fmt.Errorf("%w: episode %s isn't part of the title", ErrInvalidSearch, id)
+			return nil, ErrInvalidSearch.With("episode %s isn't part of the title", id)
 		}
 		picked = append(picked, all[i])
 	}
@@ -363,7 +360,7 @@ func fileRelease(f libraryapi.MediaFile, kind domain.MediaKind) parse.Release {
 }
 
 func (s *SearchService) freeSpace() (int64, bool) {
-	free, err := s.deps.QBittorrent.FreeSpace(s.life)
+	free, err := s.qbittorrent.FreeSpace(s.life)
 	if err != nil {
 		slog.Warn("download disk free space unknown; skipping the free-space check", "error", err)
 		return 0, false
@@ -447,14 +444,14 @@ func (s *SearchService) query(st *search, ix Indexer, plans [][]TorznabQuery, ha
 
 func (s *SearchService) cachedSearch(st *search, ix Indexer, q TorznabQuery) (items []TorznabItem, asked bool, err error) {
 	key := fmt.Sprintf("%d|%s", ix.ProwlarrID, q.cacheKey())
-	now := s.now()
+	now := s.clock.Now()
 	s.mu.Lock()
 	cached, hit := s.results[key]
 	s.mu.Unlock()
 	if hit && now.Before(cached.expires) {
 		return cached.items, false, nil
 	}
-	items, err = s.deps.Prowlarr.Search(st.ctx, ix.ProwlarrID, q)
+	items, err = s.prowlarr.Search(st.ctx, ix.ProwlarrID, q)
 	if err != nil || st.cacheFor == 0 {
 		return items, true, err
 	}
@@ -482,31 +479,31 @@ func indexerErrorMessage(err error) string {
 // recordHealth writes an indexer's answer to its health; failure is "" for a good answer. Writes outlive
 // Close's cancel, which waits for them.
 func (s *SearchService) recordHealth(ix Indexer, failure string) {
-	err := s.deps.Repo.RecordIndexerAnswer(context.WithoutCancel(s.life), ix.ProwlarrID, failure, s.now().UTC())
+	err := s.repo.RecordIndexerAnswer(context.WithoutCancel(s.life), ix.ProwlarrID, failure, s.clock.Now().UTC())
 	if err != nil {
 		slog.Error("recording indexer health", "indexer", ix.Name, "error", err)
 	}
 }
 
 func (s *SearchService) publishCompleted(st *search, done api.SearchCompleted) {
-	if err := recordCompletion(context.WithoutCancel(s.life), s.deps.DB, s.deps.Bus, st, done, s.now().UTC()); err != nil {
+	if err := recordCompletion(context.WithoutCancel(s.life), s.db, s.events, st, done, s.clock.Now().UTC()); err != nil {
 		slog.Error("publishing SearchCompleted", "search", done.Search, "error", err)
 	}
 }
 
 // recordCompletion stores a search's counts and publishes SearchCompleted, unless the search is quiet.
-func recordCompletion(ctx context.Context, d *db.DB, b *bus.Bus, st *search, done api.SearchCompleted, at time.Time) error {
+func recordCompletion(ctx context.Context, d *db.DB, events *gusset.Events, st *search, done api.SearchCompleted, at time.Time) error {
 	return d.Write(ctx, func(ctx context.Context) error {
 		if err := completeSearch(d.Conn(ctx), done, at); err != nil || st.quiet {
 			return err
 		}
-		return b.Publish(ctx, bus.EventOf(done))
+		return events.Publish(ctx, done)
 	})
 }
 
 // Search returns a search's cached state. ErrSearchNotFound once it expired.
 func (s *SearchService) Search(id domain.SearchID) (SearchSnapshot, error) {
-	st, err := s.deps.Searches.find(id)
+	st, err := s.searches.find(id)
 	if err != nil {
 		return SearchSnapshot{}, err
 	}
@@ -515,7 +512,7 @@ func (s *SearchService) Search(id domain.SearchID) (SearchSnapshot, error) {
 
 // Cancel stops a search's in-flight queries; indexers that hadn't answered report FAILED. Its results stay cached.
 func (s *SearchService) Cancel(id domain.SearchID) error {
-	st, err := s.deps.Searches.find(id)
+	st, err := s.searches.find(id)
 	if err != nil {
 		return err
 	}
@@ -533,11 +530,11 @@ func (s *SearchService) expire(st *search) {
 	st.stopTimers()
 	s.cancel(st)
 	s.follow(st, st.finishSettle(false))
-	s.deps.Searches.remove(st.id)
+	s.searches.remove(st.id)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for key, cached := range s.results {
-		if !s.now().Before(cached.expires) {
+		if !s.clock.Now().Before(cached.expires) {
 			delete(s.results, key)
 		}
 	}

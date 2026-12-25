@@ -9,11 +9,11 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"testing"
 
 	"magpie/internal/domain"
+	"magpie/internal/platform/apptest"
 	"magpie/internal/transcode/api/agentproto"
 
 	"github.com/coder/websocket"
@@ -39,10 +39,8 @@ type fakeAgent struct {
 
 func connectAgent(h *harness, capability agentproto.Capability) *fakeAgent {
 	h.t.Helper()
-	server := httptest.NewServer(h.server.Mux)
-	h.t.Cleanup(server.Close)
-	a := &fakeAgent{t: h.t, id: domain.NewID[domain.AgentID](), server: server.URL}
-	conn, _, err := websocket.Dial(context.Background(), server.URL+agentproto.ControlPath, &websocket.DialOptions{HTTPHeader: a.headers()})
+	a := &fakeAgent{t: h.t, id: domain.NewID[domain.AgentID](), server: h.URL()}
+	conn, _, err := websocket.Dial(context.Background(), a.server+agentproto.ControlPath, &websocket.DialOptions{HTTPHeader: a.headers()})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -60,7 +58,7 @@ func connectAgent(h *harness, capability agentproto.Capability) *fakeAgent {
 
 func (a *fakeAgent) headers() http.Header {
 	header := http.Header{}
-	header.Set(agentproto.HeaderAuthorization, agentproto.BearerPrefix+flowAgentSecret)
+	header.Set(agentproto.HeaderAuthorization, agentproto.BearerPrefix+apptest.AgentSecret)
 	header.Set(agentproto.HeaderAgentID, string(a.id))
 	return header
 }

@@ -2,7 +2,6 @@ package flows_test
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -10,8 +9,6 @@ import (
 	"magpie/internal/platform/connections"
 	"magpie/internal/platform/health"
 	"magpie/internal/platform/settings"
-
-	"go.uber.org/fx"
 )
 
 const (
@@ -21,32 +18,23 @@ const (
 )
 
 func TestFirstRunGatesTheAPIUntilTheLocalAdminExists(t *testing.T) {
-	var reader identityapi.Reader
-	h := boot(t, fx.Populate(&reader))
-
+	h := boot(t)
 	for _, path := range []string{mePath, backupsPath} {
-		if rec := h.get(path); rec.Code != http.StatusConflict {
-			t.Errorf("%s before setup = %d, want 409", path, rec.Code)
-		}
+		h.admin.Fails("setup_required", http.MethodGet, path, nil)
 	}
 
 	h.signInAsAdmin()
 	for _, path := range []string{mePath, backupsPath, connectionsPath} {
-		if rec := h.get(path); rec.Code != http.StatusOK {
-			t.Errorf("%s as the local admin = %d, want 200: %s", path, rec.Code, rec.Body)
-		}
+		h.send[any](h.admin, http.StatusOK, http.MethodGet, path, nil)
 	}
 
-	rec := h.do(http.MethodPost, connectionsPath+"/tmdb/probe", connections.UpdateConnectionsRequest{TMDB: &settings.TMDBConnection{}})
-	var tested connections.ServiceHealthResponse
-	if err := json.NewDecoder(rec.Body).Decode(&tested); err != nil || rec.Code != http.StatusOK {
-		t.Fatalf("probe TMDB = %d, %v", rec.Code, err)
-	}
+	tested := h.send[connections.ServiceHealthResponse](h.admin, http.StatusOK, http.MethodPost, connectionsPath+"/tmdb/probe",
+		connections.UpdateConnectionsRequest{TMDB: &settings.TMDBConnection{}})
 	if tested.Status != health.StatusNotConfigured {
 		t.Errorf("unconfigured TMDB probes as %s, want %s", tested.Status, health.StatusNotConfigured)
 	}
 
-	admins, err := reader.Admins(context.Background())
+	admins, err := h.Get[identityapi.Reader]().Admins(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -16,7 +16,7 @@ func TestJobRepositoryMeetsTheContract(t *testing.T) {
 	contracttest.Run(t, func(t *testing.T, f contracttest.Fixture) api.Reader {
 		d := dbtest.Open(t, Migrations())
 		store := settings.NewStore(d)
-		err := d.Write(context.Background(), func(ctx context.Context) error { return seedReader(ctx, d, f) })
+		err := d.Write(context.Background(), func(ctx context.Context) error { return seedReader(ctx, d, store, f) })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -24,7 +24,7 @@ func TestJobRepositoryMeetsTheContract(t *testing.T) {
 	})
 }
 
-func seedReader(ctx context.Context, d *db.DB, f contracttest.Fixture) error {
+func seedReader(ctx context.Context, d *db.DB, store *settings.Store, f contracttest.Fixture) error {
 	holder := map[domain.JobID]domain.AgentID{}
 	for _, agent := range f.Agents {
 		row := agentRow{
@@ -59,5 +59,5 @@ func seedReader(ctx context.Context, d *db.DB, f contracttest.Fixture) error {
 	}
 	policy := policyKey.Default
 	policy.TargetCodec, policy.Preset, policy.CapsMbps = f.Target.Codec, f.Target.Preset, f.Target.CapsMbps
-	return policyKey.SetTx(ctx, policy)
+	return policyKey.Set(ctx, store, policy)
 }

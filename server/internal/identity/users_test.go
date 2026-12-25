@@ -3,6 +3,7 @@ package identity_test
 import (
 	"context"
 	"net/http"
+	"slices"
 	"testing"
 
 	"magpie/internal/domain"
@@ -64,7 +65,7 @@ func TestAdminChangesRoleAndToggles(t *testing.T) {
 	e := newEnv(t)
 	user, _ := e.requester(alice, alicePassword)
 
-	rec := e.patchUser(user.ID, identity.UpdateUserRequest{AutoApproveTV: ptr(true), ReportIssues: ptr(false)}, e.admin)
+	rec := e.patchUser(user.ID, identity.UserChange{AutoApproveTV: ptr(true), ReportIssues: ptr(false)}, e.admin)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("patch = %d: %s", rec.Code, rec.Body)
 	}
@@ -74,7 +75,7 @@ func TestAdminChangesRoleAndToggles(t *testing.T) {
 		t.Errorf("after patch = %+v, want %+v", got, want)
 	}
 
-	rec = e.patchUser(user.ID, identity.UpdateUserRequest{Role: ptr(api.RoleAdmin)}, e.admin)
+	rec = e.patchUser(user.ID, identity.UserChange{Role: ptr(api.RoleAdmin)}, e.admin)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("promote = %d: %s", rec.Code, rec.Body)
 	}
@@ -87,14 +88,14 @@ func TestUnknownRoleIsRejected(t *testing.T) {
 	e := newEnv(t)
 	user, _ := e.requester(alice, alicePassword)
 
-	if rec := e.patchUser(user.ID, identity.UpdateUserRequest{Role: ptr(api.Role("OWNER"))}, e.admin); rec.Code != http.StatusBadRequest {
-		t.Errorf("patch with role OWNER = %d, want 400", rec.Code)
+	if rec := e.patchUser(user.ID, identity.UserChange{Role: ptr(api.Role("OWNER"))}, e.admin); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("patch with role OWNER = %d, want 422", rec.Code)
 	}
 }
 
 func TestPatchingAnUnknownUserIsNotFound(t *testing.T) {
 	e := newEnv(t)
-	if rec := e.patchUser(domain.UserID("missing"), identity.UpdateUserRequest{Disabled: ptr(true)}, e.admin); rec.Code != http.StatusNotFound {
+	if rec := e.patchUser(domain.UserID("missing"), identity.UserChange{Disabled: ptr(true)}, e.admin); rec.Code != http.StatusNotFound {
 		t.Errorf("patch unknown user = %d, want 404", rec.Code)
 	}
 }
@@ -104,7 +105,7 @@ func TestTheLastAdminCannotBeDemotedOrDisabled(t *testing.T) {
 	e := newEnv(t)
 	admin := e.localAdmin()
 
-	for name, change := range map[string]identity.UpdateUserRequest{
+	for name, change := range map[string]identity.UserChange{
 		"demote":  {Role: ptr(api.RoleRequester)},
 		"disable": {Disabled: ptr(true)},
 	} {
@@ -113,8 +114,8 @@ func TestTheLastAdminCannotBeDemotedOrDisabled(t *testing.T) {
 			t.Errorf("%s the last admin = %d, want 409", name, rec.Code)
 			continue
 		}
-		if got := problemType(t, rec); got != string(identity.TypeLastAdmin) {
-			t.Errorf("%s type = %q, want %q", name, got, identity.TypeLastAdmin)
+		if got := problemCode(t, rec); got != identity.ErrLastAdmin.Code {
+			t.Errorf("%s code = %q, want %q", name, got, identity.ErrLastAdmin.Code)
 		}
 	}
 	if got := e.localAdmin(); got != admin {
@@ -126,11 +127,11 @@ func TestTheLocalAdminCannotBeChanged(t *testing.T) {
 	e := newEnv(t)
 	local := e.localAdmin()
 	promoted, cookie := e.requester(alice, alicePassword)
-	if rec := e.patchUser(promoted.ID, identity.UpdateUserRequest{Role: ptr(api.RoleAdmin)}, e.admin); rec.Code != http.StatusOK {
+	if rec := e.patchUser(promoted.ID, identity.UserChange{Role: ptr(api.RoleAdmin)}, e.admin); rec.Code != http.StatusOK {
 		t.Fatalf("promote = %d", rec.Code)
 	}
 
-	for name, change := range map[string]identity.UpdateUserRequest{
+	for name, change := range map[string]identity.UserChange{
 		"demote":  {Role: ptr(api.RoleRequester)},
 		"disable": {Disabled: ptr(true)},
 	} {
@@ -139,8 +140,8 @@ func TestTheLocalAdminCannotBeChanged(t *testing.T) {
 			t.Errorf("%s the local admin = %d, want 409", name, rec.Code)
 			continue
 		}
-		if got := problemType(t, rec); got != string(identity.TypeLocalAdminLocked) {
-			t.Errorf("%s type = %q, want %q", name, got, identity.TypeLocalAdminLocked)
+		if got := problemCode(t, rec); got != identity.ErrLocalAdminLocked.Code {
+			t.Errorf("%s code = %q, want %q", name, got, identity.ErrLocalAdminLocked.Code)
 		}
 	}
 }
@@ -148,16 +149,16 @@ func TestTheLocalAdminCannotBeChanged(t *testing.T) {
 func TestAdminsCannotChangeThemselves(t *testing.T) {
 	e := newEnv(t)
 	promoted, cookie := e.requester(alice, alicePassword)
-	if rec := e.patchUser(promoted.ID, identity.UpdateUserRequest{Role: ptr(api.RoleAdmin)}, e.admin); rec.Code != http.StatusOK {
+	if rec := e.patchUser(promoted.ID, identity.UserChange{Role: ptr(api.RoleAdmin)}, e.admin); rec.Code != http.StatusOK {
 		t.Fatalf("promote = %d", rec.Code)
 	}
 
-	rec := e.patchUser(promoted.ID, identity.UpdateUserRequest{Role: ptr(api.RoleRequester)}, cookie)
+	rec := e.patchUser(promoted.ID, identity.UserChange{Role: ptr(api.RoleRequester)}, cookie)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("demote yourself = %d, want 403", rec.Code)
 	}
-	if got := problemType(t, rec); got != string(identity.TypeOwnAccount) {
-		t.Errorf("type = %q, want %q", got, identity.TypeOwnAccount)
+	if got := problemCode(t, rec); got != identity.ErrOwnAccount.Code {
+		t.Errorf("code = %q, want %q", got, identity.ErrOwnAccount.Code)
 	}
 }
 
@@ -166,7 +167,7 @@ func TestRequestersCannotPatchTheirOwnToggles(t *testing.T) {
 	e := newEnv(t)
 	user, cookie := e.requester(alice, alicePassword)
 
-	rec := e.patchUser(user.ID, identity.UpdateUserRequest{AutoApproveMovies: ptr(true)}, cookie)
+	rec := e.patchUser(user.ID, identity.UserChange{AutoApproveMovies: ptr(true)}, cookie)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("requester patching themselves = %d, want 403", rec.Code)
 	}
@@ -182,7 +183,7 @@ func TestDisablingAUserDeletesTheirSessions(t *testing.T) {
 	second := e.signInJellyfin(aliceName, alicePassword)
 	_, other := e.requester(bob, bobPassword)
 
-	if rec := e.patchUser(user.ID, identity.UpdateUserRequest{Disabled: ptr(true)}, e.admin); rec.Code != http.StatusOK {
+	if rec := e.patchUser(user.ID, identity.UserChange{Disabled: ptr(true)}, e.admin); rec.Code != http.StatusOK {
 		t.Fatalf("disable = %d: %s", rec.Code, rec.Body)
 	}
 
@@ -196,6 +197,38 @@ func TestDisablingAUserDeletesTheirSessions(t *testing.T) {
 	}
 	if rec := e.do(http.MethodGet, pathMe, nil, other); rec.Code != http.StatusOK {
 		t.Errorf("another user's session = %d, want 200", rec.Code)
+	}
+}
+
+func TestASessionOfADisabledUserDoesNotWork(t *testing.T) {
+	e := newEnv(t)
+	user, cookie := e.requester(alice, alicePassword)
+	err := e.db.Write(context.Background(), func(ctx context.Context) error {
+		return e.db.Conn(ctx).Table(identityUsersTable).Where("id = ?", user.ID).Update("disabled", true).Error
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if rec := e.do(http.MethodGet, pathMe, nil, cookie); rec.Code != http.StatusUnauthorized {
+		t.Errorf("me = %d, want 401", rec.Code)
+	}
+}
+
+func TestEachChangeOfTheAccessIsPublished(t *testing.T) {
+	e := newEnv(t)
+	user, _ := e.requester(alice, alicePassword)
+
+	changes := []identity.UserChange{{Role: ptr(api.RoleAdmin)}, {ManageFiles: ptr(true)}, {Disabled: ptr(true)}}
+	for _, change := range append(changes, changes...) { // the second time changes nothing
+		if rec := e.patchUser(user.ID, change, e.admin); rec.Code != http.StatusOK {
+			t.Fatalf("patch = %d: %s", rec.Code, rec.Body)
+		}
+	}
+
+	want := slices.Repeat([]api.AccessChanged{{User: user.ID}}, len(changes))
+	if got := e.app.Events[api.AccessChanged](); !slices.Equal(got, want) {
+		t.Errorf("AccessChanged = %v, want %v", got, want)
 	}
 }
 

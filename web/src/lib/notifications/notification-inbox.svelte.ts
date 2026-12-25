@@ -123,7 +123,7 @@ export class NotificationInbox {
 		const refresh = () => void this.refresh();
 		const stops = [
 			live.on(NotificationEvent.CREATED, (message) => {
-				onCreated?.(message.data as NotificationCreated);
+				onCreated?.(message.data);
 				refresh();
 			}),
 			live.on(LiveEventType.ATTENTION_CHANGED, () => void this.refresh(true)),
