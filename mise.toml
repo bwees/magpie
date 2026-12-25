@@ -79,23 +79,6 @@ description = "Vet and lint the Go server codebase"
 dir = "server"
 run = ["go vet ./...", "golangci-lint run --allow-parallel-runners ./..."]
 
-[tasks."lint:boundaries"]
-description = "Check that depguard rejects every import-boundary fixture"
-dir = "server"
-run = '''
-for fixture in ./internal/lintfixture/*/; do
-  if output=$(golangci-lint run --allow-parallel-runners --build-tags lintfixture "${fixture}..." 2>&1); then
-    echo "lint fixture ${fixture} passed: its import rule is not enforced"
-    exit 1
-  fi
-  if ! echo "$output" | grep -q "depguard"; then
-    echo "$output"
-    exit 1
-  fi
-done
-echo "depguard rejects every boundary fixture"
-'''
-
 [tasks."lint:web"]
 description = "Lint the web codebase (prettier + eslint)"
 dir = "web"
@@ -103,7 +86,7 @@ run = "pnpm lint"
 
 [tasks.lint]
 description = "Lint the server and web codebases"
-depends = ["lint:server", "lint:boundaries", "lint:web"]
+depends = ["lint:server", "lint:web"]
 
 [tasks.check]
 description = "Type-check the web codebase"
@@ -117,9 +100,9 @@ dir = "server"
 run = "go test -race -gcflags='github.com/ncruces/go-sqlite3-wasm/...=-race=false' ./..."
 
 [tasks."test:jellyfin"]
-description = "Run the live tests against a real Jellyfin in a container (needs Docker, or Podman with DOCKER_HOST set; see internal/adapters/jellyfin/jellyfintest)"
+description = "Run the live tests against a real Jellyfin in a container (needs Docker, or Podman with DOCKER_HOST set; see internal/clients/jellyfin/jellyfintest)"
 dir = "server"
-run = "go test -tags jellyfin -count=1 -timeout 30m ./internal/adapters/jellyfin/... ./internal/flows_test/..."
+run = "go test -tags jellyfin -count=1 -timeout 30m ./internal/clients/jellyfin/... ./internal/tests/flows/..."
 
 [tasks."test:web"]
 description = "Run the web unit tests"

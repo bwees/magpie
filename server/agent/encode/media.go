@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"magpie/internal/platform/streamtime"
+	"magpie/internal/utils/streamtime"
 )
 
 // ffprobe codec_type values.

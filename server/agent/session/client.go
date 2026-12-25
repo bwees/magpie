@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"magpie/internal/agentproto"
 	"magpie/internal/domain"
-	"magpie/internal/transcode/api/agentproto"
 
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
@@ -453,7 +453,7 @@ func (c *Client) retest(ctx context.Context, deviceID string) []agentproto.Devic
 	version := c.opts.Prober.FFmpegVersion(ctx)
 	devices := c.opts.Prober.Probe(ctx, deviceID)
 	for _, device := range devices {
-		var passed []agentproto.Capability
+		var passed []domain.Capability
 		for _, result := range device.Capabilities {
 			if result.OK {
 				passed = append(passed, result.Capability)

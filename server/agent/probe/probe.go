@@ -14,7 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"magpie/internal/transcode/api/agentproto"
+	"magpie/internal/agentproto"
+	"magpie/internal/domain"
 )
 
 const (
@@ -43,19 +44,19 @@ const (
 	sampleH2648  sample = "h264.mkv"
 )
 
-var decodeSamples = map[agentproto.Capability]sample{
-	agentproto.CapDecH2648:  sampleH2648,
-	agentproto.CapDecHEVC10: sampleHEVC10,
+var decodeSamples = map[domain.Capability]sample{
+	domain.CapDecH2648:  sampleH2648,
+	domain.CapDecHEVC10: sampleHEVC10,
 }
 
 // Capabilities lists every tested capability in report order.
-var Capabilities = []agentproto.Capability{
-	agentproto.CapEncHEVC10,
-	agentproto.CapEncAV110,
-	agentproto.CapDecH2648,
-	agentproto.CapDecHEVC10,
-	agentproto.CapPipelineHEVC10,
-	agentproto.CapWhisperVulkan,
+var Capabilities = []domain.Capability{
+	domain.CapEncHEVC10,
+	domain.CapEncAV110,
+	domain.CapDecH2648,
+	domain.CapDecHEVC10,
+	domain.CapPipelineHEVC10,
+	domain.CapWhisperVulkan,
 }
 
 type Prober struct {
@@ -128,17 +129,17 @@ func (p *Prober) test(ctx context.Context, device agentproto.DeviceReport, sampl
 	for _, capability := range Capabilities {
 		var outcome result
 		switch capability {
-		case agentproto.CapEncHEVC10, agentproto.CapEncAV110:
+		case domain.CapEncHEVC10, domain.CapEncAV110:
 			outcome = p.check(ctx, commands.encode(device.DeviceID, commands.encoders[capability]))
-		case agentproto.CapDecH2648, agentproto.CapDecHEVC10:
+		case domain.CapDecH2648, domain.CapDecHEVC10:
 			outcome = p.withSample(samples, decodeSamples[capability], func(path string) result {
 				return p.checkDecode(ctx, commands.decode(device.DeviceID, path))
 			})
-		case agentproto.CapPipelineHEVC10:
+		case domain.CapPipelineHEVC10:
 			outcome = p.withSample(samples, sampleHEVC10, func(path string) result {
 				return p.checkDecode(ctx, commands.pipeline(device.DeviceID, path))
 			})
-		case agentproto.CapWhisperVulkan:
+		case domain.CapWhisperVulkan:
 			outcome = result{err: whisperErr}
 			if whisperErr == "" {
 				outcome = p.check(ctx, vulkanArgs(device))
@@ -161,7 +162,7 @@ func (p *Prober) testCPU(ctx context.Context, whisperErr string) []agentproto.Ca
 		outcome := result{err: errCPUOnlyEncodes}
 		if name, ok := cpuEncoders[capability]; ok {
 			outcome = p.check(ctx, cpuEncodeArgs(name))
-		} else if capability == agentproto.CapWhisperVulkan {
+		} else if capability == domain.CapWhisperVulkan {
 			outcome = result{err: whisperErr}
 		}
 		results = append(results, agentproto.CapabilityResult{Capability: capability, OK: outcome.err == "", Error: outcome.err})

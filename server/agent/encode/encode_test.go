@@ -10,7 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"magpie/internal/transcode/api/agentproto"
+	"magpie/internal/agentproto"
+	"magpie/internal/domain"
 )
 
 var errExit = errors.New("exit status 1")
@@ -79,7 +80,7 @@ func containsAll(line string, fragments []string) bool {
 	return true
 }
 
-func device(vendor agentproto.Vendor, id string, passed ...agentproto.Capability) agentproto.DeviceReport {
+func device(vendor agentproto.Vendor, id string, passed ...domain.Capability) agentproto.DeviceReport {
 	d := agentproto.DeviceReport{DeviceID: id, Vendor: vendor}
 	for _, c := range passed {
 		d.Capabilities = append(d.Capabilities, agentproto.CapabilityResult{Capability: c, OK: true})
@@ -109,7 +110,7 @@ func job(d agentproto.DeviceReport, encoder string, src Media) Job {
 	}
 }
 
-var nvidiaFull = device(agentproto.VendorNVIDIA, "cuda:1", agentproto.CapEncHEVC10, agentproto.CapDecH2648, agentproto.CapDecHEVC10, agentproto.CapPipelineHEVC10)
+var nvidiaFull = device(agentproto.VendorNVIDIA, "cuda:1", domain.CapEncHEVC10, domain.CapDecH2648, domain.CapDecHEVC10, domain.CapPipelineHEVC10)
 
 func TestArgsRunTheWholeEncodeOnTheGPU(t *testing.T) {
 	j := job(nvidiaFull, "hevc_nvenc", source("h264", "yuv420p"))
@@ -139,7 +140,7 @@ func TestArgsDecodeH264TenBitOnTheCPU(t *testing.T) {
 		{agentproto.VendorAMD, "/dev/dri/renderD129", "hevc_vaapi", "-vf format=p010le,hwupload"},
 	} {
 		t.Run(string(tt.vendor), func(t *testing.T) {
-			d := device(tt.vendor, tt.id, agentproto.CapEncHEVC10, agentproto.CapDecH2648, agentproto.CapPipelineHEVC10)
+			d := device(tt.vendor, tt.id, domain.CapEncHEVC10, domain.CapDecH2648, domain.CapPipelineHEVC10)
 			j := job(d, tt.encoder, source("h264", "yuv420p10le"))
 
 			if HardwareDecode(j) {
@@ -154,7 +155,7 @@ func TestArgsDecodeH264TenBitOnTheCPU(t *testing.T) {
 }
 
 func TestArgsForTheCPUEncoder(t *testing.T) {
-	j := job(device(agentproto.VendorCPU, "cpu", agentproto.CapEncHEVC10), "libx265", source("h264", "yuv420p"))
+	j := job(device(agentproto.VendorCPU, "cpu", domain.CapEncHEVC10), "libx265", source("h264", "yuv420p"))
 
 	got := strings.Join(Args(j, HardwareDecode(j)), " ")
 
@@ -216,7 +217,7 @@ func TestProgressCountsFramesWhenFFmpegHasNoOutputTime(t *testing.T) {
 		{program: DefaultFFmpeg, lines: []string{"frame=" + strconv.Itoa(halfOfAnHourAt23976), "out_time_us=N/A", "speed=3x"}},
 	}}
 	e := &Encoder{Runner: runner, FFmpeg: DefaultFFmpeg, FFprobe: DefaultFFprobe}
-	j := job(device(agentproto.VendorCPU, "cpu", agentproto.CapEncHEVC10), "libx265", source("h264", "yuv420p"))
+	j := job(device(agentproto.VendorCPU, "cpu", domain.CapEncHEVC10), "libx265", source("h264", "yuv420p"))
 	var fraction float64
 	j.Progress = func(f, _ float64) { fraction = f }
 
@@ -312,7 +313,7 @@ func TestCheckArgsDecodeTheOutputOnTheGPU(t *testing.T) {
 		{agentproto.VendorAMD, "/dev/dri/renderD129", "hevc_vaapi", "-init_hw_device vaapi=va:/dev/dri/renderD129 -filter_hw_device va -hwaccel vaapi -hwaccel_output_format vaapi"},
 	} {
 		t.Run(string(tt.vendor), func(t *testing.T) {
-			j := job(device(tt.vendor, tt.id, agentproto.CapEncHEVC10, agentproto.CapDecHEVC10), tt.encoder, source("h264", "yuv420p10le"))
+			j := job(device(tt.vendor, tt.id, domain.CapEncHEVC10, domain.CapDecHEVC10), tt.encoder, source("h264", "yuv420p10le"))
 
 			if !HardwareCheck(j) {
 				t.Fatal("a device that decodes HEVC 10-bit checks the HEVC 10-bit output itself, whatever the source")
@@ -328,12 +329,12 @@ func TestCheckArgsDecodeTheOutputOnTheGPU(t *testing.T) {
 }
 
 func TestCheckArgsDecodeOnTheCPUWithoutTheDecodeTest(t *testing.T) {
-	av1 := job(device(agentproto.VendorNVIDIA, "cuda:0", agentproto.CapEncAV110, agentproto.CapDecHEVC10), "av1_nvenc", source("hevc", "yuv420p10le"))
+	av1 := job(device(agentproto.VendorNVIDIA, "cuda:0", domain.CapEncAV110, domain.CapDecHEVC10), "av1_nvenc", source("hevc", "yuv420p10le"))
 	av1.Spec.Transcode.Codec = "av1"
 	for name, j := range map[string]Job{
-		"decode test failed": job(device(agentproto.VendorAMD, "/dev/dri/renderD128", agentproto.CapEncHEVC10), "hevc_vaapi", source("hevc", "yuv420p10le")),
+		"decode test failed": job(device(agentproto.VendorAMD, "/dev/dri/renderD128", domain.CapEncHEVC10), "hevc_vaapi", source("hevc", "yuv420p10le")),
 		"no AV1 decode test": av1,
-		"CPU encoder":        job(device(agentproto.VendorCPU, "cpu", agentproto.CapEncHEVC10, agentproto.CapDecHEVC10), "libx265", source("h264", "yuv420p")),
+		"CPU encoder":        job(device(agentproto.VendorCPU, "cpu", domain.CapEncHEVC10, domain.CapDecHEVC10), "libx265", source("h264", "yuv420p")),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if HardwareCheck(j) {

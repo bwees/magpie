@@ -460,8 +460,8 @@ export type NotificationListResponse = {
     notifications: NotificationResponse[];
     unreadCount: number;
 };
-export type Stage = "REQUESTED" | "SEARCHING" | "DOWNLOADING" | "IMPORTING" | "AVAILABLE";
-export type StepState = "NONE" | "QUEUED" | "RUNNING" | "DONE" | "FAILED" | "SKIPPED";
+export type PipelineStage = "REQUESTED" | "SEARCHING" | "DOWNLOADING" | "IMPORTING" | "AVAILABLE";
+export type PipelineStepState = "NONE" | "QUEUED" | "RUNNING" | "DONE" | "FAILED" | "SKIPPED";
 export type PipelineStepResponse = {
     agentId: string | null;
     at: string | null;
@@ -472,7 +472,7 @@ export type PipelineStepResponse = {
     release: string;
     secondsLeft: number | null;
     speedBps: number | null;
-    state: StepState;
+    state: PipelineStepState;
 };
 export type PipelineStepsResponse = {
     download: PipelineStepResponse;
@@ -493,7 +493,7 @@ export type PipelineRowResponse = {
     "number": number;
     requestId: string | null;
     season: number;
-    stage: Stage;
+    stage: PipelineStage;
     steps: PipelineStepsResponse;
     subs?: SubsChipResponse;
     titleId: string;
@@ -998,13 +998,13 @@ export type BackupResponse = {
 export type RestoreResponse = {
     restarting: boolean;
 };
-export type Service = "TMDB" | "QBITTORRENT" | "PROWLARR" | "JELLYFIN" | "OPENSUBTITLES";
+export type ExternalService = "TMDB" | "QBITTORRENT" | "PROWLARR" | "JELLYFIN" | "OPENSUBTITLES";
 export type HealthStatus = "UNKNOWN" | "HEALTHY" | "UNHEALTHY" | "NOT_CONFIGURED";
 export type ServiceHealthResponse = {
     checkedAt?: string;
     detail: string;
     error: string;
-    service: Service;
+    service: ExternalService;
     status: HealthStatus;
     version: string;
 };
@@ -1250,10 +1250,10 @@ export type MigrationDecisionRequest = {
 export type MigrationSkipQueueRequest = {
     queue: ReviewQueue;
 };
-export type Status = "PENDING" | "APPROVED" | "PROCESSING" | "PARTIALLY_AVAILABLE" | "AVAILABLE" | "DECLINED" | "FAILED";
+export type RequestStatus = "PENDING" | "APPROVED" | "PROCESSING" | "PARTIALLY_AVAILABLE" | "AVAILABLE" | "DECLINED" | "FAILED";
 export type StatusCountResponse = {
     count: number;
-    status: Status;
+    status: RequestStatus;
 };
 export type RequesterResponse = {
     displayName: string;
@@ -1272,7 +1272,7 @@ export type RequestResponse = {
     requester: RequesterResponse;
     scope: string;
     seasons: number[];
-    status: Status;
+    status: RequestStatus;
     titleId: string | null;
     tmdbId: number;
     totalItems: number;
@@ -1358,14 +1358,14 @@ export type DeclineRequestRequest = {
     reason?: string;
 };
 export type MissingReason = "NO_MATCH" | "QUOTA_EXHAUSTED" | "WHISPER_FAILED" | "NOT_ORIGINAL_LANGUAGE";
-export type Source = "EMBEDDED" | "RELEASE" | "PROVIDER" | "WHISPER";
+export type SubtitleSource = "EMBEDDED" | "RELEASE" | "PROVIDER" | "WHISPER";
 export type CoverageStatus = "SATISFIED" | "PENDING" | "MISSING";
 export type CoverageResponse = {
     forced: boolean;
     language: string;
     nextAttemptAt?: string;
     reason?: MissingReason;
-    source?: Source;
+    source?: SubtitleSource;
     status: CoverageStatus;
     waitingForQuota: boolean;
     waitingForWhisper: boolean;
@@ -1379,7 +1379,7 @@ export type SubtitleResponse = {
     releaseName: string;
     score?: number;
     sdh: boolean;
-    source: Source;
+    source: SubtitleSource;
     syncOffsetMs?: number;
     synced: boolean;
     upgradeUntil?: string;
@@ -1528,7 +1528,7 @@ export type EncoderCalibrationResponse = {
     };
     qualityArg: string;
 };
-export type Preset = "ARCHIVE" | "HIGH" | "BALANCED" | "SMALL";
+export type TranscodePreset = "ARCHIVE" | "HIGH" | "BALANCED" | "SMALL";
 export type TranscodeSettingsResponse = {
     bitrateCapsMbps: {
         [key: string]: number;
@@ -1541,7 +1541,7 @@ export type TranscodeSettingsResponse = {
     encoders: EncoderCalibrationResponse[];
     lowBitratePct: number;
     minSavingPct: number;
-    preset: Preset;
+    preset: TranscodePreset;
     skipAlreadyTarget: boolean;
     skipLowBitrate: boolean;
     targetCodec: TargetCodec;
@@ -1558,7 +1558,7 @@ export type UpdateTranscodeSettingsRequest = {
     };
     lowBitratePct: number;
     minSavingPct: number;
-    preset: Preset;
+    preset: TranscodePreset;
     skipAlreadyTarget: boolean;
     skipLowBitrate: boolean;
     targetCodec: TargetCodec;
@@ -1906,7 +1906,7 @@ export type MigrationProgressed = {
 export type ServiceHealthChanged = {
     error: string;
     healthy: boolean;
-    service: Service;
+    service: ExternalService;
 };
 export type RequestApproved = {
     approvedBy: string;
@@ -1953,7 +1953,7 @@ export type SubtitleAdded = {
     mediaFile: string;
     replaces: boolean;
     sdh: boolean;
-    source: Source;
+    source: SubtitleSource;
     synced: boolean;
     title: string;
 };
@@ -4180,7 +4180,7 @@ export function searchMigrationTitle(kind: MediaKind, q: string, opts?: Oazapfts
  * Requests the viewer may see, newest first: their own unless they may view others'
  */
 export function listRequests({ status, userId, titleId, count }: {
-    status?: Status[];
+    status?: RequestStatus[];
     userId?: string;
     titleId?: string;
     count?: boolean;

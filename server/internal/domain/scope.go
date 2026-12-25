@@ -1,6 +1,8 @@
 package domain
 
-import "github.com/bwees/gusset/apperr"
+import (
+	"github.com/bwees/gusset/apperr"
+)
 
 // ErrInvalidScope: a StorageScope names no title, or no part of a series.
 var ErrInvalidScope = apperr.New(apperr.KindInvalid, "invalid_scope", "the storage scope is not valid")

@@ -3,7 +3,8 @@ package probe
 import (
 	"strings"
 
-	"magpie/internal/transcode/api/agentproto"
+	"magpie/internal/agentproto"
+	"magpie/internal/domain"
 )
 
 // ffmpeg arguments for the test encodes. Every test reads a short synthetic clip and writes to the null
@@ -82,7 +83,7 @@ func encoder(name string) []string {
 
 // vendorCommands builds each capability test for one hardware path.
 type vendorCommands struct {
-	encoders map[agentproto.Capability]string
+	encoders map[domain.Capability]string
 	// encode feeds software 10-bit frames to the hardware encoder.
 	encode func(device, encoder string) []string
 	// decode decodes a sample on the GPU, keeping frames on the device.
@@ -102,9 +103,9 @@ func cudaIndex(device string) string {
 }
 
 var nvidiaCommands = vendorCommands{
-	encoders: map[agentproto.Capability]string{
-		agentproto.CapEncHEVC10: encoderHEVCNVENC,
-		agentproto.CapEncAV110:  encoderAV1NVENC,
+	encoders: map[domain.Capability]string{
+		domain.CapEncHEVC10: encoderHEVCNVENC,
+		domain.CapEncAV110:  encoderAV1NVENC,
 	},
 	encode: func(device, name string) []string {
 		return args(baseArgs(), testInput(), []string{"-vf", "format=" + tenBitSoftware}, encoder(name),
@@ -129,9 +130,9 @@ func nvidiaInit(device string) []string {
 
 // Intel uses QSV on top of a VA-API device opened on its render node.
 var intelCommands = vendorCommands{
-	encoders: map[agentproto.Capability]string{
-		agentproto.CapEncHEVC10: encoderHEVCQSV,
-		agentproto.CapEncAV110:  encoderAV1QSV,
+	encoders: map[domain.Capability]string{
+		domain.CapEncHEVC10: encoderHEVCQSV,
+		domain.CapEncAV110:  encoderAV1QSV,
 	},
 	encode: func(device, name string) []string {
 		upload := "format=" + tenBitSoftware + ",hwupload=extra_hw_frames=" + qsvUploadFrames
@@ -161,9 +162,9 @@ func qsvDecode() []string {
 
 // AMD on Linux uses VA-API through Mesa.
 var amdCommands = vendorCommands{
-	encoders: map[agentproto.Capability]string{
-		agentproto.CapEncHEVC10: encoderHEVCVAAPI,
-		agentproto.CapEncAV110:  encoderAV1VAAPI,
+	encoders: map[domain.Capability]string{
+		domain.CapEncHEVC10: encoderHEVCVAAPI,
+		domain.CapEncAV110:  encoderAV1VAAPI,
 	},
 	encode: func(device, name string) []string {
 		upload := "format=" + tenBitSoftware + ",hwupload"
@@ -207,9 +208,9 @@ func vulkanArgs(report agentproto.DeviceReport) []string {
 
 const encoderSVTAV1 = "libsvtav1"
 
-var cpuEncoders = map[agentproto.Capability]string{
-	agentproto.CapEncHEVC10: encoderLibx265,
-	agentproto.CapEncAV110:  encoderSVTAV1,
+var cpuEncoders = map[domain.Capability]string{
+	domain.CapEncHEVC10: encoderLibx265,
+	domain.CapEncAV110:  encoderSVTAV1,
 }
 
 // cpuEncodeArgs encodes the test clip at 10-bit with a software encoder.

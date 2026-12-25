@@ -12,7 +12,8 @@ import (
 	"strconv"
 	"strings"
 
-	"magpie/internal/transcode/api/agentproto"
+	"magpie/internal/agentproto"
+	"magpie/internal/domain"
 )
 
 const (
@@ -106,17 +107,17 @@ var pipelines = map[agentproto.Vendor]pipeline{
 }
 
 // decodeCapability is the capability a device must have passed to decode a video itself.
-func decodeCapability(codec string, depth int) (agentproto.Capability, bool) {
+func decodeCapability(codec string, depth int) (domain.Capability, bool) {
 	switch {
 	case codec == "h264" && depth == eightBit:
-		return agentproto.CapDecH2648, true
+		return domain.CapDecH2648, true
 	case codec == "hevc" && depth <= tenBit:
-		return agentproto.CapDecHEVC10, true
+		return domain.CapDecHEVC10, true
 	}
 	return "", false
 }
 
-func passed(device agentproto.DeviceReport, c agentproto.Capability) bool {
+func passed(device agentproto.DeviceReport, c domain.Capability) bool {
 	return slices.ContainsFunc(device.Capabilities, func(r agentproto.CapabilityResult) bool { return r.Capability == c && r.OK })
 }
 
@@ -131,7 +132,7 @@ func HardwareDecode(job Job) bool {
 		return false
 	}
 	needs, ok := decodeCapability(video.Codec, video.BitDepth())
-	return ok && passed(job.Device, needs) && passed(job.Device, agentproto.CapPipelineHEVC10)
+	return ok && passed(job.Device, needs) && passed(job.Device, domain.CapPipelineHEVC10)
 }
 
 // Args builds the ffmpeg command line of the encode. hardwareDecode keeps frames on the GPU; otherwise

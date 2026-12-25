@@ -21,8 +21,8 @@ import (
 	"magpie/agent/encode"
 	"magpie/agent/transfer"
 	"magpie/agent/whisper"
+	"magpie/internal/agentproto"
 	"magpie/internal/domain"
-	"magpie/internal/transcode/api/agentproto"
 )
 
 const (
@@ -51,9 +51,9 @@ const (
 )
 
 // encodeCapability is what a device must have passed to encode each target codec.
-var encodeCapability = map[string]agentproto.Capability{
-	"hevc": agentproto.CapEncHEVC10,
-	"av1":  agentproto.CapEncAV110,
+var encodeCapability = map[string]domain.Capability{
+	"hevc": domain.CapEncHEVC10,
+	"av1":  domain.CapEncAV110,
 }
 
 // Sender delivers a frame to the server on the control channel.
@@ -230,12 +230,12 @@ func (m *Manager) Offer(offer agentproto.JobOffer) (bool, agentproto.RejectReaso
 }
 
 // needs is the capability the job's device must have passed; ok is false for a spec the agent can't run.
-func needs(spec agentproto.JobSpec) (agentproto.Capability, bool) {
+func needs(spec agentproto.JobSpec) (domain.Capability, bool) {
 	switch {
 	case spec.Kind == agentproto.KindTranscode && spec.Transcode != nil:
 		return encodeCapability[spec.Transcode.Codec], true
 	case spec.Kind == agentproto.KindWhisper && spec.Whisper != nil:
-		return agentproto.CapWhisperVulkan, true
+		return domain.CapWhisperVulkan, true
 	}
 	return "", false
 }

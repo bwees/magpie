@@ -17,7 +17,7 @@ import (
 	"magpie/agent/session"
 	"magpie/agent/transfer"
 	"magpie/agent/whisper"
-	"magpie/internal/transcode/api/agentproto"
+	"magpie/internal/agentproto"
 
 	"golang.org/x/sys/unix"
 )

@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"magpie/agent/encode"
-	"magpie/internal/platform/srt"
-	"magpie/internal/transcode/api/agentproto"
+	"magpie/internal/agentproto"
+	"magpie/internal/utils/srt"
 )
 
 const (

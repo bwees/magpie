@@ -15,7 +15,8 @@ import (
 	"testing/fstest"
 	"time"
 
-	"magpie/internal/transcode/api/agentproto"
+	"magpie/internal/agentproto"
+	"magpie/internal/domain"
 )
 
 var update = flag.Bool("update", false, "rewrite testdata/commands.golden")
@@ -116,7 +117,7 @@ func TestTheCPUDeviceRunsWhisperWhenWhisperCppRuns(t *testing.T) {
 
 		reports := p.Probe(context.Background(), "")
 
-		if got := capability(t, reports[0], agentproto.CapWhisperVulkan); got.OK != whisperRuns {
+		if got := capability(t, reports[0], domain.CapWhisperVulkan); got.OK != whisperRuns {
 			t.Errorf("whisper.cpp runs = %v: Whisper = %+v", whisperRuns, got)
 		}
 	}
@@ -135,13 +136,13 @@ func TestTheCPUDeviceTestsOnlyTheSoftwareEncoders(t *testing.T) {
 	if len(reports) != 1 || reports[0].DeviceID != CPUDeviceID || reports[0].Vendor != agentproto.VendorCPU {
 		t.Fatalf("reports = %+v, want the CPU device alone", reports)
 	}
-	if hevc := capability(t, reports[0], agentproto.CapEncHEVC10); !hevc.OK {
+	if hevc := capability(t, reports[0], domain.CapEncHEVC10); !hevc.OK {
 		t.Errorf("HEVC = %+v", hevc)
 	}
-	if av1 := capability(t, reports[0], agentproto.CapEncAV110); av1.OK || av1.Error != "Unknown encoder 'libsvtav1'" {
+	if av1 := capability(t, reports[0], domain.CapEncAV110); av1.OK || av1.Error != "Unknown encoder 'libsvtav1'" {
 		t.Errorf("AV1 = %+v", av1)
 	}
-	if dec := capability(t, reports[0], agentproto.CapDecHEVC10); dec.OK {
+	if dec := capability(t, reports[0], domain.CapDecHEVC10); dec.OK {
 		t.Errorf("decode = %+v, want not tested", dec)
 	}
 	if calls := strings.Join(runner.calls, "\n"); !strings.Contains(calls, "-pix_fmt yuv420p10le -c:v libx265 -x265-params log-level=error -f null -") {
@@ -169,7 +170,7 @@ func gpuRules(t *testing.T) []rule {
 	}
 }
 
-func capability(t *testing.T, report agentproto.DeviceReport, c agentproto.Capability) agentproto.CapabilityResult {
+func capability(t *testing.T, report agentproto.DeviceReport, c domain.Capability) agentproto.CapabilityResult {
 	t.Helper()
 	for _, result := range report.Capabilities {
 		if result.Capability == c {
@@ -227,19 +228,19 @@ func TestProbeReportsEachFailureWithItsError(t *testing.T) {
 	reports := p.Probe(context.Background(), "")
 
 	nvidia, intel := reports[0], reports[2]
-	if av1 := capability(t, nvidia, agentproto.CapEncAV110); av1.OK || av1.Error != "OpenEncodeSessionEx failed: unsupported device (2): (no details)" {
+	if av1 := capability(t, nvidia, domain.CapEncAV110); av1.OK || av1.Error != "OpenEncodeSessionEx failed: unsupported device (2): (no details)" {
 		t.Errorf("GeForce AV1 = %+v", av1)
 	}
-	if hevc := capability(t, nvidia, agentproto.CapEncHEVC10); !hevc.OK || hevc.Error != "" {
+	if hevc := capability(t, nvidia, domain.CapEncHEVC10); !hevc.OK || hevc.Error != "" {
 		t.Errorf("GeForce HEVC = %+v", hevc)
 	}
-	if dec := capability(t, intel, agentproto.CapDecHEVC10); dec.OK || !strings.Contains(dec.Error, "Failed setup for format qsv") {
+	if dec := capability(t, intel, domain.CapDecHEVC10); dec.OK || !strings.Contains(dec.Error, "Failed setup for format qsv") {
 		t.Errorf("Intel HEVC decode = %+v, want the CPU fallback reported as a failure", dec)
 	}
-	if pipeline := capability(t, intel, agentproto.CapPipelineHEVC10); pipeline.OK {
+	if pipeline := capability(t, intel, domain.CapPipelineHEVC10); pipeline.OK {
 		t.Errorf("Intel pipeline = %+v, want failed: it decodes HEVC on the GPU first", pipeline)
 	}
-	if dec := capability(t, intel, agentproto.CapDecH2648); !dec.OK {
+	if dec := capability(t, intel, domain.CapDecH2648); !dec.OK {
 		t.Errorf("Intel H.264 decode = %+v", dec)
 	}
 }
@@ -270,12 +271,12 @@ func TestMissingSampleEncoderFailsOnlyTheTestsThatNeedIt(t *testing.T) {
 
 	amd := p.Probe(context.Background(), amdNode)[0]
 
-	for _, c := range []agentproto.Capability{agentproto.CapDecHEVC10, agentproto.CapPipelineHEVC10} {
+	for _, c := range []domain.Capability{domain.CapDecHEVC10, domain.CapPipelineHEVC10} {
 		if result := capability(t, amd, c); result.OK || result.Error != "making the hevc10.mkv sample: Unknown encoder 'libx265'" {
 			t.Errorf("%s = %+v", c, result)
 		}
 	}
-	if dec := capability(t, amd, agentproto.CapDecH2648); !dec.OK {
+	if dec := capability(t, amd, domain.CapDecH2648); !dec.OK {
 		t.Errorf("H.264 decode = %+v", dec)
 	}
 }
@@ -287,10 +288,10 @@ func TestMissingWhisperFailsWhisperOnly(t *testing.T) {
 
 	intel := p.Probe(context.Background(), intelNode)[0]
 
-	if whisper := capability(t, intel, agentproto.CapWhisperVulkan); whisper.OK || whisper.Error != DefaultWhisper+": "+errExit.Error() {
+	if whisper := capability(t, intel, domain.CapWhisperVulkan); whisper.OK || whisper.Error != DefaultWhisper+": "+errExit.Error() {
 		t.Errorf("whisper = %+v", whisper)
 	}
-	if enc := capability(t, intel, agentproto.CapEncHEVC10); !enc.OK {
+	if enc := capability(t, intel, domain.CapEncHEVC10); !enc.OK {
 		t.Errorf("HEVC encode = %+v", enc)
 	}
 }

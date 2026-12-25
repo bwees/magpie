@@ -1,0 +1,267 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"maps"
+	"slices"
+	"time"
+
+	"magpie/internal/agentproto"
+	"magpie/internal/database/models"
+	"magpie/internal/domain"
+	"magpie/internal/events"
+	"magpie/internal/providers"
+)
+
+type AgentService struct {
+	*Base
+	hub     *providers.AgentHub
+	timings Timings
+}
+
+func NewAgentService(base *Base, hub *providers.AgentHub, timings Timings) *AgentService {
+	return &AgentService{Base: base, hub: hub, timings: timings}
+}
+
+func (s *AgentService) now() time.Time { return s.clock.Now().UTC() }
+
+// rememberPassed records the capabilities the devices passed. The first agent to pass a target's test
+// encode sweeps the files skipped for want of one.
+func (s *AgentService) rememberPassed(ctx context.Context, id domain.AgentID, devices []agentproto.DeviceReport) error {
+	first, err := s.agents.RecordPassed(ctx, id, devices, s.now())
+	if err != nil || !liftsNoCapableAgent(first) {
+		return err
+	}
+	return s.jobs.Enqueue(ctx, SweepBacklog{Reason: domain.SkipNoCapableAgent}, sweepOnce)
+}
+
+// Connect registers the agent on its first Hello, refreshes it on later ones, and returns its Welcome.
+// An agent that was offline publishes AgentOnline.
+func (s *AgentService) Connect(ctx context.Context, hello agentproto.Hello) (agentproto.Welcome, error) {
+	var welcome agentproto.Welcome
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		wasOnline, err := s.agents.Register(ctx, hello, s.now(), s.timings.RetestDelay)
+		if err != nil {
+			return err
+		}
+		if err := s.rememberPassed(ctx, hello.AgentID, hello.Devices); err != nil {
+			return err
+		}
+		if !wasOnline {
+			if err := s.events.Publish(ctx, events.AgentOnline{Agent: hello.AgentID, Hostname: hello.Hostname}); err != nil {
+				return err
+			}
+		}
+		welcome, err = s.welcomeTx(ctx, hello.AgentID)
+		return err
+	})
+	return welcome, err
+}
+
+// Heartbeat marks the agent seen. An agent that had gone offline publishes AgentOnline again.
+func (s *AgentService) Heartbeat(ctx context.Context, id domain.AgentID, heartbeat agentproto.Heartbeat) error {
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		wasOnline, err := s.agents.Seen(ctx, id, heartbeat.ScratchFree, s.now())
+		if err != nil || wasOnline {
+			return err
+		}
+		row, err := s.agents.Row(ctx, id)
+		if err != nil {
+			return err
+		}
+		return s.events.Publish(ctx, events.AgentOnline{Agent: id, Hostname: row.Hostname})
+	})
+}
+
+// CapabilitiesChanged stores the results of a test run and sends a Welcome with the devices' slots. A
+// device that passes again becomes healthy.
+func (s *AgentService) CapabilitiesChanged(ctx context.Context, id domain.AgentID, changed agentproto.CapabilitiesChanged) error {
+	var welcome agentproto.Welcome
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		if err := s.agents.SaveDevices(ctx, id, changed.Devices, s.now(), s.timings.RetestDelay); err != nil {
+			return err
+		}
+		if err := s.rememberPassed(ctx, id, changed.Devices); err != nil {
+			return err
+		}
+		var err error
+		welcome, err = s.welcomeTx(ctx, id)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	s.hub.ClearBusy(id)
+	s.push(ctx, id, agentproto.TypeWelcome, welcome)
+	return nil
+}
+
+// Disconnected takes an agent offline once its socket closes, unless it has reconnected since.
+func (s *AgentService) Disconnected(ctx context.Context, id domain.AgentID) error {
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		if s.hub.IsConnected(id) {
+			return nil
+		}
+		row, err := s.agents.Row(ctx, id)
+		if err != nil || !row.Online {
+			return err
+		}
+		return s.takeOffline(ctx, row)
+	})
+}
+
+func (s *AgentService) takeOffline(ctx context.Context, agents ...models.AgentRow) error {
+	for _, agent := range agents {
+		if err := s.agents.SetOffline(ctx, domain.AgentID(agent.ID)); err != nil {
+			return err
+		}
+	}
+	for _, agent := range agents {
+		if err := s.events.Publish(ctx, events.AgentOffline{Agent: domain.AgentID(agent.ID), Since: agent.LastSeenAt}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeviceUnhealthy frees the device's slots. The sweep asks for a retest after RetestDelay.
+func (s *AgentService) DeviceUnhealthy(ctx context.Context, id domain.AgentID, report agentproto.DeviceUnhealthy) error {
+	slog.WarnContext(ctx, "transcode: device unhealthy", "agent", id, "device", report.DeviceID, "error", report.Error)
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		return s.agents.MarkUnhealthy(ctx, domain.SlotKey{Agent: id, Device: report.DeviceID}, s.now().Add(s.timings.RetestDelay))
+	})
+}
+
+// Sweep takes silent agents offline (publishing AgentOffline) and asks for retests that are due.
+func (s *AgentService) Sweep(ctx context.Context) error {
+	now := s.now()
+	var retests []domain.SlotKey
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		silent, err := s.agents.SilentAgents(ctx, now.Add(-OfflineAfter(s.timings)))
+		if err != nil {
+			return err
+		}
+		if err := s.takeOffline(ctx, silent...); err != nil {
+			return err
+		}
+		retests, err = s.agents.DueRetests(ctx, now, now.Add(s.timings.RetestDelay))
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	for _, key := range retests {
+		err := s.hub.Send(ctx, key.Agent, agentproto.TypeRetest, agentproto.Retest{DeviceID: key.Device})
+		if err != nil && !errors.Is(err, providers.ErrAgentNotConnected) {
+			slog.WarnContext(ctx, "transcode: sending retest", "agent", key.Agent, "device", key.Device, "error", err)
+		}
+	}
+	return nil
+}
+
+// Retest asks a connected agent to run its capability tests again on every device.
+func (s *AgentService) Retest(ctx context.Context, id domain.AgentID) error {
+	return s.hub.Send(ctx, id, agentproto.TypeRetest, agentproto.Retest{})
+}
+
+// Update stores an agent's overrides and sends them to it. Turning draining on also sends Drain.
+func (s *AgentService) Update(ctx context.Context, id domain.AgentID, overrides domain.AgentOverrides) (domain.Agent, error) {
+	var before, after domain.Agent
+	var welcome agentproto.Welcome
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		var err error
+		if before, err = s.agents.AgentTx(ctx, id); err != nil {
+			return err
+		}
+		if err := s.agents.UpdateOverrides(ctx, id, overrides); err != nil {
+			return err
+		}
+		if after, err = s.agents.AgentTx(ctx, id); err != nil {
+			return err
+		}
+		welcome, err = s.welcomeTx(ctx, id)
+		return err
+	})
+	if err != nil {
+		return domain.Agent{}, err
+	}
+
+	s.push(ctx, id, agentproto.TypeWelcome, welcome)
+	if after.Draining && !before.Draining {
+		s.push(ctx, id, agentproto.TypeDrain, agentproto.Drain{})
+	}
+	return after, nil
+}
+
+// Agents returns every agent, ordered by hostname.
+func (s *AgentService) Agents(ctx context.Context) ([]domain.Agent, error) {
+	return s.agents.Agents(ctx)
+}
+
+func (s *AgentService) Settings(ctx context.Context) (AgentSettings, error) {
+	return agentSettingsKey.Get(ctx, s.settings)
+}
+
+// UpdateSettings stores the agent settings and sends every connected agent its new slots.
+func (s *AgentService) UpdateSettings(ctx context.Context, updated AgentSettings) error {
+	welcomes := map[domain.AgentID]agentproto.Welcome{}
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		if err := agentSettingsKey.Set(ctx, s.settings, updated); err != nil {
+			return err
+		}
+		for _, id := range s.hub.Connected() {
+			welcome, err := s.welcomeTx(ctx, id)
+			if err != nil {
+				return err
+			}
+			welcomes[id] = welcome
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for id, welcome := range welcomes {
+		s.push(ctx, id, agentproto.TypeWelcome, welcome)
+	}
+	return nil
+}
+
+// DefaultSlots is the slots per GPU for agents without an override.
+func (s *AgentService) DefaultSlots(ctx context.Context) (int, error) {
+	current, err := s.Settings(ctx)
+	return current.DefaultSlotsPerGPU, err
+}
+
+func (s *AgentService) welcomeTx(ctx context.Context, id domain.AgentID) (agentproto.Welcome, error) {
+	agent, err := s.agents.AgentTx(ctx, id)
+	if err != nil {
+		return agentproto.Welcome{}, err
+	}
+	current, err := agentSettingsKey.Get(ctx, s.settings)
+	if err != nil {
+		return agentproto.Welcome{}, err
+	}
+	slots := make(map[string]int, len(agent.Devices))
+	for _, device := range agent.Devices {
+		slots[device.ID] = SlotLimit(agent, device, current.DefaultSlotsPerGPU)
+	}
+	return agentproto.Welcome{
+		HeartbeatEvery: s.timings.HeartbeatEvery,
+		LeaseTTL:       s.timings.LeaseTTL,
+		Mode:           agentproto.Mode(agent.Mode),
+		Slots:          slots,
+		Draining:       agent.Draining,
+		Stages:         slices.Sorted(maps.Keys(StageStates)),
+	}, nil
+}
+
+// push sends a frame if the agent is connected; an offline agent gets the change in its next Welcome.
+func (s *AgentService) push(ctx context.Context, id domain.AgentID, messageType agentproto.MessageType, body any) {
+	err := s.hub.Send(ctx, id, messageType, body)
+	if err != nil && !errors.Is(err, providers.ErrAgentNotConnected) {
+		slog.WarnContext(ctx, "transcode: pushing to agent", "agent", id, "type", messageType, "error", err)
+	}
+}

@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"magpie/agent/encode"
-	"magpie/internal/transcode/api/agentproto"
+	"magpie/internal/agentproto"
 )
 
 const (

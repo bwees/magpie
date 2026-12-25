@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"magpie/internal/transcode/api/agentproto"
+	"magpie/internal/agentproto"
 )
 
 const (

@@ -1,4 +1,4 @@
-// Mirrors server/internal/platform/migrate: phases, apps, review queues and their decisions.
+// Mirrors server/internal/arrimport: phases, apps, review queues and their decisions.
 import type { MigrationReport } from '$lib/sdk';
 
 export enum MigrationPhase {
