@@ -126,7 +126,7 @@ dir = "web"
 run = "pnpm test"
 
 [tasks."test:screens"]
-description = "Run the web screenshot tests at phone and tablet sizes (pass --update-snapshots after a deliberate UI change)"
+description = "Run the web browser tests at phone and tablet sizes against a fake API"
 dir = "web"
 run = "pnpm test:screens"
 

@@ -62,7 +62,7 @@ import {
 	TargetCodec
 } from '../../src/lib/transcode/transcode-settings';
 
-/** The moment every screenshot is taken at, so relative times never change. */
+/** The moment every screen test runs at, so relative times never change. */
 export const NOW = '2026-10-11T12:00:00Z';
 
 const MINUTE_MS = 60_000;

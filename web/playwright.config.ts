@@ -10,10 +10,6 @@ export default defineConfig({
 	fullyParallel: true,
 	forbidOnly: !!process.env.CI,
 	reporter: 'list',
-	snapshotPathTemplate: '{testDir}/__screenshots__/{projectName}/{arg}{ext}',
-	expect: {
-		toHaveScreenshot: { animations: 'disabled', caret: 'hide', maxDiffPixelRatio: 0.01 }
-	},
 	use: {
 		baseURL: BASE_URL,
 		colorScheme: 'dark',

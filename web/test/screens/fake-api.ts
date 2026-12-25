@@ -178,7 +178,7 @@ const ENDPOINTS: Endpoint[] = [
 	},
 	{ path: /^\/api\/requests$/, respond: (url) => data.requestList(url.searchParams) },
 	{ path: /^\/api\/requests\/library$/, respond: () => ({ titleIds: [] }) },
-	{ path: /^\/api\/requests\/titles\/[^/]+\/owners$/, respond: () => ({ owners: [] }) },
+	{ path: /^\/api\/requests\/titles\/[^/]+\/owners$/, respond: () => ({ owners: [data.ME] }) },
 	{ path: /^\/api\/requests\/([^/]+)$/, respond: (_, match) => data.requestById(match[1]) },
 	{ path: /^\/api\/catalog\/discover$/, respond: () => data.TRENDING },
 	{ path: /^\/api\/catalog\/languages$/, respond: () => data.WANTED_LANGUAGES },

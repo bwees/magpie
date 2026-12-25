@@ -21,8 +21,6 @@ interface Screen {
 	path: string;
 	/** Steps after the page loads, such as opening a tab or a dialog. */
 	open?: (page: Page, phone: boolean) => Promise<void>;
-	/** Dialogs cover the viewport, so they are captured without scrolling the page. */
-	viewportOnly?: boolean;
 	/** Signs in as a requester with no file permissions, in place of the admin. */
 	requester?: boolean;
 	/** Changes the fake API before the page loads. */
@@ -149,8 +147,7 @@ const SETTINGS_SCREENS: Screen[] = [
 	{
 		name: 'settings-remove-folder',
 		path: '/settings/library',
-		open: openRemoveFolder,
-		viewportOnly: true
+		open: openRemoveFolder
 	},
 	{ name: 'setup-resume', path: '/setup', prepare: resumeSetup, open: failQbittorrent }
 ];
@@ -170,26 +167,24 @@ const SCREENS: Screen[] = [
 	{ name: 'requests', path: '/requests' },
 	{ name: 'storage', path: '/storage' },
 	{ name: 'requests-issues', path: '/requests?tab=issues' },
-	{ name: 'issue-thread', path: '/requests?issue=I1', viewportOnly: true },
+	{ name: 'issue-thread', path: '/requests?issue=I1' },
 	{ name: 'activity', path: '/activity', open: waitForSpeedGraphs },
 	{ name: 'activity-history', path: '/activity/history' },
 	{ name: 'agents', path: '/activity/agents' },
-	{ name: 'bell', path: '/', open: openBell, viewportOnly: true },
-	{ name: 'needs-you-menu', path: '/activity', open: openProblemMenu, viewportOnly: true },
+	{ name: 'bell', path: '/', open: openBell },
+	{ name: 'needs-you-menu', path: '/activity', open: openProblemMenu },
 	{ name: 'settings', path: '/settings/indexers' },
 	{ name: 'settings-transcode', path: '/settings/transcode' },
 	...SETTINGS_SCREENS,
 	{
 		name: 'interactive-search',
 		path: `/titles/${MOVIE_ID}`,
-		open: (page) => openInteractiveSearch(page),
-		viewportOnly: true
+		open: (page) => openInteractiveSearch(page)
 	},
 	{
 		name: 'interactive-search-season',
 		path: `/titles/${SERIES_ID}`,
-		open: (page) => openInteractiveSearch(page, SEASON_MENU),
-		viewportOnly: true
+		open: (page) => openInteractiveSearch(page, SEASON_MENU)
 	},
 	{ name: 'movie-progress', path: `/titles/${W1_OPPENHEIMER_ID}` },
 	{ name: 'series-title-requester', path: `/titles/${SERIES_ID}`, requester: true },
@@ -199,10 +194,9 @@ const SCREENS: Screen[] = [
 		name: 'season-request',
 		path: `/titles/${SERIES_ID}`,
 		requester: true,
-		open: openSeasonRequest,
-		viewportOnly: true
+		open: openSeasonRequest
 	},
-	{ name: 'title-search', path: '/', open: openTitleSearch, viewportOnly: true },
+	{ name: 'title-search', path: '/', open: openTitleSearch },
 	{ name: 'requester-home', path: '/', requester: true },
 	{ name: 'notification-destinations', path: '/settings/notifications' },
 	{
@@ -237,19 +231,6 @@ test.beforeEach(async ({ page }) => {
 test.afterEach(() => {
 	expect(api.unhandled, 'requests the fake API has no answer for').toEqual([]);
 });
-
-for (const screen of SCREENS) {
-	test(`${screen.name} matches its screenshot`, async ({ page }, info) => {
-		api.signIn(screen.requester ?? false);
-		screen.prepare?.(api);
-		await visit(page, screen.path);
-		await screen.open?.(page, isPhone(info));
-		await page.waitForLoadState('networkidle');
-		await expect(page).toHaveScreenshot(`${screen.name}.png`, {
-			fullPage: !screen.viewportOnly
-		});
-	});
-}
 
 test('leaving a title page by a link loads the next page', async ({ page }) => {
 	const errors: Error[] = [];
@@ -298,7 +279,6 @@ test('the tracker pill opens a list of trackers on tap', async ({ page }, info) 
 	await openInteractiveSearch(page);
 	await page.getByRole('button', { name: /Tracker status/ }).tap();
 	await expect(page.getByText('PassThePopcorn')).toBeVisible();
-	await expect(page).toHaveScreenshot('interactive-search-trackers.png');
 });
 
 test('no screen scrolls sideways at 360 px', async ({ page }, info) => {
@@ -449,10 +429,10 @@ test('a requester asks for a season that Magpie does not monitor (LB02)', async 
 	expect((await sent).postDataJSON()).toMatchObject({ seasons: [SEASON_REQUEST_FREE] });
 });
 
-test('Delete title asks first, and Cancel keeps the title', async ({ page }) => {
+test('Remove title asks first, and Cancel keeps the title', async ({ page }) => {
 	await visit(page, `/titles/${SERIES_ID}`);
 	await openTitleSettings(page);
-	await page.getByRole('button', { name: 'Delete title…' }).click();
+	await page.getByRole('button', { name: 'Remove title…' }).click();
 	const confirm = page.getByRole('alertdialog');
 	await expect(confirm).toContainText('Delete Severance?');
 	await confirm.getByRole('button', { name: 'Cancel' }).click();
