@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -42,6 +43,7 @@ import (
 const (
 	eventuallyWithin = 5 * time.Second
 	eventuallyEvery  = 5 * time.Millisecond
+	socketBuffer     = 64 << 10
 
 	movieMbps   = 12
 	movieWidth  = 1920
@@ -106,8 +108,9 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
-// withServerTimeouts serves the fixture with read and write timeouts, as the real server has. Call it
-// before an agent connects.
+// withServerTimeouts serves the fixture with read and write timeouts, as the real server has. Its sockets
+// have small buffers: the kernel otherwise grows them to many megabytes, and an agent that reads slowly
+// leaves the server blocked until most of that is read. Call it before an agent connects.
 func (f *fixture) withServerTimeouts(timeout time.Duration) {
 	f.t.Helper()
 	handler := f.server.Config.Handler
@@ -115,7 +118,18 @@ func (f *fixture) withServerTimeouts(timeout time.Duration) {
 	f.server = httptest.NewUnstartedServer(handler)
 	f.server.Config.ReadTimeout = timeout
 	f.server.Config.WriteTimeout = timeout
+	f.server.Config.ConnContext = func(ctx context.Context, conn net.Conn) context.Context {
+		_ = conn.(*net.TCPConn).SetWriteBuffer(socketBuffer)
+		return ctx
+	}
 	f.server.Start()
+	f.server.Client().Transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return conn, conn.(*net.TCPConn).SetReadBuffer(socketBuffer)
+	}
 	f.t.Cleanup(f.server.Close)
 }
 
@@ -409,7 +423,7 @@ func (f *fixture) request(agent domain.AgentID, method, path string, header http
 	}
 	req.Header.Set(agentproto.HeaderAuthorization, agentproto.BearerPrefix+testSecret)
 	req.Header.Set(agentproto.HeaderAgentID, string(agent))
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := f.server.Client().Do(req)
 	if err != nil {
 		f.t.Fatal(err)
 	}
