@@ -108,6 +108,4 @@ type Stream struct {
 	BitrateKbps int             `json:"bitrateKbps"`
 	// StartTime is ffprobe's start_time. Audio that starts after the video shifts Whisper's cues.
 	StartTime time.Duration `json:"startTime"`
-	// Duration is the stream's own length; 0 when ffprobe reports none.
-	Duration time.Duration `json:"duration"`
 }

@@ -29,10 +29,10 @@ const (
 	waitFor    = 5 * time.Second
 	pollEvery  = 5 * time.Millisecond
 
-	sourceProbe = `{"format":{"duration":"60.0"},"streams":[
+	sourceProbe = `{"format":{"duration":"60.0"},"packets":[{"pts_time":"60.0"}],"streams":[
 		{"index":0,"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p"},
 		{"index":1,"codec_type":"audio","codec_name":"aac"}]}`
-	outputProbe = `{"format":{"duration":"60.2"},"streams":[
+	outputProbe = `{"format":{"duration":"60.2"},"packets":[{"pts_time":"60.2"}],"streams":[
 		{"index":0,"codec_type":"video","codec_name":"hevc","pix_fmt":"p010le"},
 		{"index":1,"codec_type":"audio","codec_name":"aac"}]}`
 )

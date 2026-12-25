@@ -28,8 +28,10 @@ func (i FileInfo) ETag() string {
 	return fmt.Sprintf(`"%d-%d-%d"`, i.Inode, i.Size, i.ModTime.UnixNano())
 }
 
-// MediaProber reads a staged output with ffprobe, for the server's own check before Library swaps it.
+// MediaProber reads a source and its staged output with ffprobe, for the server's own check before Library swaps it.
 type MediaProber interface {
 	// Probe returns the file's container, duration and streams. An unreadable file is an error.
 	Probe(ctx context.Context, path string) (libraryapi.MediaInfo, error)
+	// VideoEnd returns when the last video packet ends. An unreadable file is an error.
+	VideoEnd(ctx context.Context, path string) (time.Duration, error)
 }

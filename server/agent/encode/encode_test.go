@@ -240,8 +240,11 @@ const (
 	changedHashes = "0,a,SHA256=aa\n1,a,SHA256=b0\n2,s,SHA256=cc\n"
 )
 
+// verifyRunner's containers run past their video, as a long subtitle makes them.
 func verifyRunner(outputHashes string) *fakeRunner {
 	return &fakeRunner{rules: []rule{
+		{program: DefaultFFprobe, fragments: []string{"packet=pts_time", "source.mkv"}, stdout: `{"packets":[{"pts_time":"3590.0"}]}`},
+		{program: DefaultFFprobe, fragments: []string{"packet=pts_time", "output.mkv"}, stdout: `{"packets":[{"pts_time":"3590.2"}]}`},
 		{program: DefaultFFprobe, fragments: []string{"-count_packets"}, stdout: packets},
 		{program: DefaultFFprobe, fragments: []string{"output.mkv"}, stdout: outputProbe},
 		{program: DefaultFFmpeg, fragments: []string{"source.mkv", "streamhash"}, stdout: sourceHashes},
@@ -264,29 +267,11 @@ func TestVerifyReportsAGoodOutput(t *testing.T) {
 	if !report.DecodeOK || !report.StreamMapOK || !report.CopiedStreamsOK || report.FrameDelta != 0 || report.HDR10Kept != nil {
 		t.Fatalf("report = %+v", report)
 	}
-	if report.DurationDelta < 0.39 || report.DurationDelta > 0.41 || report.VMAFMean == nil || *report.VMAFMean != 95.5 {
-		t.Fatalf("report = %+v, want 0.4 s longer and VMAF 95.5", report)
+	if math.Abs(report.DurationDelta-0.2) > 0.001 || report.VMAFMean == nil || *report.VMAFMean != 95.5 {
+		t.Fatalf("report = %+v, want the video 0.2 s longer and VMAF 95.5", report)
 	}
 	if calls := runner.called("streamhash", "source.mkv", "-map 0:1 -map 0:2 -map 0:3"); len(calls) != 1 {
 		t.Fatalf("source streamhash calls = %v", runner.calls)
-	}
-}
-
-// A subtitle the spec drops can run past the video and make the source's container longer than the
-// output's.
-func TestVerifyComparesTheVideoDurations(t *testing.T) {
-	runner := verifyRunner(sourceHashes)
-	runner.rules = append([]rule{{program: DefaultFFprobe, fragments: []string{"-show_format", "output.mkv"}, stdout: `{"format":{"duration":"3600.4"},"streams":[
-		{"index":0,"codec_type":"video","codec_name":"hevc","pix_fmt":"p010le","tags":{"DURATION":"01:00:00.400000000"}}]}`}}, runner.rules...)
-	e := &Encoder{Runner: runner, FFmpeg: DefaultFFmpeg, FFprobe: DefaultFFprobe}
-	src := source("h264", "yuv420p")
-	src.Duration = 3606
-	src.Streams[0].Tags = map[string]string{"DURATION": "01:00:00.000000000"}
-
-	report, err := e.Verify(context.Background(), job(nvidiaFull, "hevc_nvenc", src))
-
-	if err != nil || math.Abs(report.DurationDelta-0.4) > 0.001 {
-		t.Fatalf("report = %+v, %v; want the video 0.4 s longer", report, err)
 	}
 }
 
