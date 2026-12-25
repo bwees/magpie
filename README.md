@@ -1,3 +1,5 @@
+<img src="web/src/lib/assets/logo.svg" alt="Magpie logo" width="128" />
+
 # Magpie
 
 Self-hosted server that finds, downloads, imports, subtitles and transcodes movies and TV for a Jellyfin library. It replaces Sonarr, Radarr, Bazarr, Seerr and Tdarr. qBittorrent (5.2 or newer) and Prowlarr stay as they are. GPU work runs on agents.
