@@ -19,6 +19,7 @@ services:
       MAGPIE_PORT: ${MAGPIE_PORT:-3000}
       MAGPIE_DATA_DIR: /data
       MAGPIE_BASE_URL: ${MAGPIE_BASE_URL:-}
+      MAGPIE_TRUSTED_PROXIES: ${MAGPIE_TRUSTED_PROXIES:-}
       MAGPIE_AGENT_SECRET: ${MAGPIE_AGENT_SECRET:?set MAGPIE_AGENT_SECRET in .env}
     volumes:
       # SQLite needs local disk, not NFS or SMB.

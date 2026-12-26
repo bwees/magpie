@@ -20,9 +20,13 @@ import (
 
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/problem"
+	"magpie/internal/platform/config"
 	"magpie/internal/transcode/api"
 	"magpie/internal/transcode/api/agentproto"
+
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/apperr"
+	"github.com/bwees/gusset/web"
 )
 
 const (
@@ -34,32 +38,50 @@ const (
 	// TransferIdleTimeout cuts a transfer that moves no bytes for this long, so a dead agent's connection
 	// gives back its handler and transfer slot.
 	TransferIdleTimeout = 2 * time.Minute
-
-	TypeJobNotLeased    problem.Type = "urn:magpie:problem:job-not-leased"
-	TypeTransferBusy    problem.Type = "urn:magpie:problem:transfer-cap-full"
-	TypeUploadOffset    problem.Type = "urn:magpie:problem:upload-offset-mismatch"
-	TypeDigestMismatch  problem.Type = "urn:magpie:problem:upload-digest-mismatch"
-	TypeUploadMalformed problem.Type = "urn:magpie:problem:upload-malformed"
 )
 
 var (
-	errJobNotLeased = problem.New(TypeJobNotLeased, http.StatusConflict, "the job isn't leased to this agent")
-	errTransferBusy = problem.New(TypeTransferBusy, http.StatusServiceUnavailable, "the server is at its transfer cap; retry later")
+	errTransferBusy = &apperr.Error{
+		Kind: apperr.KindUnavailable, Code: "transfer_cap_full", Message: "the server is at its transfer cap; retry later", RetryAfter: RetryAfter,
+	}
+	errUploadOffset   = apperr.New(apperr.KindConflict, "upload_offset_mismatch", "the server has a different offset")
+	errDigestMismatch = apperr.New(apperr.KindInvalid, "upload_digest_mismatch",
+		"the output doesn't match "+agentproto.HeaderContentDigest+"; upload it again from offset 0")
 )
+
+// uploadMalformed is a 400, because an agent answers a 422 with a new upload from offset 0.
+func uploadMalformed(format string, args ...any) error {
+	return &web.Problem{Status: http.StatusBadRequest, Code: "upload_malformed", Detail: fmt.Sprintf(format, args...)}
+}
 
 // Transfers serves the agent byte endpoints: a job's source, and the resumable upload of its output.
 // Every request must come from the agent the job is leased to.
 type Transfers struct {
 	service  *JobService
 	gate     *TransferGate
-	secret   AgentSecret
+	secret   gusset.Secret
 	lifetime *Lifetime
-	now      func() time.Time
 	idle     time.Duration
 }
 
-func NewTransfers(service *JobService, gate *TransferGate, secret AgentSecret, lifetime *Lifetime) *Transfers {
-	return &Transfers{service: service, gate: gate, secret: secret, lifetime: lifetime, now: time.Now, idle: TransferIdleTimeout}
+func NewTransfers(service *JobService, gate *TransferGate, c config.Config, lifetime *Lifetime) *Transfers {
+	return &Transfers{service: service, gate: gate, secret: c.AgentSecret, lifetime: lifetime, idle: TransferIdleTimeout}
+}
+
+// RegisterRoutes makes the routes public, because an agent presents the shared secret and not a session.
+func (t *Transfers) RegisterRoutes(r *web.Router) {
+	const id = "{" + pathJobID + "}"
+	r.Handle("GET "+agentproto.SourcePath(id), handler(t.serveSource), web.Route{Access: web.Public()})
+	r.Handle("HEAD "+agentproto.OutputPath(id), handler(t.outputOffset), web.Route{Access: web.Public()})
+	r.Handle("PUT "+agentproto.OutputPath(id), handler(t.putOutput), web.Route{Access: web.Public()})
+}
+
+func handler(serve func(w http.ResponseWriter, r *http.Request) error) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := serve(w, r); err != nil {
+			web.WriteError(w, r, err)
+		}
+	})
 }
 
 // leased authenticates the agent and returns the job leased to it.
@@ -69,59 +91,44 @@ func (t *Transfers) leased(r *http.Request) (domain.AgentID, jobRow, error) {
 		return "", jobRow{}, err
 	}
 	row, err := t.service.LeasedJob(r.Context(), agent, domain.JobID(r.PathValue(pathJobID)))
-	if errors.Is(err, ErrNotLeased) {
-		return "", jobRow{}, errJobNotLeased
-	}
 	return agent, row, err
 }
 
-// acquire takes a transfer slot, or answers 503 with Retry-After.
-func (t *Transfers) acquire(w http.ResponseWriter, r *http.Request, h TransferHolder, rank TransferRank) bool {
-	capacity, err := t.service.TransferCap(r.Context())
-	if err != nil {
-		problem.Write(w, r, err)
-		return false
+// acquire takes a transfer slot, or returns errTransferBusy.
+func (t *Transfers) acquire(ctx context.Context, h TransferHolder, rank TransferRank) error {
+	capacity, err := t.service.TransferCap(ctx)
+	if err == nil && !t.gate.Acquire(h, rank, capacity) {
+		return errTransferBusy
 	}
-	if t.gate.Acquire(h, rank, capacity) {
-		return true
-	}
-	w.Header().Set(agentproto.HeaderRetryAfter, strconv.Itoa(int(RetryAfter.Seconds())))
-	problem.Write(w, r, errTransferBusy)
-	return false
+	return err
 }
 
-// ServeSource sends the job's source read-only, with a strong ETag so a resumed download fails instead
+// serveSource sends the job's source read-only, with a strong ETag so a resumed download fails instead
 // of splicing two different files. A direct-read agent keeps its slot until it moves on to uploading.
-func (t *Transfers) ServeSource(w http.ResponseWriter, r *http.Request) {
+func (t *Transfers) serveSource(w http.ResponseWriter, r *http.Request) error {
 	agent, row, err := t.leased(r)
 	if err != nil {
-		problem.Write(w, r, err)
-		return
+		return err
 	}
 	source, err := t.service.SourceOf(r.Context(), row)
 	if errors.Is(err, libraryapi.ErrNotFound) {
-		problem.Write(w, r, errJobNotLeased)
-		return
+		return ErrNotLeased
 	}
 	if err != nil {
-		problem.Write(w, r, err)
-		return
+		return err
 	}
 	file, err := os.Open(source.Path)
 	if err != nil {
-		problem.Write(w, r, err)
-		return
+		return err
 	}
 	defer func() { _ = file.Close() }()
 	info, err := t.service.deps.Files.Stat(source.Path)
 	if err != nil {
-		problem.Write(w, r, err)
-		return
+		return err
 	}
 	mode, err := t.service.TransferMode(r.Context(), agent)
 	if err != nil {
-		problem.Write(w, r, err)
-		return
+		return err
 	}
 
 	holder := TransferHolder{Job: row.ID, Direction: DirectionSource}
@@ -129,8 +136,8 @@ func (t *Transfers) ServeSource(w http.ResponseWriter, r *http.Request) {
 	if row.Prefetch {
 		rank = RankPrefetch
 	}
-	if !t.acquire(w, r, holder, rank) {
-		return
+	if err := t.acquire(r.Context(), holder, rank); err != nil {
+		return err
 	}
 	if mode != api.TransferDirectRead {
 		defer t.gate.Release(holder)
@@ -140,32 +147,32 @@ func (t *Transfers) ServeSource(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	w.Header().Set("ETag", info.ETag())
 	counted := &countingWriter{ResponseWriter: w, deadline: t.idleDeadline(ctx, http.NewResponseController(w).SetWriteDeadline)}
-	started := t.now()
+	started := time.Now()
 	http.ServeContent(counted, r.WithContext(ctx), filepath.Base(source.Path), info.ModTime, file)
 	t.observe(ctx, agent, counted.written, started)
+	return nil
 }
 
 func (t *Transfers) observe(ctx context.Context, agent domain.AgentID, written int64, started time.Time) {
-	err := t.service.ObserveTransfer(context.WithoutCancel(ctx), agent, written, t.now().Sub(started))
+	err := t.service.ObserveTransfer(context.WithoutCancel(ctx), agent, written, time.Since(started))
 	if err != nil {
 		slog.WarnContext(ctx, "transcode: recording transfer speed", "agent", agent, "error", err)
 	}
 }
 
-// OutputOffset answers HEAD with the bytes of the output the server has committed.
-func (t *Transfers) OutputOffset(w http.ResponseWriter, r *http.Request) {
+// outputOffset answers HEAD with the bytes of the output the server has committed.
+func (t *Transfers) outputOffset(w http.ResponseWriter, r *http.Request) error {
 	_, row, err := t.leased(r)
 	if err != nil {
-		problem.Write(w, r, err)
-		return
+		return err
 	}
 	committed, err := committedBytes(row.StagingPath)
 	if err != nil {
-		problem.Write(w, r, err)
-		return
+		return err
 	}
 	w.Header().Set(agentproto.HeaderUploadOffset, strconv.FormatInt(committed, 10))
 	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 func committedBytes(path string) (int64, error) {
@@ -189,11 +196,11 @@ type upload struct {
 func parseUpload(h http.Header) (upload, error) {
 	offset, err := strconv.ParseInt(h.Get(agentproto.HeaderUploadOffset), 10, 64)
 	if err != nil || offset < 0 {
-		return upload{}, fmt.Errorf("%s must be a byte offset", agentproto.HeaderUploadOffset)
+		return upload{}, uploadMalformed("%s must be a byte offset", agentproto.HeaderUploadOffset)
 	}
 	length, err := strconv.ParseInt(h.Get(agentproto.HeaderUploadLength), 10, 64)
 	if err != nil || length < offset {
-		return upload{}, fmt.Errorf("%s must be the output size", agentproto.HeaderUploadLength)
+		return upload{}, uploadMalformed("%s must be the output size", agentproto.HeaderUploadLength)
 	}
 	u := upload{offset: offset, length: length, complete: h.Get(agentproto.HeaderUploadComplete) == agentproto.UploadCompleteTrue}
 	if !u.complete {
@@ -203,71 +210,64 @@ func parseUpload(h http.Header) (upload, error) {
 	encoded, suffixed := strings.CutSuffix(encoded, agentproto.DigestSuffix)
 	digest, err := base64.StdEncoding.DecodeString(encoded)
 	if !ok || !suffixed || err != nil || len(digest) != sha256.Size {
-		return upload{}, fmt.Errorf("the last chunk needs %s: %s<base64>%s", agentproto.HeaderContentDigest, agentproto.DigestSHA256Prefix, agentproto.DigestSuffix)
+		return upload{}, uploadMalformed("the last chunk needs %s: %s<base64>%s", agentproto.HeaderContentDigest, agentproto.DigestSHA256Prefix, agentproto.DigestSuffix)
 	}
 	u.digest = digest
 	return u, nil
 }
 
-// PutOutput writes a chunk at Upload-Offset into the staging dir. The last chunk carries the digest of
+// putOutput writes a chunk at Upload-Offset into the staging dir. The last chunk carries the digest of
 // the whole output: a match records the upload, a mismatch empties the staged file so the agent starts
 // over.
-func (t *Transfers) PutOutput(w http.ResponseWriter, r *http.Request) {
+func (t *Transfers) putOutput(w http.ResponseWriter, r *http.Request) error {
 	agent, row, err := t.leased(r)
 	if err != nil {
-		problem.Write(w, r, err)
-		return
+		return err
 	}
 	chunk, err := parseUpload(r.Header)
 	if err != nil {
-		problem.Write(w, r, problem.New(TypeUploadMalformed, http.StatusBadRequest, err.Error()))
-		return
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(row.StagingPath), stagingDirPerm); err != nil {
-		problem.Write(w, r, err)
-		return
+		return err
 	}
 	file, err := os.OpenFile(row.StagingPath, os.O_WRONLY|os.O_CREATE, stagingFilePerm)
 	if err != nil {
-		problem.Write(w, r, err)
-		return
+		return err
 	}
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
-		problem.Write(w, r, err)
-		return
+		return err
 	}
 	if committed := info.Size(); committed != chunk.offset {
 		w.Header().Set(agentproto.HeaderUploadOffset, strconv.FormatInt(committed, 10))
-		problem.Write(w, r, problem.New(TypeUploadOffset, http.StatusConflict, fmt.Sprintf("the server has %d bytes", committed)))
-		return
+		return errUploadOffset.With("the server has %d bytes", committed)
 	}
 
 	holder := TransferHolder{Job: row.ID, Direction: DirectionOutput}
-	if !t.acquire(w, r, holder, RankUpload) {
-		return
+	if err := t.acquire(r.Context(), holder, RankUpload); err != nil {
+		return err
 	}
 	defer t.gate.Release(holder)
 
 	ctx, cancel := t.lifetime.Bind(w, r)
 	defer cancel()
-	started := t.now()
+	started := time.Now()
 	body := contextReader{deadline: t.idleDeadline(ctx, http.NewResponseController(w).SetReadDeadline), r: r.Body}
 	written, err := t.write(file, body, chunk)
 	t.observe(ctx, agent, written, started)
 	if err != nil {
-		problem.Write(w, r, err)
-		return
+		return err
 	}
 	if chunk.complete {
 		if err := t.complete(ctx, agent, row, file, chunk); err != nil {
-			problem.Write(w, r, err)
-			return
+			return err
 		}
 	}
 	w.Header().Set(agentproto.HeaderUploadOffset, strconv.FormatInt(chunk.offset+written, 10))
 	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 // write appends the body at the chunk's offset and flushes it, keeping what arrived if the body breaks
@@ -288,10 +288,10 @@ func (t *Transfers) write(file *os.File, body io.Reader, chunk upload) (int64, e
 		if err := file.Truncate(chunk.length); err != nil {
 			return limit, err
 		}
-		return limit, problem.New(TypeUploadMalformed, http.StatusBadRequest, "the body runs past "+agentproto.HeaderUploadLength)
+		return limit, uploadMalformed("the body runs past %s", agentproto.HeaderUploadLength)
 	}
 	if chunk.complete && chunk.offset+written != chunk.length {
-		return written, problem.New(TypeUploadMalformed, http.StatusBadRequest, "the last chunk ends before "+agentproto.HeaderUploadLength)
+		return written, uploadMalformed("the last chunk ends before %s", agentproto.HeaderUploadLength)
 	}
 	return written, nil
 }
@@ -305,13 +305,9 @@ func (t *Transfers) complete(ctx context.Context, agent domain.AgentID, row jobR
 		if err := file.Truncate(0); err != nil {
 			return err
 		}
-		return problem.New(TypeDigestMismatch, http.StatusUnprocessableEntity, "the output doesn't match "+agentproto.HeaderContentDigest+"; upload it again from offset 0")
+		return errDigestMismatch
 	}
-	err = t.service.RecordUpload(context.WithoutCancel(ctx), agent, row.ID, hex.EncodeToString(sum), chunk.length)
-	if errors.Is(err, ErrNotLeased) {
-		return errJobNotLeased
-	}
-	return err
+	return t.service.RecordUpload(context.WithoutCancel(ctx), agent, row.ID, hex.EncodeToString(sum), chunk.length)
 }
 
 func digestOf(path string) ([]byte, error) {

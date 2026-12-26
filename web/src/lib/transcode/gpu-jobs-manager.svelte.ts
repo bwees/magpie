@@ -185,7 +185,7 @@ export class GpuJobsManager {
 	watch(live: GpuJobsLive): () => void {
 		const reload = () => void this.load();
 		const stops = [
-			live.on(JobEvent.PROGRESSED, (m) => this.#progress(m.data as JobProgressed)),
+			live.on(JobEvent.PROGRESSED, (m) => this.#progress(m.data)),
 			...RELOAD_ON.map((event) => live.on(event, reload)),
 			live.onReset(reload)
 		];

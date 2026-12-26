@@ -9,6 +9,7 @@ import (
 	"magpie/internal/acquisition"
 	"magpie/internal/acquisition/api"
 	"magpie/internal/domain"
+	"magpie/internal/platform/apptest"
 	"magpie/internal/platform/parse"
 )
 
@@ -36,7 +37,7 @@ func TestDeletingAProfilePublishesProfileDeletedNamingTheDefault(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	deleted := payload[api.ProfileDeleted](t, f.events.waitFor(t, api.TypeProfileDeleted, 1)[0])
+	deleted := waitFor[api.ProfileDeleted](t, f, 1)[0]
 	if want := (api.ProfileDeleted{Profile: uhd, ReplacedBy: f.defaultProfile(t)}); deleted != want {
 		t.Errorf("ProfileDeleted = %+v, want %+v", deleted, want)
 	}
@@ -48,7 +49,7 @@ func TestDeletingTheDefaultProfilePublishesNothing(t *testing.T) {
 	if err := f.quality.DeleteProfile(context.Background(), f.defaultProfile(t)); err == nil {
 		t.Fatal("deleted the default profile")
 	}
-	if got := f.events.ofType(api.TypeProfileDeleted); len(got) != 0 {
+	if got := f.app.Events[api.ProfileDeleted](); len(got) != 0 {
 		t.Errorf("ProfileDeleted = %+v, want none", got)
 	}
 }
@@ -72,14 +73,11 @@ func TestRSSForATitleOnAMissingProfileUsesTheDefault(t *testing.T) {
 	f := newSearchFixture(t)
 	f.onMissingProfile()
 	f.indexer(t, fastID, "Fast", idCaps, 0)
-	f.prowlarr.SetRSS(fastID, published(acceptedName, time.Hour, time.Now()))
+	f.prowlarr.SetRSS(fastID, published(acceptedName, time.Hour, f.app.Now()))
 
-	if err := f.searches.SyncFeed(context.Background(), fastID); err != nil {
-		t.Fatal(err)
-	}
-	f.settle(t)
+	f.readFeed(t)
 
-	if grabs := f.grabbed(t); len(grabs) != 1 || grabs[0].Release != acceptedName {
+	if grabs := f.grabbed(); len(grabs) != 1 || grabs[0].Release != acceptedName {
 		t.Errorf("grabs = %+v, want %s grabbed under the default profile", grabs, acceptedName)
 	}
 }
@@ -88,9 +86,9 @@ func TestAFileOfATitleOnAMissingProfileIsScoredUnderTheDefault(t *testing.T) {
 	f := newSearchFixture(t)
 	f.onMissingProfile()
 
-	f.deliverScores(t, f.fileImported(bluray1080p, parse.QualityBluray1080p, domain.OriginDownload))
+	f.app.Deliver(t, f.fileImported(bluray1080p, parse.QualityBluray1080p, domain.OriginDownload))
 
-	if met := f.cutoffMet(t); len(met) != 1 {
+	if met := f.cutoffMet(); len(met) != 1 {
 		t.Errorf("CutoffMet = %+v, want the file at the 1080p default's cutoff", met)
 	}
 }
@@ -102,12 +100,12 @@ func TestSearchingATitleWithNoProfileLeftIsAProfileNotFound(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rec := do(serveSearches(f, admin()), http.MethodPost, "/api/acquisition/searches", startBody(f.title.ID))
+	rec := do(serve(f.app, admin()), http.MethodPost, "/api/acquisition/searches", startBody(f.title.ID))
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("start = %d %s, want 404", rec.Code, rec.Body)
 	}
-	if got := decode[problemBody](t, rec); got.Type != string(acquisition.TypeProfileNotFound) || got.Detail == "" {
+	if got := apptest.Problem(t, rec); got.Code != acquisition.ErrProfileNotFound.Code || got.Detail == "" {
 		t.Errorf("problem = %+v, want a profile-not-found with a detail", got)
 	}
 }

@@ -33,7 +33,7 @@ func (f *importFixture) libraryFile(t *testing.T, path string, runtime time.Dura
 		t.Fatal(err)
 	}
 	if runtime > 0 {
-		f.prober.Set(path, api.MediaInfo{Duration: runtime, Container: "matroska", Width: 1920, Height: 1080})
+		f.prober.Set(path, api.MediaInfo{Duration: domain.Duration(runtime), Container: "matroska", Width: 1920, Height: 1080})
 	}
 	return path
 }
@@ -43,25 +43,17 @@ func (f *importFixture) scan(t *testing.T) {
 	if _, err := f.service.StartScan(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	f.runJobs(t)
+	f.app.Settle()
 }
 
 func (f *importFixture) foldersFound(t *testing.T) []api.FolderFound {
 	t.Helper()
-	var out []api.FolderFound
-	for _, ev := range f.events.ofType(api.TypeFolderFound) {
-		out = append(out, payload[api.FolderFound](t, ev))
-	}
-	return out
+	return f.app.Events[api.FolderFound]()
 }
 
 func (f *importFixture) matchFolder(t *testing.T, folder string, title domain.TitleID) {
 	t.Helper()
-	matched := catalogapi.ScanFolderMatched{Folder: folder, Title: title}
-	if err := library.Handle(context.Background(), f.db, library.NewScanFolderMatchedHandler(f.service), matched); err != nil {
-		t.Fatal(err)
-	}
-	f.runJobs(t)
+	f.app.Deliver(t, catalogapi.ScanFolderMatched{Folder: folder, Title: title})
 }
 
 // Seed library #15.
@@ -258,11 +250,7 @@ func (f *importFixture) seedEpisodeFile(t *testing.T, episodes ...domain.Episode
 
 func (f *importFixture) changeGroup(t *testing.T, moves ...catalogapi.EpisodeMove) {
 	t.Helper()
-	changed := catalogapi.EpisodeGroupChanged{Title: f.show.ID, GroupID: "group", Moves: moves}
-	if err := library.Handle(context.Background(), f.db, library.NewEpisodeGroupChangedHandler(f.service), changed); err != nil {
-		t.Fatal(err)
-	}
-	f.runJobs(t)
+	f.app.Deliver(t, catalogapi.EpisodeGroupChanged{Title: f.show.ID, GroupID: "group", Moves: moves})
 }
 
 func episodeAt(id domain.EpisodeID, season, number int) domain.EpisodeRef {
@@ -302,11 +290,7 @@ func TestAnEpisodeGroupChangeRenamesTheVideoAndItsSidecar(t *testing.T) {
 
 func (f *importFixture) renamed(t *testing.T) []api.FileRenamed {
 	t.Helper()
-	var out []api.FileRenamed
-	for _, ev := range f.events.ofType(api.TypeFileRenamed) {
-		out = append(out, payload[api.FileRenamed](t, ev))
-	}
-	return out
+	return f.app.Events[api.FileRenamed]()
 }
 
 // Seed library #21.

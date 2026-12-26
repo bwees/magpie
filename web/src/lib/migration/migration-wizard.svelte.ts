@@ -12,9 +12,11 @@ import {
 	skipMigrationReviewQueue,
 	startMigrationCommit,
 	startMigrationDryRun,
+	type MediaKind,
 	type MigrationCandidate,
 	type MigrationConnectRequest,
 	type MigrationDecisionRequest,
+	type MigrationProgressed,
 	type MigrationResponse,
 	type MigrationOptionsRequest,
 	type MigrationPathRequest,
@@ -31,8 +33,7 @@ import {
 	ReviewQueue,
 	RUNNING_PHASES,
 	WIZARD_STEPS,
-	WizardStep,
-	type ProgressEvent
+	WizardStep
 } from './migration';
 
 export interface MigrationApi {
@@ -45,7 +46,7 @@ export interface MigrationApi {
 	dryRun: () => Promise<MigrationResponse>;
 	decide: (decision: MigrationDecisionRequest) => Promise<MigrationResponse>;
 	skip: (queue: ReviewQueue) => Promise<MigrationResponse>;
-	search: (kind: string, query: string) => Promise<MigrationCandidate[]>;
+	search: (kind: MediaKind, query: string) => Promise<MigrationCandidate[]>;
 	commit: () => Promise<MigrationResponse>;
 	reset: () => Promise<unknown>;
 }
@@ -207,9 +208,7 @@ export class MigrationWizard {
 		const stops: (() => void)[] = [];
 		if (live) {
 			stops.push(
-				live.on(MIGRATION_PROGRESSED_EVENT, (message) =>
-					this.progressed(message.data as ProgressEvent)
-				),
+				live.on(MIGRATION_PROGRESSED_EVENT, (message) => this.progressed(message.data)),
 				live.onReset(() => void this.load())
 			);
 		}
@@ -223,7 +222,7 @@ export class MigrationWizard {
 	}
 
 	/** A progress event: the bar moves at once, and a phase change reloads the state. */
-	progressed(progress: ProgressEvent): void {
+	progressed(progress: MigrationProgressed): void {
 		if (!this.state) return;
 		if (progress.phase !== this.state.phase) {
 			void this.load();
@@ -335,7 +334,7 @@ export class MigrationWizard {
 		return this.searches[id];
 	}
 
-	async runSearch(id: string, kind: string): Promise<void> {
+	async runSearch(id: string, kind: MediaKind): Promise<void> {
 		const search = this.search(id);
 		if (search.query.trim() === '') return;
 		search.searching = true;

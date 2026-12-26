@@ -21,17 +21,21 @@ const (
 	StageAvailable   Stage = "AVAILABLE"
 )
 
-// Stages lists the main stages from least to most advanced.
-func Stages() []Stage {
+// Values lists the main stages from least to most advanced.
+func (Stage) Values() []Stage {
 	return []Stage{StageRequested, StageSearching, StageDownloading, StageImporting, StageAvailable}
 }
 
-// Severity values, from least to most severe.
+type Severity string
+
 const (
-	SeverityInfo  = "INFO"
-	SeverityWarn  = "WARN"
-	SeverityError = "ERROR"
+	SeverityInfo  Severity = "INFO"
+	SeverityWarn  Severity = "WARN"
+	SeverityError Severity = "ERROR"
 )
+
+// Values lists the severities from least to most severe.
+func (Severity) Values() []Severity { return []Severity{SeverityInfo, SeverityWarn, SeverityError} }
 
 // SubsChip.State values.
 const (
@@ -103,8 +107,12 @@ const (
 	StepSkipped StepState = "SKIPPED"
 )
 
+func (StepState) Values() []StepState {
+	return []StepState{StepNone, StepQueued, StepRunning, StepDone, StepFailed, StepSkipped}
+}
+
 // Step is what one step did for a movie or episode. Readers fill the stored fields only; the live fields
-// come from ephemeral progress events and are set by Activity's service.
+// come from progress events and are set by Activity's service.
 type Step struct {
 	State StepState
 	// At is when the step reached State; nil when no event recorded it.
@@ -139,7 +147,7 @@ type PipelineRow struct {
 	Failed bool
 	Detail string // human text, e.g. "Waiting for Jellyfin", "No accepted release"
 	Steps  Steps
-	// Download is set while DOWNLOADING; the UI overlays live % from ephemeral acquisition.DownloadProgressed.
+	// Download is set while DOWNLOADING; the UI overlays live % from acquisition.DownloadProgressed.
 	Download *domain.DownloadID
 	Subs     *SubsChip // nil until a file exists
 	Updated  time.Time
@@ -189,7 +197,7 @@ func (a AttentionItem) Mutable() bool {
 type TimelineEntry struct {
 	EventID  string
 	Type     string
-	Severity string
+	Severity Severity
 	// Title is nil for history entries about no title (users, agents, services, requests not yet added).
 	Title *domain.TitleID
 	// TitleName is the title's name when the entry was recorded, so history keeps it after the title is removed.

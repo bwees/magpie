@@ -1,14 +1,11 @@
 package activity
 
 import (
-	"context"
 	"testing"
-	"time"
 
 	acquisitionapi "magpie/internal/acquisition/api"
 	"magpie/internal/activity/api"
 	"magpie/internal/domain"
-	"magpie/internal/platform/bus"
 	transcodeapi "magpie/internal/transcode/api"
 )
 
@@ -30,15 +27,13 @@ func transcodingMovie(h *harness, title domain.TitleID) domain.JobID {
 
 func (h *harness) repair() {
 	h.t.Helper()
-	if err := h.repairer.Run(context.Background()); err != nil {
-		h.t.Fatal(err)
-	}
+	h.app.Enqueue(RepairPipeline{})
 }
 
 func TestRepairFreesRowsOfDownloadsThatLeftQBittorrent(t *testing.T) {
 	h := newHarness(t)
 	dropped, live := h.movie(), h.movie()
-	removedAt := time.Now()
+	removedAt := h.app.Now()
 	h.acquisition.PutDownload(acquisitionapi.Download{ID: grabbedMovie(h, dropped), Title: dropped, RemovedAt: &removedAt})
 	h.acquisition.PutDownload(acquisitionapi.Download{ID: grabbedMovie(h, live), Title: live})
 
@@ -93,18 +88,15 @@ func TestRepairQueuesTranscodesWhoseJobLostItsAgent(t *testing.T) {
 	}
 }
 
-// The repair doesn't count as an event, so one still on its way applies after it.
-func TestEventsStillQueuedApplyAfterTheRepair(t *testing.T) {
+func TestAnEventAppliesAfterTheRepair(t *testing.T) {
 	h := newHarness(t)
 	title := h.movie()
 	download := grabbedMovie(h, title)
-	removedAt := time.Now()
+	removedAt := h.app.Now()
 	h.acquisition.PutDownload(acquisitionapi.Download{ID: download, Title: title, RemovedAt: &removedAt})
 
-	completed := bus.EventOf(acquisitionapi.DownloadCompleted{Download: download, Title: title})
-
 	h.repair()
-	h.deliverEvent(completed)
+	h.deliver(acquisitionapi.DownloadCompleted{Download: download, Title: title})
 
 	assertStage(t, h.row(title), api.StageImporting, false, "")
 }

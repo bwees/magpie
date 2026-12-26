@@ -4,14 +4,10 @@ import (
 	"embed"
 	"io/fs"
 
-	"magpie/internal/activity/api"
-	"magpie/internal/platform/bus"
 	"magpie/internal/platform/db"
-	"magpie/internal/platform/httpserver"
-	"magpie/internal/platform/jobs"
 	"magpie/internal/platform/owner"
 
-	"go.uber.org/fx"
+	"github.com/bwees/gusset"
 )
 
 const migrationsDir = "migrations"
@@ -28,24 +24,9 @@ func Migrations() db.MigrationSet {
 	return db.MigrationSet{Owner: owner.Activity, FS: sub}
 }
 
-var Module = fx.Module(string(owner.Activity),
-	db.ProvideMigrations(owner.Activity, Migrations().FS),
-	fx.Provide(
-		fx.Annotate(NewRepository, fx.As(fx.Self()), fx.As(new(api.Reader))),
-		NewLiveProgress,
-		NewService,
-		fx.Annotate(NewImporter, fx.As(new(api.Importer))),
-		NewPipelineRepair,
-		bus.AsHandler(NewTimelineHandler),
-		bus.AsHandler(NewHistoryHandler),
-		bus.AsHandler(NewPipelineHandler),
-		bus.AsHandler(NewAttentionHandler),
-		bus.AsHandler(NewNotifyHandler),
-		httpserver.AsController(NewController),
-		jobs.AsQueue(newPruneQueue),
-		jobs.AsQueue(newSendQueue),
-		jobs.AsQueue(newRepairQueue),
-		jobs.AsPeriodic(newPrunePeriodic),
-	),
-	fx.Invoke(repairOnStart),
-)
+// Module has the constructors of Activity.
+var Module = gusset.Module{Name: "activity", Layers: gusset.Layers{
+	"controller": {NewController},
+	"service":    {NewService, NewLiveProgress},
+	"repository": {NewRepository},
+}}

@@ -3,18 +3,18 @@ package library
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	"magpie/internal/library/api"
-	"magpie/internal/platform/bus"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 var (
-	ErrImportNotStopped = errors.New("library: only a failed or manual import can be retried or removed")
-	ErrInvalidMapping   = errors.New("library: invalid file mapping")
+	ErrImportNotStopped = apperr.New(apperr.KindConflict, "import_not_stopped", "only a failed or manual import can be retried or removed")
+	ErrInvalidMapping   = apperr.New(apperr.KindInvalid, "invalid_file_mapping", "the file mapping is not valid")
 )
 
 // stoppedImports are the statuses of the imports queue in Activity.
@@ -31,7 +31,7 @@ type ImportView struct {
 
 // Imports lists imports in the given statuses, most recently changed first.
 func (s *Service) Imports(ctx context.Context, statuses []ImportStatus) ([]ImportView, error) {
-	imports, err := s.deps.Repo.Imports(ctx, statuses)
+	imports, err := s.repo.Imports(ctx, statuses)
 	if err != nil {
 		return nil, err
 	}
@@ -48,7 +48,7 @@ func (s *Service) Imports(ctx context.Context, statuses []ImportStatus) ([]Impor
 
 func (s *Service) view(ctx context.Context, imp Import) (ImportView, error) {
 	v := ImportView{Import: imp, Episodes: []catalogapi.Episode{}}
-	title, err := s.deps.Catalog.Title(ctx, imp.Title)
+	title, err := s.catalog.Title(ctx, imp.Title)
 	if errors.Is(err, catalogapi.ErrNotFound) {
 		return v, nil
 	}
@@ -57,7 +57,7 @@ func (s *Service) view(ctx context.Context, imp Import) (ImportView, error) {
 	}
 	v.TitleName, v.Kind = title.Name, title.Kind
 	if title.Kind == domain.MediaKindSeries {
-		if v.Episodes, err = s.deps.Catalog.Episodes(ctx, title.ID); err != nil {
+		if v.Episodes, err = s.catalog.Episodes(ctx, title.ID); err != nil {
 			return ImportView{}, err
 		}
 	}
@@ -72,7 +72,7 @@ func (s *Service) RetryImport(ctx context.Context, id domain.DownloadID) (Import
 // ImportManually runs a failed or manual import with the user's file → episodes mapping. Videos left out
 // of the mapping aren't imported.
 func (s *Service) ImportManually(ctx context.Context, id domain.DownloadID, mapping []FileMapping) (ImportView, error) {
-	imp, err := s.deps.Repo.Import(ctx, id)
+	imp, err := s.repo.Import(ctx, id)
 	if err != nil {
 		return ImportView{}, err
 	}
@@ -84,31 +84,31 @@ func (s *Service) ImportManually(ctx context.Context, id domain.DownloadID, mapp
 
 func (s *Service) checkMapping(ctx context.Context, imp Import, mapping []FileMapping) error {
 	if len(mapping) == 0 {
-		return fmt.Errorf("%w: map at least one video", ErrInvalidMapping)
+		return ErrInvalidMapping.With("map at least one video")
 	}
-	title, err := s.deps.Catalog.Title(ctx, imp.Title)
+	title, err := s.catalog.Title(ctx, imp.Title)
 	if err != nil {
 		return err
 	}
 	if title.Kind == domain.MediaKindMovie && len(mapping) > 1 {
-		return fmt.Errorf("%w: a movie takes one video", ErrInvalidMapping)
+		return ErrInvalidMapping.With("a movie takes one video")
 	}
 	var episodes []catalogapi.Episode
 	if title.Kind == domain.MediaKindSeries {
-		if episodes, err = s.deps.Catalog.Episodes(ctx, title.ID); err != nil {
+		if episodes, err = s.catalog.Episodes(ctx, title.ID); err != nil {
 			return err
 		}
 	}
 	for _, m := range mapping {
 		if !slices.ContainsFunc(imp.Files, func(f ImportFile) bool { return f.Path == m.Path && f.Kind == FileVideo }) {
-			return fmt.Errorf("%w: the download has no video %s", ErrInvalidMapping, m.Path)
+			return ErrInvalidMapping.With("the download has no video %s", m.Path)
 		}
 		if title.Kind == domain.MediaKindSeries && len(m.Episodes) == 0 {
-			return fmt.Errorf("%w: pick the episodes of %s", ErrInvalidMapping, m.Path)
+			return ErrInvalidMapping.With("pick the episodes of %s", m.Path)
 		}
 		for _, ep := range m.Episodes {
 			if !slices.ContainsFunc(episodes, func(e catalogapi.Episode) bool { return e.ID == ep }) {
-				return fmt.Errorf("%w: episode %s isn't in this series", ErrInvalidMapping, ep)
+				return ErrInvalidMapping.With("episode %s isn't in this series", ep)
 			}
 		}
 	}
@@ -120,12 +120,12 @@ func (s *Service) restart(ctx context.Context, id domain.DownloadID, mapping []F
 	if err != nil {
 		return ImportView{}, err
 	}
-	err = s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		if _, err := importIn(s.deps.DB.Conn(ctx), id); err != nil {
+	err = s.db.Write(ctx, func(ctx context.Context) error {
+		if _, err := importIn(s.db.Conn(ctx), id); err != nil {
 			return err
 		}
-		moved, err := moveImport(s.deps.DB.Conn(ctx), id, stoppedImports, map[string]any{
-			"status": ImportPending, "mapping": encoded, "last_error": "", "updated_at": s.now().UTC(),
+		moved, err := moveImport(s.db.Conn(ctx), id, stoppedImports, map[string]any{
+			"status": ImportPending, "mapping": encoded, "last_error": "", "updated_at": s.clock.Now().UTC(),
 		})
 		if err != nil {
 			return err
@@ -133,12 +133,12 @@ func (s *Service) restart(ctx context.Context, id domain.DownloadID, mapping []F
 		if !moved {
 			return ErrImportNotStopped
 		}
-		return s.deps.Jobs.EnqueueTx(ctx, newImportTask(id))
+		return s.jobs.Enqueue(ctx, newImport(id))
 	})
 	if err != nil {
 		return ImportView{}, err
 	}
-	imp, err := s.deps.Repo.Import(ctx, id)
+	imp, err := s.repo.Import(ctx, id)
 	if err != nil {
 		return ImportView{}, err
 	}
@@ -148,18 +148,18 @@ func (s *Service) restart(ctx context.Context, id domain.DownloadID, mapping []F
 // RemoveImport takes a failed or manual import off the queue and tells Acquisition to blocklist its
 // release, delete the download with its data and grab another.
 func (s *Service) RemoveImport(ctx context.Context, id domain.DownloadID) error {
-	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		imp, err := importIn(s.deps.DB.Conn(ctx), id)
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		imp, err := importIn(s.db.Conn(ctx), id)
 		if err != nil {
 			return err
 		}
-		moved, err := moveImport(s.deps.DB.Conn(ctx), id, stoppedImports, map[string]any{"status": ImportRemoved, "updated_at": s.now().UTC()})
+		moved, err := moveImport(s.db.Conn(ctx), id, stoppedImports, map[string]any{"status": ImportRemoved, "updated_at": s.clock.Now().UTC()})
 		if err != nil {
 			return err
 		}
 		if !moved {
 			return ErrImportNotStopped
 		}
-		return s.deps.Bus.Publish(ctx, bus.EventOf(api.ImportRemoved{Download: id, Title: imp.Title, ReleaseName: imp.ReleaseName}))
+		return s.publish(ctx, api.ImportRemoved{Download: id, Title: imp.Title, ReleaseName: imp.ReleaseName})
 	})
 }

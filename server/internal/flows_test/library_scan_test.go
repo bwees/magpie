@@ -11,10 +11,13 @@ import (
 	"magpie/internal/catalog"
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
+	"magpie/internal/library"
 	libraryapi "magpie/internal/library/api"
 	"magpie/internal/transcode"
 	transcodeapi "magpie/internal/transcode/api"
 	"magpie/internal/transcode/api/agentproto"
+
+	"github.com/bwees/gusset"
 )
 
 const (
@@ -52,8 +55,8 @@ func (s *stack) placeMovie(folder, video string) string {
 // linked waits until a folder's movie is added as LIBRARY_SCAN and its video linked in place.
 func (s *stack) linked(tmdb domain.TmdbID, folder string) scanned {
 	s.t.Helper()
-	added := awaitEvent(s.harness, catalogapi.TypeTitleAdded, func(e catalogapi.TitleAdded) bool { return e.External.Tmdb == tmdb })
-	file := awaitEvent(s.harness, libraryapi.TypeFileImported, func(e libraryapi.FileImported) bool { return e.Title == added.Title })
+	added := s.awaitEvent(func(e catalogapi.TitleAdded) bool { return e.External.Tmdb == tmdb })
+	file := s.awaitEvent(func(e libraryapi.FileImported) bool { return e.Title == added.Title })
 	return scanned{folder: filepath.Join(s.movies, folder), title: added.Title, file: file}
 }
 
@@ -61,24 +64,24 @@ func (s *stack) linked(tmdb domain.TmdbID, folder string) scanned {
 func (s *stack) scannedProblems(found scanned, video string) []string {
 	s.t.Helper()
 	var problems []string
-	added := published(s.harness, catalogapi.TypeTitleAdded, func(e catalogapi.TitleAdded) bool { return e.Title == found.title })
+	added := s.published(func(e catalogapi.TitleAdded) bool { return e.Title == found.title })
 	if len(added) != 1 || added[0].Origin != domain.OriginLibraryScan || added[0].ScanFolder != found.folder {
 		problems = append(problems, fmt.Sprintf("TitleAdded = %+v, want one LIBRARY_SCAN for %s", added, found.folder))
 	}
-	matched := published(s.harness, catalogapi.TypeScanFolderMatched, func(e catalogapi.ScanFolderMatched) bool { return e.Title == found.title })
+	matched := s.published(func(e catalogapi.ScanFolderMatched) bool { return e.Title == found.title })
 	if len(matched) != 1 || matched[0].Folder != found.folder {
 		problems = append(problems, fmt.Sprintf("ScanFolderMatched = %+v, want one for %s", matched, found.folder))
 	}
-	imported := published(s.harness, libraryapi.TypeFileImported, func(e libraryapi.FileImported) bool { return e.Title == found.title })
+	imported := s.published(func(e libraryapi.FileImported) bool { return e.Title == found.title })
 	if len(imported) != 1 || imported[0].Origin != domain.OriginLibraryScan || imported[0].Download != nil ||
 		imported[0].Path != filepath.Join(found.folder, video) {
 		problems = append(problems, fmt.Sprintf("FileImported = %+v, want one LIBRARY_SCAN linked in place", imported))
 	}
-	met := published(s.harness, acquisitionapi.TypeCutoffMet, func(e acquisitionapi.CutoffMet) bool { return e.File == found.file.MediaFile })
+	met := s.published(func(e acquisitionapi.CutoffMet) bool { return e.File == found.file.MediaFile })
 	if len(met) != 1 || met[0].Origin != domain.OriginLibraryScan {
 		problems = append(problems, fmt.Sprintf("CutoffMet = %+v, want one LIBRARY_SCAN; cutoff %+v", met, s.cutoff(found.title)))
 	}
-	queued := published(s.harness, transcodeapi.TypeJobQueued, func(e transcodeapi.JobQueued) bool { return e.MediaFile == found.file.MediaFile })
+	queued := s.published(func(e transcodeapi.JobQueued) bool { return e.MediaFile == found.file.MediaFile })
 	if len(queued) != 1 || queued[0].Origin != domain.OriginLibraryScan || queued[0].Kind != transcodeapi.JobKindTranscode {
 		problems = append(problems, fmt.Sprintf("JobQueued = %+v, want one LIBRARY_SCAN transcode", queued))
 	}
@@ -101,8 +104,8 @@ func TestLibraryScanLinksFoldersAndQueuesBacklogTranscodes(t *testing.T) {
 	exact := s.linked(exactTmdb, exactFolder)
 
 	var reviews []catalog.ScanReviewResponse
-	eventually(t, "the unsure folder waits for review", func() bool {
-		reviews = getJSON[[]catalog.ScanReviewResponse](s.harness, scanReviewPath)
+	s.eventually("the unsure folder waits for review", func() bool {
+		reviews = s.admin.Get[[]catalog.ScanReviewResponse](scanReviewPath, nil)
 		return len(reviews) == 1
 	})
 	review := reviews[0]
@@ -110,27 +113,26 @@ func TestLibraryScanLinksFoldersAndQueuesBacklogTranscodes(t *testing.T) {
 		!slices.ContainsFunc(review.Candidates, func(c catalog.ScanCandidateResponse) bool { return c.TmdbID == fuzzyTmdb }) {
 		t.Fatalf("review = %+v, want %s with %s as a candidate", review, fuzzyFolder, fuzzyName)
 	}
-	if added := published(s.harness, catalogapi.TypeTitleAdded, func(e catalogapi.TitleAdded) bool { return e.External.Tmdb == fuzzyTmdb }); len(added) != 0 {
+	if added := s.published(func(e catalogapi.TitleAdded) bool { return e.External.Tmdb == fuzzyTmdb }); len(added) != 0 {
 		t.Fatalf("the unsure folder was added before review: %+v", added)
 	}
-	rec := s.do(http.MethodPost, scanReviewPath+"/"+review.ID+"/match", catalog.MatchScanReviewRequest{TmdbID: fuzzyTmdb})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("match review = %d: %s", rec.Code, rec.Body)
-	}
+	s.send[gusset.None](s.admin, http.StatusOK, http.MethodPost, scanReviewPath+"/"+review.ID+"/match", catalog.MatchScanReviewRequest{TmdbID: fuzzyTmdb})
 	fuzzy := s.linked(fuzzyTmdb, fuzzyFolder)
 
 	settledScan := func() []string {
 		problems := append(s.scannedProblems(exact, exactVideo), s.scannedProblems(fuzzy, fuzzyVideo)...)
-		if searches := s.outbox(acquisitionapi.TypeSearchStarted); len(searches) != 0 {
+		if searches := s.Events[acquisitionapi.SearchStarted](); len(searches) != 0 {
 			problems = append(problems, fmt.Sprintf("searches started: %v, want none", searches))
 		}
-		if backlog := getJSON[transcode.BacklogResponse](s.harness, transcodeBacklogPath); backlog.Backlog != 2 {
+		if backlog := s.admin.Get[transcode.BacklogResponse](transcodeBacklogPath, nil); backlog.Backlog != 2 {
 			problems = append(problems, fmt.Sprintf("backlog = %+v, want both files queued", backlog))
 		}
 		return problems
 	}
-	settles(t, "the scanned folders", settledScan)
+	s.settles("the scanned folders", settledScan)
 
-	s.redeliverAll()
-	settles(t, "the scanned folders after redelivery", settledScan)
+	s.repeat[library.ScanLibrary]()
+	s.repeat[catalog.MatchFolder]()
+	s.repeat[library.LinkScanFolder]()
+	s.settles("the scanned folders after its jobs ran again", settledScan)
 }

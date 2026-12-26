@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	"magpie/internal/acquisition/api"
 	"magpie/internal/platform/db"
 
 	"gorm.io/gorm"
@@ -60,7 +59,7 @@ func (r *Repository) Indexer(ctx context.Context, prowlarrID int) (Indexer, erro
 	var row indexerRow
 	err := r.db.Conn(ctx).Where("prowlarr_id = ?", prowlarrID).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return Indexer{}, api.ErrNotFound
+		return Indexer{}, ErrIndexerNotFound.With("no indexer %d", prowlarrID)
 	}
 	if err != nil {
 		return Indexer{}, err
@@ -109,7 +108,7 @@ func (r *Repository) UpdateIndexerSettings(ctx context.Context, prowlarrID int, 
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
-			return api.ErrNotFound
+			return ErrIndexerNotFound.With("no indexer %d", prowlarrID)
 		}
 		return nil
 	})

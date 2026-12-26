@@ -11,7 +11,6 @@ import (
 
 	"magpie/internal/domain"
 	"magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 
 	"gorm.io/gorm"
 )
@@ -68,7 +67,7 @@ func (c episodeSet) coversAll(f api.MediaFile) bool {
 // series every file sharing an episode with it whose episodes the import covers in full.
 func replacedBy(existing []api.MediaFile, kind domain.MediaKind, video plannedVideo, covered episodeSet) []api.MediaFile {
 	if kind != domain.MediaKindSeries {
-		return existing
+		return slices.Clone(existing)
 	}
 	own := coveredBy([]plannedVideo{video})
 	return slices.DeleteFunc(slices.Clone(existing), func(f api.MediaFile) bool {
@@ -84,7 +83,7 @@ func (s *Service) refuseSplits(ctx context.Context, plan importPlan) error {
 	if plan.title.Kind != domain.MediaKindSeries {
 		return nil
 	}
-	existing, err := s.deps.Repo.FilesForTitle(ctx, plan.title.ID)
+	existing, err := s.repo.FilesForTitle(ctx, plan.title.ID)
 	if err != nil {
 		return err
 	}
@@ -106,23 +105,38 @@ func deleteMediaFile(tx *gorm.DB, id domain.MediaFileID) (bool, error) {
 	return deleted.RowsAffected > 0, deleted.Error
 }
 
-// forgetFile deletes a file's record and publishes FileDeleted, the one signal other contexts clean up on.
-// A record already gone publishes nothing.
-func (s *Service) forgetFile(ctx context.Context, f api.MediaFile, reason api.DeleteReason) error {
-	deleted, err := deleteMediaFile(s.deps.DB.Conn(ctx), f.ID)
-	if err != nil || !deleted {
-		return err
+// forget deletes the records of files and returns a FileDeleted for each, the one signal other contexts clean up
+// on. A record already gone has none.
+func (s *Service) forget(ctx context.Context, files []api.MediaFile, reason api.DeleteReason) ([]domain.Message, error) {
+	var events []domain.Message
+	for _, f := range files {
+		deleted, err := deleteMediaFile(s.db.Conn(ctx), f.ID)
+		if err != nil {
+			return nil, err
+		}
+		if deleted {
+			events = append(events, api.FileDeleted{MediaFile: f.ID, Title: f.Title, Episodes: f.Episodes, Path: f.Path, Reason: reason})
+		}
 	}
-	return s.deps.Bus.Publish(ctx, bus.EventOf(api.FileDeleted{
-		MediaFile: f.ID, Title: f.Title, Episodes: f.Episodes, Path: f.Path, Reason: reason,
-	}))
+	return events, nil
+}
+
+// forgetFile is forget for one file, in its own transaction.
+func (s *Service) forgetFile(ctx context.Context, f api.MediaFile, reason api.DeleteReason) error {
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		events, err := s.forget(ctx, []api.MediaFile{f}, reason)
+		if err != nil {
+			return err
+		}
+		return s.publish(ctx, events...)
+	})
 }
 
 // removeFiles deletes files from disk. A file already gone counts as removed.
 func (s *Service) removeFiles(paths []string) error {
 	var errs []error
 	for _, path := range paths {
-		if err := s.deps.Files.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := s.files.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
 	}

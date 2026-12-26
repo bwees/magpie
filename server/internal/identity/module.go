@@ -1,23 +1,10 @@
 package identity
 
-import (
-	"magpie/internal/identity/api"
-	"magpie/internal/platform/db"
-	"magpie/internal/platform/health"
-	"magpie/internal/platform/httpserver"
-	"magpie/internal/platform/owner"
+import "github.com/bwees/gusset"
 
-	"go.uber.org/fx"
-)
-
-var Module = fx.Module(string(owner.Identity),
-	db.ProvideMigrations(owner.Identity, Migrations().FS),
-	fx.Provide(
-		fx.Annotate(NewRepository, fx.As(fx.Self()), fx.As(new(api.Reader))),
-		fx.Annotate(NewService, fx.ParamTags("", "", "", "", "", "", httpserver.SelfAuthenticatedTag)),
-		NewSetupService,
-		func(c *health.Checker) ConnectionChecker { return c },
-		httpserver.AsController(NewController),
-		httpserver.AsMiddleware(func(s *Service) httpserver.Middleware { return s.Middleware }),
-	),
-)
+// Module has the constructors of Identity. The application also needs session.Module[Session].
+var Module = gusset.Module{Name: "identity", Layers: gusset.Layers{
+	"controller": {NewController, NewSignIn, NewSetupGate},
+	"service":    {NewService, NewSetupService},
+	"repository": {NewRepository, NewSessionRepository},
+}}

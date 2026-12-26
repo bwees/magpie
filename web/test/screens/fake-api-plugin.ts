@@ -2,14 +2,16 @@ import { createHash } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Plugin } from 'vite';
 import type { FakeApi } from './fake-api.ts';
+import { LIVE_OPEN_PACKETS, LIVE_PATH } from './fake-socket.ts';
 
 const FAKE_API_MODULE = '/test/screens/fake-api.ts';
 const API_PREFIX = '/api/';
-const LIVE_URL = '/api/live';
 const REQUESTER_ROLE = 'requester';
 const NOT_FOUND = 404;
 const DEFAULT_METHOD = 'GET';
 const URL_BASE = 'http://localhost';
+/** The first byte of a WebSocket frame. For a text below 126 bytes, the length and the text follow. */
+const SHORT_TEXT_FRAME = 0x81;
 /** The fixed key that RFC 6455 adds to the client key to accept a WebSocket handshake. */
 const WEBSOCKET_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
@@ -48,7 +50,7 @@ export function fakeApiPlugin(): Plugin {
 
 			// The live socket opens and stays silent, as in the screen tests.
 			server.httpServer?.on('upgrade', (request, socket) => {
-				if (request.url !== LIVE_URL) return;
+				if (!request.url?.startsWith(LIVE_PATH)) return;
 				const accept = createHash('sha1')
 					.update(`${request.headers['sec-websocket-key']}${WEBSOCKET_GUID}`)
 					.digest('base64');
@@ -56,6 +58,9 @@ export function fakeApiPlugin(): Plugin {
 				socket.write(
 					`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`
 				);
+				for (const packet of LIVE_OPEN_PACKETS) {
+					socket.write(Buffer.from([SHORT_TEXT_FRAME, packet.length, ...Buffer.from(packet)]));
+				}
 			});
 		}
 	};

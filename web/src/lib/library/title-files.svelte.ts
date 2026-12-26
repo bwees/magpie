@@ -5,13 +5,7 @@ import {
 	deleteMediaFile,
 	listCutoffStatus,
 	listMediaFiles,
-	type CutoffMet,
 	type CutoffStatusResponse,
-	type EpisodeGroupChanged,
-	type FileDeleted,
-	type FileImported,
-	type FileTranscoded,
-	type ItemAvailable,
 	type MediaFileResponse
 } from '$lib/sdk';
 import type { LiveConnection } from '$lib/live/live-connection';
@@ -135,16 +129,16 @@ export class TitleFiles {
 			if (title === this.#title) void this.load();
 		};
 		const stops = [
-			live.on(LibraryEvent.FILE_IMPORTED, (m) => forTitle((m.data as FileImported).title)),
-			live.on(LibraryEvent.ITEM_AVAILABLE, (m) => forTitle((m.data as ItemAvailable).title)),
-			live.on(LibraryEvent.FILE_DELETED, (m) => forTitle((m.data as FileDeleted).title)),
-			live.on(CUTOFF_MET_EVENT, (m) => forTitle((m.data as CutoffMet).title)),
+			live.on(LibraryEvent.FILE_IMPORTED, (m) => forTitle(m.data.title)),
+			live.on(LibraryEvent.ITEM_AVAILABLE, (m) => forTitle(m.data.title)),
+			live.on(LibraryEvent.FILE_DELETED, (m) => forTitle(m.data.title)),
+			live.on(CUTOFF_MET_EVENT, (m) => forTitle(m.data.title)),
 			live.on(LibraryEvent.FILE_TRANSCODED, (m) => {
-				const file = (m.data as FileTranscoded).mediaFile;
+				const file = m.data.mediaFile;
 				if (this.files.some((f) => f.id === file)) void this.load();
 			}),
 			live.on(EPISODE_GROUP_CHANGED_EVENT, (m) => {
-				if ((m.data as EpisodeGroupChanged).title !== this.#title) return;
+				if (m.data.title !== this.#title) return;
 				clearTimeout(renamed);
 				renamed = setTimeout(() => void this.load(), RENAME_SETTLE_MS);
 			}),

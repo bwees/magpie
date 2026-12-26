@@ -19,6 +19,10 @@ const (
 	SourceWhisper  Source = "WHISPER"
 )
 
+func (Source) Values() []Source {
+	return []Source{SourceEmbedded, SourceRelease, SourceProvider, SourceWhisper}
+}
+
 // CoverageStatus is a wanted language's state for one file. Searching and waiting for Whisper read as pending.
 type CoverageStatus string
 
@@ -27,6 +31,10 @@ const (
 	CoveragePending   CoverageStatus = "PENDING"
 	CoverageMissing   CoverageStatus = "MISSING"
 )
+
+func (CoverageStatus) Values() []CoverageStatus {
+	return []CoverageStatus{CoverageSatisfied, CoveragePending, CoverageMissing}
+}
 
 // Reader is read-only and backed by Subtitles' repository.
 type Reader interface {

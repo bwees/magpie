@@ -5,7 +5,7 @@ import { LinkMode, MediaKind } from '$lib/library/library';
 import { RootFoldersManager, type RootFoldersApi } from './root-folders-manager.svelte';
 import { removeEffect } from './root-folders';
 
-const BAD_REQUEST = 400;
+const UNPROCESSABLE = 422;
 const MISSING_DETAIL = '/missing doesn’t exist or can’t be read';
 const TITLES_IN_USE = 212;
 const REVIEWS = 3;
@@ -39,7 +39,7 @@ function fakeApi(): RootFoldersApi & { added: AddRootFolderRequest[] } {
 		check: vi.fn(async () => structuredClone(CHECK)),
 		add: vi.fn(async (request: AddRootFolderRequest) => {
 			if (request.path === '/missing') {
-				throw new HttpError(BAD_REQUEST, { detail: MISSING_DETAIL }, new Headers());
+				throw new HttpError(UNPROCESSABLE, { detail: MISSING_DETAIL }, new Headers());
 			}
 			added.push(request);
 			return { id: 'r2', link: LinkMode.COPY, titleCount: 0, reviewCount: 0, ...request };

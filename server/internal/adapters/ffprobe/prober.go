@@ -158,7 +158,7 @@ type probeStream struct {
 func (o probeOutput) mediaInfo() api.MediaInfo {
 	info := api.MediaInfo{
 		Container:   strings.Split(o.Format.FormatName, formatSeparator)[0],
-		Duration:    seconds(o.Format.Duration),
+		Duration:    domain.Duration(seconds(o.Format.Duration)),
 		BitrateKbps: kilobits(o.Format.BitRate),
 		HDR:         api.HDRNone,
 		Streams:     []api.Stream{},
@@ -173,7 +173,7 @@ func (o probeOutput) mediaInfo() api.MediaInfo {
 			Forced: s.Disposition["forced"] > 0, Default: s.Disposition["default"] > 0,
 			Image:    kind == api.StreamSubtitle && slices.Contains(imageSubtitleCodecs, s.CodecName),
 			Channels: s.Channels, BitDepth: s.bitDepth(), BitrateKbps: kilobits(cmp.Or(s.BitRate, s.Tags[bitrateTag])),
-			StartTime: seconds(s.StartTime),
+			StartTime: domain.Duration(seconds(s.StartTime)),
 		}
 		info.Streams = append(info.Streams, stream)
 		if kind == api.StreamVideo && info.Width == 0 {

@@ -15,6 +15,7 @@ import (
 	requestsapi "magpie/internal/requests/api"
 	"magpie/internal/subtitles"
 	"magpie/internal/subtitles/api"
+	"magpie/internal/subtitles/api/contracttest"
 	"magpie/internal/subtitles/fakes"
 )
 
@@ -22,6 +23,8 @@ const (
 	embeddedEnglishIndex = 2
 	embeddedSpanishIndex = 3
 	quotaWait            = 3 * time.Hour
+	// searchRetry is when a search runs again after OpenSubtitles was unavailable.
+	searchRetry = 15 * time.Minute
 )
 
 func englishText() libraryapi.Stream {
@@ -45,16 +48,15 @@ func TestEmbeddedTrackSatisfiesAWantedLanguage(t *testing.T) {
 	if got := h.coverage(file.ID); got[string(english)] != api.CoverageSatisfied {
 		t.Errorf("coverage = %v, want English satisfied", got)
 	}
-	if n := h.searchesQueued(file.ID); n != 0 {
-		t.Errorf("%d searches queued, want none", n)
+	if files := h.searched(); len(files) != 0 {
+		t.Errorf("searches of %v, want none", files)
 	}
-	h.runDue()
 	if n := h.os.Called(fakes.OpenSubtitlesSearch); n != 0 {
 		t.Errorf("%d searches ran, want none", n)
 	}
-	settled := ofType[api.CoverageSettled](t, h.events, api.TypeCoverageSettled)
-	if events := h.events.all(); len(events) != 1 || len(settled) != 1 || !slices.Equal(settled[0].Satisfied, []domain.Language{english}) {
-		t.Errorf("published %v, want only CoverageSettled with English satisfied", events)
+	settled := h.app.Events[api.CoverageSettled]()
+	if events := h.app.Events[domain.Message](); len(events) != 2 || len(settled) != 1 || !slices.Equal(settled[0].Satisfied, []domain.Language{english}) {
+		t.Errorf("published %v, want only CoverageSettled with English satisfied after the import", events)
 	}
 }
 
@@ -65,13 +67,12 @@ func TestHashMatchIsDownloadedSyncedAndWritten(t *testing.T) {
 	h.os.AddCandidates(h.episodeQuery(english), perfectEpisode(11, english))
 	h.os.SetContent(11, srt)
 	h.imported(file)
-	h.runDue()
 
 	const want = "/tv/Show (2011)/Season 01/Show S01E02.en.srt"
 	if content, ok := h.sidecars.Read(want); !ok || string(content) != string(srt) {
 		t.Fatalf("sidecar %s = %q, %v", want, content, ok)
 	}
-	added := ofType[api.SubtitleAdded](t, h.events, api.TypeSubtitleAdded)
+	added := h.app.Events[api.SubtitleAdded]()
 	wantAdded := api.SubtitleAdded{
 		MediaFile: file.ID, Title: h.show.ID, Episodes: []domain.EpisodeID{h.episode.ID},
 		Language: english, Source: api.SourceProvider, Synced: true,
@@ -98,12 +99,11 @@ func TestCandidateBelowTheThresholdIsNotDownloaded(t *testing.T) {
 	h.os.AddCandidates(h.episodeQuery(english), weak)
 	h.os.SetContent(12, srt)
 	h.imported(file)
-	h.runDue()
 
 	if n := h.os.Called(fakes.OpenSubtitlesDownload); n != 0 {
 		t.Errorf("%d downloads, want none", n)
 	}
-	missing := ofType[api.SubtitleMissing](t, h.events, api.TypeSubtitleMissing)
+	missing := h.app.Events[api.SubtitleMissing]()
 	if len(missing) != 1 || missing[0].Reason != api.MissingNoMatch {
 		t.Errorf("SubtitleMissing = %+v, want one NO_MATCH", missing)
 	}
@@ -118,17 +118,15 @@ func TestNoMatchForAnotherLanguageIsNotOriginalLanguage(t *testing.T) {
 	h.setWhisper(true)
 	file := h.episodeFile()
 	h.imported(file)
-	h.runDue()
 
-	missing := ofType[api.SubtitleMissing](t, h.events, api.TypeSubtitleMissing)
+	missing := h.app.Events[api.SubtitleMissing]()
 	want := api.SubtitleMissing{MediaFile: file.ID, Language: spanish, Reason: api.MissingNotOriginalLanguage}
 	if len(missing) != 1 || missing[0] != want {
 		t.Fatalf("SubtitleMissing = %+v, want %+v", missing, want)
 	}
 
-	h.advance(7 * time.Hour)
-	h.sweep()
-	if got := ofType[api.SubtitleMissing](t, h.events, api.TypeSubtitleMissing); len(got) != 1 {
+	h.app.Advance(7 * time.Hour)
+	if got := h.app.Events[api.SubtitleMissing](); len(got) != 1 {
 		t.Errorf("SubtitleMissing published %d times after a retry, want once", len(got))
 	}
 	if n := h.os.Called(fakes.OpenSubtitlesSearch); n != 2 {
@@ -139,15 +137,14 @@ func TestNoMatchForAnotherLanguageIsNotOriginalLanguage(t *testing.T) {
 // Seed 8.
 func TestNoQuotaMeansNoDownloadUntilTheReset(t *testing.T) {
 	h := newHarness(t, english)
-	resetAt := h.now.Add(quotaWait)
-	if err := subtitles.SeedQuota(h.ctx, h.db, 0, resetAt); err != nil {
+	resetAt := h.app.Now().Add(quotaWait)
+	if err := subtitles.SeedQuota(h.ctx, h.app.DB(), 0, resetAt); err != nil {
 		t.Fatal(err)
 	}
 	file := h.episodeFile()
 	h.os.AddCandidates(h.episodeQuery(english), perfectEpisode(13, english))
 	h.os.SetContent(13, srt)
 	h.imported(file)
-	h.runDue()
 
 	if n := h.os.Called(fakes.OpenSubtitlesDownload); n != 0 {
 		t.Fatalf("%d downloads with no quota, want none", n)
@@ -157,8 +154,7 @@ func TestNoQuotaMeansNoDownloadUntilTheReset(t *testing.T) {
 		t.Fatalf("wanted = %+v, want PENDING until %v", cov, resetAt)
 	}
 
-	h.advance(quotaWait)
-	h.runDue()
+	h.app.Advance(quotaWait)
 	if _, ok := h.sidecars.Read("/tv/Show (2011)/Season 01/Show S01E02.en.srt"); !ok {
 		t.Fatal("no sidecar after the quota reset")
 	}
@@ -175,9 +171,8 @@ func TestNoSpeechKeepsTheSubtitleUnsynced(t *testing.T) {
 	h.os.AddCandidates(h.episodeQuery(english), perfectEpisode(14, english))
 	h.os.SetContent(14, srt)
 	h.imported(file)
-	h.runDue()
 
-	added := ofType[api.SubtitleAdded](t, h.events, api.TypeSubtitleAdded)
+	added := h.app.Events[api.SubtitleAdded]()
 	if len(added) != 1 || added[0].Synced {
 		t.Fatalf("SubtitleAdded = %+v, want one unsynced", added)
 	}
@@ -198,13 +193,12 @@ func TestUpgradeNeedsAtLeastOneMorePoint(t *testing.T) {
 	h.os.AddCandidates(h.movieQuery(english), movieCandidate(20, "Dune.2021.1080p.WEB-DL.x264-OTHER"))
 	h.os.SetContent(20, srt)
 	h.imported(file)
-	h.runDue()
 	if subs := h.view(file.ID).Subtitles; len(subs) != 1 || subs[0].UpgradeUntil == nil {
 		t.Fatalf("subtitles = %+v, want one provider subtitle in its upgrade window", subs)
 	}
 	downloads := h.os.Called(fakes.OpenSubtitlesDownload)
 
-	h.advance(2 * 24 * time.Hour)
+	h.app.Advance(2 * 24 * time.Hour)
 	h.os.AddCandidates(h.movieQuery(english), movieCandidate(21, "Dune.2021.1080p.WEB-DL.x264-THIRD"))
 	h.os.SetContent(21, betterSRT)
 	h.sweep()
@@ -215,7 +209,7 @@ func TestUpgradeNeedsAtLeastOneMorePoint(t *testing.T) {
 	h.os.AddCandidates(h.movieQuery(english), movieCandidate(22, "Dune.2021.1080p.WEB-DL.DDP5.1.x264-OTHER"))
 	h.os.SetContent(22, betterSRT)
 	h.sweep()
-	added := ofType[api.SubtitleAdded](t, h.events, api.TypeSubtitleAdded)
+	added := h.app.Events[api.SubtitleAdded]()
 	if len(added) != 2 || !added[1].Replaces {
 		t.Fatalf("SubtitleAdded = %+v, want a second one replacing the first", added)
 	}
@@ -234,11 +228,9 @@ func TestUpgradeWindowEnds(t *testing.T) {
 	h.os.AddCandidates(h.movieQuery(english), movieCandidate(20, "Dune.2021.1080p.WEB-DL.x264-OTHER"))
 	h.os.SetContent(20, srt)
 	h.imported(file)
-	h.runDue()
 	searches := h.os.Called(fakes.OpenSubtitlesSearch)
 
-	h.advance(8 * 24 * time.Hour)
-	h.sweep()
+	h.app.Advance(8 * 24 * time.Hour)
 	if n := h.os.Called(fakes.OpenSubtitlesSearch); n != searches {
 		t.Errorf("%d searches after the window, want none", n-searches)
 	}
@@ -253,9 +245,10 @@ func TestTranscodeThatDroppedATrackReopensTheLanguage(t *testing.T) {
 		t.Fatalf("coverage = %v, want Spanish satisfied by the image track", got)
 	}
 
+	h.os.FailNext(fakes.OpenSubtitlesSearch, subtitles.ErrUnavailable)
 	file.MediaInfo.Streams = []libraryapi.Stream{englishText()}
 	h.library.Put(libraryTestFile(file))
-	h.handle(subtitles.NewLibraryHandler(h.service), libraryapi.FileTranscoded{MediaFile: file.ID, Path: file.Path})
+	h.app.Deliver(h.t, libraryapi.FileTranscoded{MediaFile: file.ID, Path: file.Path})
 
 	for _, sub := range h.view(file.ID).Subtitles {
 		if sub.Language == spanish {
@@ -265,8 +258,8 @@ func TestTranscodeThatDroppedATrackReopensTheLanguage(t *testing.T) {
 	if got := h.coverage(file.ID); got[string(spanish)] != api.CoveragePending {
 		t.Errorf("coverage = %v, want Spanish pending", got)
 	}
-	if n := h.searchesQueued(file.ID); n != 1 {
-		t.Errorf("%d searches queued, want one", n)
+	if n := h.os.Called(fakes.OpenSubtitlesSearch); n != 1 {
+		t.Errorf("%d searches, want one", n)
 	}
 }
 
@@ -287,7 +280,6 @@ func TestFileDeletedRemovesSidecarsNotUsedByTheUpgrade(t *testing.T) {
 	upgrade := h.episodeFile()
 	h.library.Remove(old.ID)
 	h.imported(upgrade, libraryapi.Sidecar{Path: englishSidecar, Language: english})
-	h.runDue()
 	if got := h.sidecars.Paths(); len(got) != 2 {
 		t.Fatalf("FileImported alone left %v, want both sidecars", got)
 	}
@@ -295,8 +287,7 @@ func TestFileDeletedRemovesSidecarsNotUsedByTheUpgrade(t *testing.T) {
 		t.Fatalf("FileImported alone left %d rows for the old file, want 2", len(subs))
 	}
 
-	h.handle(subtitles.NewLibraryHandler(h.service), libraryapi.FileDeleted{MediaFile: old.ID, Title: old.Title, Path: old.Path, Reason: libraryapi.DeleteUpgraded})
-	h.runDue()
+	h.app.Deliver(h.t, libraryapi.FileDeleted{MediaFile: old.ID, Title: old.Title, Path: old.Path, Reason: libraryapi.DeleteUpgraded})
 	if got := h.sidecars.Paths(); !slices.Equal(got, []string{englishSidecar}) {
 		t.Errorf("sidecars = %v, want only the one the upgrade uses", got)
 	}
@@ -313,8 +304,7 @@ func TestARemovedRootFolderKeepsTheSidecarsOnDisk(t *testing.T) {
 	h.imported(file, libraryapi.Sidecar{Path: sidecar, Language: english})
 	h.library.Remove(file.ID)
 
-	h.handle(subtitles.NewLibraryHandler(h.service), libraryapi.FileDeleted{MediaFile: file.ID, Title: file.Title, Path: file.Path, Reason: libraryapi.DeleteRootFolderRemoved})
-	h.runDue()
+	h.app.Deliver(h.t, libraryapi.FileDeleted{MediaFile: file.ID, Title: file.Title, Path: file.Path, Reason: libraryapi.DeleteRootFolderRemoved})
 
 	if got := h.sidecars.Paths(); !slices.Equal(got, []string{sidecar}) {
 		t.Errorf("sidecars = %v, want the sidecar kept", got)
@@ -331,7 +321,6 @@ func TestRejectedLoginPausesWithoutHammering(t *testing.T) {
 	file := h.episodeFile()
 	h.os.AddCandidates(h.episodeQuery(english), perfectEpisode(15, english))
 	h.imported(file)
-	h.runDue()
 
 	if logins, downloads := h.os.Called(fakes.OpenSubtitlesLogin), h.os.Called(fakes.OpenSubtitlesDownload); logins != 1 || downloads != 2 {
 		t.Fatalf("logins = %d, downloads = %d; want one re-login between two downloads", logins, downloads)
@@ -345,7 +334,7 @@ func TestRejectedLoginPausesWithoutHammering(t *testing.T) {
 	}
 
 	calls := len(h.os.Calls())
-	h.advance(time.Hour)
+	h.app.Advance(time.Hour)
 	h.sweep()
 	if n := len(h.os.Calls()); n != calls {
 		t.Errorf("%d more OpenSubtitles calls while paused, want none", n-calls)
@@ -362,22 +351,21 @@ func TestCoverageSettlesOncePerRound(t *testing.T) {
 	h.os.AddCandidates(h.episodeQuery(english), perfectEpisode(16, english))
 	h.os.SetContent(16, srt)
 	h.imported(file)
-	h.runDue()
 
-	settled := ofType[api.CoverageSettled](t, h.events, api.TypeCoverageSettled)
+	settled := h.app.Events[api.CoverageSettled]()
 	want := api.CoverageSettled{MediaFile: file.ID, Title: h.show.ID, Satisfied: []domain.Language{english}, Missing: []domain.Language{spanish}}
 	if len(settled) != 1 || !slices.Equal(settled[0].Satisfied, want.Satisfied) || !slices.Equal(settled[0].Missing, want.Missing) || settled[0].Title != want.Title {
 		t.Fatalf("CoverageSettled = %+v, want once %+v", settled, want)
 	}
 
+	h.os.FailNext(fakes.OpenSubtitlesSearch, subtitles.ErrUnavailable)
 	h.catalog.SetGlobalLanguages(languages(english, spanish, japanese))
-	h.handle(subtitles.NewLanguagesChangedHandler(h.service), catalogapi.LanguagesChanged{Languages: languages(english, spanish, japanese)})
-	recompute(t, h)
-	if n := len(ofType[api.CoverageSettled](t, h.events, api.TypeCoverageSettled)); n != 1 {
+	h.app.Deliver(h.t, catalogapi.LanguagesChanged{Languages: languages(english, spanish, japanese)})
+	if n := len(h.app.Events[api.CoverageSettled]()); n != 1 {
 		t.Fatalf("CoverageSettled published %d times before the new search ended, want 1", n)
 	}
-	h.runDue()
-	if n := len(ofType[api.CoverageSettled](t, h.events, api.TypeCoverageSettled)); n != 2 {
+	h.app.Advance(searchRetry)
+	if n := len(h.app.Events[api.CoverageSettled]()); n != 2 {
 		t.Errorf("CoverageSettled published %d times, want again once the new search ended", n)
 	}
 }
@@ -390,16 +378,16 @@ func TestTitleLanguagesChangeQueuesOnlyThatTitle(t *testing.T) {
 	h.imported(episode)
 	h.imported(movie)
 
+	h.os.FailNext(fakes.OpenSubtitlesSearch, subtitles.ErrUnavailable)
 	override := languages(english, japanese)
 	h.catalog.SetLanguageOverride(h.show.ID, override)
-	h.handle(subtitles.NewLanguagesChangedHandler(h.service), catalogapi.LanguagesChanged{Title: &h.show.ID, Languages: override})
-	recompute(t, h)
+	h.app.Deliver(h.t, catalogapi.LanguagesChanged{Title: &h.show.ID, Languages: override})
 
 	if got := h.coverage(episode.ID); got[string(japanese)] != api.CoveragePending {
 		t.Errorf("episode coverage = %v, want Japanese pending", got)
 	}
-	if n := h.searchesQueued(episode.ID); n != 1 {
-		t.Errorf("%d searches queued for the episode, want one", n)
+	if n := h.os.Called(fakes.OpenSubtitlesSearch); n != 1 || slices.Contains(h.searched(), movie.ID) {
+		t.Errorf("%d searches, of %v; want one of the episode", n, h.searched())
 	}
 	if got := h.coverage(movie.ID); len(got) != 1 {
 		t.Errorf("movie coverage = %v, want it untouched", got)
@@ -413,14 +401,12 @@ func TestRerunSubtitlesBlocklistsAndSearchesAgain(t *testing.T) {
 	h.os.SetContent(17, srt)
 	h.os.SetContent(18, betterSRT)
 	h.imported(file)
-	h.runDue()
 
 	issue := requestsapi.IssueActionRequested{
 		Issue: domain.NewID[domain.IssueID](), Title: h.show.ID, Episode: &h.episode.ID, Action: requestsapi.IssueActionRerunSubtitles,
 	}
 	h.library.Put(libraryTestFile(file))
-	h.handle(subtitles.NewIssueActionHandler(h.service), issue)
-	h.runDue()
+	h.app.Deliver(h.t, issue)
 
 	subs := h.view(file.ID).Subtitles
 	if len(subs) != 1 || *subs[0].ProviderFileID != 18 {
@@ -429,16 +415,9 @@ func TestRerunSubtitlesBlocklistsAndSearchesAgain(t *testing.T) {
 	if content, _ := h.sidecars.Read("/tv/Show (2011)/Season 01/Show S01E02.en.srt"); string(content) != string(betterSRT) {
 		t.Errorf("sidecar = %q, want the new download", content)
 	}
-	added := ofType[api.SubtitleAdded](t, h.events, api.TypeSubtitleAdded)
+	added := h.app.Events[api.SubtitleAdded]()
 	if last := added[len(added)-1]; last.Title != h.show.ID || !slices.Equal(last.Episodes, []domain.EpisodeID{h.episode.ID}) {
 		t.Errorf("SubtitleAdded = %+v, want the show's episode so Requests can resolve the issue", last)
-	}
-
-	h.handle(subtitles.NewIssueActionHandler(h.service), issue)
-	h.runDue()
-
-	if subs := h.view(file.ID).Subtitles; len(subs) != 1 || *subs[0].ProviderFileID != 18 {
-		t.Errorf("subtitles after redelivery = %+v, want the issue's rerun to run once", subs)
 	}
 }
 
@@ -449,7 +428,6 @@ func TestManualDownloadAndDelete(t *testing.T) {
 	h.os.AddCandidates(h.movieQuery(english), movieCandidate(30, "Dune.2021.720p.HDTV-NOPE"))
 	h.os.SetContent(30, srt)
 	h.imported(file)
-	h.runDue()
 	if got := h.coverage(file.ID); got[string(english)] != api.CoverageMissing {
 		t.Fatalf("coverage = %v, want English missing", got)
 	}
@@ -466,9 +444,11 @@ func TestManualDownloadAndDelete(t *testing.T) {
 		t.Errorf("coverage = %v, want English satisfied", got)
 	}
 
+	h.os.FailNext(fakes.OpenSubtitlesSearch, subtitles.ErrUnavailable)
 	if err := h.service.DeleteSubtitle(h.ctx, view.Subtitles[0].ID, subtitles.KeepProviderFile); err != nil {
 		t.Fatal(err)
 	}
+	h.app.Settle()
 	if paths := h.sidecars.Paths(); len(paths) != 0 {
 		t.Errorf("sidecars = %v, want the file removed", paths)
 	}
@@ -487,7 +467,6 @@ func TestDeleteSubtitleBlocksTheProviderFileOnlyWhenAsked(t *testing.T) {
 	h.os.AddCandidates(h.movieQuery(english), movieCandidate(30, "Dune.2021.720p.HDTV-NOPE"))
 	h.os.SetContent(30, srt)
 	h.imported(file)
-	h.runDue()
 	view, err := h.service.Download(h.ctx, file.ID, english, false, 30)
 	if err != nil || len(view.Subtitles) != 1 {
 		t.Fatalf("Download = %+v, %v", view, err)
@@ -515,7 +494,6 @@ func TestFileRenamedMovesStoredSidecarPaths(t *testing.T) {
 	h.os.AddCandidates(h.episodeQuery(spanish), perfectEpisode(11, spanish))
 	h.os.SetContent(11, srt)
 	h.imported(file, libraryapi.Sidecar{Path: oldEnglish, Language: english})
-	h.runDue()
 	sidecarPaths := func() []string {
 		var paths []string
 		for _, sub := range h.view(file.ID).Subtitles {
@@ -537,21 +515,10 @@ func TestFileRenamedMovesStoredSidecarPaths(t *testing.T) {
 		},
 	}
 
-	h.handle(subtitles.NewLibraryHandler(h.service), renamed)
-	h.handle(subtitles.NewLibraryHandler(h.service), renamed)
+	h.app.Deliver(h.t, renamed)
 
 	if got, want := sidecarPaths(), []string{newEnglish, newSpanish}; !slices.Equal(got, want) {
 		t.Errorf("sidecar paths = %v, want %v", got, want)
-	}
-}
-
-func TestRedeliveredImportChangesNothing(t *testing.T) {
-	h := newHarness(t, english)
-	file := h.episodeFile(englishText())
-	h.imported(file)
-	h.imported(file)
-	if subs := h.view(file.ID).Subtitles; len(subs) != 1 {
-		t.Errorf("subtitles = %+v, want one row", subs)
 	}
 }
 
@@ -559,22 +526,21 @@ func TestSearchStopsWhenTheJobIsCancelled(t *testing.T) {
 	h := newHarness(t, english)
 	h.os.DelayMethod(fakes.OpenSubtitlesSearch, time.Hour)
 	file := h.episodeFile()
-	h.imported(file)
+	h.library.Put(libraryTestFile(file))
+	pending := contracttest.File{Coverage: []api.LanguageCoverage{{Language: english, Status: api.CoveragePending}}}
+	if err := subtitles.SeedReader(h.ctx, h.app.DB(), contracttest.Fixture{Files: map[domain.MediaFileID]contracttest.File{file.ID: pending}}); err != nil {
+		t.Fatal(err)
+	}
 
 	ctx, cancel := context.WithCancel(h.ctx)
 	done := make(chan error, 1)
-	go func() {
-		for _, task := range h.queue.takeDue(h.now) {
-			_, err := subtitles.RunTask(ctx, h.service, task)
-			done <- err
-		}
-	}()
+	go func() { done <- h.service.Search(ctx, file.ID) }()
 	<-h.os.Entered(fakes.OpenSubtitlesSearch)
 	cancel()
 	select {
 	case err := <-done:
 		if !errors.Is(err, context.Canceled) {
-			t.Errorf("search = %v, want context.Canceled for backlite to retry", err)
+			t.Errorf("search = %v, want context.Canceled, so that the job runs again", err)
 		}
 	case <-time.After(time.Minute):
 		t.Fatal("search kept running after its job was cancelled")
@@ -590,20 +556,6 @@ func languages(langs ...domain.Language) []catalogapi.WantedLanguage {
 		out = append(out, catalogapi.WantedLanguage{Language: l})
 	}
 	return out
-}
-
-// recompute runs the queued recompute jobs and leaves every other task queued.
-func recompute(t *testing.T, h *harness) {
-	t.Helper()
-	for _, task := range h.queue.takeDue(h.now) {
-		if !subtitles.IsRecompute(task) {
-			h.queue.add(task, time.Time{})
-			continue
-		}
-		if _, err := subtitles.RunTask(h.ctx, h.service, task); err != nil {
-			t.Fatal(err)
-		}
-	}
 }
 
 func libraryTestFile(f libraryapi.MediaFile) librarytest.StoredFile {

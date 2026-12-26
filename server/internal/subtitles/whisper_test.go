@@ -33,7 +33,7 @@ func newWhisperHarness(t *testing.T, global ...domain.Language) *harness {
 
 func (h *harness) agentJobs() []transcodeapi.RunAgentJob {
 	h.t.Helper()
-	return ofType[transcodeapi.RunAgentJob](h.t, h.events, transcodeapi.TypeRunAgentJob)
+	return h.app.Events[transcodeapi.RunAgentJob]()
 }
 
 func (h *harness) wanted(file domain.MediaFileID, language domain.Language) subtitles.WantedStatus {
@@ -50,14 +50,14 @@ func (h *harness) wanted(file domain.MediaFileID, language domain.Language) subt
 // whisperDone delivers WhisperCompleted for a subtitle staged at stagedSubtitle.
 func (h *harness) whisperDone(file domain.MediaFileID, job domain.JobID) {
 	h.t.Helper()
-	h.handle(subtitles.NewWhisperHandler(h.service), transcodeapi.WhisperCompleted{
+	h.app.Deliver(h.t, transcodeapi.WhisperCompleted{
 		Job: job, MediaFile: file, Language: english, StagedPath: stagedSubtitle,
 	})
 }
 
 func (h *harness) whisperFailed(file domain.MediaFileID, final bool) {
 	h.t.Helper()
-	h.handle(subtitles.NewWhisperHandler(h.service), transcodeapi.JobFailed{
+	h.app.Deliver(h.t, transcodeapi.JobFailed{
 		Job: domain.NewID[domain.JobID](), Kind: transcodeapi.JobKindWhisper, MediaFile: file, Reason: "no", Final: final, Language: english,
 	})
 }
@@ -67,7 +67,6 @@ func TestNoMatchInTheOriginalLanguageAsksWhisperOnce(t *testing.T) {
 	h := newWhisperHarness(t, english)
 	file := h.episodeFile()
 	h.imported(file)
-	h.runDue()
 
 	want := transcodeapi.RunAgentJob{Kind: transcodeapi.JobKindWhisper, MediaFile: file.ID, Language: english, Model: transcodeapi.WhisperModelLargeV3Turbo}
 	if jobs := h.agentJobs(); len(jobs) != 1 || jobs[0] != want {
@@ -76,15 +75,14 @@ func TestNoMatchInTheOriginalLanguageAsksWhisperOnce(t *testing.T) {
 	if status := h.wanted(file.ID, english); status != subtitles.StatusWaitingWhisper {
 		t.Fatalf("English = %s, want WAITING_WHISPER", status)
 	}
-	if missing := ofType[api.SubtitleMissing](t, h.events, api.TypeSubtitleMissing); len(missing) != 0 {
+	if missing := h.app.Events[api.SubtitleMissing](); len(missing) != 0 {
 		t.Errorf("SubtitleMissing = %+v, want none while Whisper runs", missing)
 	}
-	if settled := ofType[api.CoverageSettled](t, h.events, api.TypeCoverageSettled); len(settled) != 0 {
+	if settled := h.app.Events[api.CoverageSettled](); len(settled) != 0 {
 		t.Errorf("CoverageSettled = %+v, want none while Whisper runs", settled)
 	}
 
-	h.advance(sweepInterval)
-	h.sweep()
+	h.app.Advance(sweepInterval)
 	if n := len(h.agentJobs()); n != 1 {
 		t.Errorf("RunAgentJob sent %d times after a sweep, want once", n)
 	}
@@ -95,7 +93,6 @@ func TestAForcedTrackIsNotWhispered(t *testing.T) {
 	h.catalog.SetGlobalLanguages([]catalogapi.WantedLanguage{{Language: english, Forced: true}})
 	file := h.episodeFile()
 	h.imported(file)
-	h.runDue()
 
 	if jobs := h.agentJobs(); len(jobs) != 1 {
 		t.Fatalf("RunAgentJob = %+v, want one for the regular track only", jobs)
@@ -113,11 +110,10 @@ func TestWhisperUsesTheConfiguredModel(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.WhisperModel = transcodeapi.WhisperModelMedium
-	if _, err := h.service.SetSettings(h.ctx, cfg); err != nil {
+	if err := h.service.SetSettings(h.ctx, cfg); err != nil {
 		t.Fatal(err)
 	}
 	h.imported(h.movieFile())
-	h.runDue()
 
 	if jobs := h.agentJobs(); len(jobs) != 1 || jobs[0].Model != transcodeapi.WhisperModelMedium {
 		t.Fatalf("RunAgentJob = %+v, want the medium model", jobs)
@@ -125,11 +121,10 @@ func TestWhisperUsesTheConfiguredModel(t *testing.T) {
 }
 
 // Seed 7.
-func TestRedeliveredWhisperResultStoresOneUnsyncedSidecar(t *testing.T) {
+func TestRepeatedWhisperResultStoresOneUnsyncedSidecar(t *testing.T) {
 	h := newWhisperHarness(t, english)
 	file := h.episodeFile()
 	h.imported(file)
-	h.runDue()
 	h.sidecars.Put(stagedSubtitle, whisperSRT)
 	job := domain.NewID[domain.JobID]()
 
@@ -142,7 +137,7 @@ func TestRedeliveredWhisperResultStoresOneUnsyncedSidecar(t *testing.T) {
 	if paths := h.sidecars.Paths(); len(paths) != 1 {
 		t.Errorf("files = %v, want the staged subtitle moved", paths)
 	}
-	added := ofType[api.SubtitleAdded](t, h.events, api.TypeSubtitleAdded)
+	added := h.app.Events[api.SubtitleAdded]()
 	want := api.SubtitleAdded{MediaFile: file.ID, Title: h.show.ID, Episodes: []domain.EpisodeID{h.episode.ID}, Language: english, Source: api.SourceWhisper}
 	if len(added) != 1 || !reflect.DeepEqual(added[0], want) {
 		t.Fatalf("SubtitleAdded = %+v, want once %+v", added, want)
@@ -153,7 +148,7 @@ func TestRedeliveredWhisperResultStoresOneUnsyncedSidecar(t *testing.T) {
 	if n := h.syncer.Called(fakes.SyncerSync); n != 0 {
 		t.Errorf("synced %d times, want Whisper output never synced", n)
 	}
-	settled := ofType[api.CoverageSettled](t, h.events, api.TypeCoverageSettled)
+	settled := h.app.Events[api.CoverageSettled]()
 	if len(settled) != 1 || !slices.Equal(settled[0].Satisfied, []domain.Language{english}) {
 		t.Errorf("CoverageSettled = %+v, want English satisfied once", settled)
 	}
@@ -163,7 +158,6 @@ func TestWhisperResultForAFoundTrackIsDropped(t *testing.T) {
 	h := newWhisperHarness(t, english)
 	file := h.episodeFile()
 	h.imported(file)
-	h.runDue()
 	h.os.AddCandidates(h.episodeQuery(english), perfectEpisode(50, english))
 	h.os.SetContent(50, srt)
 	if _, err := h.service.Download(h.ctx, file.ID, english, false, 50); err != nil {
@@ -185,7 +179,6 @@ func TestWhisperFailureMarksTheLanguageMissingAndTheSweepRetriesThreeTimes(t *te
 	h := newWhisperHarness(t, english)
 	file := h.episodeFile()
 	h.imported(file)
-	h.runDue()
 
 	h.whisperFailed(file.ID, false)
 	if status := h.wanted(file.ID, english); status != subtitles.StatusWaitingWhisper {
@@ -194,8 +187,7 @@ func TestWhisperFailureMarksTheLanguageMissingAndTheSweepRetriesThreeTimes(t *te
 
 	for range attemptsLimit {
 		h.whisperFailed(file.ID, true)
-		h.advance(sweepInterval)
-		h.sweep()
+		h.app.Advance(sweepInterval)
 	}
 
 	if n := len(h.agentJobs()); n != attemptsLimit {
@@ -204,7 +196,7 @@ func TestWhisperFailureMarksTheLanguageMissingAndTheSweepRetriesThreeTimes(t *te
 	if status := h.wanted(file.ID, english); status != subtitles.StatusMissing {
 		t.Fatalf("English = %s, want MISSING once Whisper's attempts ran out", status)
 	}
-	missing := ofType[api.SubtitleMissing](t, h.events, api.TypeSubtitleMissing)
+	missing := h.app.Events[api.SubtitleMissing]()
 	want := api.SubtitleMissing{MediaFile: file.ID, Language: english, Reason: api.MissingWhisperFailed}
 	if len(missing) != 1 || missing[0] != want {
 		t.Fatalf("SubtitleMissing = %+v, want once %+v", missing, want)
@@ -215,14 +207,13 @@ func TestWhisperResultWithoutItsStagedFileCountsAsAFailure(t *testing.T) {
 	h := newWhisperHarness(t, english)
 	file := h.episodeFile()
 	h.imported(file)
-	h.runDue()
 
 	h.whisperDone(file.ID, domain.NewID[domain.JobID]())
 
 	if got := h.coverage(file.ID); got[string(english)] != api.CoverageMissing {
 		t.Fatalf("coverage = %v, want English missing", got)
 	}
-	missing := ofType[api.SubtitleMissing](t, h.events, api.TypeSubtitleMissing)
+	missing := h.app.Events[api.SubtitleMissing]()
 	if len(missing) != 1 || missing[0].Reason != api.MissingWhisperFailed {
 		t.Fatalf("SubtitleMissing = %+v, want WHISPER_FAILED", missing)
 	}

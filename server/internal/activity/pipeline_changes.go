@@ -8,7 +8,6 @@ import (
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 	subtitlesapi "magpie/internal/subtitles/api"
 	transcodeapi "magpie/internal/transcode/api"
 )
@@ -35,18 +34,12 @@ type pipelineChange struct {
 	Apply  func(*facets)
 }
 
-var pipelineChanges = map[string]func(bus.Event) ([]pipelineChange, error){}
+var pipelineChanges = map[string]func(domain.Message) []pipelineChange{}
 
-// onPipeline registers how events of one payload type change pipeline facets.
+// onPipeline registers how events of one type change pipeline facets.
 func onPipeline[T domain.Message](fn func(T) []pipelineChange) {
 	var zero T
-	pipelineChanges[zero.Type()] = func(ev bus.Event) ([]pipelineChange, error) {
-		payload, err := bus.Decode[T](ev)
-		if err != nil {
-			return nil, err
-		}
-		return fn(payload), nil
-	}
+	pipelineChanges[zero.Type()] = func(m domain.Message) []pipelineChange { return fn(m.(T)) }
 }
 
 func change(target rowTarget, apply func(*facets)) []pipelineChange {
@@ -115,12 +108,10 @@ func init() {
 		if e.Download == nil {
 			return changes
 		}
-		// Dropped rows go first: a row takes one change per event, so the title's note-only change would claim them.
-		dropped := pipelineChange{Target: rowTarget{Downloading: *e.Download}, Apply: func(f *facets) {
+		return append(changes, pipelineChange{Target: rowTarget{Downloading: *e.Download}, Apply: func(f *facets) {
 			f.Download, f.Note = downloadIdle, note
 			f.Steps.Download = withRelease(reached(api.StepFailed, f.At, note), f.Steps.Download.Release)
-		}}
-		return append([]pipelineChange{dropped}, changes...)
+		}})
 	})
 	onPipeline(func(e acquisitionapi.ReleaseGrabbed) []pipelineChange {
 		return change(rowTarget{Title: e.Title, Episodes: e.Episodes}, func(f *facets) {

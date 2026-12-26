@@ -16,18 +16,20 @@ import (
 	transcodeapi "magpie/internal/transcode/api"
 )
 
-// History categories a user can filter the history by.
+// HistoryCategory is what a user can filter the history by.
+type HistoryCategory string
+
 const (
-	CategoryNeedsYou       = "NEEDS_YOU"
-	CategoryGrabsImports   = "GRABS_IMPORTS"
-	CategorySubtitles      = "SUBTITLES"
-	CategoryTranscodes     = "TRANSCODES"
-	CategoryRequestsIssues = "REQUESTS_ISSUES"
-	CategorySystem         = "SYSTEM"
+	CategoryNeedsYou       HistoryCategory = "NEEDS_YOU"
+	CategoryGrabsImports   HistoryCategory = "GRABS_IMPORTS"
+	CategorySubtitles      HistoryCategory = "SUBTITLES"
+	CategoryTranscodes     HistoryCategory = "TRANSCODES"
+	CategoryRequestsIssues HistoryCategory = "REQUESTS_ISSUES"
+	CategorySystem         HistoryCategory = "SYSTEM"
 )
 
 // categoryTypes are the event types of each category. NEEDS_YOU selects by severity instead.
-var categoryTypes = map[string][]string{
+var categoryTypes = map[HistoryCategory][]string{
 	CategoryGrabsImports: {
 		acquisitionapi.TypeSearchStarted, acquisitionapi.TypeSearchResultsReceived, acquisitionapi.TypeSearchCompleted,
 		acquisitionapi.TypeReleaseGrabbed, acquisitionapi.TypeReleaseRejected, acquisitionapi.TypeDownloadProgressed,
@@ -46,7 +48,7 @@ var categoryTypes = map[string][]string{
 	},
 	CategoryRequestsIssues: {
 		requestsapi.TypeRequestCreated, requestsapi.TypeRequestApproved, requestsapi.TypeRequestDeclined,
-		requestsapi.TypeRequestCancelled, requestsapi.TypeRequestAvailable, requestsapi.TypeIssueReported,
+		requestsapi.TypeRequestCancelled, requestsapi.TypeRequestAvailable, requestsapi.TypeLastOwnerRemoved, requestsapi.TypeIssueReported,
 		requestsapi.TypeIssueCommented, requestsapi.TypeIssueActionRequested, requestsapi.TypeIssueResolved,
 	},
 	CategorySystem: {
@@ -59,16 +61,18 @@ var categoryTypes = map[string][]string{
 	},
 }
 
-// HistoryCategories lists every category, NEEDS_YOU first.
-var HistoryCategories = append([]string{CategoryNeedsYou}, slices.Sorted(maps.Keys(categoryTypes))...)
+// Values lists every category, NEEDS_YOU first.
+func (HistoryCategory) Values() []HistoryCategory {
+	return append([]HistoryCategory{CategoryNeedsYou}, slices.Sorted(maps.Keys(categoryTypes))...)
+}
 
 // hiddenHistoryTypes never show in the history: they repeat what another row already says.
 var hiddenHistoryTypes = []string{acquisitionapi.TypeDownloadRemoved}
 
 // HistoryFilter narrows the history. Empty fields select everything.
 type HistoryFilter struct {
-	MinSeverity string
-	Category    string
+	MinSeverity api.Severity
+	Category    HistoryCategory
 	// Search matches part of a title's, agent's or service's name, ignoring case.
 	Search string
 }
@@ -80,7 +84,8 @@ func likePattern(text string) string {
 }
 
 // severityAtLeast is the severities from minSeverity up, or nil for every severity.
-func severityAtLeast(minSeverity string) []string {
+func severityAtLeast(minSeverity api.Severity) []api.Severity {
+	severities := minSeverity.Values()
 	if least := slices.Index(severities, minSeverity); least > 0 {
 		return severities[least:]
 	}

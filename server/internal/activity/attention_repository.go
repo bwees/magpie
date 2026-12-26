@@ -30,9 +30,8 @@ type attentionRow struct {
 	ClearedEventID *string `gorm:"column:cleared_event_id"`
 	SnoozedUntil   *time.Time
 	DismissedAt    *time.Time
-	// ProblemClearedAt and ProblemClearedEventID tell when and by which event the problem of a dismissed item cleared.
-	ProblemClearedAt      *time.Time
-	ProblemClearedEventID *string `gorm:"column:problem_cleared_event_id"`
+	// ProblemClearedAt tells when the problem of a dismissed item cleared.
+	ProblemClearedAt *time.Time
 }
 
 func (attentionRow) TableName() string { return "activity_attention" }
@@ -116,14 +115,6 @@ func (r *Repository) attentionItem(ctx context.Context, id string) (attentionRow
 	return row, err
 }
 
-func (r *Repository) attentionSeen(ctx context.Context, kind, eventID string) (bool, error) {
-	var count int64
-	err := r.db.Conn(ctx).Model(&attentionRow{}).
-		Where("kind = ? AND (opened_event_id = ? OR cleared_event_id = ?)", kind, eventID, eventID).
-		Count(&count).Error
-	return count > 0, err
-}
-
 func (r *Repository) addAttention(ctx context.Context, row *attentionRow) error {
 	return r.db.Conn(ctx).Create(row).Error
 }
@@ -132,18 +123,12 @@ func (r *Repository) saveAttention(ctx context.Context, row *attentionRow) error
 	return r.db.Conn(ctx).Save(row).Error
 }
 
-func (r *Repository) clearAttention(ctx context.Context, row *attentionRow, eventID string, at time.Time) error {
-	at = at.UTC()
-	row.ClearedAt, row.ClearedEventID = &at, &eventID
-	return r.db.Conn(ctx).Save(row).Error
-}
-
 // clearDismissed records that the problem of the dismissed items cleared, so Undo does not show them
 // again. It returns how many items it changed.
-func (r *Repository) clearDismissed(ctx context.Context, kind, ref, eventID string, at time.Time) (int64, error) {
+func (r *Repository) clearDismissed(ctx context.Context, kind, ref string, at time.Time) (int64, error) {
 	result := r.db.Conn(ctx).Model(&attentionRow{}).
-		Where("kind = ? AND ref = ? AND dismissed_at IS NOT NULL AND problem_cleared_at IS NULL AND opened_event_id < ?", kind, ref, eventID).
-		Updates(map[string]any{"problem_cleared_at": at.UTC(), "problem_cleared_event_id": eventID})
+		Where("kind = ? AND ref = ? AND dismissed_at IS NOT NULL AND problem_cleared_at IS NULL", kind, ref).
+		Update("problem_cleared_at", at.UTC())
 	return result.RowsAffected, result.Error
 }
 
@@ -161,25 +146,9 @@ func (r *Repository) unmute(ctx context.Context, title string) error {
 	return r.db.Conn(ctx).Where("title_id = ?", title).Delete(&attentionMuteRow{}).Error
 }
 
-// resolveNotifications marks the notifications about (kind, ref) that came before the clearing event resolved.
-func (r *Repository) resolveNotifications(ctx context.Context, kind, ref, eventID string, at time.Time) error {
+// resolveNotifications marks the notifications about (kind, ref) resolved.
+func (r *Repository) resolveNotifications(ctx context.Context, kind, ref string, at time.Time) error {
 	return r.db.Conn(ctx).Model(&notificationRow{}).
-		Where("attention_kind = ? AND attention_ref = ? AND resolved_at IS NULL AND event_id < ?", kind, ref, eventID).
+		Where("attention_kind = ? AND attention_ref = ? AND resolved_at IS NULL", kind, ref).
 		Update("resolved_at", at.UTC()).Error
-}
-
-// clearedAfter returns when an item of (kind, ref) that was open at eventID cleared, or nil. A handler can
-// write a notification after the attention handler already cleared its item.
-func (r *Repository) clearedAfter(ctx context.Context, kind, ref, eventID string) (*time.Time, error) {
-	var rows []attentionRow
-	err := r.db.Conn(ctx).Where("kind = ? AND ref = ? AND opened_event_id <= ? AND (cleared_event_id > ? OR problem_cleared_event_id > ?)",
-		kind, ref, eventID, eventID, eventID).
-		Order("opened_event_id DESC").Limit(1).Find(&rows).Error
-	if err != nil || len(rows) == 0 {
-		return nil, err
-	}
-	if row := rows[0]; row.ProblemClearedEventID != nil && *row.ProblemClearedEventID > eventID {
-		return row.ProblemClearedAt, nil
-	}
-	return rows[0].ClearedAt, nil
 }

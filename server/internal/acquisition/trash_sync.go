@@ -11,18 +11,10 @@ import (
 	"magpie/internal/acquisition/api"
 	"magpie/internal/domain"
 	"magpie/internal/platform/db"
-	"magpie/internal/platform/jobs"
 	"magpie/internal/platform/settings"
 
-	"github.com/mikestefanello/backlite"
+	"github.com/bwees/gusset"
 	"gorm.io/gorm"
-)
-
-const (
-	trashSyncQueue       = "acquisition.trash-sync"
-	trashSyncInterval    = 24 * time.Hour
-	trashSyncMaxAttempts = 3
-	trashSyncBackoff     = 10 * time.Minute
 )
 
 // trashApps are synced in this order. When both guides have a format of the same name, the first
@@ -42,21 +34,23 @@ type TrashSyncService struct {
 	repo   *QualityRepository
 	store  *settings.Store
 	guides TrashGuides
-	jobs   jobs.Enqueuer
-	now    func() time.Time
+	jobs   *gusset.Jobs
+	clock  *gusset.Clock
 }
 
-func NewTrashSyncService(d *db.DB, repo *QualityRepository, store *settings.Store, guides TrashGuides, q jobs.Enqueuer) *TrashSyncService {
-	return &TrashSyncService{db: d, repo: repo, store: store, guides: guides, jobs: q, now: time.Now}
+func NewTrashSyncService(
+	d *db.DB, repo *QualityRepository, store *settings.Store, guides TrashGuides, jobs *gusset.Jobs, clock *gusset.Clock,
+) *TrashSyncService {
+	return &TrashSyncService{db: d, repo: repo, store: store, guides: guides, jobs: jobs, clock: clock}
 }
 
 func (s *TrashSyncService) Status(ctx context.Context) (TrashSyncState, error) {
 	return trashSyncStateKey.Get(ctx, s.store)
 }
 
-// RequestTrashSync queues a sync. It runs as a job because fetching the guides outlasts a request.
-func RequestTrashSync(ctx context.Context, q jobs.Enqueuer) error {
-	return q.Enqueue(ctx, trashSyncTask{})
+// RequestSync starts a sync in the background, because fetching the guides outlasts a request.
+func (s *TrashSyncService) RequestSync(ctx context.Context) error {
+	return s.jobs.RunSchedule(ctx, trashSync)
 }
 
 func (s *TrashSyncService) GuideProfiles(ctx context.Context) ([]TrashGuideProfile, error) {
@@ -71,14 +65,14 @@ type trashGuide struct {
 
 // Sync fetches both guides, then applies them in one transaction, so a failed fetch changes nothing.
 func (s *TrashSyncService) Sync(ctx context.Context) error {
-	attempt := s.now()
+	attempt := s.clock.Now()
 	guides, err := s.fetch(ctx)
 	if err == nil {
 		err = s.db.Write(ctx, func(ctx context.Context) error {
 			if err := applyTrashGuides(s.db.Conn(ctx), guides, attempt); err != nil {
 				return err
 			}
-			return s.jobs.EnqueueTx(ctx, rescoreEveryFile)
+			return queueRescore(ctx, s.jobs, rescoreEveryFile)
 		})
 	}
 	return s.record(ctx, attempt, err)
@@ -102,7 +96,7 @@ func (s *TrashSyncService) fetch(ctx context.Context) ([]trashGuide, error) {
 
 func (s *TrashSyncService) record(ctx context.Context, attempt time.Time, syncErr error) error {
 	err := s.db.Write(ctx, func(ctx context.Context) error {
-		state, err := trashSyncStateKey.GetTx(s.db.Conn(ctx))
+		state, err := trashSyncStateKey.Get(ctx, s.store)
 		if err != nil {
 			return err
 		}
@@ -113,7 +107,7 @@ func (s *TrashSyncService) record(ctx context.Context, attempt time.Time, syncEr
 		} else {
 			state.LastSyncedAt = &attempt
 		}
-		return trashSyncStateKey.SetTx(ctx, state)
+		return trashSyncStateKey.Set(ctx, s.store, state)
 	})
 	return errors.Join(syncErr, err)
 }
@@ -267,29 +261,4 @@ func matchGuideProfile(p api.Profile, guideProfiles []TrashGuideProfile) (TrashQ
 		}
 	}
 	return TrashQualityProfile{}, false
-}
-
-type trashSyncTask struct{}
-
-func (trashSyncTask) Config() backlite.QueueConfig {
-	return backlite.QueueConfig{Name: trashSyncQueue, MaxAttempts: trashSyncMaxAttempts, Backoff: trashSyncBackoff}
-}
-
-func newTrashSyncQueue(s *TrashSyncService) backlite.Queue {
-	return backlite.NewQueue(func(ctx context.Context, _ trashSyncTask) error { return s.Sync(ctx) })
-}
-
-// newTrashSyncPeriodic runs the sync daily while the TRaSH sync setting is on.
-func newTrashSyncPeriodic(s *TrashSyncService) jobs.Periodic {
-	return jobs.Periodic{
-		Name: trashSyncQueue,
-		Schedule: func(ctx context.Context) (jobs.Schedule, error) {
-			enabled, err := TrashSyncEnabledKey.Get(ctx, s.store)
-			if err != nil || !enabled {
-				return nil, err
-			}
-			return jobs.Every(trashSyncInterval), nil
-		},
-		Task: func() backlite.Task { return trashSyncTask{} },
-	}
 }

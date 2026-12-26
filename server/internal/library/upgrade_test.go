@@ -12,7 +12,8 @@ import (
 	"magpie/internal/domain"
 	"magpie/internal/library"
 	"magpie/internal/library/api"
-	"magpie/internal/platform/bus"
+
+	"github.com/bwees/gusset"
 )
 
 const (
@@ -22,11 +23,9 @@ const (
 )
 
 // fileEvents are the FileImported and FileDeleted events in the order they were published.
-func (f *importFixture) fileEvents() []bus.Event {
-	f.events.mu.Lock()
-	defer f.events.mu.Unlock()
-	return slices.DeleteFunc(slices.Clone(f.events.events), func(ev bus.Event) bool {
-		return ev.Type != api.TypeFileImported && ev.Type != api.TypeFileDeleted
+func (f *importFixture) fileEvents() []domain.Message {
+	return slices.DeleteFunc(f.app.Events[domain.Message](), func(m domain.Message) bool {
+		return m.Type() != api.TypeFileImported && m.Type() != api.TypeFileDeleted
 	})
 }
 
@@ -34,7 +33,7 @@ func (f *importFixture) importEpisode(t *testing.T, release, file string, episod
 	t.Helper()
 	f.download(t, file, fullRuntime)
 	c := f.completed(f.show.ID, episodes, release, acquisitionapi.SeedUntilGoals, file)
-	f.deliver(t, c)
+	f.app.Deliver(t, c)
 	return c
 }
 
@@ -60,8 +59,8 @@ func TestAnUpgradeReplacesTheOldFileOnceTheNewOneIsInPlace(t *testing.T) {
 			if len(events) != 3 {
 				t.Fatalf("%d file events, want FileImported(F1), FileImported(F2), FileDeleted(F1)", len(events))
 			}
-			upgrade := payload[api.FileImported](t, events[1])
-			deleted := payload[api.FileDeleted](t, events[2])
+			upgrade := events[1].(api.FileImported)
+			deleted := events[2].(api.FileDeleted)
 			if upgrade.Replaces == nil || *upgrade.Replaces != old.MediaFile {
 				t.Errorf("FileImported.Replaces = %v, want %s", upgrade.Replaces, old.MediaFile)
 			}
@@ -83,12 +82,41 @@ func TestAnUpgradeReplacesTheOldFileOnceTheNewOneIsInPlace(t *testing.T) {
 	}
 }
 
+// otherContext reads a title's files when one is imported, as the handlers of other contexts do.
+type otherContext struct {
+	library api.Reader
+	seen    [][]api.MediaFile
+}
+
+func newOtherContext(r *library.Repository) *otherContext { return &otherContext{library: r} }
+
+func (o *otherContext) RegisterHandlers(h *gusset.Handlers) { h.Event(o.fileImported) }
+
+func (o *otherContext) fileImported(ctx context.Context, e api.FileImported) error {
+	files, err := o.library.FilesForTitle(ctx, e.Title)
+	o.seen = append(o.seen, files)
+	return err
+}
+
+func TestAHandlerOfAnUpgradeSeesOnlyTheNewFile(t *testing.T) {
+	f := newImportFixture(t, oneDevice, newOtherContext)
+	episode := f.episodes[0].ID
+	f.importEpisode(t, oldEpisodeRelease, oldEpisodeRelease+".mkv", episode)
+
+	f.importEpisode(t, newEpisodeRelease, newEpisodeRelease+".mkv", episode)
+
+	seen := f.app.Get[*otherContext]().seen
+	if len(seen) != 2 || len(seen[1]) != 1 || seen[1][0].ReleaseName != newEpisodeRelease {
+		t.Errorf("files seen = %+v, want only the upgrade in the second import", seen)
+	}
+}
+
 func TestAnEpisodeFileOnlyReplacesFilesSharingItsEpisodes(t *testing.T) {
 	f := newImportFixture(t, oneDevice)
 	f.importEpisode(t, "Show.2020.S01E02.720p.HDTV.x264-OLD", "Show.2020.S01E02.720p.HDTV.x264-OLD.mkv", f.episodes[1].ID)
 	f.importEpisode(t, newEpisodeRelease, newEpisodeRelease+".mkv", f.episodes[0].ID)
 
-	if deleted := f.events.ofType(api.TypeFileDeleted); len(deleted) != 0 {
+	if deleted := f.app.Events[api.FileDeleted](); len(deleted) != 0 {
 		t.Errorf("FileDeleted = %d, want none for another episode", len(deleted))
 	}
 	if upgrade := f.imported(t)[1]; upgrade.Replaces != nil {
@@ -106,7 +134,7 @@ func TestAVideoCoveringEveryEpisodeOfOldFilesReplacesThem(t *testing.T) {
 
 	f.importEpisode(t, multiEpisodeRelease, multiEpisodeRelease+".mkv", first, second)
 
-	deleted := f.events.ofType(api.TypeFileDeleted)
+	deleted := f.app.Events[api.FileDeleted]()
 	if len(deleted) != len(olds) {
 		t.Fatalf("%d FileDeleted, want one per old file", len(deleted))
 	}
@@ -136,7 +164,7 @@ func TestAVideoCoveringPartOfAMultiEpisodeFileWaitsForTheUser(t *testing.T) {
 	if n := len(f.imported(t)); n != 1 {
 		t.Errorf("%d FileImported, want only the old file's", n)
 	}
-	if deleted := f.events.ofType(api.TypeFileDeleted); len(deleted) != 0 {
+	if deleted := f.app.Events[api.FileDeleted](); len(deleted) != 0 {
 		t.Errorf("%d FileDeleted, want the old file kept", len(deleted))
 	}
 	files, err := f.repo.FilesForTitle(context.Background(), f.show.ID)
@@ -158,10 +186,10 @@ func TestAPackCoveringAMultiEpisodeFileReplacesIt(t *testing.T) {
 	old := f.imported(t)[0]
 	folder := "Show.2020.S01.1080p"
 
-	f.deliver(t, f.completed(f.show.ID, f.episodeIDs(), packRelease, acquisitionapi.SeedUntilGoals, folder, f.packFiles(t, folder)...))
+	f.app.Deliver(t, f.completed(f.show.ID, f.episodeIDs(), packRelease, acquisitionapi.SeedUntilGoals, folder, f.packFiles(t, folder)...))
 
-	deleted := f.events.ofType(api.TypeFileDeleted)
-	if len(deleted) != 1 || payload[api.FileDeleted](t, deleted[0]).MediaFile != old.MediaFile {
+	deleted := f.app.Events[api.FileDeleted]()
+	if len(deleted) != 1 || deleted[0].MediaFile != old.MediaFile {
 		t.Errorf("FileDeleted = %v, want the two-episode file once", deleted)
 	}
 	files, err := f.repo.FilesForTitle(context.Background(), f.show.ID)
@@ -178,15 +206,15 @@ func TestAMovieReplacesItsOldFile(t *testing.T) {
 	f := newImportFixture(t, oneDevice)
 	const oldMovie = "Dune.2021.720p.WEB-DL.mp4"
 	f.download(t, oldMovie, 2*time.Hour)
-	f.deliver(t, f.movieDownload(acquisitionapi.SeedUntilGoals, oldMovie))
+	f.app.Deliver(t, f.movieDownload(acquisitionapi.SeedUntilGoals, oldMovie))
 	old := f.imported(t)[0]
 	const newMovie = "Dune.2021.1080p.WEB-DL.mkv"
 	f.download(t, newMovie, 2*time.Hour)
 
-	f.deliver(t, f.movieDownload(acquisitionapi.SeedUntilGoals, newMovie))
+	f.app.Deliver(t, f.movieDownload(acquisitionapi.SeedUntilGoals, newMovie))
 
-	deleted := f.events.ofType(api.TypeFileDeleted)
-	if len(deleted) != 1 || payload[api.FileDeleted](t, deleted[0]).MediaFile != old.MediaFile {
+	deleted := f.app.Events[api.FileDeleted]()
+	if len(deleted) != 1 || deleted[0].MediaFile != old.MediaFile {
 		t.Errorf("FileDeleted = %v, want the old movie file once", deleted)
 	}
 	if f.files.Exists(old.Path) {

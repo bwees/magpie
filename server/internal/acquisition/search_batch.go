@@ -19,7 +19,7 @@ type offer struct {
 // decideBatch decides releases that arrived without a search, such as an RSS feed's items for one title, and
 // grabs the best like an automatic search. It publishes no search events; only its grabs show.
 func (s *SearchService) decideBatch(ctx context.Context, req SearchRequest, in *decisionInput, offers []offer) error {
-	options, err := IndexerOptionsKey.Get(ctx, s.deps.Store)
+	options, err := IndexerOptionsKey.Get(ctx, s.store)
 	if err != nil {
 		return err
 	}
@@ -37,7 +37,7 @@ func (s *SearchService) decideBatch(ctx context.Context, req SearchRequest, in *
 	st.mu.Unlock()
 
 	started := api.SearchStarted{Search: st.id, Title: req.Title, Episodes: nonNil(req.Episodes), Trigger: req.Trigger, Indexers: names}
-	if err := s.deps.DB.Write(ctx, func(ctx context.Context) error { return insertSearch(s.deps.DB.Conn(ctx), started, st.startedAt) }); err != nil {
+	if err := s.db.Write(ctx, func(ctx context.Context) error { return insertSearch(s.db.Conn(ctx), started, st.startedAt) }); err != nil {
 		st.cancel()
 		return err
 	}
@@ -48,11 +48,11 @@ func (s *SearchService) decideBatch(ctx context.Context, req SearchRequest, in *
 
 // ReviewPending grabs the best held release for each item whose oldest held release has waited out the delay.
 func (s *SearchService) ReviewPending(ctx context.Context) error {
-	held, err := s.deps.Repo.PendingReleases(ctx, "")
+	held, err := s.repo.PendingReleases(ctx, "")
 	if err != nil {
 		return err
 	}
-	delay, err := DefaultDelayKey.Get(ctx, s.deps.Store)
+	delay, err := DefaultDelayKey.Get(ctx, s.store)
 	if err != nil {
 		return err
 	}
@@ -66,7 +66,7 @@ func (s *SearchService) ReviewPending(ctx context.Context) error {
 	}
 	var errs []error
 	for _, title := range titles {
-		if batch := dueBatch(byTitle[title], delay.Std(), s.now()); len(batch) > 0 {
+		if batch := dueBatch(byTitle[title], delay.Std(), s.clock.Now()); len(batch) > 0 {
 			errs = append(errs, s.grabPending(ctx, title, batch))
 		}
 	}
@@ -90,7 +90,7 @@ func (s *SearchService) grabPending(ctx context.Context, title domain.TitleID, b
 	for _, p := range batch {
 		ids = append(ids, p.ID)
 	}
-	if err := s.deps.DB.Write(ctx, func(ctx context.Context) error { return deletePending(s.deps.DB.Conn(ctx), ids) }); err != nil {
+	if err := s.db.Write(ctx, func(ctx context.Context) error { return deletePending(s.db.Conn(ctx), ids) }); err != nil {
 		return err
 	}
 	req := SearchRequest{Title: title, Trigger: batch[0].Trigger}
@@ -104,7 +104,7 @@ func (s *SearchService) grabPending(ctx context.Context, title domain.TitleID, b
 	in.Delay, in.Pending = 0, nil
 	offers := make([]offer, 0, len(batch))
 	for _, p := range batch {
-		ix, err := s.deps.Repo.Indexer(ctx, p.IndexerID)
+		ix, err := s.repo.Indexer(ctx, p.IndexerID)
 		if errors.Is(err, api.ErrNotFound) {
 			continue
 		}

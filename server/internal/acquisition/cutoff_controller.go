@@ -1,20 +1,18 @@
 package acquisition
 
 import (
-	"net/http"
+	"context"
 
 	"magpie/internal/domain"
 	"magpie/internal/platform/access"
-	"magpie/internal/platform/problem"
 
-	"github.com/go-fuego/fuego"
+	"github.com/bwees/gusset/web"
 )
 
-const (
-	queryTitle = "title"
-
-	TypeTitleRequired problem.Type = "urn:magpie:problem:title-required"
-)
+type ListCutoffRequest struct {
+	Title domain.TitleID `query:"title" required:"true" minLength:"1" doc:"Title ID"`
+	User  domain.Principal
+}
 
 // CutoffStatusResponse says whether a library file is good enough yet.
 type CutoffStatusResponse struct {
@@ -37,30 +35,23 @@ func NewCutoffController(s *CutoffService, g *access.FileGate) *CutoffController
 	return &CutoffController{cutoff: s, gate: g}
 }
 
-func (c *CutoffController) Register(s *fuego.Server) {
-	fuego.Get(s, "/acquisition/cutoff", c.list, fuego.OptionTags(tagAcquisition),
-		fuego.OptionOperationID("listCutoffStatus"),
-		fuego.OptionSummary("Whether each of a title's files meets its profile's cutoff and may still be upgraded (file managers)"),
-		fuego.OptionQuery(queryTitle, "Title ID", fuego.ParamRequired()))
+func (c *CutoffController) RegisterRoutes(r *web.Router) {
+	r.Get("/acquisition/cutoff", c.list, web.Route{
+		Access: web.Needs(domain.PermissionManageFiles), ID: "listCutoffStatus",
+		Summary: "Whether each of a title's files meets its profile's cutoff and may still be upgraded (file managers)",
+	})
 }
 
-func (c *CutoffController) list(ctx fuego.ContextNoBody) ([]CutoffStatusResponse, error) {
-	title := domain.TitleID(ctx.QueryParam(queryTitle))
-	if title == "" {
-		return nil, problem.New(TypeTitleRequired, http.StatusBadRequest, "Pass the title")
-	}
-	if err := c.gate.Require(ctx.Context(), title); err != nil {
+func (c *CutoffController) list(ctx context.Context, in ListCutoffRequest) ([]CutoffStatusResponse, error) {
+	if err := c.gate.Require(ctx, in.User, in.Title); err != nil {
 		return nil, err
 	}
-	statuses, err := c.cutoff.CutoffStatuses(ctx.Context(), title)
-	if err != nil {
-		return nil, err
-	}
+	statuses, err := c.cutoff.CutoffStatuses(ctx, in.Title)
 	out := make([]CutoffStatusResponse, 0, len(statuses))
 	for _, s := range statuses {
 		out = append(out, CutoffStatusResponse{
 			File: s.File, Quality: s.Quality, CFScore: s.CFScore, CutoffMet: s.CutoffMet, UpgradesAllowed: s.UpgradesAllowed,
 		})
 	}
-	return out, nil
+	return out, err
 }

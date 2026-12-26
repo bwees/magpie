@@ -1,14 +1,13 @@
 package catalog
 
 import (
-	"errors"
-	"fmt"
 	"regexp"
 	"time"
 
-	"magpie/internal/catalog/api"
 	"magpie/internal/platform/owner"
 	"magpie/internal/platform/settings"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 const (
@@ -21,7 +20,7 @@ const (
 	defaultReleaseClock            = time.Hour
 )
 
-var ErrInvalidSettings = errors.New("catalog: invalid settings")
+var ErrInvalidSettings = apperr.New(apperr.KindInvalid, "invalid_catalog_settings", "the catalog settings are not valid")
 
 // MetadataSettings are the TMDB language for names and overviews, and the region whose release dates count.
 type MetadataSettings struct {
@@ -38,10 +37,10 @@ var (
 
 func (m MetadataSettings) Validate() error {
 	if !languageTag.MatchString(m.Language) {
-		return fmt.Errorf("%w: language %q is not like en or en-US", ErrInvalidSettings, m.Language)
+		return ErrInvalidSettings.With("language %q is not like en or en-US", m.Language)
 	}
 	if !regionCode.MatchString(m.ReleaseRegion) {
-		return fmt.Errorf("%w: release region %q is not a two-letter country code", ErrInvalidSettings, m.ReleaseRegion)
+		return ErrInvalidSettings.With("release region %q is not a two-letter country code", m.ReleaseRegion)
 	}
 	return nil
 }
@@ -58,11 +57,3 @@ var (
 	// refreshPaused is set when TMDB rejects the key and cleared when the TMDB connection is healthy again.
 	refreshPaused = settings.NewKey(owner.Catalog, "refresh.paused", false)
 )
-
-// seriesRefreshInterval is how often series with an api.SeriesStatus* refresh.
-func seriesRefreshInterval(status string) settings.Key[settings.Duration] {
-	if status == api.SeriesStatusEnded {
-		return endedSeriesRefreshInterval
-	}
-	return continuingSeriesRefreshInterval
-}

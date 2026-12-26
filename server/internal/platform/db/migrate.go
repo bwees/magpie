@@ -8,17 +8,16 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"time"
 
 	"magpie/internal/platform/owner"
 
 	"github.com/pressly/goose/v3"
-	"go.uber.org/fx"
 )
 
 const (
-	migrationsGroup    = `group:"migrations"`
 	migrationsDir      = "migrations"
 	versionTableSuffix = "_goose_db_version"
 )
@@ -30,12 +29,6 @@ var embeddedMigrations embed.FS
 type MigrationSet struct {
 	Owner owner.Name
 	FS    fs.FS
-}
-
-// ProvideMigrations registers an owner's goose SQL files to run at startup.
-func ProvideMigrations(o owner.Name, fsys fs.FS) fx.Option {
-	set := MigrationSet{Owner: o, FS: fsys}
-	return fx.Provide(fx.Annotate(func() MigrationSet { return set }, fx.ResultTags(migrationsGroup)))
 }
 
 func platformMigrations() fs.FS {
@@ -65,20 +58,21 @@ func OrderMigrations(sets []MigrationSet) ([]MigrationSet, error) {
 	return ordered, nil
 }
 
-func (d *DB) migrate(ctx context.Context, sets []MigrationSet, existed bool, backupDir string) error {
-	ordered, err := OrderMigrations(sets)
+// Migrate backs up a database with pending migrations, and then runs them in owner order.
+func (d *DB) Migrate(ctx context.Context) error {
+	ordered, err := OrderMigrations(d.migrations)
 	if err != nil {
 		return err
 	}
-	sqlDB, err := d.writer.DB()
-	if err != nil {
+	var used bool
+	if err := d.writer.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name LIKE '%"+versionTableSuffix+"')").Scan(&used); err != nil {
 		return err
 	}
 
 	providers := make([]*goose.Provider, 0, len(ordered))
 	pending := false
 	for _, set := range ordered {
-		provider, err := newProvider(sqlDB, set)
+		provider, err := newProvider(d.writer, set)
 		if err != nil {
 			return fmt.Errorf("%s migrations: %w", set.Owner, err)
 		}
@@ -90,8 +84,8 @@ func (d *DB) migrate(ctx context.Context, sets []MigrationSet, existed bool, bac
 		providers = append(providers, provider)
 	}
 
-	if pending && existed {
-		backup, err := d.Snapshot(ctx, backupDir, BackupKindPreMigration, time.Now())
+	if pending && used {
+		backup, err := d.Snapshot(ctx, BackupDir(filepath.Dir(d.path)), BackupKindPreMigration, time.Now())
 		if err != nil {
 			return fmt.Errorf("pre-migration backup: %w", err)
 		}
@@ -112,11 +106,7 @@ func (d *DB) migrate(ctx context.Context, sets []MigrationSet, existed bool, bac
 
 // SchemaVersion returns the highest applied migration version of one owner.
 func (d *DB) SchemaVersion(ctx context.Context, set MigrationSet) (int64, error) {
-	sqlDB, err := d.writer.DB()
-	if err != nil {
-		return 0, err
-	}
-	provider, err := newProvider(sqlDB, set)
+	provider, err := newProvider(d.writer, set)
 	if err != nil {
 		return 0, err
 	}

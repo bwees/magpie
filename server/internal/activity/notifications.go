@@ -3,6 +3,7 @@ package activity
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -11,7 +12,8 @@ import (
 	"magpie/internal/activity/api"
 	"magpie/internal/domain"
 	identityapi "magpie/internal/identity/api"
-	"magpie/internal/platform/bus"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 // MaxNotificationURLs is how many URLs one user may add.
@@ -24,10 +26,11 @@ const (
 )
 
 var (
-	ErrNotificationNotFound = errors.New("activity: notification not found")
-	ErrURLNotFound          = errors.New("activity: notification url not found")
-	ErrTooManyURLs          = errors.New("activity: too many notification urls")
-	ErrKindNotAllowed       = errors.New("activity: notification kind not allowed for this user")
+	ErrNotificationNotFound = apperr.New(apperr.KindNotFound, "notification_not_found", "no such notification")
+	ErrURLNotFound          = apperr.New(apperr.KindNotFound, "notification_url_not_found", "no such notification URL")
+	ErrTooManyURLs          = apperr.New(apperr.KindInvalid, "notification_url_limit",
+		fmt.Sprintf("You can add at most %d notification URLs.", MaxNotificationURLs))
+	ErrKindNotAllowed = apperr.New(apperr.KindInvalid, "notification_kind_not_allowed", "One of the events isn't available to your account.")
 )
 
 // testMessage is what Send test delivers.
@@ -60,17 +63,14 @@ type NotificationURLChange struct {
 	Kinds []string
 }
 
-// Notify writes the in-app notifications an event causes, announces each one to its user, and queues
+// notify writes the in-app notifications an event causes, announces each one to its user, and queues
 // one send per subscribed external URL.
-func (s *Service) Notify(ctx context.Context, ev bus.Event) error {
-	if err := s.rememberRefs(ctx, ev); err != nil {
-		return err
-	}
-	build, ok := noticeBuilders[ev.Type]
+func (s *Service) notify(ctx context.Context, ev event) error {
+	build, ok := noticeBuilders[ev.Type()]
 	if !ok {
 		return nil
 	}
-	notices, err := build(ctx, lookup{s: s}, ev)
+	notices, err := build(ctx, lookup{s: s}, ev.Message)
 	if err != nil {
 		return err
 	}
@@ -119,18 +119,14 @@ func (s *Service) wants(ctx context.Context, user identityapi.User, n notice) (b
 
 type notificationID string
 
-func (s *Service) notifyInApp(ctx context.Context, ev bus.Event, n notice) error {
+func (s *Service) notifyInApp(ctx context.Context, ev event, n notice) error {
 	recipients, err := s.recipients(ctx, n)
 	if err != nil {
 		return err
 	}
 	var key attentionKey
-	var resolved *time.Time
 	if n.Attention != nil {
 		key = *n.Attention
-		if resolved, err = s.repo.clearedAfter(ctx, key.Kind, key.Ref, ev.ID); err != nil {
-			return err
-		}
 	}
 	for _, user := range recipients {
 		wanted, err := s.wants(ctx, user, n)
@@ -142,19 +138,15 @@ func (s *Service) notifyInApp(ctx context.Context, ev bus.Event, n notice) error
 		}
 		row := notificationRow{
 			ID: string(domain.NewID[notificationID]()), UserID: string(user.ID), EventID: ev.ID, Kind: n.Kind,
-			Title: n.Title, Body: n.Body, Link: n.Link, CreatedAt: ev.OccurredAt.UTC(),
-			AttentionKind: key.Kind, AttentionRef: key.Ref, ResolvedAt: resolved,
+			Title: n.Title, Body: n.Body, Link: n.Link, CreatedAt: ev.At,
+			AttentionKind: key.Kind, AttentionRef: key.Ref,
 		}
-		added, err := s.repo.addNotification(ctx, &row)
-		if err != nil {
+		if err := s.repo.addNotification(ctx, &row); err != nil {
 			return err
 		}
-		if !added {
-			continue
-		}
-		err = s.bus.Publish(ctx, bus.EventOf(api.NotificationCreated{
+		err = s.events.Publish(ctx, api.NotificationCreated{
 			Notification: row.ID, User: user.ID, Kind: n.Kind, Title: n.Title, Link: n.Link,
-		}))
+		})
 		if err != nil {
 			return err
 		}
@@ -190,7 +182,7 @@ func (s *Service) queueSends(ctx context.Context, n notice, spec KindSpec) error
 		if !wanted {
 			continue
 		}
-		if err := s.jobs.EnqueueTx(ctx, newSendTask(row.ID, n.Kind, message)); err != nil {
+		if err := s.jobs.Enqueue(ctx, SendNotification{URL: row.ID, Kind: n.Kind, Message: message}); err != nil {
 			return err
 		}
 	}
@@ -218,51 +210,10 @@ func (s *Service) owners(ctx context.Context, rows []notificationURLRow) (map[do
 // external is the notice as an external message, linking to MAGPIE_BASE_URL when it is set.
 func (s *Service) external(n notice) Message {
 	m := Message{Title: n.Title, Body: n.Body}
-	if s.baseURL != nil && n.Link != "" {
+	if s.baseURL.Host != "" && n.Link != "" {
 		m.Link = s.baseURL.JoinPath(n.Link).String()
 	}
 	return m
-}
-
-// Deliver runs one send. A service that is unavailable is retried after the task's next wait; when no
-// waits are left, or the service refuses the message, the error is stored on the URL.
-func (s *Service) Deliver(ctx context.Context, task sendTask, later delayedEnqueue) error {
-	row, err := s.repo.notificationURL(ctx, task.URL)
-	if errors.Is(err, ErrURLNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	allowed, err := s.mayStillSend(ctx, row, task.Kind)
-	if err != nil || !allowed {
-		return err
-	}
-	err = s.sender.Send(ctx, row.URL, task.Message)
-	switch {
-	case err == nil:
-		return s.repo.recordSent(ctx, row.ID, s.now())
-	case errors.Is(err, ErrUnavailable) && len(task.Retries) > 0:
-		return later(ctx, task.retried(), task.Retries[0])
-	}
-	return s.repo.recordFailure(ctx, row.ID, err.Error())
-}
-
-// mayStillSend checks the URL still subscribes to kind and its owner may still hold it: a requester
-// demoted or a kind removed since the send was queued drops the send.
-func (s *Service) mayStillSend(ctx context.Context, row notificationURLRow, kind string) (bool, error) {
-	kinds, err := row.kinds()
-	if err != nil || !slices.Contains(kinds, kind) {
-		return false, err
-	}
-	owner, err := s.identity.User(ctx, domain.UserID(row.UserID))
-	if errors.Is(err, identityapi.ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return !owner.Disabled && mayHold(owner.IsAdmin(), kind), nil
 }
 
 // Notifications returns the user's in-app notifications and how many are unread.
@@ -276,11 +227,11 @@ func (s *Service) Notifications(ctx context.Context, user domain.UserID, unreadO
 }
 
 func (s *Service) MarkRead(ctx context.Context, user domain.UserID, id string) error {
-	return s.repo.markRead(ctx, user, id, s.now())
+	return s.repo.markRead(ctx, user, id, s.clock.Now())
 }
 
 func (s *Service) MarkAllRead(ctx context.Context, user domain.UserID) error {
-	return s.repo.markAllRead(ctx, user, s.now())
+	return s.repo.markAllRead(ctx, user, s.clock.Now())
 }
 
 // PruneNotifications deletes in-app notifications older than the retention setting.
@@ -289,7 +240,7 @@ func (s *Service) PruneNotifications(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return s.repo.pruneNotifications(ctx, s.now().AddDate(0, 0, -days))
+	return s.repo.pruneNotifications(ctx, s.clock.Now().AddDate(0, 0, -days))
 }
 
 func (s *Service) NotificationURLs(ctx context.Context, viewer domain.Principal) ([]NotificationURL, error) {
@@ -315,7 +266,7 @@ func (s *Service) AddNotificationURL(ctx context.Context, viewer domain.Principa
 	}
 	row := notificationURLRow{
 		ID: string(domain.NewID[notificationURLID]()), UserID: string(viewer.User), URL: raw,
-		Label: labelOr(in.Label, raw), CreatedAt: s.now().UTC(),
+		Label: labelOr(in.Label, raw), CreatedAt: s.clock.Now().UTC(),
 	}
 	if err := row.setKinds(kinds); err != nil {
 		return NotificationURL{}, err
@@ -364,9 +315,18 @@ func (s *Service) TestNotificationURL(ctx context.Context, viewer domain.Princip
 	if err != nil {
 		return err
 	}
-	sendErr := s.sender.Send(ctx, row.URL, testMessage)
+	err = s.send(ctx, row, testMessage)
+	if known, ok := errors.AsType[*apperr.Error](err); ok {
+		return known.With("%s", err) // the client sees only the text of the known error, without the cause
+	}
+	return err
+}
+
+// send delivers a message now and records the outcome on the URL.
+func (s *Service) send(ctx context.Context, row notificationURLRow, m Message) error {
+	sendErr := s.sender.Send(ctx, row.URL, m)
 	if sendErr == nil {
-		return s.repo.recordSent(ctx, row.ID, s.now())
+		return s.repo.recordSent(ctx, row.ID, s.clock.Now())
 	}
 	if err := s.repo.recordFailure(ctx, row.ID, sendErr.Error()); err != nil {
 		return err

@@ -14,7 +14,6 @@ import (
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	"magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 	"magpie/internal/platform/parse"
 
 	"gorm.io/gorm"
@@ -69,17 +68,17 @@ type importPlan struct {
 
 // QueueImport records a finished download and queues its import, once per download.
 func (s *Service) QueueImport(ctx context.Context, completed acquisitionapi.DownloadCompleted) error {
-	inserted, err := insertImport(s.deps.DB.Conn(ctx), completed, s.now().UTC())
+	inserted, err := insertImport(s.db.Conn(ctx), completed, s.clock.Now().UTC())
 	if err != nil || !inserted {
 		return err
 	}
-	return s.deps.Jobs.EnqueueTx(ctx, newImportTask(completed.Download))
+	return s.jobs.Enqueue(ctx, newImport(completed.Download))
 }
 
 // importDownload runs a pending import. It returns an *importProblem when the user has to step in, and
 // any other error when trying again may help.
 func (s *Service) importDownload(ctx context.Context, id domain.DownloadID) error {
-	imp, err := s.deps.Repo.Import(ctx, id)
+	imp, err := s.repo.Import(ctx, id)
 	if errors.Is(err, ErrImportNotFound) {
 		return nil
 	}
@@ -109,15 +108,15 @@ func (s *Service) importDownload(ctx context.Context, id domain.DownloadID) erro
 }
 
 func (s *Service) plan(ctx context.Context, imp Import) (importPlan, error) {
-	title, err := s.deps.Catalog.Title(ctx, imp.Title)
+	title, err := s.catalog.Title(ctx, imp.Title)
 	if errors.Is(err, catalogapi.ErrNotFound) {
 		return importPlan{}, failed("The title is no longer in Magpie", nil)
 	}
 	if err != nil {
 		return importPlan{}, err
 	}
-	root, err := s.deps.Repo.rootFolderFor(ctx, title.Kind)
-	if errors.Is(err, ErrNoRootFolder) {
+	root, err := s.repo.rootFolderFor(ctx, title.Kind)
+	if errors.Is(err, errNoRootFolder) {
 		return importPlan{}, failed(noRootFolderReason(title.Kind), nil)
 	}
 	if err != nil {
@@ -129,7 +128,7 @@ func (s *Service) plan(ctx context.Context, imp Import) (importPlan, error) {
 	}
 	var index episodeIndex
 	if title.Kind == domain.MediaKindSeries {
-		if index.episodes, err = s.deps.Catalog.Episodes(ctx, title.ID); err != nil {
+		if index.episodes, err = s.catalog.Episodes(ctx, title.ID); err != nil {
 			return importPlan{}, err
 		}
 	}
@@ -164,11 +163,11 @@ func noRootFolderReason(kind domain.MediaKind) string {
 // folder's own name, as qBittorrent lists them. The content path is mapped on every run, so a retry
 // picks up a corrected path mapping.
 func (s *Service) sourceFiles(ctx context.Context, p acquisitionapi.DownloadCompleted) ([]sourceFile, error) {
-	root, err := s.deps.Downloads.LocalPath(ctx, p.ContentPath)
+	root, err := s.downloads.LocalPath(ctx, p.ContentPath)
 	if err != nil {
 		return nil, err
 	}
-	content, err := s.deps.Files.Stat(root)
+	content, err := s.files.Stat(root)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +198,7 @@ func (s *Service) resolve(content, rel string) (string, error) {
 	}
 	var errs []error
 	for _, candidate := range candidates {
-		_, err := s.deps.Files.Stat(candidate)
+		_, err := s.files.Stat(candidate)
 		if err == nil {
 			return candidate, nil
 		}
@@ -210,7 +209,7 @@ func (s *Service) resolve(content, rel string) (string, error) {
 
 func (s *Service) walk(root string) ([]sourceFile, error) {
 	var files []sourceFile
-	err := s.deps.Files.Walk(root, func(path string, info FileInfo) error {
+	err := s.files.Walk(root, func(path string, info FileInfo) error {
 		if info.IsDir() {
 			return nil
 		}
@@ -244,11 +243,11 @@ func (s *Service) probeVideos(ctx context.Context, plan *importPlan, sources []s
 			plan.files = append(plan.files, file)
 			continue
 		}
-		info, err := s.deps.Prober.Probe(ctx, source.abs)
+		info, err := s.prober.Probe(ctx, source.abs)
 		if err != nil && !errors.Is(err, ErrProbeFailed) {
 			return err
 		}
-		file.Sample = isSample(info.Duration, plan.expectedRuntime(source, index))
+		file.Sample = isSample(info.Duration.Std(), plan.expectedRuntime(source, index))
 		plan.files = append(plan.files, file)
 		plan.videos = append(plan.videos, plannedVideo{source: source, info: info})
 	}
@@ -468,11 +467,11 @@ func (s *Service) place(ctx context.Context, plan importPlan) ([]placedVideo, er
 				return nil, err
 			}
 		}
-		info, err := s.deps.Files.Stat(v.target)
+		info, err := s.files.Stat(v.target)
 		if err != nil {
 			return nil, err
 		}
-		osHash, err := s.deps.Hasher.OSHash(v.target)
+		osHash, err := s.hasher.OSHash(v.target)
 		if err != nil {
 			return nil, err
 		}
@@ -493,36 +492,36 @@ func (s *Service) placeFile(ctx context.Context, src, dst string, mode acquisiti
 		return fmt.Errorf("library: target %q isn't an absolute path", dst)
 	}
 	dir := filepath.Dir(dst)
-	if err := s.deps.Files.MkdirAll(dir); err != nil {
+	if err := s.files.MkdirAll(dir); err != nil {
 		return err
 	}
 	temp := filepath.Join(dir, tempPrefix+filepath.Base(dst))
-	if err := s.deps.Files.Remove(temp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := s.files.Remove(temp); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	if err := s.transfer(ctx, src, temp, mode); err != nil {
 		return err
 	}
-	return s.deps.Files.Rename(temp, dst)
+	return s.files.Rename(temp, dst)
 }
 
 func (s *Service) transfer(ctx context.Context, src, dst string, mode acquisitionapi.SeedingMode) error {
 	if mode == acquisitionapi.DontSeed {
-		return s.deps.Files.Move(src, dst)
+		return s.files.Move(src, dst)
 	}
-	err := s.deps.Files.Hardlink(src, dst)
+	err := s.files.Hardlink(src, dst)
 	if errors.Is(err, ErrCrossDevice) {
-		return s.deps.Files.Copy(ctx, src, dst)
+		return s.files.Copy(ctx, src, dst)
 	}
 	return err
 }
 
 // commitImport records the placed videos. A video replaces the files it shares an episode with, when the
-// import covers all their episodes: their records go in the same transaction, each FileImported followed
-// by FileDeleted{UPGRADED} for the files it replaced. It returns the replaced files still on disk; a
+// import covers all their episodes: their records go in the same transaction, and each FileImported comes
+// before the FileDeleted{UPGRADED} of the files it replaced. It returns the replaced files still on disk; a
 // replaced file the new one landed on is already gone.
 func (s *Service) commitImport(ctx context.Context, plan importPlan, placed []placedVideo) ([]string, error) {
-	now := s.now().UTC()
+	now := s.clock.Now().UTC()
 	files, err := encodeFiles(plan.files)
 	if err != nil {
 		return nil, err
@@ -535,18 +534,19 @@ func (s *Service) commitImport(ctx context.Context, plan importPlan, placed []pl
 	}
 	covered := coveredBy(plan.videos)
 	var retired []string
-	err = s.deps.DB.Write(ctx, func(ctx context.Context) error {
+	err = s.db.Write(ctx, func(ctx context.Context) error {
 		retired = nil
-		moved, err := moveImport(s.deps.DB.Conn(ctx), download, []ImportStatus{ImportPending}, map[string]any{
+		moved, err := moveImport(s.db.Conn(ctx), download, []ImportStatus{ImportPending}, map[string]any{
 			"status": ImportImported, "last_error": "", "files": files, "updated_at": now,
 		})
 		if err != nil || !moved {
 			return err
 		}
-		existing, err := titleFiles(s.deps.DB.Conn(ctx), plan.title.ID)
+		existing, err := titleFiles(s.db.Conn(ctx), plan.title.ID)
 		if err != nil {
 			return err
 		}
+		var events []domain.Message
 		for _, v := range placed {
 			file := storedFile{
 				MediaFile: api.MediaFile{
@@ -558,7 +558,7 @@ func (s *Service) commitImport(ctx context.Context, plan importPlan, placed []pl
 				RootFolderID: plan.root.ID,
 				ETag:         v.etag,
 			}
-			if err := insertMediaFile(s.deps.DB.Conn(ctx), file); err != nil {
+			if err := insertMediaFile(s.db.Conn(ctx), file); err != nil {
 				return err
 			}
 			replaced := replacedBy(existing, plan.title.Kind, v.plannedVideo, covered)
@@ -566,13 +566,12 @@ func (s *Service) commitImport(ctx context.Context, plan importPlan, placed []pl
 			if len(replaced) > 0 {
 				imported.Replaces = &replaced[0].ID
 			}
-			if err := s.publishImported(ctx, imported); err != nil {
+			deleted, err := s.forget(ctx, replaced, api.DeleteUpgraded)
+			if err != nil {
 				return err
 			}
+			events = slices.Concat(events, importedEvents(imported), deleted)
 			for _, old := range replaced {
-				if err := s.forgetFile(ctx, old, api.DeleteUpgraded); err != nil {
-					return err
-				}
 				if !slices.Contains(targets, old.Path) {
 					retired = append(retired, old.Path)
 				}
@@ -581,7 +580,7 @@ func (s *Service) commitImport(ctx context.Context, plan importPlan, placed []pl
 				return slices.ContainsFunc(replaced, func(old api.MediaFile) bool { return old.ID == f.ID })
 			})
 		}
-		return nil
+		return s.publish(ctx, events...)
 	})
 	return retired, err
 }
@@ -602,7 +601,7 @@ func importedEvent(f storedFile, sidecars []plannedSidecar) api.FileImported {
 func (s *Service) failImport(ctx context.Context, id domain.DownloadID, problem *importProblem) error {
 	changes := map[string]any{
 		"status": problem.status, "last_error": problem.reason, "attempts": gorm.Expr("attempts + 1"),
-		"updated_at": s.now().UTC(),
+		"updated_at": s.clock.Now().UTC(),
 	}
 	if problem.files != nil {
 		files, err := encodeFiles(problem.files)
@@ -611,22 +610,12 @@ func (s *Service) failImport(ctx context.Context, id domain.DownloadID, problem 
 		}
 		changes["files"] = files
 	}
-	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		moved, err := moveImport(s.deps.DB.Conn(ctx), id, []ImportStatus{ImportPending}, changes)
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		moved, err := moveImport(s.db.Conn(ctx), id, []ImportStatus{ImportPending}, changes)
 		if err != nil || !moved {
 			return err
 		}
 		failed := api.ImportFailed{Download: id, Reason: problem.reason, Retryable: false, Manual: problem.status == ImportManual}
-		return s.deps.Bus.Publish(ctx, bus.EventOf(failed))
-	})
-}
-
-// noteAttempt records a failed attempt that will be retried.
-func (s *Service) noteAttempt(ctx context.Context, id domain.DownloadID, cause error) error {
-	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		_, err := moveImport(s.deps.DB.Conn(ctx), id, []ImportStatus{ImportPending}, map[string]any{
-			"last_error": cause.Error(), "attempts": gorm.Expr("attempts + 1"), "updated_at": s.now().UTC(),
-		})
-		return err
+		return s.publish(ctx, failed)
 	})
 }

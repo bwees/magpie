@@ -64,7 +64,7 @@ func TestARequiredConnectionMustPassItsCheck(t *testing.T) {
 	e.checker.Set(platformapi.ServiceQBittorrent, health.StatusUnhealthy, unreachableError)
 
 	rec := e.setStep(identity.StepQBittorrent, identity.OutcomeDone)
-	if rec.Code != http.StatusUnprocessableEntity || problemType(t, rec) != string(identity.TypeSetupStepBlocked) {
+	if rec.Code != http.StatusUnprocessableEntity || problemCode(t, rec) != identity.ErrStepBlocked.Code {
 		t.Errorf("unhealthy qBittorrent done = %d, want 422 step blocked", rec.Code)
 	}
 	if rec := e.setStep(identity.StepQBittorrent, identity.OutcomeSkipped); rec.Code != http.StatusUnprocessableEntity {
@@ -86,7 +86,7 @@ func TestTheLibraryStepNeedsARootFolder(t *testing.T) {
 	e.folders.Set(false)
 
 	rec := e.setStep(identity.StepLibraryFolders, identity.OutcomeDone)
-	if rec.Code != http.StatusUnprocessableEntity || problemType(t, rec) != string(identity.TypeSetupStepBlocked) {
+	if rec.Code != http.StatusUnprocessableEntity || problemCode(t, rec) != identity.ErrStepBlocked.Code {
 		t.Errorf("library step with no root folder = %d, want 422 step blocked", rec.Code)
 	}
 

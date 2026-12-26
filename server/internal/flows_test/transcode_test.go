@@ -15,14 +15,13 @@ import (
 	acquisitionapi "magpie/internal/acquisition/api"
 	"magpie/internal/activity"
 	activityapi "magpie/internal/activity/api"
+	"magpie/internal/adapters/disk"
 	"magpie/internal/domain"
 	"magpie/internal/library"
 	libraryapi "magpie/internal/library/api"
 	"magpie/internal/transcode"
 	transcodeapi "magpie/internal/transcode/api"
 	"magpie/internal/transcode/api/agentproto"
-
-	"go.uber.org/fx"
 )
 
 const (
@@ -33,12 +32,6 @@ const (
 	uhdGroup         = "2160p"
 	uhdResolution    = 2160
 	editedSource     = "edited after the transcode was verified"
-
-	// shortLease lets an agent that never sends a heartbeat lose its job within the flow.
-	shortLease = 500 * time.Millisecond
-	shortSweep = 50 * time.Millisecond
-	// longAvoid keeps the job away from the only agent until the flow ends.
-	longAvoid = time.Hour
 )
 
 // transcoded is a downloaded movie and the agent's job that transcoded it.
@@ -53,9 +46,9 @@ type transcoded struct {
 func (s *stack) downloadMovie(tmdb domain.TmdbID, name, releaseName string, info libraryapi.MediaInfo, extras ...string) (domain.TitleID, libraryapi.FileImported) {
 	s.t.Helper()
 	s.movieOnTMDB(tmdb, name, movieYear)
-	item := release(releaseName, releaseSeeders)
+	item := s.release(releaseName, releaseSeeders)
 	s.answer(item)
-	s.request(s.session, tmdb)
+	s.request(s.admin, tmdb)
 	title := s.titleAdded(tmdb)
 	return title, s.download(item, info, extras...)
 }
@@ -87,9 +80,9 @@ func (s *stack) swappedProblems(done transcoded) []string {
 	s.t.Helper()
 	var problems []string
 	id := done.file.MediaFile
-	started := published(s.harness, transcodeapi.TypeJobStarted, func(e transcodeapi.JobStarted) bool { return e.Job == done.job.Job })
-	verified := published(s.harness, transcodeapi.TypeTranscodeVerified, func(e transcodeapi.TranscodeVerified) bool { return e.Job == done.job.Job })
-	swapped := published(s.harness, libraryapi.TypeFileTranscoded, func(e libraryapi.FileTranscoded) bool { return e.MediaFile == id })
+	started := s.published(func(e transcodeapi.JobStarted) bool { return e.Job == done.job.Job })
+	verified := s.published(func(e transcodeapi.TranscodeVerified) bool { return e.Job == done.job.Job })
+	swapped := s.published(func(e libraryapi.FileTranscoded) bool { return e.MediaFile == id })
 	if len(started) != 1 || len(verified) != 1 || len(swapped) != 1 || swapped[0].NewSize != int64(len(done.output)) {
 		problems = append(problems, fmt.Sprintf("started %+v, verified %+v, transcoded %+v; want one each", started, verified, swapped))
 	}
@@ -116,23 +109,23 @@ func TestDownloadedFileIsTranscodedAndNoLongerUpgraded(t *testing.T) {
 	agent := connectAgent(s.harness, agentproto.CapEncHEVC10)
 	title, file := s.downloadMovie(transcodeTmdb, transcodeName, transcodeRelease, h264Movie())
 
-	queued := awaitEvent(s.harness, transcodeapi.TypeJobQueued, func(e transcodeapi.JobQueued) bool { return e.MediaFile == file.MediaFile })
+	queued := s.awaitEvent(func(e transcodeapi.JobQueued) bool { return e.MediaFile == file.MediaFile })
 	if queued.Kind != transcodeapi.JobKindTranscode || queued.Origin != domain.OriginDownload {
 		t.Fatalf("JobQueued = %+v, want a DOWNLOAD transcode", queued)
 	}
 	done := s.runTranscode(agent, file)
 	swapped := func() []string { return s.swappedProblems(done) }
-	settles(t, "the transcoded file", swapped)
+	s.settles("the transcoded file", swapped)
 
 	s.editDefaultProfile(func(p *acquisition.ProfileRequest) {
 		p.Items = append([]acquisition.ProfileItemRequest{s.qualityGroup(uhdGroup, uhdResolution)}, p.Items...)
 		p.Cutoff = 0
 	})
-	eventually(t, "the file falls below the raised cutoff", func() bool {
+	s.eventually("the file falls below the raised cutoff", func() bool {
 		cutoff := s.cutoff(title)
 		return len(cutoff) == 1 && !cutoff[0].CutoffMet
 	})
-	s.answer(release(uhdRelease, releaseSeeders))
+	s.answer(s.release(uhdRelease, releaseSeeders))
 	search := s.searchByHand(title)
 	if len(search.Releases) != 1 || !slices.ContainsFunc(search.Releases[0].Rejections, func(r acquisitionapi.Rejection) bool {
 		return r.Reason == acquisitionapi.RejectUpgradeNotAllowed
@@ -140,8 +133,9 @@ func TestDownloadedFileIsTranscodedAndNoLongerUpgraded(t *testing.T) {
 		t.Fatalf("releases = %+v, want the 2160p release rejected as an upgrade of a transcoded file", search.Releases)
 	}
 
-	s.redeliverAll()
-	settles(t, "the transcoded file after redelivery", swapped)
+	s.repeat[transcode.VerifyUpload]()
+	s.repeat[library.SwapTranscode]()
+	s.settles("the transcoded file after its jobs ran again", swapped)
 }
 
 // sourceEditor rewrites a library file when Library first looks at a staged transcode, as an edit landing
@@ -174,11 +168,8 @@ func (e *sourceEditor) Stat(path string) (library.FileInfo, error) {
 // Flow 4's refusal: the file changes after Transcode verified the output but before Library swaps it, so
 // Library keeps the changed file and the job fails.
 func TestASourceChangedBeforeTheSwapIsKept(t *testing.T) {
-	editor := &sourceEditor{}
-	s := newStack(t, fx.Decorate(func(fs library.FileSystem) library.FileSystem {
-		editor.FileSystem = fs
-		return editor
-	}))
+	editor := &sourceEditor{FileSystem: disk.NewFileSystem()}
+	s := newStack(t, editor)
 	agent := connectAgent(s.harness, agentproto.CapEncHEVC10)
 	_, file := s.downloadMovie(transcodeTmdb, transcodeName, transcodeRelease, h264Movie())
 	editor.arm(func() { writeFile(t, file.Path, []byte(editedSource)) })
@@ -187,11 +178,7 @@ func TestASourceChangedBeforeTheSwapIsKept(t *testing.T) {
 	staged := filepath.Join(s.movies, library.StagingDirName, done.job.OutputName)
 	rejected := func() []string {
 		var problems []string
-		refused := published(s.harness, libraryapi.TypeTranscodeSwapRejected, func(e libraryapi.TranscodeSwapRejected) bool { return e.Job == done.job.Job })
-		if len(refused) != 1 || refused[0].Reason != libraryapi.SwapSourceChanged {
-			problems = append(problems, fmt.Sprintf("swap rejections = %+v, want one SOURCE_CHANGED", refused))
-		}
-		if n := len(published(s.harness, libraryapi.TypeFileTranscoded, func(e libraryapi.FileTranscoded) bool { return e.MediaFile == file.MediaFile })); n != 0 {
+		if n := len(s.published(func(e libraryapi.FileTranscoded) bool { return e.MediaFile == file.MediaFile })); n != 0 {
 			problems = append(problems, fmt.Sprintf("%d FileTranscoded, want none", n))
 		}
 		if job := s.transcodeJob(done.job.Job); job.State != transcodeapi.StateFailed {
@@ -208,41 +195,42 @@ func TestASourceChangedBeforeTheSwapIsKept(t *testing.T) {
 		}
 		return problems
 	}
-	settles(t, "the refused swap", rejected)
+	s.settles("the refused swap", rejected)
+	refused := s.published(func(e libraryapi.TranscodeSwapRejected) bool { return e.Job == done.job.Job })
+	if len(refused) != 1 || refused[0].Reason != libraryapi.SwapSourceChanged {
+		t.Errorf("swap rejections = %+v, want one SOURCE_CHANGED", refused)
+	}
 
-	s.redeliverAll()
-	settles(t, "the refused swap after redelivery", rejected)
+	s.repeat[transcode.VerifyUpload]()
+	s.repeat[library.SwapTranscode]()
+	s.settles("the refused swap after its jobs ran again", rejected)
 }
 
 // A lost lease puts the job back in the queue, away from the silent agent, so the file leaves Live now.
 func TestALostLeaseTakesTheTranscodeOffLiveNow(t *testing.T) {
-	s := newStack(t, fx.Decorate(func(timings transcode.Timings) transcode.Timings {
-		timings.LeaseTTL, timings.SweepEvery, timings.AvoidAgent = shortLease, shortSweep, longAvoid
-		return timings
-	}))
+	s := newStack(t)
 	agent := connectAgent(s.harness, agentproto.CapEncHEVC10)
 	title, _ := s.downloadMovie(transcodeTmdb, transcodeName, transcodeRelease, h264Movie())
 	offer := agent.offer()
 	agent.accept(offer.Spec)
+	s.awaitJobState(offer.Spec.Job, transcodeapi.StateLeased)
+	s.Advance(transcode.DefaultTimings.LeaseTTL + time.Second)
 
 	queued := func() []string {
 		var problems []string
-		failed := published(s.harness, transcodeapi.TypeJobFailed, func(e transcodeapi.JobFailed) bool { return e.Job == offer.Spec.Job })
+		failed := s.published(func(e transcodeapi.JobFailed) bool { return e.Job == offer.Spec.Job })
 		if len(failed) != 1 || failed[0].Final {
 			problems = append(problems, fmt.Sprintf("job failures = %+v, want one to retry", failed))
 		}
-		rows := getJSON[[]activity.PipelineRowResponse](s.harness, pipelinePath+titleQuery+string(title))
-		if len(rows) != 1 || rows[0].Steps.Transcode.State != string(activityapi.StepQueued) {
+		rows := s.admin.Get[[]activity.PipelineRowResponse](pipelinePath+titleQuery+string(title), nil)
+		if len(rows) != 1 || rows[0].Steps.Transcode.State != activityapi.StepQueued {
 			problems = append(problems, fmt.Sprintf("pipeline = %+v, want the transcode queued", rows))
 		}
-		active := getJSON[[]activity.PipelineRowResponse](s.harness, pipelinePath+activeQuery)
-		if slices.ContainsFunc(active, func(r activity.PipelineRowResponse) bool { return r.TitleID == string(title) }) {
+		active := s.admin.Get[[]activity.PipelineRowResponse](pipelinePath+activeQuery, nil)
+		if slices.ContainsFunc(active, func(r activity.PipelineRowResponse) bool { return r.TitleID == title }) {
 			problems = append(problems, fmt.Sprintf("Live now = %+v, want the title gone", active))
 		}
 		return problems
 	}
-	settles(t, "the lost lease", queued)
-
-	s.redeliverAll()
-	settles(t, "the lost lease after redelivery", queued)
+	s.settles("the lost lease", queued)
 }

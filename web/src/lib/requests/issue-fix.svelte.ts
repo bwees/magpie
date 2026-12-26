@@ -1,14 +1,8 @@
 import { toast } from 'svelte-sonner';
 import { SvelteSet } from 'svelte/reactivity';
-import { apiErrorMessage, apiErrorStatus } from '$lib/sdk';
+import { apiErrorMessage, apiErrorStatus, apiProblemCode, type ImportResponse } from '$lib/sdk';
 import { SDK_ISSUES_API, type IssuesApi } from './issues-api';
-import {
-	ACTION_LABELS,
-	IMPORTS_PATH,
-	IssueAction,
-	waitingImportOf,
-	type WaitingImport
-} from './issues';
+import { ACTION_LABELS, IMPORTS_PATH, IssueAction, IssueProblem, waitingImportFor } from './issues';
 
 /** Library's answer when the import was already removed or mapped meanwhile. */
 const HTTP_CONFLICT = 409;
@@ -17,7 +11,7 @@ const HTTP_CONFLICT = 409;
 export interface HeldRegrab {
 	issueId: string;
 	subject: string;
-	download: WaitingImport;
+	download: ImportResponse;
 }
 
 /**
@@ -48,7 +42,7 @@ export class IssueFix {
 			await this.#done();
 			return true;
 		} catch (error) {
-			const download = action === IssueAction.REGRAB ? waitingImportOf(error) : undefined;
+			const download = await this.#waitingImport(issueId, error).catch(() => undefined);
 			if (download) {
 				this.held = { issueId, subject, download };
 			} else {
@@ -70,7 +64,7 @@ export class IssueFix {
 		if (!held) return;
 		this.continuing = true;
 		try {
-			await this.#removeWaiting(held.download.downloadId);
+			await this.#removeWaiting(held.download.download);
 			await this.#api.act(held.issueId, IssueAction.REGRAB, true);
 			toast.success(`${ACTION_LABELS[IssueAction.REGRAB]}: ${held.subject}`);
 			this.held = undefined;
@@ -80,6 +74,16 @@ export class IssueFix {
 		} finally {
 			this.continuing = false;
 		}
+	}
+
+	/** The import that error is about, or undefined for any other error. */
+	async #waitingImport(issueId: string, error: unknown): Promise<ImportResponse | undefined> {
+		if (apiProblemCode(error) !== IssueProblem.IMPORT_WAITING) return undefined;
+		const [{ issue }, imports] = await Promise.all([
+			this.#api.thread(issueId),
+			this.#api.waitingImports()
+		]);
+		return waitingImportFor(issue, imports);
 	}
 
 	async #removeWaiting(downloadId: string): Promise<void> {

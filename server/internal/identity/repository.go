@@ -12,6 +12,7 @@ import (
 	"magpie/internal/platform/db"
 	"magpie/internal/platform/owner"
 
+	"github.com/bwees/gusset/secret"
 	"gorm.io/gorm"
 )
 
@@ -78,6 +79,15 @@ func (r userRow) details() UserDetails {
 	return UserDetails{User: r.user(), CreatedAt: r.CreatedAt, LastLoginAt: r.LastLoginAt}
 }
 
+// passwordMatches needs the same time without a hash, so nobody can find out the username.
+func (r userRow) passwordMatches(password string) bool {
+	hash := ""
+	if r.PasswordHash != nil {
+		hash = *r.PasswordHash
+	}
+	return secret.CheckPassword(password, hash)
+}
+
 func (r userRow) enabledAdmin() bool {
 	return r.Role == api.RoleAdmin && !r.Disabled
 }
@@ -123,29 +133,15 @@ func rowFromUser(u api.User) userRow {
 
 var allPermissions = api.Permissions{AutoApproveMovies: true, AutoApproveTV: true, ViewOthersRequests: true, ReportIssues: true, ManageFiles: true}
 
-type sessionRow struct {
-	TokenHash  string `gorm:"primaryKey"`
-	UserID     domain.UserID
-	CreatedAt  time.Time
-	ExpiresAt  time.Time
-	LastSeenAt time.Time
-	UserAgent  string
-}
-
-func (sessionRow) TableName() string { return "identity_sessions" }
-
 const (
-	byID             = "id = ?"
-	byIDs            = "id IN ?"
-	byUsername       = "username = ?"
-	byJellyfinID     = "jellyfin_user_id = ?"
-	byRole           = "role = ?"
-	byEnabled        = "NOT disabled"
-	byLocalAdmin     = "is_local_admin"
-	byTokenHash      = "token_hash = ?"
-	byUserID         = "user_id = ?"
-	byOtherTokenHash = "token_hash <> ?"
-	orderByUsername  = "username"
+	byID            = "id = ?"
+	byIDs           = "id IN ?"
+	byUsername      = "username = ?"
+	byJellyfinID    = "jellyfin_user_id = ?"
+	byRole          = "role = ?"
+	byEnabled       = "NOT disabled"
+	byLocalAdmin    = "is_local_admin"
+	orderByUsername = "username"
 )
 
 // Repository stores users and sessions and is Identity's api.Reader.
@@ -289,31 +285,4 @@ func (r *Repository) saveAccess(ctx context.Context, row userRow) error {
 
 func (r *Repository) setOnlyOwnTitles(ctx context.Context, id domain.UserID, on bool) error {
 	return r.db.Conn(ctx).Model(&userRow{}).Where(byID, id).Update("only_own_titles", on).Error
-}
-
-func (r *Repository) deleteUserSessions(ctx context.Context, user domain.UserID) error {
-	return r.db.Conn(ctx).Where(byUserID, user).Delete(&sessionRow{}).Error
-}
-
-func (r *Repository) session(ctx context.Context, tokenHash string) (sessionRow, error) {
-	var row sessionRow
-	err := r.db.Conn(ctx).Where(byTokenHash, tokenHash).Take(&row).Error
-	return row, err
-}
-
-func (r *Repository) insertSession(ctx context.Context, row sessionRow) error {
-	return r.db.Conn(ctx).Create(&row).Error
-}
-
-func (r *Repository) touchSession(ctx context.Context, tokenHash string, seenAt, expiresAt time.Time) error {
-	return r.db.Conn(ctx).Model(&sessionRow{}).Where(byTokenHash, tokenHash).
-		Updates(map[string]any{"last_seen_at": seenAt, "expires_at": expiresAt}).Error
-}
-
-func (r *Repository) deleteSession(ctx context.Context, tokenHash string) error {
-	return r.db.Conn(ctx).Where(byTokenHash, tokenHash).Delete(&sessionRow{}).Error
-}
-
-func (r *Repository) deleteOtherSessions(ctx context.Context, user domain.UserID, keepTokenHash string) error {
-	return r.db.Conn(ctx).Where(byUserID, user).Where(byOtherTokenHash, keepTokenHash).Delete(&sessionRow{}).Error
 }

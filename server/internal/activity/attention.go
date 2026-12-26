@@ -5,7 +5,6 @@ import (
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
 	platformapi "magpie/internal/platform/api"
-	"magpie/internal/platform/bus"
 	requestsapi "magpie/internal/requests/api"
 	transcodeapi "magpie/internal/transcode/api"
 )
@@ -29,18 +28,12 @@ type attentionChange struct {
 	Action   string
 }
 
-var attentionChanges = map[string]func(bus.Event) ([]attentionChange, error){}
+var attentionChanges = map[string]func(domain.Message) []attentionChange{}
 
-// onAttention registers which attention items events of one payload type open or clear.
+// onAttention registers which attention items events of one type open or clear.
 func onAttention[T domain.Message](fn func(T) []attentionChange) {
 	var zero T
-	attentionChanges[zero.Type()] = func(ev bus.Event) ([]attentionChange, error) {
-		payload, err := bus.Decode[T](ev)
-		if err != nil {
-			return nil, err
-		}
-		return fn(payload), nil
-	}
+	attentionChanges[zero.Type()] = func(m domain.Message) []attentionChange { return fn(m.(T)) }
 }
 
 func clearItem(kind, ref string) []attentionChange {

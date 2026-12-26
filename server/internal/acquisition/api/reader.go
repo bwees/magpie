@@ -4,13 +4,14 @@ package api
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"magpie/internal/domain"
+
+	"github.com/bwees/gusset/apperr"
 )
 
-var ErrNotFound = errors.New("acquisition: not found")
+var ErrNotFound = apperr.ErrNotFound
 
 // Reader is read-only and backed by Acquisition's repository. Requests is the only other context that
 // depends on it, for the default profile of new requests (see the context map). The UI's profile pickers
@@ -51,6 +52,10 @@ const (
 	PropersDoNotPrefer      PropersMode = "DO_NOT_PREFER"
 )
 
+func (PropersMode) Values() []PropersMode {
+	return []PropersMode{PropersPreferAndUpgrade, PropersDoNotUpgrade, PropersDoNotPrefer}
+}
+
 // QualityPreset names a first-run resolution preset: one group holding every source at that resolution.
 type QualityPreset string
 
@@ -59,6 +64,10 @@ const (
 	Preset1080p QualityPreset = "1080P"
 	Preset2160p QualityPreset = "2160P"
 )
+
+func (QualityPreset) Values() []QualityPreset {
+	return []QualityPreset{Preset720p, Preset1080p, Preset2160p}
+}
 
 type Profile struct {
 	ID             domain.ProfileID
@@ -143,6 +152,13 @@ const (
 	BlocklistIssue           BlocklistReason = "ISSUE"
 	BlocklistMigrated        BlocklistReason = "MIGRATED"
 )
+
+func (BlocklistReason) Values() []BlocklistReason {
+	return []BlocklistReason{
+		BlocklistBlockedFile, BlocklistMetadataTimeout, BlocklistStalled, BlocklistImportFailed,
+		BlocklistDownloadFailed, BlocklistUser, BlocklistIssue, BlocklistMigrated,
+	}
+}
 
 type BlocklistEntry struct {
 	ID          string

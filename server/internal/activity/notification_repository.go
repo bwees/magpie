@@ -10,7 +10,6 @@ import (
 	"magpie/internal/domain"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 type notificationURLRow struct {
@@ -44,10 +43,8 @@ func (r *notificationURLRow) setKinds(kinds []string) error {
 	return err
 }
 
-// addNotification stores an in-app notification once per (user, event, kind) and reports whether it was new.
-func (r *Repository) addNotification(ctx context.Context, row *notificationRow) (bool, error) {
-	result := r.db.Conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(row)
-	return result.RowsAffected > 0, result.Error
+func (r *Repository) addNotification(ctx context.Context, row *notificationRow) error {
+	return r.db.Conn(ctx).Create(row).Error
 }
 
 // markRead marks one of the user's notifications read. ErrNotificationNotFound if it isn't theirs.

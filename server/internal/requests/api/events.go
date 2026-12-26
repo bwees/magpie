@@ -7,6 +7,7 @@ const (
 	TypeRequestApproved      = "requests.RequestApproved"
 	TypeRequestDeclined      = "requests.RequestDeclined"
 	TypeRequestCancelled     = "requests.RequestCancelled"
+	TypeRequestLinked        = "requests.RequestLinked"
 	TypeRequestAvailable     = "requests.RequestAvailable"
 	TypeIssueReported        = "requests.IssueReported"
 	TypeIssueCommented       = "requests.IssueCommented"
@@ -29,7 +30,7 @@ const (
 	IssueResolvedByTitleRemoved = "TITLE_REMOVED"
 )
 
-// RequestCreated is durable: a request is waiting for approval. Not published for auto-approved requests.
+// RequestCreated: a request is waiting for approval. Not published for auto-approved requests.
 type RequestCreated struct {
 	Request domain.RequestID `json:"request"`
 	User    domain.UserID    `json:"user"`
@@ -39,11 +40,10 @@ type RequestCreated struct {
 	Seasons []int            `json:"seasons"`
 }
 
-func (RequestCreated) Type() string          { return TypeRequestCreated }
-func (e RequestCreated) AggregateID() string { return string(e.Request) }
-func (RequestCreated) Durable() bool         { return true }
+func (RequestCreated) Type() string   { return TypeRequestCreated }
+func (RequestCreated) Recorded() bool { return true }
 
-// RequestApproved is durable: Catalog must make the scope tracked and monitored.
+// RequestApproved: Catalog must make the scope tracked and monitored.
 type RequestApproved struct {
 	Request domain.RequestID `json:"request"`
 	User    domain.UserID    `json:"user"`
@@ -57,54 +57,59 @@ type RequestApproved struct {
 	ApprovedBy domain.UserID `json:"approvedBy"`
 }
 
-func (RequestApproved) Type() string          { return TypeRequestApproved }
-func (e RequestApproved) AggregateID() string { return string(e.Request) }
-func (RequestApproved) Durable() bool         { return true }
+func (RequestApproved) Type() string   { return TypeRequestApproved }
+func (RequestApproved) Recorded() bool { return true }
 
-// RequestDeclined is durable.
+// RequestDeclined goes to the history.
 type RequestDeclined struct {
 	Request domain.RequestID `json:"request"`
 	User    domain.UserID    `json:"user"`
 	Reason  string           `json:"reason"`
 }
 
-func (RequestDeclined) Type() string          { return TypeRequestDeclined }
-func (e RequestDeclined) AggregateID() string { return string(e.Request) }
-func (RequestDeclined) Durable() bool         { return true }
+func (RequestDeclined) Type() string   { return TypeRequestDeclined }
+func (RequestDeclined) Recorded() bool { return true }
 
-// RequestCancelled is durable: the requester withdrew their pending request, and its row is gone.
+// RequestCancelled: the requester withdrew their pending request, and its row is gone.
 type RequestCancelled struct {
 	Request domain.RequestID `json:"request"`
 	User    domain.UserID    `json:"user"`
 }
 
-func (RequestCancelled) Type() string          { return TypeRequestCancelled }
-func (e RequestCancelled) AggregateID() string { return string(e.Request) }
-func (RequestCancelled) Durable() bool         { return true }
+func (RequestCancelled) Type() string   { return TypeRequestCancelled }
+func (RequestCancelled) Recorded() bool { return true }
 
-// LastOwnerRemoved is durable: the last owner removed the Title from their library. Catalog removes the
+// LastOwnerRemoved: the last owner removed the Title from their library. Catalog removes the
 // Title, and Library deletes its files.
 type LastOwnerRemoved struct {
 	Title domain.TitleID `json:"title"`
 	User  domain.UserID  `json:"user"`
 }
 
-func (LastOwnerRemoved) Type() string          { return TypeLastOwnerRemoved }
-func (e LastOwnerRemoved) AggregateID() string { return string(e.Title) }
-func (LastOwnerRemoved) Durable() bool         { return true }
+func (LastOwnerRemoved) Type() string   { return TypeLastOwnerRemoved }
+func (LastOwnerRemoved) Recorded() bool { return true }
 
-// RequestAvailable is durable: every item in scope is available. Published once per request.
+// RequestLinked: the Title of an approved request is known, so its requester now sees the events of the Title.
+type RequestLinked struct {
+	Request domain.RequestID `json:"request"`
+	User    domain.UserID    `json:"user"`
+	Title   domain.TitleID   `json:"title"`
+}
+
+func (RequestLinked) Type() string   { return TypeRequestLinked }
+func (RequestLinked) Recorded() bool { return false }
+
+// RequestAvailable: every item in scope is available. Published once per request.
 type RequestAvailable struct {
 	Request domain.RequestID `json:"request"`
 	User    domain.UserID    `json:"user"`
 	Title   domain.TitleID   `json:"title"`
 }
 
-func (RequestAvailable) Type() string          { return TypeRequestAvailable }
-func (e RequestAvailable) AggregateID() string { return string(e.Request) }
-func (RequestAvailable) Durable() bool         { return true }
+func (RequestAvailable) Type() string   { return TypeRequestAvailable }
+func (RequestAvailable) Recorded() bool { return true }
 
-// IssueReported is durable.
+// IssueReported goes to the history.
 type IssueReported struct {
 	Issue   domain.IssueID    `json:"issue"`
 	Title   domain.TitleID    `json:"title"`
@@ -113,22 +118,20 @@ type IssueReported struct {
 	User    domain.UserID     `json:"user"`
 }
 
-func (IssueReported) Type() string          { return TypeIssueReported }
-func (e IssueReported) AggregateID() string { return string(e.Issue) }
-func (IssueReported) Durable() bool         { return true }
+func (IssueReported) Type() string   { return TypeIssueReported }
+func (IssueReported) Recorded() bool { return true }
 
-// IssueCommented is durable: someone replied on an Issue.
+// IssueCommented: someone replied on an Issue.
 type IssueCommented struct {
 	Issue    domain.IssueID `json:"issue"`
 	Author   domain.UserID  `json:"author"`
 	Reporter domain.UserID  `json:"reporter"`
 }
 
-func (IssueCommented) Type() string          { return TypeIssueCommented }
-func (e IssueCommented) AggregateID() string { return string(e.Issue) }
-func (IssueCommented) Durable() bool         { return true }
+func (IssueCommented) Type() string   { return TypeIssueCommented }
+func (IssueCommented) Recorded() bool { return true }
 
-// IssueActionRequested is durable: an admin chose a fix. It carries Title + Episode, not a MediaFile:
+// IssueActionRequested: an admin chose a fix. It carries Title + Episode, not a MediaFile:
 // Requests can't read Library. Acquisition and Subtitles resolve the file through library.Reader.
 type IssueActionRequested struct {
 	Issue   domain.IssueID    `json:"issue"`
@@ -141,20 +144,18 @@ type IssueActionRequested struct {
 	RemovedDownloads []domain.DownloadID `json:"removedDownloads"`
 }
 
-func (IssueActionRequested) Type() string          { return TypeIssueActionRequested }
-func (e IssueActionRequested) AggregateID() string { return string(e.Issue) }
-func (IssueActionRequested) Durable() bool         { return true }
+func (IssueActionRequested) Type() string   { return TypeIssueActionRequested }
+func (IssueActionRequested) Recorded() bool { return true }
 
-// IssueResolved is durable: the Issue was closed, by a completed action or by a person.
+// IssueResolved: the Issue was closed, by a completed action or by a person.
 type IssueResolved struct {
 	Issue    domain.IssueID `json:"issue"`
 	Reporter domain.UserID  `json:"reporter"`
 	By       string         `json:"by"` // IssueResolvedByAction | IssueResolvedByTitleRemoved | user ID
 }
 
-func (IssueResolved) Type() string          { return TypeIssueResolved }
-func (e IssueResolved) AggregateID() string { return string(e.Issue) }
-func (IssueResolved) Durable() bool         { return true }
+func (IssueResolved) Type() string   { return TypeIssueResolved }
+func (IssueResolved) Recorded() bool { return true }
 
 // Messages lists every event and command this package declares, for the bus registry and the live schemas.
 func Messages() []domain.Message {
@@ -163,6 +164,7 @@ func Messages() []domain.Message {
 		RequestApproved{},
 		RequestDeclined{},
 		RequestCancelled{},
+		RequestLinked{},
 		RequestAvailable{},
 		IssueReported{},
 		IssueCommented{},

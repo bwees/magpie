@@ -7,7 +7,6 @@ import (
 	acquisitionapi "magpie/internal/acquisition/api"
 	"magpie/internal/activity/api"
 	"magpie/internal/domain"
-	"magpie/internal/platform/bus"
 	requestsapi "magpie/internal/requests/api"
 	transcodeapi "magpie/internal/transcode/api"
 )
@@ -32,30 +31,6 @@ func TestAgentOfflineNoticeNamesTheAgentAndResolvesWhenItReturns(t *testing.T) {
 	}
 	if notices[0].ResolvedAt == nil || unread != 0 {
 		t.Errorf("notice = %+v with %d unread, want it resolved and not unread", notices[0], unread)
-	}
-}
-
-func (h *harness) handle(handler bus.Handler, ev bus.Event) {
-	h.t.Helper()
-	err := h.db.Write(context.Background(), func(ctx context.Context) error { return handler.Handle(ctx, ev) })
-	if err != nil {
-		h.t.Fatal(err)
-	}
-}
-
-func TestNoticeWrittenAfterItsProblemClearedIsResolved(t *testing.T) {
-	h := newHarness(t)
-	admin := h.admin("ada")
-	agent := domain.NewID[domain.AgentID]()
-	offline, online := bus.EventOf(transcodeapi.AgentOffline{Agent: agent}), bus.EventOf(transcodeapi.AgentOnline{Agent: agent})
-	attention := NewAttentionHandler(h.service)
-	h.handle(attention, offline)
-	h.handle(attention, online)
-
-	h.handle(NewNotifyHandler(h.service), offline)
-
-	if notices := h.notifications(admin); len(notices) != 1 || notices[0].ResolvedAt == nil {
-		t.Errorf("notices = %+v, want the late notice resolved", notices)
 	}
 }
 
@@ -88,7 +63,7 @@ func TestDownloadFailuresMagpieRetriesStayOutOfTheBell(t *testing.T) {
 	if notices := h.notifications(admin); len(notices) != 0 {
 		t.Errorf("bell = %+v, want nothing for a retried download", notices)
 	}
-	if sends := h.jobs.sends(); len(sends) != 1 {
+	if sends := h.sends(); len(sends) != 1 {
 		t.Errorf("sends = %+v, want the subscribed URL still told", sends)
 	}
 }

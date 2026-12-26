@@ -41,7 +41,9 @@ function release(
 		seeders: 10,
 		publishedAt: '2024-01-01T00:00:00Z',
 		freeleech: false,
-		rejections: rejected ? [{ reason: 'X', message: 'Too big', temporary: false }] : [],
+		rejections: rejected
+			? [{ reason: 'SIZE_TOO_LARGE', message: 'Too big', temporary: false }]
+			: [],
 		rank: 0
 	};
 }

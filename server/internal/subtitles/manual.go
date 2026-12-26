@@ -3,48 +3,40 @@ package subtitles
 import (
 	"context"
 	"errors"
-	"time"
+	"fmt"
 
 	"magpie/internal/domain"
 	"magpie/internal/subtitles/api"
 )
 
-var ErrQuotaExhausted = errors.New("subtitles: no OpenSubtitles downloads left today")
-
-// QuotaExhaustedError says when downloads are possible again.
-type QuotaExhaustedError struct{ ResetAt time.Time }
-
-func (e *QuotaExhaustedError) Error() string { return ErrQuotaExhausted.Error() }
-func (e *QuotaExhaustedError) Unwrap() error { return ErrQuotaExhausted }
-
 // SearchNow reopens every track that isn't satisfied and searches the file now, skipping the backoff and
 // any pause after a rejected login.
 func (s *Service) SearchNow(ctx context.Context, file domain.MediaFileID) (FileView, error) {
-	err := s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		st, known, err := loadState(s.deps.DB.Conn(ctx), file)
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		st, known, err := loadState(s.db.Conn(ctx), file)
 		if err != nil {
 			return err
 		}
 		if !known {
 			return ErrNotFound
 		}
-		sess, err := session(s.deps.DB.Conn(ctx))
+		sess, err := session(s.db.Conn(ctx))
 		if err != nil {
 			return err
 		}
 		sess.PausedUntil, sess.Problem = nil, ""
-		if err := saveSession(s.deps.DB.Conn(ctx), sess); err != nil {
+		if err := saveSession(s.db.Conn(ctx), sess); err != nil {
 			return err
 		}
 		for _, row := range st.Wanted {
 			if row.Status != StatusSatisfied && row.Candidate == nil {
 				row.reopen(PriorityManual)
-				if err := saveWanted(s.deps.DB.Conn(ctx), []wantedRow{row}); err != nil {
+				if err := saveWanted(s.db.Conn(ctx), []wantedRow{row}); err != nil {
 					return err
 				}
 			}
 		}
-		if err := s.queueSearch(ctx, file, PriorityManual, time.Time{}); err != nil {
+		if err := s.jobs.Enqueue(ctx, SearchFile{MediaFile: file, Priority: PriorityManual}); err != nil {
 			return err
 		}
 		return s.settle(ctx, file)
@@ -53,6 +45,14 @@ func (s *Service) SearchNow(ctx context.Context, file domain.MediaFileID) (FileV
 		return FileView{}, err
 	}
 	return s.File(ctx, file)
+}
+
+// forClient gives a failure of the OpenSubtitles adapter a text for the client. The others have one already.
+func forClient(err error) error {
+	if errors.Is(err, ErrRateLimited) || errors.Is(err, ErrUnavailable) {
+		return fmt.Errorf("%w: %w", ErrOpenSubtitlesFailed, err)
+	}
+	return err
 }
 
 // CandidateView is one scored OpenSubtitles result for the candidate picker.
@@ -76,7 +76,7 @@ func (s *Service) Candidates(ctx context.Context, file domain.MediaFileID, lang 
 	}
 	cands, err := s.newSearcher().search(ctx, t.query(track.Language))
 	if err != nil {
-		return nil, err
+		return nil, forClient(err)
 	}
 	ranked := rank(t.Video, track, cands, st.Blocked)
 	out := make([]CandidateView, 0, len(ranked))
@@ -87,7 +87,7 @@ func (s *Service) Candidates(ctx context.Context, file domain.MediaFileID, lang 
 }
 
 // Download fetches a candidate the user picked, syncs it when auto-sync is on, and stores it as the track's
-// sidecar. It fails with a *QuotaExhaustedError when no downloads are left.
+// sidecar. It fails with ErrQuotaExhausted when no downloads are left.
 func (s *Service) Download(ctx context.Context, file domain.MediaFileID, lang domain.Language, forced bool, fileID int64) (FileView, error) {
 	track := wantedTrack{Language: lang, Forced: forced}
 	unlock := s.lockFile(file)
@@ -99,7 +99,7 @@ func (s *Service) Download(ctx context.Context, file domain.MediaFileID, lang do
 	err = s.downloadPicked(ctx, st, t, track, fileID)
 	unlock()
 	if err != nil {
-		return FileView{}, err
+		return FileView{}, forClient(err)
 	}
 	return s.File(ctx, file)
 }
@@ -118,21 +118,17 @@ func (s *Service) downloadPicked(ctx context.Context, st fileState, t target, tr
 			continue
 		}
 		got, err := s.fetch(ctx, t, fileID, cfg)
-		var wait *quotaWaitError
-		if errors.As(err, &wait) {
-			return &QuotaExhaustedError{ResetAt: wait.until}
-		}
 		if err != nil {
 			return err
 		}
-		return s.store(ctx, t, track, pendingDownload{Candidate: r.Candidate, Score: r.Score}, got)
+		return s.storeDownload(ctx, t, track, pendingDownload{Candidate: r.Candidate, Score: r.Score}, got)
 	}
 	return ErrCandidateNotFound
 }
 
 // manualTarget loads a file for a manual action. The track's HI preference comes from its wanted row.
 func (s *Service) manualTarget(ctx context.Context, file domain.MediaFileID, track *wantedTrack) (fileState, target, error) {
-	st, known, err := s.deps.Repo.state(ctx, file)
+	st, known, err := s.repo.state(ctx, file)
 	if err != nil {
 		return fileState{}, target{}, err
 	}
@@ -164,32 +160,32 @@ const (
 // DeleteSubtitle removes a sidecar and its record. With BlockProviderFile, a provider file is blocklisted
 // for this media file. A wanted track left without a subtitle is searched again.
 func (s *Service) DeleteSubtitle(ctx context.Context, id SubtitleID, provider ProviderFileChoice) error {
-	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		sub, err := subtitle(s.deps.DB.Conn(ctx), id)
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		sub, err := subtitle(s.db.Conn(ctx), id)
 		if err != nil {
 			return err
 		}
 		if sub.Source == api.SourceEmbedded {
 			return ErrEmbedded
 		}
-		if err := deleteSubtitles(s.deps.DB.Conn(ctx), []SubtitleID{id}); err != nil {
+		if err := deleteSubtitles(s.db.Conn(ctx), []SubtitleID{id}); err != nil {
 			return err
 		}
 		if provider == BlockProviderFile && sub.ProviderFileID != nil {
-			if err := block(s.deps.DB.Conn(ctx), sub.MediaFileID, *sub.ProviderFileID); err != nil {
+			if err := block(s.db.Conn(ctx), sub.MediaFileID, *sub.ProviderFileID); err != nil {
 				return err
 			}
 		}
-		used, err := pathInUse(s.deps.DB.Conn(ctx), sub.Path)
+		used, err := pathInUse(s.db.Conn(ctx), sub.Path)
 		if err != nil {
 			return err
 		}
 		if !used {
-			if err := s.deps.Sidecars.Remove(sub.Path); err != nil {
+			if err := s.sidecars.Remove(sub.Path); err != nil {
 				return err
 			}
 		}
-		st, _, err := loadState(s.deps.DB.Conn(ctx), sub.MediaFileID)
+		st, _, err := loadState(s.db.Conn(ctx), sub.MediaFileID)
 		if err != nil {
 			return err
 		}
@@ -203,10 +199,10 @@ func (s *Service) DeleteSubtitle(ctx context.Context, id SubtitleID, provider Pr
 		if len(list) == 0 {
 			return nil
 		}
-		if err := saveWanted(s.deps.DB.Conn(ctx), list); err != nil {
+		if err := saveWanted(s.db.Conn(ctx), list); err != nil {
 			return err
 		}
-		if err := s.queueSearch(ctx, sub.MediaFileID, PriorityManual, time.Time{}); err != nil {
+		if err := s.jobs.Enqueue(ctx, SearchFile{MediaFile: sub.MediaFileID, Priority: PriorityManual}); err != nil {
 			return err
 		}
 		return s.settle(ctx, sub.MediaFileID)

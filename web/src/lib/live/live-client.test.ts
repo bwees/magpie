@@ -1,255 +1,152 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-	INITIAL_RECONNECT_DELAY_MS,
-	MAX_RECONNECT_DELAY_MS,
-	nextReconnectDelay,
-	withJitter
-} from './backoff';
+import type { Socket } from 'socket.io-client';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { LibraryEvent } from '$lib/library/library';
+import { RequestEvent } from '$lib/requests/requests';
+import { settle } from './fake-live';
 import { LiveClient, LiveStatus } from './live-client.svelte';
-import { CONNECT_TIMEOUT_MS, SILENCE_TIMEOUT_MS } from './live-connection';
-import {
-	LiveControlType,
-	LiveOp,
-	liveUrl,
-	searchTopic,
-	type LiveClientMessage,
-	type LiveMessage
-} from './protocol';
 
-const URL = 'ws://magpie.test/api/live';
-const EPOCH = '01JEPOCH';
-const FULL_DELAY = () => 1;
-const EVENT_TYPE = 'library.FileImported';
+const SEARCH = 'S1';
+const TITLE = 'T1';
 
+/** A Socket.IO socket whose server side is the test. */
 class FakeSocket {
-	sent: LiveClientMessage[] = [];
-	onopen: (() => void) | null = null;
-	onmessage: ((event: { data: string }) => void) | null = null;
-	onclose: (() => void) | null = null;
+	connected = false;
+	/** Whether the socket connects again by itself. */
+	active = false;
+	readonly watches: unknown[] = [];
+	/** Answers the last watch. */
+	answer: (problem?: unknown) => void = () => {};
+	readonly #listeners = new Map<string, Set<(data?: unknown) => void>>();
 
-	send(data: string) {
-		this.sent.push(JSON.parse(data));
+	on(type: string, listener: (data?: unknown) => void): void {
+		this.#listeners.set(type, (this.#listeners.get(type) ?? new Set()).add(listener));
 	}
 
-	closed = false;
-
-	close() {
-		this.closed = true;
-		this.onclose?.();
+	off(type: string, listener: (data?: unknown) => void): void {
+		this.#listeners.get(type)?.delete(listener);
 	}
 
-	open() {
-		this.onopen?.();
+	connect = vi.fn(() => (this.active = true));
+
+	disconnect(): void {
+		this.receive('disconnect', 'io client disconnect');
 	}
 
-	receive(message: Partial<LiveMessage>) {
-		this.onmessage?.({
-			data: JSON.stringify({ seq: 0, epoch: EPOCH, topic: '', data: null, ...message })
+	emitWithAck(_type: string, watch: unknown): Promise<void> {
+		this.watches.push(watch);
+		return new Promise((resolve, reject) => {
+			this.answer = (problem) => (problem ? reject(problem) : resolve());
 		});
 	}
+
+	receive(type: string, data?: unknown): void {
+		if (type === 'connect') this.connected = true;
+		if (type === 'disconnect') this.connected = false;
+		this.#listeners.get(type)?.forEach((listener) => listener(data));
+	}
 }
 
-function setup() {
-	const sockets: FakeSocket[] = [];
-	const client = new LiveClient({
-		url: URL,
-		random: FULL_DELAY,
-		createSocket: () => {
-			const socket = new FakeSocket();
-			sockets.push(socket);
-			return socket as unknown as WebSocket;
-		}
-	});
-	const latest = () => sockets[sockets.length - 1];
-	return { client, sockets, latest };
+function setup(admin = true) {
+	const socket = new FakeSocket();
+	const onEnded = vi.fn();
+	const client = new LiveClient({ admin, onEnded, socket: socket as unknown as Socket });
+	const refetch = vi.fn();
+	client.onReset(refetch);
+	client.connect();
+	return { client, socket, onEnded, refetch };
 }
-
-beforeEach(() => vi.useFakeTimers());
-afterEach(() => vi.useRealTimers());
 
 describe('LiveClient', () => {
-	it('resumes from nothing on first connect', () => {
-		const { client, latest } = setup();
-		client.connect();
-		latest().open();
-
-		expect(client.status).toBe(LiveStatus.OPEN);
-		expect(latest().sent).toEqual([{ op: LiveOp.RESUME, epoch: '', seq: 0 }]);
-	});
-
-	it('dispatches messages by event type', () => {
-		const { client, latest } = setup();
+	it('hands an event to the handlers of its type until they stop', () => {
+		const { client, socket } = setup();
 		const imported = vi.fn();
-		const other = vi.fn();
-		client.on(EVENT_TYPE, imported);
-		const stop = client.on('catalog.TitleAdded', other);
+		const stop = client.on(LibraryEvent.FILE_IMPORTED, imported);
+
+		socket.receive(LibraryEvent.FILE_IMPORTED, { title: TITLE });
+		socket.receive(LibraryEvent.FILE_DELETED, { title: TITLE });
 		stop();
-		client.connect();
-		latest().open();
+		socket.receive(LibraryEvent.FILE_IMPORTED, { title: TITLE });
 
-		latest().receive({ type: EVENT_TYPE, seq: 1, data: { title: 't1' } });
-		latest().receive({ type: 'catalog.TitleAdded', seq: 2 });
-
-		expect(imported).toHaveBeenCalledWith(
-			expect.objectContaining({ seq: 1, data: { title: 't1' } })
-		);
-		expect(other).not.toHaveBeenCalled();
+		expect(imported.mock.calls).toEqual([[{ data: { title: TITLE } }]]);
 	});
 
-	it('answers heartbeats with pong', () => {
-		const { client, latest } = setup();
-		client.connect();
-		latest().open();
-
-		latest().receive({ type: LiveControlType.HEARTBEAT, seq: 9 });
-
-		expect(latest().sent.at(-1)).toEqual({ op: LiveOp.PONG });
-	});
-
-	it('notifies views on reset and resumes from the last message after reconnecting', () => {
-		const { client, latest } = setup();
-		const refetch = vi.fn();
-		client.onReset(refetch);
-		client.connect();
-		latest().open();
-
-		latest().receive({ type: LiveControlType.RESET, seq: 4 });
-		latest().receive({ type: EVENT_TYPE, seq: 5 });
-		latest().receive({ type: LiveControlType.HEARTBEAT, seq: 7 });
-		expect(refetch).toHaveBeenCalledOnce();
-
-		latest().close();
-		vi.advanceTimersByTime(INITIAL_RECONNECT_DELAY_MS);
-		latest().open();
-
-		expect(latest().sent).toEqual([{ op: LiveOp.RESUME, epoch: EPOCH, seq: 5 }]);
-	});
-
-	it('reconnects with doubling delays up to the cap and shows reconnecting', () => {
-		const { client, sockets, latest } = setup();
-		client.connect();
-		latest().open();
-
-		const expected = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000];
-		for (const delay of expected) {
-			const before = sockets.length;
-			latest().close();
-			expect(client.status).toBe(LiveStatus.RECONNECTING);
-			vi.advanceTimersByTime(delay - 1);
-			expect(sockets.length).toBe(before);
-			vi.advanceTimersByTime(1);
-			expect(sockets.length).toBe(before + 1);
-		}
-
-		latest().open();
-		const before = sockets.length;
-		latest().close();
-		vi.advanceTimersByTime(INITIAL_RECONNECT_DELAY_MS);
-		expect(sockets.length).toBe(before + 1);
-	});
-
-	it('stays connecting, not reconnecting, until the first connection opens', () => {
-		const { client, latest } = setup();
-		client.connect();
-
-		latest().close();
-
+	it('tells the views to refetch after each connect, when the server answered the watch', async () => {
+		const { client, socket, refetch } = setup();
 		expect(client.status).toBe(LiveStatus.CONNECTING);
-	});
 
-	it('subscribes to topics and restores them before resuming', () => {
-		const { client, latest } = setup();
-		const topic = searchTopic('01JSEARCH');
-		client.connect();
-		latest().open();
-
-		client.subscribe(topic);
-		expect(latest().sent.at(-1)).toEqual({ op: LiveOp.SUBSCRIBE, topics: [topic] });
-
-		latest().close();
-		vi.advanceTimersByTime(INITIAL_RECONNECT_DELAY_MS);
-		latest().open();
-		expect(latest().sent).toEqual([
-			{ op: LiveOp.SUBSCRIBE, topics: [topic] },
-			{ op: LiveOp.RESUME, epoch: '', seq: 0 }
-		]);
-
-		client.unsubscribe(topic);
-		expect(latest().sent.at(-1)).toEqual({ op: LiveOp.UNSUBSCRIBE, topics: [topic] });
-	});
-
-	it('drops a socket that never opens and connects again', () => {
-		const { client, sockets, latest } = setup();
-		client.connect();
-		const hung = latest();
-
-		vi.advanceTimersByTime(CONNECT_TIMEOUT_MS);
-		expect(hung.closed).toBe(true);
-		vi.advanceTimersByTime(INITIAL_RECONNECT_DELAY_MS);
-		latest().open();
-
-		expect(sockets).toHaveLength(2);
+		socket.receive('connect');
+		await settle();
 		expect(client.status).toBe(LiveStatus.OPEN);
-	});
-
-	it('replaces an open socket that stops sending heartbeats', () => {
-		const { client, sockets, latest } = setup();
-		const refetch = vi.fn();
-		client.onReset(refetch);
-		client.connect();
-		latest().open();
-		vi.advanceTimersByTime(SILENCE_TIMEOUT_MS - 1);
-		latest().receive({ type: LiveControlType.HEARTBEAT });
-		vi.advanceTimersByTime(SILENCE_TIMEOUT_MS - 1);
-		expect(sockets).toHaveLength(1);
-
-		vi.advanceTimersByTime(1);
-		expect(client.status).toBe(LiveStatus.RECONNECTING);
-		vi.advanceTimersByTime(INITIAL_RECONNECT_DELAY_MS);
-		latest().open();
-		latest().receive({ type: LiveControlType.RESET });
-
-		expect(sockets).toHaveLength(2);
+		expect(socket.watches).toEqual([{ searches: [] }]);
+		expect(refetch).not.toHaveBeenCalled();
+		socket.answer();
+		await settle();
 		expect(refetch).toHaveBeenCalledOnce();
+
+		socket.receive('disconnect', 'transport close');
+		expect(client.status).toBe(LiveStatus.RECONNECTING);
+		socket.receive('connect');
+		socket.answer({ code: 'forbidden' });
+		await settle();
+		expect(refetch).toHaveBeenCalledTimes(2);
 	});
 
-	it('stops reconnecting once closed', () => {
-		const { client, sockets, latest } = setup();
-		client.connect();
-		latest().open();
+	it('sends every followed search with its title, again after a reconnect', async () => {
+		const { client, socket } = setup();
+		await client.subscribe(SEARCH, TITLE);
+		expect(socket.watches).toEqual([]);
 
-		client.close();
-		vi.advanceTimersByTime(MAX_RECONNECT_DELAY_MS);
+		socket.receive('connect');
+		void client.subscribe('S2', 'T2');
+		client.unsubscribe(SEARCH);
 
-		expect(client.status).toBe(LiveStatus.CLOSED);
-		expect(sockets).toHaveLength(1);
-	});
-});
-
-describe('backoff', () => {
-	it('doubles from 1 s and caps at 30 s', () => {
-		const delays = [INITIAL_RECONNECT_DELAY_MS];
-		while (delays.length < 7) delays.push(nextReconnectDelay(delays[delays.length - 1]));
-		expect(delays).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]);
+		const first = { search: SEARCH, title: TITLE };
+		const second = { search: 'S2', title: 'T2' };
+		expect(socket.watches).toEqual([
+			{ searches: [first] },
+			{ searches: [first, second] },
+			{ searches: [second] }
+		]);
 	});
 
-	it('jitters between half and all of the delay', () => {
-		expect(withJitter(10_000, () => 0)).toBe(5_000);
-		expect(withJitter(10_000, () => 1)).toBe(10_000);
-	});
-});
+	it('watches again and refetches after a request gets its title, for a requester only', async () => {
+		const requester = setup(false);
+		const admin = setup(true);
+		for (const { socket } of [requester, admin]) {
+			socket.receive('connect');
+			socket.receive(RequestEvent.LINKED, {});
+			socket.answer();
+		}
+		await settle();
 
-describe('liveUrl', () => {
-	it('follows the page scheme and host when no API base is set', () => {
-		expect(liveUrl('', 'https://magpie.example.com/movies')).toBe(
-			'wss://magpie.example.com/api/live'
-		);
-		expect(liveUrl('', 'http://localhost:5173/')).toBe('ws://localhost:5173/api/live');
+		expect(requester.socket.watches).toHaveLength(2);
+		expect(requester.refetch).toHaveBeenCalledOnce();
+		expect(admin.socket.watches).toHaveLength(1);
 	});
 
-	it('uses the API base when set', () => {
-		expect(liveUrl('http://127.0.0.1:3000', 'http://localhost:5173/')).toBe(
-			'ws://127.0.0.1:3000/api/live'
-		);
+	describe('when the session ends', () => {
+		let live: ReturnType<typeof setup>;
+		beforeEach(() => (live = setup()));
+
+		it('reports a disconnect by the server, but not a lost network', () => {
+			live.socket.receive('disconnect', 'transport close');
+			expect(live.onEnded).not.toHaveBeenCalled();
+			live.socket.receive('disconnect', 'io server disconnect');
+			expect(live.onEnded).toHaveBeenCalledOnce();
+		});
+
+		it('reports a refused sign-in, but not a server that does not answer', () => {
+			live.socket.receive('connect_error', new Error('websocket error'));
+			expect(live.onEnded).not.toHaveBeenCalled();
+			live.socket.active = false;
+			live.socket.receive('connect_error', new Error('Unauthorized'));
+			expect(live.onEnded).toHaveBeenCalledOnce();
+		});
+
+		it('is closed, not ended, when the page closes it', () => {
+			live.client.close();
+			expect(live.client.status).toBe(LiveStatus.CLOSED);
+			expect(live.onEnded).not.toHaveBeenCalled();
+		});
 	});
 });

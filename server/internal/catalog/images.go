@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"magpie/internal/catalog/api"
+	"magpie/internal/domain"
 	"magpie/internal/platform/config"
 )
 
@@ -50,8 +51,8 @@ type ImageCache struct {
 	tmdb TMDB
 }
 
-func NewImageCache(env config.Env, tmdb TMDB) *ImageCache {
-	return &ImageCache{root: filepath.Join(env.DataDir, imagesDir), tmdb: tmdb}
+func NewImageCache(c config.Config, tmdb TMDB) *ImageCache {
+	return &ImageCache{root: filepath.Join(c.DataDir, imagesDir), tmdb: tmdb}
 }
 
 // Download fetches one image and replaces the cached copy, dropping its old resized variants.
@@ -116,6 +117,18 @@ func (c *ImageCache) removeFiles(dir, base string) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// Image opens the cached image, resized to the width unless it is 0.
+func (s *Service) Image(ctx context.Context, title domain.TitleID, kind string, width int) (*os.File, error) {
+	path, err := s.repo.ImagePath(ctx, title, kind)
+	if err != nil {
+		return nil, err
+	}
+	if path, err = Variant(path, width); err != nil {
+		return nil, err
+	}
+	return os.Open(path)
 }
 
 // Variant returns a copy of the image at path no wider than width, rounded up to a VariantWidth.

@@ -4,56 +4,64 @@ import (
 	"cmp"
 	"context"
 	"slices"
-	"sync"
-	"time"
 
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	"magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 	"magpie/internal/platform/db"
-	"magpie/internal/platform/jobs"
 	"magpie/internal/platform/settings"
 
-	"go.uber.org/fx"
+	"github.com/bwees/gusset"
 )
-
-type Deps struct {
-	fx.In
-
-	DB        *db.DB
-	Repo      *Repository
-	Catalog   catalogapi.Reader
-	Files     FileSystem
-	Prober    MediaProber
-	Hasher    Hasher
-	Downloads DownloadLocation
-	Jellyfin  JellyfinLibrary
-	Disks     DiskSpace
-	Bus       *bus.Bus
-	Jobs      jobs.Enqueuer
-	Store     *settings.Store
-}
 
 // Service imports downloads into the library, keeps the root folders and serves the files of a title.
 type Service struct {
-	deps      Deps
-	now       func() time.Time
-	watchSync sync.Mutex
+	repo      *Repository
+	db        *db.DB
+	events    *gusset.Events
+	jobs      *gusset.Jobs
+	clock     *gusset.Clock
+	store     *settings.Store
+	catalog   catalogapi.Reader
+	files     FileSystem
+	prober    MediaProber
+	hasher    Hasher
+	downloads DownloadLocation
+	jellyfin  JellyfinLibrary
+	space     DiskSpace
 }
 
-func NewService(deps Deps) *Service {
-	return &Service{deps: deps, now: time.Now}
+func NewService(
+	repo *Repository, d *db.DB, events *gusset.Events, jobs *gusset.Jobs, clock *gusset.Clock, store *settings.Store,
+	catalog catalogapi.Reader, files FileSystem, prober MediaProber, hasher Hasher, downloads DownloadLocation,
+	jellyfin JellyfinLibrary, space DiskSpace,
+) *Service {
+	return &Service{
+		repo: repo, db: d, events: events, jobs: jobs, clock: clock, store: store,
+		catalog: catalog, files: files, prober: prober, hasher: hasher, downloads: downloads,
+		jellyfin: jellyfin, space: space,
+	}
+}
+
+// publish sends the events of a transaction in their order. Call it after the last write: the handlers of
+// other contexts run at once, and they read Library's rows in the same transaction.
+func (s *Service) publish(ctx context.Context, events ...domain.Message) error {
+	for _, e := range events {
+		if err := s.events.Publish(ctx, e); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // FilesForTitle lists a title's media files, newest first.
 func (s *Service) FilesForTitle(ctx context.Context, title domain.TitleID) ([]api.MediaFile, error) {
-	return s.deps.Repo.FilesForTitle(ctx, title)
+	return s.repo.FilesForTitle(ctx, title)
 }
 
 // FilesForTitles lists the files of several titles for the library tables.
 func (s *Service) FilesForTitles(ctx context.Context, titles []domain.TitleID, f api.FileFilter) ([]api.MediaFile, error) {
-	return s.deps.Repo.FilesForTitles(ctx, titles, f)
+	return s.repo.FilesForTitles(ctx, titles, f)
 }
 
 // TitleCoverage is one series row's coverage on the TV page.
@@ -72,6 +80,8 @@ func (c TitleCoverage) Missing() int {
 
 // CoverageSort orders Coverage's rows.
 type CoverageSort string
+
+func (CoverageSort) Values() []CoverageSort { return []CoverageSort{CoverageSortMissing} }
 
 const (
 	// CoverageSortInput keeps the input order.
@@ -94,11 +104,11 @@ func (s *Service) Coverage(ctx context.Context, titles []domain.TitleID, order C
 }
 
 func (s *Service) coverage(ctx context.Context, titles []domain.TitleID) ([]TitleCoverage, error) {
-	wanted, err := s.deps.Catalog.WantedEpisodeIDs(ctx, catalogapi.WantedScopesOf(titles))
+	wanted, err := s.catalog.WantedEpisodeIDs(ctx, catalogapi.WantedScopesOf(titles))
 	if err != nil {
 		return nil, err
 	}
-	files, err := s.deps.Repo.FilesOfTitles(ctx, titles)
+	files, err := s.repo.FilesOfTitles(ctx, titles)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +129,7 @@ func (s *Service) coverage(ctx context.Context, titles []domain.TitleID) ([]Titl
 	return coverage, nil
 }
 
-// File returns one media file, or api.ErrNotFound.
+// File returns one media file, or ErrFileNotFound.
 func (s *Service) File(ctx context.Context, id domain.MediaFileID) (api.MediaFile, error) {
-	return s.deps.Repo.File(ctx, id)
+	return s.repo.File(ctx, id)
 }

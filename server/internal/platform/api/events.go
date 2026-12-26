@@ -17,20 +17,23 @@ const (
 	ServiceOpenSubtitles Service = "OPENSUBTITLES"
 )
 
-// ServiceHealthChanged is durable. Published when a connection's health check flips.
+func (Service) Values() []Service {
+	return []Service{ServiceTMDB, ServiceQBittorrent, ServiceProwlarr, ServiceJellyfin, ServiceOpenSubtitles}
+}
+
+// ServiceHealthChanged is published when a connection's health check flips.
 type ServiceHealthChanged struct {
 	Service Service `json:"service"`
 	Healthy bool    `json:"healthy"`
 	Error   string  `json:"error"` // empty when healthy
 }
 
-func (ServiceHealthChanged) Type() string          { return TypeServiceHealthChanged }
-func (e ServiceHealthChanged) AggregateID() string { return string(e.Service) }
-func (ServiceHealthChanged) Durable() bool         { return true }
+func (ServiceHealthChanged) Type() string   { return TypeServiceHealthChanged }
+func (ServiceHealthChanged) Recorded() bool { return true }
 
 const TypeMigrationProgressed = "platform.MigrationProgressed"
 
-// MigrationProgressed is ephemeral: the Sonarr/Radarr import's dry run or commit moved on. Phase and Step
+// MigrationProgressed is not in the history: the Sonarr/Radarr import's dry run or commit moved on. Phase and Step
 // are the migration's own values; the wizard refetches its state when Phase changes.
 type MigrationProgressed struct {
 	Phase string `json:"phase"`
@@ -39,14 +42,10 @@ type MigrationProgressed struct {
 	Total int    `json:"total"`
 }
 
-// migrationAggregate orders the one migration's progress events.
-const migrationAggregate = "MIGRATION"
+func (MigrationProgressed) Type() string   { return TypeMigrationProgressed }
+func (MigrationProgressed) Recorded() bool { return false }
 
-func (MigrationProgressed) Type() string        { return TypeMigrationProgressed }
-func (MigrationProgressed) AggregateID() string { return migrationAggregate }
-func (MigrationProgressed) Durable() bool       { return false }
-
-// Messages lists every event this package declares, for the bus registry and the live schemas.
+// Messages lists every event this package declares.
 func Messages() []domain.Message {
 	return []domain.Message{ServiceHealthChanged{}, MigrationProgressed{}}
 }

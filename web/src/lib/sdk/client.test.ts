@@ -14,7 +14,6 @@ const NO_CONTENT = 204;
 const NOT_FOUND = 404;
 const JSON_CONTENT = 'application/json';
 const PROBLEM_CONTENT = 'application/problem+json';
-const TITLE_NOT_FOUND = 'urn:magpie:problem:title-not-found';
 const TITLE = '01TITLE';
 const SUBTITLE = '01SUBTITLE';
 
@@ -85,9 +84,7 @@ describe('request timeout', () => {
 		vi.stubGlobal('fetch', hanging());
 		const caller = new AbortController();
 
-		const failure = startSearch(START, {}, { signal: caller.signal }).catch(
-			(error: unknown) => error
-		);
+		const failure = startSearch(START, { signal: caller.signal }).catch((error: unknown) => error);
 		caller.abort();
 
 		const error = await failure;
@@ -113,20 +110,34 @@ describe('request timeout', () => {
 	});
 });
 
+describe('apiErrorMessage', () => {
+	it('names each wrong field instead of the general detail', () => {
+		const data = {
+			code: 'invalid',
+			detail: 'the input is not valid',
+			errors: [
+				{ field: 'username', message: 'is required' },
+				{ field: 'password', message: 'is too short' }
+			]
+		};
+		expect(apiErrorMessage({ data })).toBe('username is required. password is too short');
+	});
+});
+
 describe('generated client', () => {
 	it('returns the parsed body of a 201 route', async () => {
 		const fetch = answer(CREATED, JSON_CONTENT, SEARCH);
 
-		const search = await startSearch({ title: TITLE, interactive: true }, {}, { fetch });
+		const search = await startSearch({ title: TITLE, interactive: true }, { fetch });
 
 		expect(search).toEqual(SEARCH);
 	});
 
 	it('rejects with the parsed problem on an error', async () => {
-		const problem = { type: TITLE_NOT_FOUND, status: NOT_FOUND, title: 'Not Found' };
+		const problem = { code: 'title_not_found', status: NOT_FOUND, title: 'Not Found' };
 		const fetch = answer(NOT_FOUND, PROBLEM_CONTENT, problem);
 
-		const failure = await startSearch({ title: TITLE, interactive: true }, {}, { fetch }).catch(
+		const failure = await startSearch({ title: TITLE, interactive: true }, { fetch }).catch(
 			(error: unknown) => error
 		);
 

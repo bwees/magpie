@@ -1,8 +1,11 @@
 package identity
 
 import (
+	"crypto/rand"
 	"sync"
 	"time"
+
+	"github.com/bwees/gusset"
 )
 
 // maxPendingQuickConnects bounds the in-memory handles anonymous callers can create.
@@ -17,12 +20,12 @@ type pendingQuickConnect struct {
 // so the secret never leaves the server. Pending sign-ins are lost on restart.
 type quickConnects struct {
 	mu      sync.Mutex
-	now     func() time.Time
+	clock   *gusset.Clock
 	pending map[string]pendingQuickConnect
 }
 
-func newQuickConnects() *quickConnects {
-	return &quickConnects{now: time.Now, pending: map[string]pendingQuickConnect{}}
+func newQuickConnects(clock *gusset.Clock) *quickConnects {
+	return &quickConnects{clock: clock, pending: map[string]pendingQuickConnect{}}
 }
 
 func (q *quickConnects) add(secret string, expiresAt time.Time) (string, error) {
@@ -32,10 +35,7 @@ func (q *quickConnects) add(secret string, expiresAt time.Time) (string, error) 
 	if len(q.pending) >= maxPendingQuickConnects {
 		return "", ErrTooManySignIns
 	}
-	handle, err := newSessionToken()
-	if err != nil {
-		return "", err
-	}
+	handle := rand.Text()
 	q.pending[handle] = pendingQuickConnect{secret: secret, expiresAt: expiresAt}
 	return handle, nil
 }
@@ -56,7 +56,7 @@ func (q *quickConnects) remove(handle string) {
 }
 
 func (q *quickConnects) dropExpired() {
-	now := q.now()
+	now := q.clock.Now()
 	for handle, p := range q.pending {
 		if !now.Before(p.expiresAt) {
 			delete(q.pending, handle)

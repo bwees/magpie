@@ -281,10 +281,10 @@ describe('gpu job labels', () => {
 		expect(kindLabel({ kind: 'TRANSCODE', targetCodec: 'HEVC_10', language: '' })).toBe(
 			'Transcode · HEVC 10-bit'
 		);
-		expect(kindLabel({ kind: 'WHISPER', targetCodec: '', language: 'en' })).toBe(
+		expect(kindLabel({ kind: 'WHISPER', targetCodec: 'HEVC_10', language: 'en' })).toBe(
 			'Whisper · English'
 		);
-		expect(kindLabel({ kind: 'WHISPER', targetCodec: '', language: '' })).toBe('Whisper');
+		expect(kindLabel({ kind: 'WHISPER', targetCodec: 'HEVC_10', language: '' })).toBe('Whisper');
 	});
 
 	it('adds the episode to the title', () => {

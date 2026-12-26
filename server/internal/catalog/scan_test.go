@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"testing"
+	"time"
 
 	"magpie/internal/catalog"
 	"magpie/internal/catalog/api"
@@ -33,14 +34,6 @@ func folderFound(path, title string, year *int, hint *domain.TmdbID) libraryapi.
 	return libraryapi.FolderFound{Path: path, Kind: domain.MediaKindMovie, ParsedTitle: title, Year: year, TmdbHint: hint}
 }
 
-func (h *harness) deliverFolder(found libraryapi.FolderFound) {
-	h.t.Helper()
-	if err := h.handle(catalog.NewFolderFoundHandler(h.tasks), found); err != nil {
-		h.t.Fatal(err)
-	}
-	h.runJobs()
-}
-
 func (h *harness) reviewRows() []catalog.ScanReviewResponse {
 	h.t.Helper()
 	rec := h.request(http.MethodGet, "/api/catalog/scan-review", nil, admin)
@@ -54,8 +47,8 @@ func TestATaggedFolderCreatesTheTitleAndMatchesOnce(t *testing.T) {
 	folder := moviesFolder + "Dune Part Two (2024) [tmdbid-693134]"
 	found := folderFound(folder, "Dune Part Two", ptr(duneTwoYear), ptr(duneTwoTmdb))
 
-	h.deliverFolder(found)
-	h.deliverFolder(found)
+	h.deliver(found)
+	h.deliver(found)
 
 	title, err := h.repo.TitleByTmdb(context.Background(), domain.MediaKindMovie, duneTwoTmdb)
 	if err != nil {
@@ -72,7 +65,7 @@ func TestATaggedFolderCreatesTheTitleAndMatchesOnce(t *testing.T) {
 	if len(matched) != 1 || matched[0] != (api.ScanFolderMatched{Folder: folder, Title: title.ID}) {
 		t.Fatalf("ScanFolderMatched = %+v, want one for the folder", matched)
 	}
-	if order := h.eventTypes(); slices.Index(order, api.TypeTitleAdded) > slices.Index(order, api.TypeScanFolderMatched) {
+	if order := h.log.types; slices.Index(order, api.TypeTitleAdded) > slices.Index(order, api.TypeScanFolderMatched) {
 		t.Errorf("events in order %v, want TitleAdded before ScanFolderMatched", order)
 	}
 	if rows := h.reviewRows(); len(rows) != 0 {
@@ -87,8 +80,8 @@ func TestAnUncertainFolderWaitsForTheAdmin(t *testing.T) {
 	h.tmdb.PutMovie(duneMovie(duneTmdb+1, "Dune Drifter", duneYear))
 	folder := moviesFolder + "Dune"
 
-	h.deliverFolder(folderFound(folder, "Dune", nil, nil))
-	h.deliverFolder(folderFound(folder, "Dune", nil, nil))
+	h.deliver(folderFound(folder, "Dune", nil, nil))
+	h.deliver(folderFound(folder, "Dune", nil, nil))
 
 	rows := h.reviewRows()
 	if len(rows) != 1 || rows[0].FolderPath != folder || rows[0].State != catalog.ScanReviewPending || len(rows[0].Candidates) != 2 {
@@ -128,7 +121,7 @@ func TestAFolderOfATrackedTitleOnlyMatches(t *testing.T) {
 	tracked := addMovie(t, h, conclave())
 	folder := moviesFolder + "Conclave {tmdb-974576}"
 
-	h.deliverFolder(folderFound(folder, "Conclave", nil, ptr(conclaveTmdb)))
+	h.deliver(folderFound(folder, "Conclave", nil, ptr(conclaveTmdb)))
 
 	if added := events[api.TitleAdded](h); len(added) != 1 || added[0].Origin != domain.OriginRequest {
 		t.Errorf("TitleAdded = %+v, want only the request's", added)
@@ -144,7 +137,7 @@ func TestAFolderWhoseTitleAndYearMatchOneCandidateMatches(t *testing.T) {
 	h.tmdb.PutMovie(duneMovie(duneTmdb, "Dune", duneYear))
 	h.tmdb.PutMovie(duneMovie(duneTmdb+1, "Dune", 1984))
 
-	h.deliverFolder(folderFound(moviesFolder+"Dune (2021)", "Dune", ptr(duneYear), nil))
+	h.deliver(folderFound(moviesFolder+"Dune (2021)", "Dune", ptr(duneYear), nil))
 
 	matched := events[api.ScanFolderMatched](h)
 	if len(matched) != 1 {
@@ -161,7 +154,7 @@ func TestTwoCertainCandidatesStillGoToReview(t *testing.T) {
 	h.tmdb.PutMovie(duneMovie(duneTmdb, "Dune", duneYear))
 	h.tmdb.PutMovie(duneMovie(duneTmdb+1, "Dune", 1984))
 
-	h.deliverFolder(folderFound(moviesFolder+"Dune", "Dune", nil, nil))
+	h.deliver(folderFound(moviesFolder+"Dune", "Dune", nil, nil))
 
 	if rows := h.reviewRows(); len(rows) != 1 || len(rows[0].Candidates) != 2 {
 		t.Errorf("review queue = %+v, want the folder with both films", rows)
@@ -176,7 +169,7 @@ func TestATaggedSeriesFolderIsMonitoredWithFutureSeasons(t *testing.T) {
 	putSeries(h, severanceSeries(airedSeasons()...), airedSeasons()...)
 	found := libraryapi.FolderFound{Path: tvFolder + "Severance [tmdbid-95396]", Kind: domain.MediaKindSeries, ParsedTitle: "Severance", TmdbHint: ptr(severanceTmdb)}
 
-	h.deliverFolder(found)
+	h.deliver(found)
 
 	added := events[api.TitleAdded](h)
 	if len(added) != 1 || len(added[0].Monitored) != 2*episodesPerSeas || added[0].Origin != domain.OriginLibraryScan {
@@ -193,10 +186,15 @@ func TestTmdbTroubleRetriesTheMatchWithBackoff(t *testing.T) {
 	h.tmdb.PutMovie(duneMovie(duneTmdb, "Dune", duneYear))
 	h.tmdb.FailNext(fakes.TMDBSearch, catalog.ErrTmdbUnavailable, catalog.ErrTmdbUnavailable)
 
-	h.deliverFolder(folderFound(moviesFolder+"Dune (2021)", "Dune", ptr(duneYear), nil))
-
-	if len(h.waits) != 2 || h.waits[1] <= h.waits[0] {
-		t.Errorf("retry waits = %v, want two growing waits", h.waits)
+	h.deliver(folderFound(moviesFolder+"Dune (2021)", "Dune", ptr(duneYear), nil))
+	for _, step := range []struct {
+		advance  time.Duration
+		searches int
+	}{{29 * time.Second, 1}, {time.Second, 2}, {59 * time.Second, 2}, {time.Second, 3}} {
+		h.app.Advance(step.advance)
+		if got := h.tmdb.Called(fakes.TMDBSearch); got != step.searches {
+			t.Errorf("%v after the start: %d searches, want %d", h.app.Now().Sub(startOfTest), got, step.searches)
+		}
 	}
 	if n := len(events[api.ScanFolderMatched](h)); n != 1 {
 		t.Errorf("%d ScanFolderMatched once TMDB answered, want 1", n)
@@ -205,7 +203,7 @@ func TestTmdbTroubleRetriesTheMatchWithBackoff(t *testing.T) {
 
 func TestIgnoringAFolderTakesItOffTheQueue(t *testing.T) {
 	h := newHarness(t)
-	h.deliverFolder(folderFound(moviesFolder+"Home Videos", "Home Videos", nil, nil))
+	h.deliver(folderFound(moviesFolder+"Home Videos", "Home Videos", nil, nil))
 	rows := h.reviewRows()
 	if len(rows) != 1 || len(rows[0].Candidates) != 0 {
 		t.Fatalf("review queue = %+v, want the folder with no candidates", rows)
@@ -225,7 +223,7 @@ func TestIgnoringAFolderTakesItOffTheQueue(t *testing.T) {
 
 func TestMatchingAnUnknownTmdbIDKeepsTheRow(t *testing.T) {
 	h := newHarness(t)
-	h.deliverFolder(folderFound(moviesFolder+"Home Videos", "Home Videos", nil, nil))
+	h.deliver(folderFound(moviesFolder+"Home Videos", "Home Videos", nil, nil))
 	rows := h.reviewRows()
 
 	rec := h.request(http.MethodPost, "/api/catalog/scan-review/"+rows[0].ID+"/match", catalog.MatchScanReviewRequest{TmdbID: duneTmdb}, admin)
@@ -236,13 +234,4 @@ func TestMatchingAnUnknownTmdbIDKeepsTheRow(t *testing.T) {
 	if rows := h.reviewRows(); len(rows) != 1 {
 		t.Errorf("review queue = %+v, want the row still pending", rows)
 	}
-}
-
-func (h *harness) eventTypes() []string {
-	h.t.Helper()
-	var types []string
-	if err := h.db.Conn(context.Background()).Table("platform_outbox").Order("seq").Pluck("type", &types).Error; err != nil {
-		h.t.Fatal(err)
-	}
-	return types
 }

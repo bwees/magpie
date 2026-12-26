@@ -3,13 +3,10 @@ package catalog
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
 	"magpie/internal/domain"
-
-	"gorm.io/gorm"
 )
 
 const oldestFirst = "created_at, id"
@@ -41,23 +38,15 @@ func (row scanReviewRow) review() (ScanReview, error) {
 	}, nil
 }
 
-var errScanReviewMissing = errors.New("catalog: no scan review for that folder")
-
 func (r *Repository) scanReviewByPath(ctx context.Context, path string) (scanReviewRow, error) {
 	var row scanReviewRow
-	err := r.db.Conn(ctx).Where("folder_path = ?", path).Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return scanReviewRow{}, errScanReviewMissing
-	}
+	err := first(r.db.Conn(ctx).Where("folder_path = ?", path), &row, ErrScanReviewNotFound)
 	return row, err
 }
 
 func (r *Repository) scanReview(ctx context.Context, id string) (scanReviewRow, error) {
 	var row scanReviewRow
-	err := r.db.Conn(ctx).Where("id = ?", id).Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return scanReviewRow{}, ErrScanReviewNotFound
-	}
+	err := first(r.db.Conn(ctx).Where("id = ?", id), &row, ErrScanReviewNotFound)
 	return row, err
 }
 

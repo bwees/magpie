@@ -5,9 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -16,13 +14,14 @@ import (
 	"magpie/internal/library/api"
 	"magpie/internal/library/api/contracttest"
 	"magpie/internal/library/fakes"
-	"magpie/internal/platform/config"
-	"magpie/internal/platform/httpserver"
 )
 
 const (
-	gib        = int64(1) << 30
-	day        = 24 * time.Hour
+	gib = int64(1) << 30
+	day = 24 * time.Hour
+	// watchSyncInterval is the time between two scheduled syncs.
+	watchSyncInterval = 6 * time.Hour
+
 	viewerA    = "jellyfin-user-a"
 	viewerB    = "jellyfin-user-b"
 	moviePath  = "/data/media/movies/Dune (2021)/Dune (2021).mkv"
@@ -30,14 +29,8 @@ const (
 	seasonPath = "/data/media/tv/Show (2020)/Season %02d/Show S%02dE%02d.mkv"
 )
 
-var storageNow = time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
-
-func newStorageFixture(t *testing.T) *importFixture {
-	t.Helper()
-	f := newImportFixture(t, oneDevice)
-	library.SetClock(f.service, func() time.Time { return storageNow })
-	return f
-}
+// storageNow is the time that a test starts at.
+var storageNow = time.Date(2035, 1, 1, 12, 0, 0, 0, time.UTC)
 
 func (f *importFixture) seedStored(t *testing.T, file api.MediaFile) api.MediaFile {
 	t.Helper()
@@ -58,7 +51,7 @@ func (f *importFixture) seedMovie(t *testing.T, size int64, runtime time.Duratio
 	t.Helper()
 	return f.seedStored(t, api.MediaFile{
 		Title: f.movie.ID, RootFolder: f.layout.movies, Path: moviePath, Size: size,
-		MediaInfo: api.MediaInfo{Duration: runtime}, ImportedAt: storageNow.Add(-age),
+		MediaInfo: api.MediaInfo{Duration: domain.Duration(runtime)}, ImportedAt: storageNow.Add(-age),
 	})
 }
 
@@ -70,22 +63,13 @@ func (f *importFixture) seedEpisode(t *testing.T, season, number int, age time.D
 	}
 	return f.seedStored(t, api.MediaFile{
 		Title: f.show.ID, RootFolder: f.layout.tv, Path: episodePath(season, number), Size: gib,
-		MediaInfo: api.MediaInfo{Duration: fullRuntime}, Episodes: []domain.EpisodeRef{ref},
+		MediaInfo: api.MediaInfo{Duration: domain.Duration(fullRuntime)}, Episodes: []domain.EpisodeRef{ref},
 		ImportedAt: storageNow.Add(-age),
 	})
 }
 
 func episodePath(season, number int) string {
 	return fmt.Sprintf(seasonPath, season, season, number)
-}
-
-func (f *importFixture) serveStorage(admin bool) http.Handler {
-	controllers := []httpserver.Controller{library.NewStorageController(f.service)}
-	mux := httpserver.Build(config.Env{}, httpserver.ModeServe, controllers).Mux
-	principal := domain.Principal{User: domain.NewID[domain.UserID](), Admin: admin}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mux.ServeHTTP(w, r.WithContext(domain.WithPrincipal(r.Context(), principal)))
-	})
 }
 
 func played(path, user string, ago time.Duration) library.PlayRecord {
@@ -120,7 +104,7 @@ func titleIn(t *testing.T, o library.StorageOverview, id domain.TitleID) library
 }
 
 func TestAMovieNobodyStartedIsSuggestedOnceItIsOld(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	f.seedMovie(t, 4*gib, 2*time.Hour, 100*day)
 	f.syncPlays(t)
 
@@ -134,7 +118,7 @@ func TestAMovieNobodyStartedIsSuggestedOnceItIsOld(t *testing.T) {
 }
 
 func TestARecentlyImportedMovieIsNotSuggested(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	f.seedMovie(t, 4*gib, 2*time.Hour, 10*day)
 	f.syncPlays(t)
 
@@ -144,7 +128,7 @@ func TestARecentlyImportedMovieIsNotSuggested(t *testing.T) {
 }
 
 func TestWatchSuggestionsWaitForTheFirstSync(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	f.seedMovie(t, 4*gib, 2*time.Hour, 100*day)
 
 	o := f.storage(t)
@@ -157,7 +141,7 @@ func TestWatchSuggestionsWaitForTheFirstSync(t *testing.T) {
 }
 
 func TestAHistoryThatMatchesNoFileTurnsWatchSuggestionsOff(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	f.seedMovie(t, 4*gib, 2*time.Hour, 100*day)
 	f.syncPlays(t, played(otherPath, viewerA, day))
 
@@ -171,7 +155,7 @@ func TestAHistoryThatMatchesNoFileTurnsWatchSuggestionsOff(t *testing.T) {
 }
 
 func TestAMovieNotPlayedForMonthsIsStale(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	f.seedMovie(t, 4*gib, 2*time.Hour, 400*day)
 	f.syncPlays(t, played(moviePath, viewerA, 200*day), played(moviePath, viewerB, 190*day))
 
@@ -185,7 +169,7 @@ func TestAMovieNotPlayedForMonthsIsStale(t *testing.T) {
 }
 
 func TestAMoviePlayedLatelyIsNotSuggested(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	f.seedMovie(t, 4*gib, 2*time.Hour, 400*day)
 	f.syncPlays(t, played(moviePath, viewerA, 200*day), played(moviePath, viewerB, 3*day))
 
@@ -195,7 +179,7 @@ func TestAMoviePlayedLatelyIsNotSuggested(t *testing.T) {
 }
 
 func TestAMovieMarkedWatchedWithoutADateIsNotStale(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	f.seedMovie(t, 4*gib, 2*time.Hour, 5*day)
 	f.syncPlays(t, library.PlayRecord{Path: moviePath, User: viewerA, Played: true})
 
@@ -205,7 +189,7 @@ func TestAMovieMarkedWatchedWithoutADateIsNotStale(t *testing.T) {
 }
 
 func TestOneUndatedViewerKeepsAMovieFromGoingStale(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	f.seedMovie(t, 4*gib, 2*time.Hour, 400*day)
 	f.syncPlays(t, played(moviePath, viewerA, 200*day), library.PlayRecord{Path: moviePath, User: viewerB, Played: true})
 
@@ -222,7 +206,7 @@ func TestAnUndatedDuplicateItemKeepsAMovieFromGoingStale(t *testing.T) {
 		"undated first": {undated, dated},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newStorageFixture(t)
+			f := newImportFixture(t, oneDevice)
 			f.seedMovie(t, 4*gib, 2*time.Hour, 400*day)
 			f.syncPlays(t, plays...)
 
@@ -234,7 +218,7 @@ func TestAnUndatedDuplicateItemKeepsAMovieFromGoingStale(t *testing.T) {
 }
 
 func TestAnUndatedEpisodeKeepsItsSeasonFromFinishing(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	first := f.seedEpisode(t, 1, 1, 300*day)
 	second := f.seedEpisode(t, 1, 2, 300*day)
 	f.syncPlays(t, played(first.Path, viewerA, 70*day), library.PlayRecord{Path: second.Path, User: viewerA, Played: true})
@@ -245,7 +229,7 @@ func TestAnUndatedEpisodeKeepsItsSeasonFromFinishing(t *testing.T) {
 }
 
 func TestAnEmptyLibraryListsNoTitles(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	f.syncPlays(t)
 
 	if got := f.storage(t).Titles; len(got) != 0 {
@@ -254,29 +238,20 @@ func TestAnEmptyLibraryListsNoTitles(t *testing.T) {
 }
 
 func TestASyncThatIsRunningShowsAndBlocksAnother(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	f.seedMovie(t, 4*gib, 2*time.Hour, day)
-	ctx := context.Background()
 	f.jellyfin.DelayMethod(fakes.JellyfinLibraryPlayHistory, 200*time.Millisecond)
-	done := make(chan error, 1)
-	go func() { done <- f.service.SyncWatchHistory(ctx) }()
+	scheduled := make(chan struct{})
+	go func() { f.app.Advance(watchSyncInterval); close(scheduled) }()
 	<-f.jellyfin.Entered(fakes.JellyfinLibraryPlayHistory)
 
 	if !f.storage(t).Sync.Running {
 		t.Error("a scheduled sync in progress isn't shown as running")
 	}
-	if _, err := f.service.StartWatchSync(ctx); err != nil {
+	if _, err := f.service.StartWatchSync(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.queue.drain(); len(got) != 0 {
-		t.Errorf("queued %v while a sync runs, want nothing", got)
-	}
-	if err := f.service.SyncWatchHistory(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+	<-scheduled
 	if got := f.jellyfin.Called(fakes.JellyfinLibraryPlayHistory); got != 1 {
 		t.Errorf("Jellyfin was read %d times, want once", got)
 	}
@@ -286,7 +261,7 @@ func TestASyncThatIsRunningShowsAndBlocksAnother(t *testing.T) {
 }
 
 func TestAMovieOverTheSizePerHourIsLarge(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	f.seedMovie(t, 30*gib, time.Hour, 10*day)
 
 	if got := titleIn(t, f.storage(t), f.movie.ID); !slices.Equal(got.Reasons, []library.SuggestionReason{library.ReasonLarge}) {
@@ -295,7 +270,7 @@ func TestAMovieOverTheSizePerHourIsLarge(t *testing.T) {
 }
 
 func TestASeasonEveryoneFinishedIsSuggestedBySeason(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	first := f.seedEpisode(t, 1, 1, 300*day)
 	second := f.seedEpisode(t, 1, 2, 300*day)
 	f.seedEpisode(t, 2, 1, 5*day)
@@ -321,7 +296,7 @@ func TestASeasonEveryoneFinishedIsSuggestedBySeason(t *testing.T) {
 }
 
 func TestAHalfWatchedSeasonIsNotFinished(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	first := f.seedEpisode(t, 1, 1, 300*day)
 	f.seedEpisode(t, 1, 2, 300*day)
 	f.syncPlays(t, played(first.Path, viewerA, 70*day))
@@ -332,7 +307,7 @@ func TestAHalfWatchedSeasonIsNotFinished(t *testing.T) {
 }
 
 func TestKeepingAWholeSeriesKeepsEverySeason(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	f.seedEpisode(t, 1, 1, 300*day)
 	f.seedEpisode(t, 2, 1, 300*day)
 	ctx := context.Background()
@@ -355,7 +330,7 @@ func TestKeepingAWholeSeriesKeepsEverySeason(t *testing.T) {
 }
 
 func TestKeepingOneSeasonLeavesTheOthers(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	f.seedEpisode(t, 1, 1, 300*day)
 	f.seedEpisode(t, 2, 1, 300*day)
 	if err := f.service.SetKept(context.Background(), domain.StorageScope{Title: f.show.ID, Seasons: []int{2}}, true); err != nil {
@@ -369,7 +344,7 @@ func TestKeepingOneSeasonLeavesTheOthers(t *testing.T) {
 }
 
 func TestShowingOneSeasonAgainKeepsTheOtherSeasons(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	f.seedEpisode(t, 1, 1, 300*day)
 	f.seedEpisode(t, 2, 1, 300*day)
 	ctx := context.Background()
@@ -388,7 +363,7 @@ func TestShowingOneSeasonAgainKeepsTheOtherSeasons(t *testing.T) {
 }
 
 func TestKeepAMovie(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	f.seedMovie(t, 4*gib, 2*time.Hour, 100*day)
 
 	if err := f.service.SetKept(context.Background(), domain.StorageScope{Title: f.movie.ID}, true); err != nil {
@@ -400,7 +375,7 @@ func TestKeepAMovie(t *testing.T) {
 }
 
 func TestRootFoldersOnOneDiskShareItsUsage(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	for _, root := range []string{f.layout.movies, f.layout.tv} {
 		f.disks.Set(root, library.DiskUsage{Total: 100 * gib, Free: 40 * gib})
 	}
@@ -419,7 +394,7 @@ func TestRootFoldersOnOneDiskShareItsUsage(t *testing.T) {
 }
 
 func TestADiskThatCantBeReadSaysWhy(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 
 	o := f.storage(t)
 	if len(o.Disks) != 1 || o.Disks[0].Error == "" {
@@ -428,7 +403,7 @@ func TestADiskThatCantBeReadSaysWhy(t *testing.T) {
 }
 
 func TestAFailedSyncKeepsTheLastHistory(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	f.seedMovie(t, 4*gib, 2*time.Hour, 400*day)
 	f.syncPlays(t, played(moviePath, viewerA, 200*day))
 	f.jellyfin.FailNext(fakes.JellyfinLibraryPlayHistory, library.ErrJellyfinUnavailable)
@@ -445,55 +420,48 @@ func TestAFailedSyncKeepsTheLastHistory(t *testing.T) {
 	}
 }
 
-func TestStartingASyncWhileOneRunsQueuesNothingMore(t *testing.T) {
-	f := newStorageFixture(t)
-	ctx := context.Background()
-	for range 2 {
-		if _, err := f.service.StartWatchSync(ctx); err != nil {
-			t.Fatal(err)
-		}
+func TestStartingASyncTwiceReadsJellyfinOnce(t *testing.T) {
+	f := newImportFixture(t, oneDevice)
+	// The transaction holds the first sync back until the second one is asked for.
+	err := f.db.Write(context.Background(), func(ctx context.Context) error {
+		_, first := f.service.StartWatchSync(ctx)
+		_, second := f.service.StartWatchSync(ctx)
+		return errors.Join(first, second)
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := f.queue.drain(); len(got) != 1 {
-		t.Errorf("queued %v, want one task", got)
+	f.app.Settle()
+
+	if got := f.jellyfin.Called(fakes.JellyfinLibraryPlayHistory); got != 1 {
+		t.Errorf("Jellyfin was read %d times, want once", got)
 	}
 }
 
-func post(h http.Handler, path, body string) *httptest.ResponseRecorder {
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	h.ServeHTTP(rec, req)
-	return rec
-}
-
-func put(h http.Handler, path, body string) *httptest.ResponseRecorder {
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	h.ServeHTTP(rec, req)
-	return rec
-}
-
-func TestKeepWithAnEmptySeriesScopeIsABadRequest(t *testing.T) {
-	f := newStorageFixture(t)
+func TestKeepWithAnEmptySeriesScopeIsRefused(t *testing.T) {
+	f := newImportFixture(t, oneDevice)
 	f.seedEpisode(t, 1, 1, 300*day)
-	body := `{"scope":{"titleId":"` + string(f.show.ID) + `","seasons":[]},"kept":true}`
+	empty := library.StorageKeepRequest{Scope: domain.StorageScope{Title: f.show.ID, Seasons: []int{}}, Kept: true}
 
-	if rec := put(f.serveStorage(true), "/api/library/storage/keep", body); rec.Code != http.StatusBadRequest {
-		t.Fatalf("keep = %d %s, want 400", rec.Code, rec.Body)
-	}
+	f.as(true).Fails("invalid_scope", http.MethodPut, "/api/library/storage/keep", empty)
+}
+
+func TestThresholdsBelowZeroAreRefused(t *testing.T) {
+	f := newImportFixture(t, oneDevice)
+
+	f.as(true).Fails("invalid", http.MethodPut, "/api/library/storage/thresholds", library.StorageThresholdsRequest{StaleDays: -1})
 }
 
 func TestAnAdminDeletesSeveralFilesAtOnce(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	first := f.seedEpisodeFile(t, domain.EpisodeRef{Episode: f.episodes[0].ID, Season: 1, Number: 1})
 	second := f.seedEpisodeFile(t, domain.EpisodeRef{Episode: f.episodes[1].ID, Season: 1, Number: 2})
-	body := `{"files":["` + string(first.ID) + `","` + string(second.ID) + `"]}`
+	body := library.DeleteFilesRequest{Files: []domain.MediaFileID{first.ID, second.ID}}
 
-	if rec := post(f.serveStorage(false), "/api/library/storage/delete", body); rec.Code != http.StatusForbidden {
+	if rec := f.as(false).Do(http.MethodPost, "/api/library/storage/delete", body); rec.Code != http.StatusForbidden {
 		t.Errorf("requester delete = %d, want 403", rec.Code)
 	}
-	if rec := post(f.serveStorage(true), "/api/library/storage/delete", body); rec.Code != http.StatusNoContent {
+	if rec := f.as(true).Do(http.MethodPost, "/api/library/storage/delete", body); rec.Code != http.StatusNoContent {
 		t.Fatalf("delete = %d %s", rec.Code, rec.Body)
 	}
 	if f.files.Exists(first.Path) || f.files.Exists(second.Path) {
@@ -508,7 +476,7 @@ func TestAnAdminDeletesSeveralFilesAtOnce(t *testing.T) {
 }
 
 func TestDeletingAnUnknownFileStopsWithNotFound(t *testing.T) {
-	f := newStorageFixture(t)
+	f := newImportFixture(t, oneDevice)
 	err := f.service.DeleteFiles(context.Background(), []domain.MediaFileID{domain.NewID[domain.MediaFileID]()})
 	if !errors.Is(err, api.ErrNotFound) {
 		t.Errorf("err = %v, want ErrNotFound", err)

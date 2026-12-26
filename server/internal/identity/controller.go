@@ -3,65 +3,15 @@ package identity
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"time"
 
 	"magpie/internal/domain"
 	"magpie/internal/identity/api"
-	"magpie/internal/platform/httpserver"
-	"magpie/internal/platform/problem"
 
-	"github.com/go-fuego/fuego"
-)
-
-const (
-	tagIdentity     = "identity"
-	userAgentHeader = "User-Agent"
-
-	groupRoute            = "/identity"
-	setupAdminRoute       = "/setup/admin"
-	setupProgressRoute    = "/setup/progress"
-	setupStepRoute        = setupProgressRoute + "/steps/{" + pathStep + "}"
-	setupFinishRoute      = setupProgressRoute + "/finish"
-	signInRoutePrefix     = "/login/"
-	signInLocalRoute      = signInRoutePrefix + "local"
-	signInJellyfinRoute   = signInRoutePrefix + "jellyfin"
-	signInMethodsRoute    = signInRoutePrefix + "methods"
-	quickConnectRoute     = signInRoutePrefix + "quick-connect"
-	quickConnectPollRoute = quickConnectRoute + "/{" + pathHandle + "}"
-	signOutRoute          = "/logout"
-	meRoute               = "/me"
-	preferencesRoute      = meRoute + "/preferences"
-	localPasswordRoute    = "/local-admin/password"
-	usersRoute            = "/users"
-	userRoute             = usersRoute + "/{" + pathUserID + "}"
-	defaultsRoute         = "/defaults"
-	signInSettingsRoute   = "/sign-in-settings"
-
-	pathHandle = "handle"
-	pathUserID = "id"
-	pathStep   = "step"
-)
-
-const (
-	TypeSetupRequired        problem.Type = "urn:magpie:problem:setup-required"
-	TypeSetupComplete        problem.Type = "urn:magpie:problem:setup-complete"
-	TypeWeakPassword         problem.Type = "urn:magpie:problem:weak-password"
-	TypeInvalidCredentials   problem.Type = "urn:magpie:problem:invalid-credentials"
-	TypeTooManySignIns       problem.Type = "urn:magpie:problem:too-many-sign-ins"
-	TypeNotLocalAdmin        problem.Type = "urn:magpie:problem:not-local-admin"
-	TypeJellyfinUnavailable  problem.Type = "urn:magpie:problem:jellyfin-unavailable"
-	TypeJellyfinUserDisabled problem.Type = "urn:magpie:problem:jellyfin-user-disabled"
-	TypeUserDisabled         problem.Type = "urn:magpie:problem:user-disabled"
-	TypeJellyfinSignInOff    problem.Type = "urn:magpie:problem:jellyfin-sign-in-off"
-	TypeQuickConnectOff      problem.Type = "urn:magpie:problem:quick-connect-off"
-	TypeQuickConnectExpired  problem.Type = "urn:magpie:problem:quick-connect-expired"
-	TypeLastAdmin            problem.Type = "urn:magpie:problem:last-admin"
-	TypeLocalAdminLocked     problem.Type = "urn:magpie:problem:local-admin-locked"
-	TypeOwnAccount           problem.Type = "urn:magpie:problem:own-account"
-	TypeSetupNotActive       problem.Type = "urn:magpie:problem:setup-not-active"
-	TypeSetupStepBlocked     problem.Type = "urn:magpie:problem:setup-step-blocked"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/session"
+	"github.com/bwees/gusset/web"
 )
 
 // QuickConnectStatus is the state of a Quick Connect sign-in as the browser polls it.
@@ -72,322 +22,224 @@ const (
 	QuickConnectApproved QuickConnectStatus = "APPROVED"
 )
 
+func (QuickConnectStatus) Values() []QuickConnectStatus {
+	return []QuickConnectStatus{QuickConnectPending, QuickConnectApproved}
+}
+
 type CredentialsRequest struct {
-	Username string `json:"username" validate:"required"`
-	Password string `json:"password" validate:"required"`
+	Username string `json:"username" minLength:"1"`
+	Password string `json:"password" minLength:"1"`
+	Client   web.Client
 }
 
 type ChangePasswordRequest struct {
-	CurrentPassword string `json:"currentPassword" validate:"required"`
-	NewPassword     string `json:"newPassword" validate:"required"`
+	CurrentPassword string `json:"currentPassword" minLength:"1"`
+	NewPassword     string `json:"newPassword" minLength:"1"`
+	Token           string `cookie:"magpie_session"`
+	User            domain.Principal
 }
 
+type SignOutRequest struct {
+	Token string `cookie:"magpie_session"`
+}
+
+type MeRequest struct{ User domain.Principal }
+
 type MeResponse struct {
-	ID          domain.UserID      `json:"id" validate:"required"`
-	Username    string             `json:"username" validate:"required"`
-	DisplayName string             `json:"displayName" validate:"required"`
-	Role        api.Role           `json:"role" validate:"required"`
-	Permissions domain.Permissions `json:"permissions" validate:"required"`
-	LocalAdmin  bool               `json:"localAdmin" validate:"required"`
+	ID          domain.UserID      `json:"id"`
+	Username    string             `json:"username"`
+	DisplayName string             `json:"displayName"`
+	Role        api.Role           `json:"role"`
+	Permissions domain.Permissions `json:"permissions"`
+	LocalAdmin  bool               `json:"localAdmin"`
 	// OnlyOwnTitles is true when the user sees only the titles in their library, in Jellyfin and in their
 	// notifications.
-	OnlyOwnTitles bool `json:"onlyOwnTitles" validate:"required"`
+	OnlyOwnTitles bool `json:"onlyOwnTitles"`
 	// SetupInProgress is true for an admin while the first-run wizard is not finished.
-	SetupInProgress bool `json:"setupInProgress" validate:"required"`
+	SetupInProgress bool `json:"setupInProgress"`
 }
 
 type PreferencesRequest struct {
 	OnlyOwnTitles bool `json:"onlyOwnTitles"`
+	User          domain.Principal
 }
 
 type SignedOutResponse struct {
-	SignedOut bool `json:"signedOut" validate:"required"`
+	SignedOut bool `json:"signedOut"`
 }
 
 type PasswordChangedResponse struct {
-	Changed bool `json:"changed" validate:"required"`
+	Changed bool `json:"changed"`
 }
 
 type SignInMethodsResponse struct {
-	Jellyfin          bool `json:"jellyfin" validate:"required"`
-	QuickConnect      bool `json:"quickConnect" validate:"required"`
-	JellyfinReachable bool `json:"jellyfinReachable" validate:"required"`
+	Jellyfin          bool `json:"jellyfin"`
+	QuickConnect      bool `json:"quickConnect"`
+	JellyfinReachable bool `json:"jellyfinReachable"`
 }
 
 type QuickConnectStartResponse struct {
-	Code      string    `json:"code" validate:"required"`
-	Handle    string    `json:"handle" validate:"required"`
-	ExpiresAt time.Time `json:"expiresAt" validate:"required"`
+	Code      string    `json:"code"`
+	Handle    string    `json:"handle"`
+	ExpiresAt time.Time `json:"expiresAt"`
+}
+
+type QuickConnectPollRequest struct {
+	Handle string `path:"handle" doc:"Handle from startQuickConnect"`
+	Client web.Client
 }
 
 // QuickConnectPollResponse carries the user once Status is APPROVED.
 type QuickConnectPollResponse struct {
-	Status QuickConnectStatus `json:"status" validate:"required"`
-	User   *MeResponse        `json:"user,omitempty"`
+	Status QuickConnectStatus `json:"status"`
+	User   *MeResponse        `json:"user,omitzero"`
 }
 
 type UserResponse struct {
-	ID          domain.UserID      `json:"id" validate:"required"`
-	Username    string             `json:"username" validate:"required"`
-	DisplayName string             `json:"displayName" validate:"required"`
-	Role        api.Role           `json:"role" validate:"required"`
-	Permissions domain.Permissions `json:"permissions" validate:"required"`
-	Source      string             `json:"source" validate:"required"`
-	LocalAdmin  bool               `json:"localAdmin" validate:"required"`
-	Disabled    bool               `json:"disabled" validate:"required"`
-	CreatedAt   time.Time          `json:"createdAt" validate:"required"`
-	LastLoginAt *time.Time         `json:"lastLoginAt,omitempty"`
+	ID          domain.UserID      `json:"id"`
+	Username    string             `json:"username"`
+	DisplayName string             `json:"displayName"`
+	Role        api.Role           `json:"role"`
+	Permissions domain.Permissions `json:"permissions"`
+	Source      string             `json:"source"`
+	LocalAdmin  bool               `json:"localAdmin"`
+	Disabled    bool               `json:"disabled"`
+	CreatedAt   time.Time          `json:"createdAt"`
+	LastLoginAt *time.Time         `json:"lastLoginAt,omitzero"`
 }
 
 // UpdateUserRequest changes only the fields that are set.
 type UpdateUserRequest struct {
-	Role               *api.Role `json:"role,omitempty"`
-	AutoApproveMovies  *bool     `json:"autoApproveMovies,omitempty"`
-	AutoApproveTV      *bool     `json:"autoApproveTv,omitempty"`
-	ViewOthersRequests *bool     `json:"viewOthersRequests,omitempty"`
-	ReportIssues       *bool     `json:"reportIssues,omitempty"`
-	ManageFiles        *bool     `json:"manageFiles,omitempty"`
-	Disabled           *bool     `json:"disabled,omitempty"`
+	ID domain.UserID `path:"id" doc:"User ID"`
+	UserChange
+	User domain.Principal
 }
+
+type UserDefaultsRequest struct{ api.Permissions }
 
 // SetupStepResponse is one wizard step with its outcome.
 type SetupStepResponse struct {
-	Step     SetupStep   `json:"step" validate:"required"`
-	Required bool        `json:"required" validate:"required"`
-	Outcome  StepOutcome `json:"outcome" validate:"required"`
+	Step     SetupStep   `json:"step"`
+	Required bool        `json:"required"`
+	Outcome  StepOutcome `json:"outcome"`
 }
 
 // SetupProgressResponse is the wizard state. Active is true until the admin finishes the wizard.
 type SetupProgressResponse struct {
-	Active bool                `json:"active" validate:"required"`
-	Steps  []SetupStepResponse `json:"steps" validate:"required"`
+	Active bool                `json:"active"`
+	Steps  []SetupStepResponse `json:"steps"`
 }
 
 type SetupStepRequest struct {
+	Step SetupStep `path:"step" doc:"Wizard step, for example TMDB"`
 	// Outcome is DONE or SKIPPED.
-	Outcome StepOutcome `json:"outcome" validate:"required"`
+	Outcome StepOutcome `json:"outcome"`
 }
 
 type Controller struct {
-	service *Service
-	setup   *SetupService
+	service  *Service
+	setup    *SetupService
+	sessions *session.Sessions[Session]
 }
 
-func NewController(s *Service, setup *SetupService) *Controller {
-	return &Controller{service: s, setup: setup}
+func NewController(s *Service, setup *SetupService, sessions *session.Sessions[Session]) *Controller {
+	return &Controller{service: s, setup: setup, sessions: sessions}
 }
 
-func (c *Controller) Register(server *fuego.Server) {
-	group := fuego.Group(server, groupRoute)
-	fuego.Post(group, setupAdminRoute, c.setupAdmin,
-		fuego.OptionOperationID("setupAdmin"),
-		fuego.OptionSummary("Create the local admin while no admin exists, and sign them in"),
-		fuego.OptionTags(tagIdentity),
-	)
-	fuego.Get(group, setupProgressRoute, c.setupProgress,
-		fuego.OptionOperationID("getSetupProgress"),
-		fuego.OptionSummary("The first-run wizard steps and what the admin did with each (admin)"),
-		fuego.OptionTags(tagIdentity),
-	)
-	fuego.Put(group, setupStepRoute, c.setSetupStep,
-		fuego.OptionOperationID("setSetupStep"),
-		fuego.OptionSummary("Mark a wizard step done or skipped; a connection step must pass a check of the saved values (admin)"),
-		fuego.OptionTags(tagIdentity),
-		fuego.OptionPath(pathStep, "Wizard step, for example TMDB"),
-	)
-	fuego.Post(group, setupFinishRoute, c.finishSetup,
-		fuego.OptionOperationID("finishSetup"),
-		fuego.OptionSummary("End the first-run wizard once every required step is done (admin)"),
-		fuego.OptionTags(tagIdentity),
-	)
-	fuego.Post(group, signInLocalRoute, c.signInLocal,
-		fuego.OptionOperationID("signInLocal"),
-		fuego.OptionSummary("Sign in as the local admin"),
-		fuego.OptionTags(tagIdentity),
-	)
-	fuego.Get(group, signInMethodsRoute, c.signInMethods,
-		fuego.OptionOperationID("getSignInMethods"),
-		fuego.OptionSummary("What the sign-in page offers besides the local admin"),
-		fuego.OptionTags(tagIdentity),
-	)
-	fuego.Post(group, signInJellyfinRoute, c.signInJellyfin,
-		fuego.OptionOperationID("signInJellyfin"),
-		fuego.OptionSummary("Sign in with a Jellyfin username and password"),
-		fuego.OptionTags(tagIdentity),
-	)
-	fuego.Post(group, quickConnectRoute, c.startQuickConnect,
-		fuego.OptionOperationID("startQuickConnect"),
-		fuego.OptionSummary("Start a Jellyfin Quick Connect sign-in; returns the code to approve and a handle to poll"),
-		fuego.OptionTags(tagIdentity),
-	)
-	fuego.Get(group, quickConnectPollRoute, c.pollQuickConnect,
-		fuego.OptionOperationID("pollQuickConnect"),
-		fuego.OptionSummary("Poll a Quick Connect sign-in: 202 while pending, a session once approved, 410 once expired"),
-		fuego.OptionTags(tagIdentity),
-		fuego.OptionPath(pathHandle, "Handle from startQuickConnect"),
-		fuego.OptionAddResponse(http.StatusAccepted, "Waiting for approval in Jellyfin", fuego.Response{Type: QuickConnectPollResponse{}}),
-	)
-	fuego.Post(group, signOutRoute, c.signOut,
-		fuego.OptionOperationID("signOut"),
-		fuego.OptionSummary("Delete the current session"),
-		fuego.OptionTags(tagIdentity),
-	)
-	fuego.Get(group, meRoute, c.me,
-		fuego.OptionOperationID("getMe"),
-		fuego.OptionSummary("The signed-in user and their permissions"),
-		fuego.OptionTags(tagIdentity),
-	)
-	fuego.Put(group, preferencesRoute, c.setPreferences,
-		fuego.OptionOperationID("setMyPreferences"),
-		fuego.OptionSummary("Save the signed-in user's choices; onlyOwnTitles also changes their Jellyfin account"),
-		fuego.OptionTags(tagIdentity),
-	)
-	fuego.Put(group, localPasswordRoute, c.changeLocalPassword,
-		fuego.OptionOperationID("changeLocalAdminPassword"),
-		fuego.OptionSummary("Change the local admin's password (local admin)"),
-		fuego.OptionTags(tagIdentity),
-	)
-	fuego.Get(group, usersRoute, c.listUsers,
-		fuego.OptionOperationID("listUsers"),
-		fuego.OptionSummary("Every user ordered by username (admin)"),
-		fuego.OptionTags(tagIdentity),
-	)
-	fuego.Patch(group, userRoute, c.updateUser,
-		fuego.OptionOperationID("updateUser"),
-		fuego.OptionSummary("Change a user's role, permissions or disabled flag (admin)"),
-		fuego.OptionTags(tagIdentity),
-		fuego.OptionPath(pathUserID, "User ID"),
-	)
-	fuego.Get(group, defaultsRoute, c.defaults,
-		fuego.OptionOperationID("getUserDefaults"),
-		fuego.OptionSummary("Permissions new Jellyfin users start with (admin)"),
-		fuego.OptionTags(tagIdentity),
-	)
-	fuego.Put(group, defaultsRoute, c.setDefaults,
-		fuego.OptionOperationID("setUserDefaults"),
-		fuego.OptionSummary("Set the permissions new Jellyfin users start with (admin)"),
-		fuego.OptionTags(tagIdentity),
-	)
-	fuego.Get(group, signInSettingsRoute, c.signInSettings,
-		fuego.OptionOperationID("getSignInSettings"),
-		fuego.OptionSummary("Whether Jellyfin users may sign in (admin)"),
-		fuego.OptionTags(tagIdentity),
-	)
-	fuego.Put(group, signInSettingsRoute, c.setSignInSettings,
-		fuego.OptionOperationID("setSignInSettings"),
-		fuego.OptionSummary("Allow or stop Jellyfin sign-in; the local admin always stays available (admin)"),
-		fuego.OptionTags(tagIdentity),
-	)
+func (c *Controller) RegisterRoutes(r *web.Router) {
+	public, signedIn, admin := web.Public(), web.SignedIn(), web.Needs(domain.PermissionAdmin)
+	r.Post("/identity/setup/admin", c.setupAdmin, web.Route{Access: public, Status: http.StatusOK, ID: "setupAdmin", Summary: "Create the local admin while no admin exists, and sign them in"})
+	r.Get("/identity/setup/progress", c.setupProgress, web.Route{Access: admin, ID: "getSetupProgress", Summary: "The first-run wizard steps and what the admin did with each (admin)"})
+	r.Put("/identity/setup/progress/steps/{step}", c.setSetupStep, web.Route{Access: admin, ID: "setSetupStep", Summary: "Mark a wizard step done or skipped; a connection step must pass a check of the saved values (admin)"})
+	r.Post("/identity/setup/progress/finish", c.finishSetup, web.Route{Access: admin, Status: http.StatusOK, ID: "finishSetup", Summary: "End the first-run wizard once every required step is done (admin)"})
+
+	r.Post("/identity/login/local", c.signInLocal, web.Route{Access: public, Status: http.StatusOK, ID: "signInLocal", Summary: "Sign in as the local admin"})
+	r.Get("/identity/login/methods", c.signInMethods, web.Route{Access: public, ID: "getSignInMethods", Summary: "What the sign-in page offers besides the local admin"})
+	r.Post("/identity/login/jellyfin", c.signInJellyfin, web.Route{Access: public, Status: http.StatusOK, ID: "signInJellyfin", Summary: "Sign in with a Jellyfin username and password"})
+	r.Post("/identity/login/quick-connect", c.startQuickConnect, web.Route{Access: public, Status: http.StatusOK, ID: "startQuickConnect", Summary: "Start a Jellyfin Quick Connect sign-in; returns the code to approve and a handle to poll"})
+	r.Get("/identity/login/quick-connect/{handle}", c.pollQuickConnect, web.Route{Access: public, Also: []int{http.StatusAccepted}, ID: "pollQuickConnect", Summary: "Poll a Quick Connect sign-in: 202 while pending, a session once approved, 410 once expired"})
+	r.Post("/identity/logout", c.signOut, web.Route{Access: signedIn, Status: http.StatusOK, ID: "signOut", Summary: "Delete the current session"})
+
+	r.Get("/identity/me", c.me, web.Route{Access: signedIn, ID: "getMe", Summary: "The signed-in user and their permissions"})
+	r.Put("/identity/me/preferences", c.setPreferences, web.Route{Access: signedIn, ID: "setMyPreferences", Summary: "Save the signed-in user's choices; onlyOwnTitles also changes their Jellyfin account"})
+	r.Put("/identity/local-admin/password", c.changeLocalPassword, web.Route{Access: signedIn, ID: "changeLocalAdminPassword", Summary: "Change the local admin's password (local admin)"})
+
+	r.Get("/identity/users", c.listUsers, web.Route{Access: admin, ID: "listUsers", Summary: "Every user ordered by username (admin)"})
+	r.Patch("/identity/users/{id}", c.updateUser, web.Route{Access: admin, ID: "updateUser", Summary: "Change a user's role, permissions or disabled flag (admin)"})
+	r.Get("/identity/defaults", c.defaults, web.Route{Access: admin, ID: "getUserDefaults", Summary: "Permissions new Jellyfin users start with (admin)"})
+	r.Put("/identity/defaults", c.setDefaults, web.Route{Access: admin, ID: "setUserDefaults", Summary: "Set the permissions new Jellyfin users start with (admin)"})
+	r.Get("/identity/sign-in-settings", c.signInSettings, web.Route{Access: admin, ID: "getSignInSettings", Summary: "Whether Jellyfin users may sign in (admin)"})
+	r.Put("/identity/sign-in-settings", c.setSignInSettings, web.Route{Access: admin, ID: "setSignInSettings", Summary: "Allow or stop Jellyfin sign-in; the local admin always stays available (admin)"})
 }
 
-func (c *Controller) setupAdmin(ctx fuego.ContextWithBody[CredentialsRequest]) (MeResponse, error) {
-	body, err := ctx.Body()
-	if err != nil {
-		return MeResponse{}, err
-	}
-	user, issued, err := c.service.SetupAdmin(ctx.Context(), body.Username, body.Password, ctx.Header(userAgentHeader))
-	if err != nil {
-		return MeResponse{}, toProblem(err)
-	}
-	setSessionCookie(ctx.Response(), ctx.Request(), issued.Token, issued.ExpiresAt)
-	return c.meWithSetup(ctx.Context(), user)
+func (c *Controller) setupAdmin(ctx context.Context, in CredentialsRequest) (web.Response[MeResponse], error) {
+	user, token, err := c.service.SetupAdmin(ctx, in.Username, in.Password, in.Client.UserAgent)
+	return c.signedIn(ctx, user, token, err)
 }
 
-func (c *Controller) signInLocal(ctx fuego.ContextWithBody[CredentialsRequest]) (MeResponse, error) {
-	body, err := ctx.Body()
-	if err != nil {
-		return MeResponse{}, err
-	}
-	user, issued, err := c.service.SignInLocal(ctx.Context(), clientIP(ctx.Request()), body.Username, body.Password, ctx.Header(userAgentHeader))
-	if err != nil {
-		return MeResponse{}, toProblem(err)
-	}
-	setSessionCookie(ctx.Response(), ctx.Request(), issued.Token, issued.ExpiresAt)
-	return c.meWithSetup(ctx.Context(), user)
+func (c *Controller) signInLocal(ctx context.Context, in CredentialsRequest) (web.Response[MeResponse], error) {
+	user, token, err := c.service.SignInLocal(ctx, in.Client.Address, in.Username, in.Password, in.Client.UserAgent)
+	return c.signedIn(ctx, user, token, err)
 }
 
-func (c *Controller) signInMethods(ctx fuego.ContextNoBody) (SignInMethodsResponse, error) {
-	methods, err := c.service.SignInMethods(ctx.Context())
-	if err != nil {
-		return SignInMethodsResponse{}, err
-	}
-	return SignInMethodsResponse(methods), nil
+func (c *Controller) signInJellyfin(ctx context.Context, in CredentialsRequest) (web.Response[MeResponse], error) {
+	user, token, err := c.service.SignInJellyfin(ctx, in.Client.Address, in.Username, in.Password, in.Client.UserAgent)
+	return c.signedIn(ctx, user, token, err)
 }
 
-func (c *Controller) signInJellyfin(ctx fuego.ContextWithBody[CredentialsRequest]) (MeResponse, error) {
-	body, err := ctx.Body()
+// signedIn answers a sign-in with the user and the cookie of the new session.
+func (c *Controller) signedIn(ctx context.Context, user api.User, token gusset.Secret, err error) (web.Response[MeResponse], error) {
 	if err != nil {
-		return MeResponse{}, err
+		return web.Response[MeResponse]{}, err
 	}
-	user, issued, err := c.service.SignInJellyfin(ctx.Context(), clientIP(ctx.Request()), body.Username, body.Password, ctx.Header(userAgentHeader))
-	if err != nil {
-		return MeResponse{}, toProblem(err)
-	}
-	setSessionCookie(ctx.Response(), ctx.Request(), issued.Token, issued.ExpiresAt)
-	return c.meWithSetup(ctx.Context(), user)
+	me, err := c.meWithSetup(ctx, user)
+	cookie := web.NewCookie(SessionCookie, token.Reveal(), c.sessions.Longest())
+	return web.Response[MeResponse]{Body: me, Cookies: []*http.Cookie{cookie}}, err
 }
 
-func (c *Controller) startQuickConnect(ctx fuego.ContextNoBody) (QuickConnectStartResponse, error) {
-	start, err := c.service.StartQuickConnect(ctx.Context())
-	if err != nil {
-		return QuickConnectStartResponse{}, toProblem(err)
-	}
-	return QuickConnectStartResponse(start), nil
+func (c *Controller) signInMethods(ctx context.Context, _ gusset.None) (SignInMethodsResponse, error) {
+	methods, err := c.service.SignInMethods(ctx)
+	return SignInMethodsResponse(methods), err
 }
 
-func (c *Controller) pollQuickConnect(ctx fuego.ContextNoBody) (QuickConnectPollResponse, error) {
-	user, issued, err := c.service.PollQuickConnect(ctx.Context(), ctx.PathParam(pathHandle), ctx.Header(userAgentHeader))
+func (c *Controller) startQuickConnect(ctx context.Context, _ gusset.None) (QuickConnectStartResponse, error) {
+	start, err := c.service.StartQuickConnect(ctx)
+	return QuickConnectStartResponse(start), err
+}
+
+func (c *Controller) pollQuickConnect(ctx context.Context, in QuickConnectPollRequest) (web.Response[QuickConnectPollResponse], error) {
+	user, token, err := c.service.PollQuickConnect(ctx, in.Handle, in.Client.UserAgent)
 	if errors.Is(err, ErrQuickConnectPending) {
-		ctx.SetStatus(http.StatusAccepted)
-		return QuickConnectPollResponse{Status: QuickConnectPending}, nil
+		return web.Response[QuickConnectPollResponse]{Status: http.StatusAccepted, Body: QuickConnectPollResponse{Status: QuickConnectPending}}, nil
 	}
-	if err != nil {
-		return QuickConnectPollResponse{}, toProblem(err)
-	}
-	setSessionCookie(ctx.Response(), ctx.Request(), issued.Token, issued.ExpiresAt)
-	me, err := c.meWithSetup(ctx.Context(), user)
-	if err != nil {
-		return QuickConnectPollResponse{}, err
-	}
-	return QuickConnectPollResponse{Status: QuickConnectApproved, User: &me}, nil
+	me, err := c.signedIn(ctx, user, token, err)
+	return web.Response[QuickConnectPollResponse]{
+		Body:    QuickConnectPollResponse{Status: QuickConnectApproved, User: &me.Body},
+		Cookies: me.Cookies,
+	}, err
 }
 
-func (c *Controller) signOut(ctx fuego.ContextNoBody) (SignedOutResponse, error) {
-	if cookie, err := ctx.Cookie(SessionCookie); err == nil {
-		if err := c.service.SignOut(ctx.Context(), cookie.Value); err != nil {
-			return SignedOutResponse{}, err
-		}
-	}
-	clearSessionCookie(ctx.Response(), ctx.Request())
-	return SignedOutResponse{SignedOut: true}, nil
+func (c *Controller) signOut(ctx context.Context, in SignOutRequest) (web.Response[SignedOutResponse], error) {
+	return web.Response[SignedOutResponse]{
+		Body:    SignedOutResponse{SignedOut: true},
+		Cookies: []*http.Cookie{web.NewCookie(SessionCookie, "", -time.Second)},
+	}, c.service.SignOut(ctx, in.Token)
 }
 
-func (c *Controller) me(ctx fuego.ContextNoBody) (MeResponse, error) {
-	principal, err := signedIn(ctx.Context())
+func (c *Controller) me(ctx context.Context, in MeRequest) (MeResponse, error) {
+	user, err := c.service.Me(ctx, in.User)
 	if err != nil {
 		return MeResponse{}, err
 	}
-	user, err := c.service.Me(ctx.Context(), principal)
-	if err != nil {
-		return MeResponse{}, err
-	}
-	return c.meWithSetup(ctx.Context(), user)
+	return c.meWithSetup(ctx, user)
 }
 
-func (c *Controller) setPreferences(ctx fuego.ContextWithBody[PreferencesRequest]) (MeResponse, error) {
-	principal, err := signedIn(ctx.Context())
+func (c *Controller) setPreferences(ctx context.Context, in PreferencesRequest) (MeResponse, error) {
+	user, err := c.service.SetOnlyOwnTitles(ctx, in.User, in.OnlyOwnTitles)
 	if err != nil {
 		return MeResponse{}, err
 	}
-	body, err := ctx.Body()
-	if err != nil {
-		return MeResponse{}, err
-	}
-	user, err := c.service.SetOnlyOwnTitles(ctx.Context(), principal, body.OnlyOwnTitles)
-	if err != nil {
-		return MeResponse{}, toProblem(err)
-	}
-	return c.meWithSetup(ctx.Context(), user)
+	return c.meWithSetup(ctx, user)
 }
 
 // meWithSetup adds whether an admin must still finish the first-run wizard.
@@ -397,48 +249,23 @@ func (c *Controller) meWithSetup(ctx context.Context, user api.User) (MeResponse
 		return me, nil
 	}
 	progress, err := c.setup.Progress(ctx)
-	if err != nil {
-		return MeResponse{}, err
-	}
 	me.SetupInProgress = progress.Active
-	return me, nil
+	return me, err
 }
 
-func (c *Controller) setupProgress(ctx fuego.ContextNoBody) (SetupProgressResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return SetupProgressResponse{}, err
-	}
-	progress, err := c.setup.Progress(ctx.Context())
-	if err != nil {
-		return SetupProgressResponse{}, err
-	}
-	return setupProgressResponse(progress), nil
+func (c *Controller) setupProgress(ctx context.Context, _ gusset.None) (SetupProgressResponse, error) {
+	progress, err := c.setup.Progress(ctx)
+	return setupProgressResponse(progress), err
 }
 
-func (c *Controller) setSetupStep(ctx fuego.ContextWithBody[SetupStepRequest]) (SetupProgressResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return SetupProgressResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return SetupProgressResponse{}, err
-	}
-	progress, err := c.setup.SetStep(ctx.Context(), SetupStep(ctx.PathParam(pathStep)), body.Outcome)
-	if err != nil {
-		return SetupProgressResponse{}, setupProblem(err)
-	}
-	return setupProgressResponse(progress), nil
+func (c *Controller) setSetupStep(ctx context.Context, in SetupStepRequest) (SetupProgressResponse, error) {
+	progress, err := c.setup.SetStep(ctx, in.Step, in.Outcome)
+	return setupProgressResponse(progress), err
 }
 
-func (c *Controller) finishSetup(ctx fuego.ContextNoBody) (SetupProgressResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return SetupProgressResponse{}, err
-	}
-	progress, err := c.setup.Finish(ctx.Context())
-	if err != nil {
-		return SetupProgressResponse{}, setupProblem(err)
-	}
-	return setupProgressResponse(progress), nil
+func (c *Controller) finishSetup(ctx context.Context, _ gusset.None) (SetupProgressResponse, error) {
+	progress, err := c.setup.Finish(ctx)
+	return setupProgressResponse(progress), err
 }
 
 func setupProgressResponse(progress SetupProgress) SetupProgressResponse {
@@ -449,109 +276,39 @@ func setupProgressResponse(progress SetupProgress) SetupProgressResponse {
 	return SetupProgressResponse{Active: progress.Active, Steps: steps}
 }
 
-func setupProblem(err error) error {
-	switch {
-	case errors.Is(err, ErrSetupNotActive):
-		return problem.New(TypeSetupNotActive, http.StatusConflict, "setup is already finished")
-	case errors.Is(err, ErrUnknownStep):
-		return problem.New(problem.TypeNotFound, http.StatusNotFound, err.Error())
-	case errors.Is(err, ErrInvalidOutcome):
-		return problem.New(problem.TypeBadRequest, http.StatusBadRequest, "outcome must be DONE or SKIPPED")
-	case errors.Is(err, ErrStepRequired), errors.Is(err, ErrConnectionCheck), errors.Is(err, ErrStepsOpen),
-		errors.Is(err, ErrNoRootFolder):
-		return problem.New(TypeSetupStepBlocked, http.StatusUnprocessableEntity, err.Error())
-	default:
-		return err
-	}
+func (c *Controller) changeLocalPassword(ctx context.Context, in ChangePasswordRequest) (PasswordChangedResponse, error) {
+	err := c.service.ChangeLocalAdminPassword(ctx, in.User, in.Token, in.CurrentPassword, in.NewPassword)
+	return PasswordChangedResponse{Changed: true}, err
 }
 
-func (c *Controller) changeLocalPassword(ctx fuego.ContextWithBody[ChangePasswordRequest]) (PasswordChangedResponse, error) {
-	principal, err := signedIn(ctx.Context())
-	if err != nil {
-		return PasswordChangedResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return PasswordChangedResponse{}, err
-	}
-	cookie, err := ctx.Cookie(SessionCookie)
-	if err != nil {
-		return PasswordChangedResponse{}, problem.New(problem.TypeUnauthorized, http.StatusUnauthorized, "sign in first")
-	}
-	if err := c.service.ChangeLocalAdminPassword(ctx.Context(), principal, cookie.Value, body.CurrentPassword, body.NewPassword); err != nil {
-		return PasswordChangedResponse{}, toProblem(err)
-	}
-	return PasswordChangedResponse{Changed: true}, nil
-}
-
-func (c *Controller) listUsers(ctx fuego.ContextNoBody) ([]UserResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
-	}
-	users, err := c.service.Users(ctx.Context())
-	if err != nil {
-		return nil, err
-	}
+func (c *Controller) listUsers(ctx context.Context, _ gusset.None) ([]UserResponse, error) {
+	users, err := c.service.Users(ctx)
 	responses := make([]UserResponse, 0, len(users))
 	for _, u := range users {
 		responses = append(responses, userResponse(u))
 	}
-	return responses, nil
+	return responses, err
 }
 
-func (c *Controller) updateUser(ctx fuego.ContextWithBody[UpdateUserRequest]) (UserResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return UserResponse{}, err
-	}
-	principal, err := signedIn(ctx.Context())
-	if err != nil {
-		return UserResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return UserResponse{}, err
-	}
-	updated, err := c.service.UpdateUser(ctx.Context(), principal, domain.UserID(ctx.PathParam(pathUserID)), UserChange(body))
-	if err != nil {
-		return UserResponse{}, toProblem(err)
-	}
-	return userResponse(updated), nil
+func (c *Controller) updateUser(ctx context.Context, in UpdateUserRequest) (UserResponse, error) {
+	updated, err := c.service.UpdateUser(ctx, in.User, in.ID, in.UserChange)
+	return userResponse(updated), err
 }
 
-func (c *Controller) defaults(ctx fuego.ContextNoBody) (domain.Permissions, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return domain.Permissions{}, err
-	}
-	return c.service.Defaults(ctx.Context())
+func (c *Controller) defaults(ctx context.Context, _ gusset.None) (domain.Permissions, error) {
+	return c.service.Defaults(ctx)
 }
 
-func (c *Controller) setDefaults(ctx fuego.ContextWithBody[domain.Permissions]) (domain.Permissions, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return domain.Permissions{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return domain.Permissions{}, err
-	}
-	return body, c.service.SetDefaults(ctx.Context(), body)
+func (c *Controller) setDefaults(ctx context.Context, in UserDefaultsRequest) (domain.Permissions, error) {
+	return in.Permissions, c.service.SetDefaults(ctx, in.Permissions)
 }
 
-func (c *Controller) signInSettings(ctx fuego.ContextNoBody) (SignInSettings, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return SignInSettings{}, err
-	}
-	return c.service.SignInSettings(ctx.Context())
+func (c *Controller) signInSettings(ctx context.Context, _ gusset.None) (SignInSettings, error) {
+	return c.service.SignInSettings(ctx)
 }
 
-func (c *Controller) setSignInSettings(ctx fuego.ContextWithBody[SignInSettings]) (SignInSettings, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return SignInSettings{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return SignInSettings{}, err
-	}
-	return body, c.service.SetSignInSettings(ctx.Context(), body)
+func (c *Controller) setSignInSettings(ctx context.Context, in SignInSettings) (SignInSettings, error) {
+	return in, c.service.SetSignInSettings(ctx, in)
 }
 
 func userResponse(u UserDetails) UserResponse {
@@ -573,14 +330,6 @@ func userResponse(u UserDetails) UserResponse {
 	}
 }
 
-func signedIn(ctx context.Context) (domain.Principal, error) {
-	principal, ok := domain.PrincipalFrom(ctx)
-	if !ok {
-		return domain.Principal{}, problem.New(problem.TypeUnauthorized, http.StatusUnauthorized, "sign in first")
-	}
-	return principal, nil
-}
-
 func meResponse(u api.User) MeResponse {
 	return MeResponse{
 		ID:            u.ID,
@@ -590,57 +339,5 @@ func meResponse(u api.User) MeResponse {
 		Permissions:   u.Permissions,
 		LocalAdmin:    u.LocalAdmin,
 		OnlyOwnTitles: u.OnlyOwnTitles,
-	}
-}
-
-// clientIP is the connecting address. Behind a reverse proxy every client shares the proxy's IP.
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
-}
-
-func toProblem(err error) error {
-	switch {
-	case errors.Is(err, ErrSetupComplete):
-		return problem.New(TypeSetupComplete, http.StatusConflict, "an admin already exists")
-	case errors.Is(err, ErrWeakPassword):
-		return problem.New(TypeWeakPassword, http.StatusBadRequest, err.Error())
-	case errors.Is(err, ErrUsernameRequired):
-		return problem.New(problem.TypeBadRequest, http.StatusBadRequest, "username is required")
-	case errors.Is(err, ErrWrongCredentials):
-		return problem.New(TypeInvalidCredentials, http.StatusUnauthorized, "wrong username or password")
-	case errors.Is(err, ErrTooManySignIns):
-		return problem.New(TypeTooManySignIns, http.StatusTooManyRequests, "too many failed sign-ins; try again in a few minutes")
-	case errors.Is(err, ErrNotLocalAdmin):
-		return problem.New(TypeNotLocalAdmin, http.StatusForbidden, "only the local admin has a password in Magpie")
-	case errors.Is(err, ErrInvalidCredentials):
-		return problem.New(TypeInvalidCredentials, http.StatusUnauthorized, "wrong Jellyfin username or password")
-	case errors.Is(err, ErrUnavailable):
-		return problem.New(TypeJellyfinUnavailable, http.StatusServiceUnavailable, "Jellyfin is not reachable; the local admin can still sign in")
-	case errors.Is(err, ErrJellyfinUserDisabled):
-		return problem.New(TypeJellyfinUserDisabled, http.StatusForbidden, "this Jellyfin account is disabled")
-	case errors.Is(err, ErrUserDisabled):
-		return problem.New(TypeUserDisabled, http.StatusForbidden, "this account is disabled in Magpie; ask an admin")
-	case errors.Is(err, ErrJellyfinSignInOff):
-		return problem.New(TypeJellyfinSignInOff, http.StatusForbidden, "Jellyfin sign-in is turned off; the local admin can still sign in")
-	case errors.Is(err, ErrQuickConnectOff):
-		return problem.New(TypeQuickConnectOff, http.StatusForbidden, "Quick Connect is turned off in Jellyfin")
-	case errors.Is(err, ErrExpired):
-		return problem.New(TypeQuickConnectExpired, http.StatusGone, "the Quick Connect code expired; start again")
-	case errors.Is(err, ErrLastAdmin):
-		return problem.New(TypeLastAdmin, http.StatusConflict, "at least one enabled admin must remain")
-	case errors.Is(err, ErrLocalAdminLocked):
-		return problem.New(TypeLocalAdminLocked, http.StatusConflict, "the local admin can't be demoted or disabled")
-	case errors.Is(err, ErrOwnAccount):
-		return problem.New(TypeOwnAccount, http.StatusForbidden, "you can't change your own role or permissions")
-	case errors.Is(err, ErrUnknownRole):
-		return problem.New(problem.TypeBadRequest, http.StatusBadRequest, "role must be ADMIN or REQUESTER")
-	case errors.Is(err, api.ErrNotFound):
-		return problem.New(problem.TypeNotFound, http.StatusNotFound, "no such user")
-	default:
-		return err
 	}
 }

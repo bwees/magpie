@@ -31,13 +31,17 @@ const (
 	SkipNoCapableAgent SkipReason = "NO_CAPABLE_AGENT"
 )
 
+func (SkipReason) Values() []SkipReason {
+	return []SkipReason{SkipExcluded, SkipHDRDynamic, SkipAlreadyTarget, SkipLowBitrate, SkipNotWorthIt, SkipNoCapableAgent}
+}
+
 // TranscodeStats.VideoCodec values are ffmpeg codec names.
 const (
 	VideoCodecHEVC = "hevc"
 	VideoCodecAV1  = "av1"
 )
 
-// JobQueued is durable. A job entered QUEUED for the first time (not on retries).
+// JobQueued: A job entered QUEUED for the first time (not on retries).
 type JobQueued struct {
 	Job       domain.JobID       `json:"job"`
 	Kind      JobKind            `json:"kind"`
@@ -46,7 +50,7 @@ type JobQueued struct {
 	Origin    domain.Origin      `json:"origin"` // TRANSCODE jobs: from CutoffMet
 }
 
-// JobStarted is durable. An agent accepted the job (state LEASED), once per attempt.
+// JobStarted: An agent accepted the job (state LEASED), once per attempt.
 type JobStarted struct {
 	Job       domain.JobID       `json:"job"`
 	Kind      JobKind            `json:"kind"`
@@ -55,7 +59,7 @@ type JobStarted struct {
 	Attempt   int                `json:"attempt"`
 }
 
-// TranscodeVerified is durable. Library re-checks SourceETag before swapping.
+// TranscodeVerified: Library re-checks SourceETag before swapping.
 type TranscodeVerified struct {
 	Job        domain.JobID       `json:"job"`
 	MediaFile  domain.MediaFileID `json:"mediaFile"`
@@ -78,14 +82,14 @@ type TranscodeStats struct {
 	DroppedSubs  []int          `json:"droppedSubs"`
 }
 
-// TranscodeSkipped is durable. The file keeps its original encode.
+// TranscodeSkipped: The file keeps its original encode.
 type TranscodeSkipped struct {
 	MediaFile domain.MediaFileID `json:"mediaFile"`
 	Reason    SkipReason         `json:"reason"`
 	Detail    string             `json:"detail"`
 }
 
-// JobFailed is durable and published on every failed attempt; Final marks the last one.
+// JobFailed is published on every failed attempt; Final marks the last one.
 type JobFailed struct {
 	Job       domain.JobID       `json:"job"`
 	Kind      JobKind            `json:"kind"`
@@ -95,7 +99,7 @@ type JobFailed struct {
 	Language  domain.Language    `json:"language"` // WHISPER jobs; empty for TRANSCODE
 }
 
-// JobCancelled is durable: a transcode job stopped before it finished. A cancelled Whisper job publishes a
+// JobCancelled: a transcode job stopped before it finished. A cancelled Whisper job publishes a
 // final JobFailed instead, since Subtitles waits for one.
 type JobCancelled struct {
 	Job       domain.JobID       `json:"job"`
@@ -103,7 +107,7 @@ type JobCancelled struct {
 	Reason    string             `json:"reason"`
 }
 
-// WhisperCompleted is durable. Subtitles moves the staged SRT to its sidecar path.
+// WhisperCompleted: Subtitles moves the staged SRT to its sidecar path.
 type WhisperCompleted struct {
 	Job        domain.JobID       `json:"job"`
 	MediaFile  domain.MediaFileID `json:"mediaFile"`
@@ -111,71 +115,61 @@ type WhisperCompleted struct {
 	StagedPath string             `json:"stagedPath"` // .srt in .magpie-staging
 }
 
-// AgentOnline is durable.
+// AgentOnline goes to the history.
 type AgentOnline struct {
 	Agent    domain.AgentID `json:"agent"`
 	Hostname string         `json:"hostname"`
 }
 
-// AgentOffline is durable.
+// AgentOffline goes to the history.
 type AgentOffline struct {
 	Agent domain.AgentID `json:"agent"`
 	Since time.Time      `json:"since"`
 }
 
-// JobProgressed is ephemeral: bus only, never stored.
+// JobProgressed is not in the history. The live view shows it, and nothing stores it.
 type JobProgressed struct {
 	Job       domain.JobID       `json:"job"`
 	MediaFile domain.MediaFileID `json:"mediaFile"`
 	Stage     JobState           `json:"stage"`
 	Progress  float64            `json:"progress"` // 0..1
 	Speed     float64            `json:"speed"`    // encode speed × realtime, or bytes/s while transferring
-	ETA       time.Duration      `json:"eta"`
+	ETA       domain.Duration    `json:"eta"`
 	// Prefetched clears once the scheduler starts the job; until then it takes no device slot.
 	Prefetched bool `json:"prefetched"`
 }
 
-func (JobQueued) Type() string          { return TypeJobQueued }
-func (e JobQueued) AggregateID() string { return string(e.MediaFile) }
-func (JobQueued) Durable() bool         { return true }
+func (JobQueued) Type() string   { return TypeJobQueued }
+func (JobQueued) Recorded() bool { return true }
 
-func (JobStarted) Type() string          { return TypeJobStarted }
-func (e JobStarted) AggregateID() string { return string(e.MediaFile) }
-func (JobStarted) Durable() bool         { return true }
+func (JobStarted) Type() string   { return TypeJobStarted }
+func (JobStarted) Recorded() bool { return true }
 
-func (TranscodeVerified) Type() string          { return TypeTranscodeVerified }
-func (e TranscodeVerified) AggregateID() string { return string(e.MediaFile) }
-func (TranscodeVerified) Durable() bool         { return true }
+func (TranscodeVerified) Type() string   { return TypeTranscodeVerified }
+func (TranscodeVerified) Recorded() bool { return true }
 
-func (TranscodeSkipped) Type() string          { return TypeTranscodeSkipped }
-func (e TranscodeSkipped) AggregateID() string { return string(e.MediaFile) }
-func (TranscodeSkipped) Durable() bool         { return true }
+func (TranscodeSkipped) Type() string   { return TypeTranscodeSkipped }
+func (TranscodeSkipped) Recorded() bool { return true }
 
-func (JobFailed) Type() string          { return TypeJobFailed }
-func (e JobFailed) AggregateID() string { return string(e.MediaFile) }
-func (JobFailed) Durable() bool         { return true }
+func (JobFailed) Type() string   { return TypeJobFailed }
+func (JobFailed) Recorded() bool { return true }
 
-func (JobCancelled) Type() string          { return TypeJobCancelled }
-func (e JobCancelled) AggregateID() string { return string(e.MediaFile) }
-func (JobCancelled) Durable() bool         { return true }
+func (JobCancelled) Type() string   { return TypeJobCancelled }
+func (JobCancelled) Recorded() bool { return true }
 
-func (WhisperCompleted) Type() string          { return TypeWhisperCompleted }
-func (e WhisperCompleted) AggregateID() string { return string(e.MediaFile) }
-func (WhisperCompleted) Durable() bool         { return true }
+func (WhisperCompleted) Type() string   { return TypeWhisperCompleted }
+func (WhisperCompleted) Recorded() bool { return true }
 
-func (AgentOnline) Type() string          { return TypeAgentOnline }
-func (e AgentOnline) AggregateID() string { return string(e.Agent) }
-func (AgentOnline) Durable() bool         { return true }
+func (AgentOnline) Type() string   { return TypeAgentOnline }
+func (AgentOnline) Recorded() bool { return true }
 
-func (AgentOffline) Type() string          { return TypeAgentOffline }
-func (e AgentOffline) AggregateID() string { return string(e.Agent) }
-func (AgentOffline) Durable() bool         { return true }
+func (AgentOffline) Type() string   { return TypeAgentOffline }
+func (AgentOffline) Recorded() bool { return true }
 
-func (JobProgressed) Type() string          { return TypeJobProgressed }
-func (e JobProgressed) AggregateID() string { return string(e.MediaFile) }
-func (JobProgressed) Durable() bool         { return false }
+func (JobProgressed) Type() string   { return TypeJobProgressed }
+func (JobProgressed) Recorded() bool { return false }
 
-// Messages lists every event and command this package declares, for the bus registry and the live schemas.
+// Messages lists every event and command this package declares, for the live schemas.
 func Messages() []domain.Message {
 	return []domain.Message{
 		JobQueued{}, JobStarted{}, JobProgressed{}, TranscodeVerified{}, TranscodeSkipped{},

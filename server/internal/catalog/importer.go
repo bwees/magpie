@@ -78,16 +78,23 @@ func (s *Service) ImportTitles(ctx context.Context, in []api.ImportTitle) (api.I
 	err = s.db.Write(ctx, func(ctx context.Context) error {
 		out = api.ImportedTitles{Titles: map[domain.SourceKey]domain.TitleID{}, Episodes: map[domain.SourceKey]domain.EpisodeID{}}
 		created = nil
+		var added []api.TitleAdded
 		for _, title := range in {
-			id, isNew, err := s.importTitle(ctx, title, fetched[importKey{kind: title.Kind, tmdb: title.Tmdb}], meta.ReleaseRegion)
+			id, event, err := s.importTitle(ctx, title, fetched[importKey{kind: title.Kind, tmdb: title.Tmdb}], meta.ReleaseRegion)
 			if err != nil {
 				return err
 			}
-			if isNew {
+			if event != nil {
 				created = append(created, title)
+				added = append(added, *event)
 			}
 			out.Titles[title.Source] = id
 			if err := s.importEpisodes(ctx, id, title.Episodes, out.Episodes); err != nil {
+				return err
+			}
+		}
+		for _, event := range added {
+			if err := s.publish(ctx, event); err != nil {
 				return err
 			}
 		}
@@ -144,15 +151,15 @@ func (s *Service) fetchImport(ctx context.Context, in api.ImportTitle, lang stri
 	return importMetadata{movie: movie}, err
 }
 
-// importTitle finds or creates the Title for one source and records the source.
-func (s *Service) importTitle(ctx context.Context, in api.ImportTitle, meta importMetadata, region string) (domain.TitleID, bool, error) {
+// importTitle finds or creates the Title for one source and records the source. A new Title has a TitleAdded.
+func (s *Service) importTitle(ctx context.Context, in api.ImportTitle, meta importMetadata, region string) (domain.TitleID, *api.TitleAdded, error) {
 	known, err := s.importedTitle(ctx, in)
 	if err != nil {
-		return "", false, err
+		return "", nil, err
 	}
 	if known != nil {
 		id := domain.TitleID(known.ID)
-		return id, false, saveImportSource(s.db.Conn(ctx), in.Source, importSourceTitle, string(id))
+		return id, nil, saveImportSource(s.db.Conn(ctx), in.Source, importSourceTitle, string(id))
 	}
 	var row titleRow
 	var monitored []domain.EpisodeID
@@ -162,13 +169,13 @@ func (s *Service) importTitle(ctx context.Context, in api.ImportTitle, meta impo
 		row, err = s.createImportedMovie(ctx, in, meta.movie, region)
 	}
 	if err != nil {
-		return "", false, err
+		return "", nil, err
 	}
 	id := domain.TitleID(row.ID)
 	if err := saveImportSource(s.db.Conn(ctx), in.Source, importSourceTitle, row.ID); err != nil {
-		return "", false, err
+		return "", nil, err
 	}
-	return id, true, s.publish(ctx, api.TitleAdded{
+	return id, &api.TitleAdded{
 		Title:     id,
 		Kind:      in.Kind,
 		External:  domain.ExternalIDs{Tmdb: in.Tmdb, Tvdb: row.TvdbID, Imdb: row.ImdbID},
@@ -176,7 +183,7 @@ func (s *Service) importTitle(ctx context.Context, in api.ImportTitle, meta impo
 		Monitored: monitored,
 		Released:  row.Released,
 		Origin:    domain.OriginMigration,
-	})
+	}, nil
 }
 
 // applyImport sets what the source app said about a title. External IDs are kept only when TMDB has none.

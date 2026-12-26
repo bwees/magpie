@@ -11,7 +11,6 @@ import (
 	"magpie/internal/platform/db"
 	"magpie/internal/platform/owner"
 
-	"go.uber.org/fx"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -19,8 +18,6 @@ import (
 const keySeparator = "."
 
 var ErrUnknownOwner = errors.New("settings: key owner is not the platform or a context")
-
-var Module = fx.Module("settings", fx.Provide(NewStore))
 
 type row struct {
 	Key       string `gorm:"primaryKey"`
@@ -54,21 +51,13 @@ func (k Key[T]) String() string {
 	return string(k.Owner) + keySeparator + k.Name
 }
 
+// Get reads the setting, in the transaction of ctx if there is one.
 func (k Key[T]) Get(ctx context.Context, s *Store) (T, error) {
 	return k.get(s.db.Conn(ctx))
 }
 
-// GetTx reads inside a write transaction, seeing its uncommitted changes.
-func (k Key[T]) GetTx(tx *gorm.DB) (T, error) {
-	return k.get(tx)
-}
-
+// Set writes the setting. In a transaction, the setting changes together with the other state.
 func (k Key[T]) Set(ctx context.Context, s *Store, value T) error {
-	return s.db.Write(ctx, func(ctx context.Context) error { return k.SetTx(ctx, value) })
-}
-
-// SetTx writes in the caller's transaction so a setting can change together with other state.
-func (k Key[T]) SetTx(ctx context.Context, value T) error {
 	if !k.Owner.Known() {
 		return fmt.Errorf("%w: %q", ErrUnknownOwner, k)
 	}
@@ -76,8 +65,21 @@ func (k Key[T]) SetTx(ctx context.Context, value T) error {
 	if err != nil {
 		return fmt.Errorf("encoding setting %s: %w", k, err)
 	}
-	return db.Tx(ctx).Clauses(clause.OnConflict{UpdateAll: true}).
-		Create(&row{Key: k.String(), Value: string(encoded), UpdatedAt: time.Now()}).Error
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		return s.db.Conn(ctx).Clauses(clause.OnConflict{UpdateAll: true}).
+			Create(&row{Key: k.String(), Value: string(encoded), UpdatedAt: time.Now()}).Error
+	})
+}
+
+// Every is the time of a schedule that repeats after the interval in key. Zero pauses it.
+func Every(s *Store, key Key[Duration]) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		interval, err := key.Get(ctx, s)
+		if err != nil || interval <= 0 {
+			return "", err
+		}
+		return "@every " + interval.Std().String(), nil
+	}
 }
 
 func (k Key[T]) get(conn *gorm.DB) (T, error) {

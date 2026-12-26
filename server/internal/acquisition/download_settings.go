@@ -1,7 +1,6 @@
 package acquisition
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -9,6 +8,8 @@ import (
 	"magpie/internal/acquisition/api"
 	"magpie/internal/platform/owner"
 	"magpie/internal/platform/settings"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 // Defaults and ranges from 12-settings › Downloads and 01-architecture › Background work.
@@ -31,7 +32,7 @@ const (
 	RecentGrabWindow = 12 * time.Hour
 )
 
-var ErrInvalidDownloadOptions = errors.New("acquisition: invalid download options")
+var ErrInvalidDownloadOptions = apperr.New(apperr.KindInvalid, "invalid_download_options", "the download options are not valid")
 
 // DownloadOptions are Settings → Downloads: the blocked-file check and the download timeouts.
 type DownloadOptions struct {
@@ -62,10 +63,7 @@ func (o DownloadOptions) Validate() error {
 	if !within(o.StalledLimit.Std(), MinStalledLimit, MaxStalledLimit) {
 		errs = append(errs, fmt.Errorf("stalled limit must be %s-%s", MinStalledLimit, MaxStalledLimit))
 	}
-	if len(errs) > 0 {
-		return fmt.Errorf("%w: %w", ErrInvalidDownloadOptions, errors.Join(errs...))
-	}
-	return nil
+	return invalid(ErrInvalidDownloadOptions, errs)
 }
 
 // blockedFiles is the check to run, or none when the user turned it off.

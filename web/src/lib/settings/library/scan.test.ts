@@ -163,8 +163,8 @@ const ROW: ScanReviewResponse = {
 function reviewApi(): ScanReviewApi {
 	return {
 		list: vi.fn(async () => [structuredClone(ROW)]),
-		match: vi.fn(async () => ({ ...ROW, state: 'MATCHED' })),
-		ignore: vi.fn(async () => ({ ...ROW, state: 'IGNORED' })),
+		match: vi.fn(async () => ({ ...ROW, state: 'MATCHED' as const })),
+		ignore: vi.fn(async () => ({ ...ROW, state: 'IGNORED' as const })),
 		search: vi.fn(async (): Promise<DiscoverItemResponse[]> => [
 			{ ...ROW.candidates[0], tmdbId: 841, year: 1984, inLibrary: false, titleId: null },
 			{

@@ -9,34 +9,45 @@ import (
 
 	"magpie/internal/acquisition/api"
 	"magpie/internal/domain"
-	"magpie/internal/platform/bus"
+	"magpie/internal/platform/apptest"
+	"magpie/internal/platform/db"
 	"magpie/internal/platform/parse"
 	"magpie/internal/platform/settings"
 
-	"github.com/mikestefanello/backlite"
+	"github.com/bwees/gusset"
 )
 
 const webTierTrashScore = 1700
 
+// newQualityApp is an application with the quality model, and without the presets of the first start.
+func newQualityApp(t *testing.T, constructors ...any) *apptest.App {
+	t.Helper()
+	a := apptest.New(t, []db.MigrationSet{Migrations()}, append(constructors,
+		NewRepository, NewQualityRepository, NewReader, NewImporter, NewQualityService, func() *rescorer { return &rescorer{} },
+	)...)
+	err := a.DB().Write(context.Background(), func(ctx context.Context) error {
+		return errors.Join(
+			a.DB().Conn(ctx).Where("1 = 1").Delete(&profileRow{}).Error,
+			DefaultProfileKey.Set(ctx, a.Get[*settings.Store](), ""),
+			presetsSeededKey.Set(ctx, a.Get[*settings.Store](), false),
+		)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// rescorer takes the jobs of CutoffService, which needs the other contexts.
+type rescorer struct{}
+
+func (*rescorer) RegisterHandlers(h *gusset.Handlers) {
+	h.Job(func(context.Context, RescoreFiles) error { return nil })
+}
+
 func newQualityService(t *testing.T) *QualityService {
 	t.Helper()
-	d := openQualityDB(t)
-	return NewQualityService(d, NewQualityRepository(d), settings.NewStore(d), &queuedTasks{}, bus.New())
-}
-
-// queuedTasks keeps what a service queued, for tests that don't run the jobs.
-type queuedTasks struct {
-	tasks []backlite.Task
-}
-
-func (q *queuedTasks) Enqueue(_ context.Context, task backlite.Task) error {
-	q.tasks = append(q.tasks, task)
-	return nil
-}
-
-func (q *queuedTasks) EnqueueTx(ctx context.Context, task backlite.Task) error {
-	q.tasks = append(q.tasks, task)
-	return nil
+	return newQualityApp(t).Get[*QualityService]()
 }
 
 func names(summaries []api.ProfileSummary) []string {
@@ -51,7 +62,7 @@ func TestFirstRunCreatesThePresetsWith1080pAsDefault(t *testing.T) {
 	ctx := context.Background()
 	s := newQualityService(t)
 
-	if err := s.SeedPresets(ctx); err != nil {
+	if err := s.OnStart(ctx); err != nil {
 		t.Fatal(err)
 	}
 	profiles, err := s.Profiles(ctx)
@@ -87,7 +98,7 @@ func TestFirstRunCreatesThePresetsWith1080pAsDefault(t *testing.T) {
 	if err := s.DeleteProfile(ctx, profiles[1].ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SeedPresets(ctx); err != nil {
+	if err := s.OnStart(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if again, _ := s.Profiles(ctx); len(again) != 2 {
@@ -251,7 +262,7 @@ func TestCustomFormatValidation(t *testing.T) {
 func TestBlockTermScoresMinus10000InEveryProfile(t *testing.T) {
 	ctx := context.Background()
 	s := newQualityService(t)
-	if err := s.SeedPresets(ctx); err != nil {
+	if err := s.OnStart(ctx); err != nil {
 		t.Fatal(err)
 	}
 

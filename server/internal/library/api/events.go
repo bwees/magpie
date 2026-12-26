@@ -24,6 +24,10 @@ const (
 	DeleteRootFolderRemoved DeleteReason = "ROOT_FOLDER_REMOVED"
 )
 
+func (DeleteReason) Values() []DeleteReason {
+	return []DeleteReason{DeleteUpgraded, DeleteRemoved, DeleteTitleRemoved, DeleteRootFolderRemoved}
+}
+
 type SwapRejectReason string
 
 const (
@@ -33,6 +37,10 @@ const (
 	SwapFileGone      SwapRejectReason = "FILE_GONE"
 )
 
+func (SwapRejectReason) Values() []SwapRejectReason {
+	return []SwapRejectReason{SwapSourceChanged, SwapHashMismatch, SwapProbeFailed, SwapFileGone}
+}
+
 // Sidecar is a subtitle shipped in the release, already placed next to the video.
 type Sidecar struct {
 	Path     string          `json:"path"`
@@ -41,7 +49,7 @@ type Sidecar struct {
 	SDH      bool            `json:"sdh"`
 }
 
-// FileImported is durable and published in the same transaction that inserts the media file row.
+// FileImported is published in the same transaction that inserts the media file row.
 type FileImported struct {
 	MediaFile   domain.MediaFileID  `json:"mediaFile"`
 	Title       domain.TitleID      `json:"title"`
@@ -59,9 +67,8 @@ type FileImported struct {
 	Origin   domain.Origin       `json:"origin"` // DOWNLOAD | LIBRARY_SCAN | MIGRATION
 }
 
-func (FileImported) Type() string          { return TypeFileImported }
-func (e FileImported) AggregateID() string { return string(e.Title) }
-func (FileImported) Durable() bool         { return true }
+func (FileImported) Type() string   { return TypeFileImported }
+func (FileImported) Recorded() bool { return true }
 
 type ImportFailed struct {
 	Download  domain.DownloadID `json:"download"`
@@ -72,9 +79,8 @@ type ImportFailed struct {
 	Manual bool `json:"manual"`
 }
 
-func (ImportFailed) Type() string          { return TypeImportFailed }
-func (e ImportFailed) AggregateID() string { return string(e.Download) }
-func (ImportFailed) Durable() bool         { return true }
+func (ImportFailed) Type() string   { return TypeImportFailed }
+func (ImportFailed) Recorded() bool { return true }
 
 // ImportRemoved is published when the user removes a failed or manual import (Remove & blocklist).
 type ImportRemoved struct {
@@ -83,9 +89,8 @@ type ImportRemoved struct {
 	ReleaseName string            `json:"releaseName"`
 }
 
-func (ImportRemoved) Type() string          { return TypeImportRemoved }
-func (e ImportRemoved) AggregateID() string { return string(e.Download) }
-func (ImportRemoved) Durable() bool         { return true }
+func (ImportRemoved) Type() string   { return TypeImportRemoved }
+func (ImportRemoved) Recorded() bool { return true }
 
 type FileTranscoded struct {
 	MediaFile domain.MediaFileID `json:"mediaFile"`
@@ -94,9 +99,8 @@ type FileTranscoded struct {
 	NewSize   int64              `json:"newSize"`
 }
 
-func (FileTranscoded) Type() string          { return TypeFileTranscoded }
-func (e FileTranscoded) AggregateID() string { return string(e.MediaFile) }
-func (FileTranscoded) Durable() bool         { return true }
+func (FileTranscoded) Type() string   { return TypeFileTranscoded }
+func (FileTranscoded) Recorded() bool { return true }
 
 // FileDeleted is the only cleanup signal for a removed file, whatever the reason.
 type FileDeleted struct {
@@ -107,9 +111,8 @@ type FileDeleted struct {
 	Reason    DeleteReason        `json:"reason"`
 }
 
-func (FileDeleted) Type() string          { return TypeFileDeleted }
-func (e FileDeleted) AggregateID() string { return string(e.Title) }
-func (FileDeleted) Durable() bool         { return true }
+func (FileDeleted) Type() string   { return TypeFileDeleted }
+func (FileDeleted) Recorded() bool { return true }
 
 // SidecarMove is one file that moved with a renamed video because it shares the video's basename.
 type SidecarMove struct {
@@ -127,9 +130,8 @@ type FileRenamed struct {
 	Sidecars  []SidecarMove       `json:"sidecars"`
 }
 
-func (FileRenamed) Type() string          { return TypeFileRenamed }
-func (e FileRenamed) AggregateID() string { return string(e.Title) }
-func (FileRenamed) Durable() bool         { return true }
+func (FileRenamed) Type() string   { return TypeFileRenamed }
+func (FileRenamed) Recorded() bool { return true }
 
 type ItemAvailable struct {
 	Title        domain.TitleID     `json:"title"`
@@ -137,9 +139,8 @@ type ItemAvailable struct {
 	JellyfinItem string             `json:"jellyfinItem"`
 }
 
-func (ItemAvailable) Type() string          { return TypeItemAvailable }
-func (e ItemAvailable) AggregateID() string { return string(e.Title) }
-func (ItemAvailable) Durable() bool         { return true }
+func (ItemAvailable) Type() string   { return TypeItemAvailable }
+func (ItemAvailable) Recorded() bool { return true }
 
 type FolderFound struct {
 	Path        string           `json:"path"`
@@ -149,9 +150,8 @@ type FolderFound struct {
 	TmdbHint    *domain.TmdbID   `json:"tmdbHint"`
 }
 
-func (FolderFound) Type() string          { return TypeFolderFound }
-func (e FolderFound) AggregateID() string { return e.Path }
-func (FolderFound) Durable() bool         { return true }
+func (FolderFound) Type() string   { return TypeFolderFound }
+func (FolderFound) Recorded() bool { return true }
 
 type TranscodeSwapRejected struct {
 	Job       domain.JobID       `json:"job"`
@@ -160,11 +160,10 @@ type TranscodeSwapRejected struct {
 	Detail    string             `json:"detail"`
 }
 
-func (TranscodeSwapRejected) Type() string          { return TypeTranscodeSwapRejected }
-func (e TranscodeSwapRejected) AggregateID() string { return string(e.MediaFile) }
-func (TranscodeSwapRejected) Durable() bool         { return true }
+func (TranscodeSwapRejected) Type() string   { return TypeTranscodeSwapRejected }
+func (TranscodeSwapRejected) Recorded() bool { return true }
 
-// Messages lists every event and command this package declares, for the bus registry and the live schemas.
+// Messages lists every event this package declares, for the live schemas.
 func Messages() []domain.Message {
 	return []domain.Message{
 		FileImported{}, ImportFailed{}, ImportRemoved{}, FileTranscoded{}, FileDeleted{}, FileRenamed{},

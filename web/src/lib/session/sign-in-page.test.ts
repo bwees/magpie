@@ -18,11 +18,11 @@ const sdk = vi.hoisted(() => ({
 }));
 
 vi.mock('$lib/sdk', async () => {
-	const { ProblemType } = await vi.importActual<typeof import('$lib/sdk')>('$lib/sdk');
+	const { ProblemCode } = await vi.importActual<typeof import('$lib/sdk')>('$lib/sdk');
 	return {
 		...sdk,
-		ProblemType,
-		apiProblemType: (error: { data?: { type?: string } }) => error?.data?.type,
+		ProblemCode,
+		apiProblemCode: (error: { data?: { code?: string } }) => error?.data?.code,
 		apiErrorMessage: (error: { data?: { detail?: string } }) => error?.data?.detail ?? 'failed'
 	};
 });
@@ -45,8 +45,8 @@ const USER: MeResponse = {
 };
 const ALL_METHODS = { jellyfin: true, quickConnect: true, jellyfinReachable: true };
 
-function problem(type: string, detail = '') {
-	return { data: { type: `urn:magpie:problem:${type}`, detail } };
+function problem(code: string, detail = '') {
+	return { data: { code, detail } };
 }
 
 describe('SignInPage', () => {
@@ -99,14 +99,14 @@ describe('SignInPage', () => {
 	});
 
 	it.each([
-		['invalid-credentials', SignInErrorKind.INVALID_CREDENTIALS, ''],
-		['jellyfin-unavailable', SignInErrorKind.JELLYFIN_UNAVAILABLE, 'pw'],
-		['user-disabled', SignInErrorKind.DISABLED, 'pw'],
-		['jellyfin-user-disabled', SignInErrorKind.DISABLED, 'pw'],
-		['too-many-sign-ins', SignInErrorKind.OTHER, 'pw']
-	])('shows %s as %s and clears the password only when it was wrong', async (type, kind, kept) => {
+		['invalid_credentials', SignInErrorKind.INVALID_CREDENTIALS, ''],
+		['jellyfin_unavailable', SignInErrorKind.JELLYFIN_UNAVAILABLE, 'pw'],
+		['user_disabled', SignInErrorKind.DISABLED, 'pw'],
+		['jellyfin_user_disabled', SignInErrorKind.DISABLED, 'pw'],
+		['too_many_sign_ins', SignInErrorKind.OTHER, 'pw']
+	])('shows %s as %s and clears the password only when it was wrong', async (code, kind, kept) => {
 		await page.load();
-		sdk.signInJellyfin.mockRejectedValue(problem(type));
+		sdk.signInJellyfin.mockRejectedValue(problem(code));
 		page.username = 'alice';
 		page.password = 'pw';
 		await page.submit();
@@ -137,7 +137,7 @@ describe('SignInPage', () => {
 	it('marks an expired code and stops polling', async () => {
 		await page.load();
 		sdk.startQuickConnect.mockResolvedValue({ code: '123456', handle: 'h1', expiresAt: '' });
-		sdk.pollQuickConnect.mockRejectedValue(problem('quick-connect-expired'));
+		sdk.pollQuickConnect.mockRejectedValue(problem('quick_connect_expired'));
 
 		await page.startQuickConnect();
 		await vi.advanceTimersByTimeAsync(QUICK_CONNECT_POLL_MS * 3);

@@ -19,7 +19,8 @@ export default defineConfig({
 				configure: (proxy) => {
 					proxy.on('proxyReqWs', (proxyReq) => proxyReq.setHeader('origin', apiTarget));
 				}
-			}
+			},
+			'/readyz': apiTarget
 		}
 	},
 	test: {

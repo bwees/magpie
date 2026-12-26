@@ -111,7 +111,7 @@ func (r *Repository) issue(ctx context.Context, id domain.IssueID) (issueRow, er
 	var row issueRow
 	err := r.db.Conn(ctx).Select(withCommentCount).Where("id = ?", id).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return issueRow{}, api.ErrNotFound
+		return issueRow{}, ErrIssueNotFound
 	}
 	return row, err
 }

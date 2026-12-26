@@ -5,11 +5,12 @@ package api
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"time"
 
 	"magpie/internal/domain"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 type JobKind string
@@ -18,6 +19,8 @@ const (
 	JobKindTranscode JobKind = "TRANSCODE"
 	JobKindWhisper   JobKind = "WHISPER"
 )
+
+func (JobKind) Values() []JobKind { return []JobKind{JobKindTranscode, JobKindWhisper} }
 
 type JobState string
 
@@ -38,12 +41,19 @@ const (
 	StateCancelled  JobState = "CANCELLED"
 )
 
+func (JobState) Values() []JobState {
+	return []JobState{
+		StateQueued, StateOffered, StateLeased, StateFetching, StateEncoding, StateChecking, StateUploading,
+		StateVerifying, StateVerified, StateSwapped, StateCompleted, StateFailed, StateNotWorthIt, StateCancelled,
+	}
+}
+
 var activeStates = []JobState{StateOffered, StateLeased, StateFetching, StateEncoding, StateChecking, StateUploading, StateVerifying}
 
 // Active reports whether s is one of OFFERED through VERIFYING, the states ActiveJobs returns.
 func (s JobState) Active() bool { return slices.Contains(activeStates, s) }
 
-var ErrNotFound = errors.New("transcode: not found")
+var ErrNotFound = apperr.ErrNotFound
 
 // Reader is read-only and backed by Transcode's repository.
 type Reader interface {
@@ -91,6 +101,10 @@ const (
 	TransferDirectRead    TransferMode = "DIRECT_READ"
 )
 
+func (TransferMode) Values() []TransferMode {
+	return []TransferMode{TransferDownloadFirst, TransferDirectRead}
+}
+
 type Agent struct {
 	ID               domain.AgentID
 	Hostname         string
@@ -131,6 +145,8 @@ const (
 	TargetAV110  TargetCodec = "AV1_10"
 )
 
+func (TargetCodec) Values() []TargetCodec { return []TargetCodec{TargetHEVC10, TargetAV110} }
+
 type Preset string
 
 const (
@@ -139,6 +155,11 @@ const (
 	PresetBalanced Preset = "BALANCED"
 	PresetSmall    Preset = "SMALL"
 )
+
+// Values are from the highest quality to the smallest files.
+func (Preset) Values() []Preset {
+	return []Preset{PresetArchive, PresetHigh, PresetBalanced, PresetSmall}
+}
 
 // ResolutionClass groups sources for bitrate caps.
 type ResolutionClass string
@@ -149,6 +170,11 @@ const (
 	Resolution720  ResolutionClass = "720P"
 	ResolutionSD   ResolutionClass = "SD"
 )
+
+// Values are from the largest frame down.
+func (ResolutionClass) Values() []ResolutionClass {
+	return []ResolutionClass{Resolution2160, Resolution1080, Resolution720, ResolutionSD}
+}
 
 type Target struct {
 	Codec    TargetCodec

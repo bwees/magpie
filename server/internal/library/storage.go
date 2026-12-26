@@ -13,16 +13,14 @@ import (
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	"magpie/internal/library/api"
-	"magpie/internal/platform/jobs"
 	"magpie/internal/platform/owner"
 	"magpie/internal/platform/settings"
-
-	"github.com/mikestefanello/backlite"
 )
 
 const (
-	watchSyncQueueName  = "library.watch-sync"
-	watchSyncInterval   = 6 * time.Hour
+	watchSyncName  = "library.watch-sync"
+	watchSyncTimes = "@every 6h"
+	// watchSyncStaleAfter is also the time limit of a sync.
 	watchSyncStaleAfter = 30 * time.Minute
 
 	// wholeTitle keys a keep that covers a movie or every season of a series.
@@ -39,6 +37,10 @@ const (
 
 // SuggestionReason says why the storage page suggests deleting a movie or season.
 type SuggestionReason string
+
+func (SuggestionReason) Values() []SuggestionReason {
+	return []SuggestionReason{ReasonNeverWatched, ReasonStale, ReasonFinishedSeason, ReasonLarge}
+}
 
 const (
 	// ReasonNeverWatched: no Jellyfin user started it since it was imported a while ago.
@@ -139,23 +141,23 @@ type StorageOverview struct {
 
 // Storage lists what takes space, biggest title first, with the suggestions the thresholds make.
 func (s *Service) Storage(ctx context.Context) (StorageOverview, error) {
-	thresholds, err := storageThresholdsKey.Get(ctx, s.deps.Store)
+	thresholds, err := storageThresholdsKey.Get(ctx, s.store)
 	if err != nil {
 		return StorageOverview{}, err
 	}
-	sync, err := watchSyncKey.Get(ctx, s.deps.Store)
+	sync, err := watchSyncKey.Get(ctx, s.store)
 	if err != nil {
 		return StorageOverview{}, err
 	}
-	files, err := s.deps.Repo.files(ctx, allRows)
+	files, err := s.repo.files(ctx, allRows)
 	if err != nil {
 		return StorageOverview{}, err
 	}
-	watch, err := s.deps.Repo.watchHistory(ctx)
+	watch, err := s.repo.watchHistory(ctx)
 	if err != nil {
 		return StorageOverview{}, err
 	}
-	kept, err := s.deps.Repo.keeps(ctx)
+	kept, err := s.repo.keeps(ctx)
 	if err != nil {
 		return StorageOverview{}, err
 	}
@@ -163,7 +165,7 @@ func (s *Service) Storage(ctx context.Context) (StorageOverview, error) {
 	if err != nil {
 		return StorageOverview{}, err
 	}
-	rules := suggestionRules{StorageThresholds: thresholds, trusted: sync.Trusted(), now: s.now()}
+	rules := suggestionRules{StorageThresholds: thresholds, trusted: sync.Trusted(), now: s.clock.Now()}
 	byTitle := map[domain.TitleID][]storedFile{}
 	for _, f := range files {
 		byTitle[f.Title] = append(byTitle[f.Title], f)
@@ -172,7 +174,7 @@ func (s *Service) Storage(ctx context.Context) (StorageOverview, error) {
 	if len(byTitle) == 0 {
 		return overview, nil
 	}
-	titles, err := s.deps.Catalog.Titles(ctx, catalogapi.TitleFilter{IDs: slices.Collect(maps.Keys(byTitle))})
+	titles, err := s.catalog.Titles(ctx, catalogapi.TitleFilter{IDs: slices.Collect(maps.Keys(byTitle))})
 	if err != nil {
 		return StorageOverview{}, err
 	}
@@ -200,7 +202,7 @@ func (s *Service) storageTitle(ctx context.Context, title catalogapi.Title, file
 		t.Reasons = rules.reasons(t.StorageGroup, false)
 		return t, nil
 	}
-	episodes, err := s.deps.Catalog.Episodes(ctx, title.ID)
+	episodes, err := s.catalog.Episodes(ctx, title.ID)
 	if err != nil && !errors.Is(err, catalogapi.ErrNotFound) {
 		return StorageTitle{}, err
 	}
@@ -238,7 +240,7 @@ func groupOf(files []storedFile, watch map[domain.MediaFileID][]watchRow) Storag
 	for _, f := range files {
 		g.Files = append(g.Files, f.ID)
 		g.Size += f.Size
-		g.Duration += f.MediaInfo.Duration
+		g.Duration += f.MediaInfo.Duration.Std()
 		if f.ImportedAt.After(g.ImportedAt) {
 			g.ImportedAt = f.ImportedAt
 		}
@@ -303,7 +305,7 @@ func (r suggestionRules) reasons(g StorageGroup, season bool) []SuggestionReason
 
 // disks groups the root folders by filesystem.
 func (s *Service) disks(ctx context.Context, files []storedFile) ([]StorageDisk, error) {
-	roots, err := s.deps.Repo.RootFolders(ctx)
+	roots, err := s.repo.RootFolders(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -319,7 +321,7 @@ func (s *Service) disks(ctx context.Context, files []storedFile) ([]StorageDisk,
 			i = len(disks)
 			byDevice[root.Device] = i
 			disk := StorageDisk{}
-			usage, err := s.deps.Disks.Usage(root.Path)
+			usage, err := s.space.Usage(root.Path)
 			if err != nil {
 				disk.Error = err.Error()
 			}
@@ -338,15 +340,14 @@ func (s *Service) DeleteFiles(ctx context.Context, ids []domain.MediaFileID) err
 	paths := make([]string, 0, len(ids))
 	defer func() { s.refreshFolders(ctx, paths) }()
 	for _, id := range ids {
-		f, err := s.deps.Repo.File(ctx, id)
+		f, err := s.repo.File(ctx, id)
 		if err != nil {
 			return err
 		}
 		if err := s.removeFiles([]string{f.Path}); err != nil {
 			return err
 		}
-		err = s.deps.DB.Write(ctx, func(ctx context.Context) error { return s.forgetFile(ctx, f, api.DeleteRemoved) })
-		if err != nil {
+		if err := s.forgetFile(ctx, f, api.DeleteRemoved); err != nil {
 			return err
 		}
 		paths = append(paths, f.Path)
@@ -356,47 +357,47 @@ func (s *Service) DeleteFiles(ctx context.Context, ids []domain.MediaFileID) err
 
 // SetKept hides the scope from the suggestions, or shows it again. It changes only the scope's seasons:
 // to show some seasons of a kept series again, it keeps the series' other seasons one by one.
-// ErrInvalidScope for an empty series scope.
+// domain.ErrInvalidScope for an empty series scope.
 func (s *Service) SetKept(ctx context.Context, scope domain.StorageScope, kept bool) error {
-	title, err := s.deps.Catalog.Title(ctx, scope.Title)
+	title, err := s.catalog.Title(ctx, scope.Title)
 	if err != nil {
 		return err
 	}
 	if err := scope.Validate(title.Kind); err != nil {
 		return err
 	}
-	now := s.now().UTC()
+	now := s.clock.Now().UTC()
 	if scope.Whole() {
-		return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		return s.db.Write(ctx, func(ctx context.Context) error {
 			if !kept {
-				if err := clearKeeps(s.deps.DB.Conn(ctx), scope.Title); err != nil {
+				if err := clearKeeps(s.db.Conn(ctx), scope.Title); err != nil {
 					return err
 				}
 			}
-			return setKeep(s.deps.DB.Conn(ctx), keepKey{Title: scope.Title, Season: wholeTitle}, kept, now)
+			return setKeep(s.db.Conn(ctx), keepKey{Title: scope.Title, Season: wholeTitle}, kept, now)
 		})
 	}
 	others, err := s.otherSeasons(ctx, scope)
 	if err != nil {
 		return err
 	}
-	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		seriesKept, err := isKept(s.deps.DB.Conn(ctx), keepKey{Title: scope.Title, Season: wholeTitle})
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		seriesKept, err := isKept(s.db.Conn(ctx), keepKey{Title: scope.Title, Season: wholeTitle})
 		if err != nil {
 			return err
 		}
 		if !kept && seriesKept {
-			if err := setKeep(s.deps.DB.Conn(ctx), keepKey{Title: scope.Title, Season: wholeTitle}, false, now); err != nil {
+			if err := setKeep(s.db.Conn(ctx), keepKey{Title: scope.Title, Season: wholeTitle}, false, now); err != nil {
 				return err
 			}
 			for _, season := range others {
-				if err := setKeep(s.deps.DB.Conn(ctx), keepKey{Title: scope.Title, Season: season}, true, now); err != nil {
+				if err := setKeep(s.db.Conn(ctx), keepKey{Title: scope.Title, Season: season}, true, now); err != nil {
 					return err
 				}
 			}
 		}
 		for _, season := range scope.Seasons {
-			if err := setKeep(s.deps.DB.Conn(ctx), keepKey{Title: scope.Title, Season: season}, kept, now); err != nil {
+			if err := setKeep(s.db.Conn(ctx), keepKey{Title: scope.Title, Season: season}, kept, now); err != nil {
 				return err
 			}
 		}
@@ -407,14 +408,14 @@ func (s *Service) SetKept(ctx context.Context, scope domain.StorageScope, kept b
 // otherSeasons lists the series' seasons, from Catalog and from its files, that are not in the scope.
 func (s *Service) otherSeasons(ctx context.Context, scope domain.StorageScope) ([]int, error) {
 	seasons := map[int]bool{}
-	episodes, err := s.deps.Catalog.Episodes(ctx, scope.Title)
+	episodes, err := s.catalog.Episodes(ctx, scope.Title)
 	if err != nil && !errors.Is(err, catalogapi.ErrNotFound) {
 		return nil, err
 	}
 	for _, e := range episodes {
 		seasons[e.Season] = true
 	}
-	files, err := s.deps.Repo.files(ctx, keepTitle, scope.Title)
+	files, err := s.repo.files(ctx, keepTitle, scope.Title)
 	if err != nil {
 		return nil, err
 	}
@@ -428,44 +429,23 @@ func (s *Service) otherSeasons(ctx context.Context, scope domain.StorageScope) (
 }
 
 func (s *Service) StorageThresholds(ctx context.Context) (StorageThresholds, error) {
-	return storageThresholdsKey.Get(ctx, s.deps.Store)
+	return storageThresholdsKey.Get(ctx, s.store)
 }
 
 func (s *Service) SetStorageThresholds(ctx context.Context, t StorageThresholds) (StorageThresholds, error) {
-	if err := storageThresholdsKey.Set(ctx, s.deps.Store, t); err != nil {
+	if err := storageThresholdsKey.Set(ctx, s.store, t); err != nil {
 		return StorageThresholds{}, err
 	}
 	return t, nil
 }
 
-// watchSyncTask copies Jellyfin's play history.
-type watchSyncTask struct{}
-
-func (watchSyncTask) Config() backlite.QueueConfig {
-	return backlite.QueueConfig{Name: watchSyncQueueName, MaxAttempts: importQueueAttempts, Backoff: importQueueBackoff}
-}
-
-func newWatchSyncQueue(s *Service) backlite.Queue {
-	return backlite.NewQueue(func(ctx context.Context, _ watchSyncTask) error { return s.SyncWatchHistory(ctx) })
-}
-
-func newWatchSyncPeriodic() jobs.Periodic {
-	return jobs.Periodic{
-		Name: watchSyncQueueName,
-		Schedule: func(context.Context) (jobs.Schedule, error) {
-			return jobs.Every(watchSyncInterval), nil
-		},
-		Task: func() backlite.Task { return watchSyncTask{} },
-	}
-}
-
 // StartWatchSync queues a copy of Jellyfin's play history unless one is running.
 func (s *Service) StartWatchSync(ctx context.Context) (WatchSync, error) {
-	now := s.now().UTC()
+	now := s.clock.Now().UTC()
 	var state WatchSync
-	err := s.deps.DB.Write(ctx, func(ctx context.Context) error {
+	err := s.db.Write(ctx, func(ctx context.Context) error {
 		var err error
-		state, err = watchSyncKey.GetTx(s.deps.DB.Conn(ctx))
+		state, err = watchSyncKey.Get(ctx, s.store)
 		if err != nil {
 			return err
 		}
@@ -473,29 +453,24 @@ func (s *Service) StartWatchSync(ctx context.Context) (WatchSync, error) {
 			return nil
 		}
 		state.Running, state.StartedAt = true, &now
-		if err := watchSyncKey.SetTx(ctx, state); err != nil {
+		if err := watchSyncKey.Set(ctx, s.store, state); err != nil {
 			return err
 		}
-		return s.deps.Jobs.EnqueueTx(ctx, watchSyncTask{})
+		return s.jobs.RunSchedule(ctx, watchSyncName)
 	})
 	return state, err
 }
 
 // SyncWatchHistory replaces the stored play history with Jellyfin's, matching videos to files by path.
 // A Jellyfin failure is kept on the sync state for the storage page rather than retried.
-// One sync runs at a time: a scheduled and a manual sync that overlap run once.
 func (s *Service) SyncWatchHistory(ctx context.Context) error {
-	if !s.watchSync.TryLock() {
-		return nil
-	}
-	defer s.watchSync.Unlock()
 	state, err := s.claimWatchSync(ctx)
 	if err != nil {
 		return err
 	}
 	state.Running = false
 	if err := s.copyWatchHistory(ctx, state); err != nil {
-		if released := watchSyncKey.Set(context.WithoutCancel(ctx), s.deps.Store, state); released != nil {
+		if released := watchSyncKey.Set(context.WithoutCancel(ctx), s.store, state); released != nil {
 			slog.WarnContext(ctx, "library: couldn't mark the watch sync stopped", "error", released)
 		}
 		return err
@@ -505,30 +480,30 @@ func (s *Service) SyncWatchHistory(ctx context.Context) error {
 
 // claimWatchSync shows the sync as running, whether a person or the schedule started it.
 func (s *Service) claimWatchSync(ctx context.Context) (WatchSync, error) {
-	now := s.now().UTC()
+	now := s.clock.Now().UTC()
 	var state WatchSync
-	err := s.deps.DB.Write(ctx, func(ctx context.Context) error {
+	err := s.db.Write(ctx, func(ctx context.Context) error {
 		var err error
-		if state, err = watchSyncKey.GetTx(s.deps.DB.Conn(ctx)); err != nil {
+		if state, err = watchSyncKey.Get(ctx, s.store); err != nil {
 			return err
 		}
 		state.Running, state.StartedAt = true, &now
-		return watchSyncKey.SetTx(ctx, state)
+		return watchSyncKey.Set(ctx, s.store, state)
 	})
 	return state, err
 }
 
 func (s *Service) copyWatchHistory(ctx context.Context, state WatchSync) error {
-	plays, err := s.deps.Jellyfin.PlayHistory(ctx)
+	plays, err := s.jellyfin.PlayHistory(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return err
 		}
 		slog.WarnContext(ctx, "library: couldn't read Jellyfin's play history", "error", err)
 		state.Error = err.Error()
-		return watchSyncKey.Set(ctx, s.deps.Store, state)
+		return watchSyncKey.Set(ctx, s.store, state)
 	}
-	files, err := s.deps.Repo.filePaths(ctx)
+	files, err := s.repo.filePaths(ctx)
 	if err != nil {
 		return err
 	}
@@ -551,14 +526,14 @@ func (s *Service) copyWatchHistory(ctx context.Context, state WatchSync) error {
 			MediaFileID: id, UserID: p.User, Played: p.Played, PlayCount: p.PlayCount, LastPlayedAt: p.LastPlayedAt,
 		})
 	}
-	now := s.now().UTC()
+	now := s.clock.Now().UTC()
 	state.SyncedAt, state.Error = &now, ""
 	state.PlayedPaths, state.MatchedPaths = len(played), len(matched)
-	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		if err := replaceWatchHistory(s.deps.DB.Conn(ctx), slices.Collect(maps.Values(rows))); err != nil {
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		if err := replaceWatchHistory(s.db.Conn(ctx), slices.Collect(maps.Values(rows))); err != nil {
 			return err
 		}
-		return watchSyncKey.SetTx(ctx, state)
+		return watchSyncKey.Set(ctx, s.store, state)
 	})
 }
 

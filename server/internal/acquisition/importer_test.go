@@ -8,7 +8,6 @@ import (
 	"magpie/internal/acquisition/api"
 	"magpie/internal/acquisition/api/contracttest"
 	"magpie/internal/domain"
-	"magpie/internal/platform/db/dbtest"
 	"magpie/internal/platform/settings"
 )
 
@@ -21,23 +20,23 @@ const (
 
 func TestImporterPassesTheContract(t *testing.T) {
 	contracttest.RunImporter(t, func(t *testing.T) api.Importer {
-		return NewImporter(dbtest.Open(t, Migrations()))
+		return newQualityApp(t).Get[*Importer]()
 	})
 }
 
 func TestImportedFormatNamedLikeASyncedOneKeepsTheSyncedOne(t *testing.T) {
-	d := dbtest.Open(t, Migrations())
+	a := newQualityApp(t)
 	ctx := context.Background()
 	synced := CustomFormat{
 		ID: domain.NewID[api.CustomFormatID](), Name: syncedFormatName, TrashID: syncedTrashID,
 		Specs: []api.FormatSpec{{Kind: api.SpecReleaseTitle, Name: "x265", Value: "x265"}},
 	}
-	repo := NewQualityRepository(d)
-	if err := d.Write(ctx, func(ctx context.Context) error { return saveFormat(d.Conn(ctx), synced, time.Now()) }); err != nil {
+	repo := a.Get[*QualityRepository]()
+	if err := a.DB().Write(ctx, func(ctx context.Context) error { return saveFormat(a.DB().Conn(ctx), synced, a.Now()) }); err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := NewImporter(d).ImportCustomFormats(ctx, []api.ImportCustomFormat{{
+	got, err := a.Get[*Importer]().ImportCustomFormats(ctx, []api.ImportCustomFormat{{
 		Source: "radarr:customformat:9", Name: "X265 (hd)",
 		Specs: []api.FormatSpec{{Kind: api.SpecReleaseTitle, Name: "other", Value: "hevc"}},
 	}})
@@ -54,9 +53,9 @@ func TestImportedFormatNamedLikeASyncedOneKeepsTheSyncedOne(t *testing.T) {
 }
 
 func TestImportedProfileKeepsItsItemsCutoffAndScores(t *testing.T) {
-	d := dbtest.Open(t, Migrations())
+	a := newQualityApp(t)
 	ctx := context.Background()
-	importer := NewImporter(d)
+	importer := a.Get[*Importer]()
 	formats, err := importer.ImportCustomFormats(ctx, []api.ImportCustomFormat{{
 		Source: "sonarr:customformat:1", Name: "Remux",
 		Specs: []api.FormatSpec{{Kind: api.SpecQualityModifier, Name: "Remux", Value: "REMUX"}},
@@ -78,7 +77,7 @@ func TestImportedProfileKeepsItsItemsCutoffAndScores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p, err := NewQualityRepository(d).Profile(ctx, profiles["sonarr:qualityprofile:6"])
+	p, err := a.Get[*QualityRepository]().Profile(ctx, profiles["sonarr:qualityprofile:6"])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,9 +93,9 @@ func TestImportedProfileKeepsItsItemsCutoffAndScores(t *testing.T) {
 }
 
 func TestImportedDelayIsTheShortestUntaggedOne(t *testing.T) {
-	d := dbtest.Open(t, Migrations())
+	a := newQualityApp(t)
 	ctx := context.Background()
-	err := NewImporter(d).ImportDelayProfiles(ctx, []api.ImportDelayProfile{
+	err := a.Get[*Importer]().ImportDelayProfiles(ctx, []api.ImportDelayProfile{
 		{Source: "sonarr:delayprofile:1", Delay: migratedDelay},
 		{Source: "radarr:delayprofile:1", Delay: shorterDelay + time.Minute},
 		{Source: "radarr:delayprofile:2", Delay: shorterDelay - time.Minute, Tags: []string{"anime"}},
@@ -104,7 +103,7 @@ func TestImportedDelayIsTheShortestUntaggedOne(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := DefaultDelayKey.Get(ctx, settings.NewStore(d))
+	got, err := DefaultDelayKey.Get(ctx, a.Get[*settings.Store]())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,20 +113,20 @@ func TestImportedDelayIsTheShortestUntaggedOne(t *testing.T) {
 }
 
 func TestImportedBlocklistRowsAreStoredOnceAsPermanentMigratedEntries(t *testing.T) {
-	d := dbtest.Open(t, Migrations())
+	a := newQualityApp(t)
 	ctx := context.Background()
 	title := domain.NewID[domain.TitleID]()
 	rows := []api.ImportBlockedRelease{
-		{Source: "sonarr:blocklist:1", Title: title, InfoHash: "ABCDEF", ReleaseName: "Show.S01E01-GRP", Indexer: "Tracker", At: time.Now()},
-		{Source: "sonarr:blocklist:2", Title: title, ReleaseName: "Show.S01E02-GRP", Indexer: "Tracker", At: time.Now()},
+		{Source: "sonarr:blocklist:1", Title: title, InfoHash: "ABCDEF", ReleaseName: "Show.S01E01-GRP", Indexer: "Tracker", At: a.Now()},
+		{Source: "sonarr:blocklist:2", Title: title, ReleaseName: "Show.S01E02-GRP", Indexer: "Tracker", At: a.Now()},
 	}
-	importer := NewImporter(d)
+	importer := a.Get[*Importer]()
 	for range 2 {
 		if err := importer.ImportBlocklist(ctx, rows); err != nil {
 			t.Fatal(err)
 		}
 	}
-	entries, err := NewRepository(d).Blocklist(ctx, title)
+	entries, err := a.Get[*Repository]().Blocklist(ctx, title)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,115 +3,59 @@ package catalog
 import (
 	"context"
 
-	acquisitionapi "magpie/internal/acquisition/api"
 	libraryapi "magpie/internal/library/api"
 	platformapi "magpie/internal/platform/api"
-	"magpie/internal/platform/bus"
-	"magpie/internal/platform/jobs"
+	"magpie/internal/platform/settings"
 	requestsapi "magpie/internal/requests/api"
+
+	"github.com/bwees/gusset"
 )
 
-const (
-	handlerRequestApproved  = "catalog.add-title-on-request-approved"
-	handlerTmdbHealth       = "catalog.resume-refresh-on-tmdb-healthy"
-	handlerFolderFound      = "catalog.match-on-folder-found"
-	handlerProfileDeleted   = "catalog.reassign-titles-on-profile-deleted"
-	handlerFileDeleted      = "catalog.unmonitor-on-root-folder-removed"
-	handlerLastOwnerRemoved = "catalog.remove-on-last-owner-removed"
-)
+func (s *Service) RegisterHandlers(h *gusset.Handlers) {
+	h.Job(s.addTitle, gusset.HandlerOptions{Attempts: attempts, Timeout: titleTimeout})
+	h.Job(s.matchFound, gusset.HandlerOptions{Attempts: attempts, Timeout: titleTimeout, Workers: matchWorkers})
+	h.Job(s.refreshQueued, gusset.HandlerOptions{Attempts: attempts, Timeout: titleTimeout})
+	h.Job(s.removeQueued, gusset.HandlerOptions{Attempts: attempts})
 
-// newFileDeletedHandler unmonitors what a removed root folder held, so Magpie does not download it again.
-func newFileDeletedHandler(s *Service) bus.Handler {
-	return bus.Handler{
-		Name:       handlerFileDeleted,
-		EventTypes: []string{libraryapi.TypeFileDeleted},
-		Handle: func(ctx context.Context, ev bus.Event) error {
-			deleted, err := bus.Decode[libraryapi.FileDeleted](ev)
-			if err != nil || deleted.Reason != libraryapi.DeleteRootFolderRemoved {
-				return err
-			}
-			return s.UnmonitorFile(ctx, deleted)
-		},
-	}
+	refresh := gusset.HandlerOptions{Attempts: attempts, Timeout: refreshTimeout}
+	h.ScheduleFunc(settings.Every(s.settings, movieRefreshInterval), s.RefreshMovies, refresh)
+	h.ScheduleFunc(settings.Every(s.settings, continuingSeriesRefreshInterval), s.RefreshContinuingSeries, refresh)
+	h.ScheduleFunc(settings.Every(s.settings, endedSeriesRefreshInterval), s.RefreshEndedSeries, refresh)
+	h.ScheduleFunc(settings.Every(s.settings, releaseClockInterval), s.RunReleaseClock, gusset.HandlerOptions{Attempts: attempts})
+
+	h.Event(s.requestApproved)
+	h.Event(s.fileDeleted)
+	h.Event(s.serviceHealthChanged)
+	h.Event(s.ReplaceProfile)
+	h.Event(func(ctx context.Context, e libraryapi.FolderFound) error {
+		return s.jobs.Enqueue(ctx, MatchFolder{Found: e, Wait: matchRetryFirst})
+	})
+	h.Event(func(ctx context.Context, e requestsapi.LastOwnerRemoved) error {
+		return s.jobs.Enqueue(ctx, RemoveTitle{Title: e.Title})
+	})
 }
 
-// newFolderFoundHandler queues matching a folder a library scan found; the match calls TMDB.
-func newFolderFoundHandler(queue jobs.Enqueuer) bus.Handler {
-	return bus.Handler{
-		Name:       handlerFolderFound,
-		EventTypes: []string{libraryapi.TypeFolderFound},
-		Handle: func(ctx context.Context, ev bus.Event) error {
-			found, err := bus.Decode[libraryapi.FolderFound](ev)
-			if err != nil {
-				return err
-			}
-			return queue.EnqueueTx(ctx, newMatchFolderTask(found))
-		},
+// requestApproved monitors a tracked Title at once, or queues the TMDB fetch.
+func (s *Service) requestApproved(ctx context.Context, e requestsapi.RequestApproved) error {
+	handled, err := s.MonitorTracked(ctx, e)
+	if err != nil || handled {
+		return err
 	}
+	return s.jobs.Enqueue(ctx, AddTitle{Request: e})
 }
 
-// newRequestApprovedHandler monitors a tracked Title at once, or queues the TMDB fetch: handlers can't call
-// TMDB inside their transaction.
-func newRequestApprovedHandler(s *Service, queue jobs.Enqueuer) bus.Handler {
-	return bus.Handler{
-		Name:       handlerRequestApproved,
-		EventTypes: []string{requestsapi.TypeRequestApproved},
-		Handle: func(ctx context.Context, ev bus.Event) error {
-			req, err := bus.Decode[requestsapi.RequestApproved](ev)
-			if err != nil {
-				return err
-			}
-			handled, err := s.MonitorTracked(ctx, req)
-			if err != nil || handled {
-				return err
-			}
-			return queue.EnqueueTx(ctx, addTitleTask{Request: req, Retries: addTitleRetries})
-		},
+// fileDeleted unmonitors what a removed root folder held, so Magpie does not download it again.
+func (s *Service) fileDeleted(ctx context.Context, e libraryapi.FileDeleted) error {
+	if e.Reason != libraryapi.DeleteRootFolderRemoved {
+		return nil
 	}
+	return s.UnmonitorFile(ctx, e)
 }
 
-// newLastOwnerRemovedHandler queues the removal of a Title that no user keeps in their library. Removing
-// deletes cached images, which a handler can't do inside its transaction.
-func newLastOwnerRemovedHandler(queue jobs.Enqueuer) bus.Handler {
-	return bus.Handler{
-		Name:       handlerLastOwnerRemoved,
-		EventTypes: []string{requestsapi.TypeLastOwnerRemoved},
-		Handle: func(ctx context.Context, ev bus.Event) error {
-			removed, err := bus.Decode[requestsapi.LastOwnerRemoved](ev)
-			if err != nil {
-				return err
-			}
-			return queue.EnqueueTx(ctx, removeTitleTask{Title: removed.Title})
-		},
+// serviceHealthChanged resumes metadata refresh once the platform sees a working TMDB key.
+func (s *Service) serviceHealthChanged(ctx context.Context, e platformapi.ServiceHealthChanged) error {
+	if e.Service != platformapi.ServiceTMDB || !e.Healthy {
+		return nil
 	}
-}
-
-// newProfileDeletedHandler moves a deleted profile's titles to the profile Acquisition named in its place.
-func newProfileDeletedHandler(s *Service) bus.Handler {
-	return bus.Handler{
-		Name:       handlerProfileDeleted,
-		EventTypes: []string{acquisitionapi.TypeProfileDeleted},
-		Handle: func(ctx context.Context, ev bus.Event) error {
-			deleted, err := bus.Decode[acquisitionapi.ProfileDeleted](ev)
-			if err != nil {
-				return err
-			}
-			return s.ReplaceProfile(ctx, deleted)
-		},
-	}
-}
-
-// newTmdbHealthHandler resumes metadata refresh once the platform sees a working TMDB key.
-func newTmdbHealthHandler(s *Service) bus.Handler {
-	return bus.Handler{
-		Name:       handlerTmdbHealth,
-		EventTypes: []string{platformapi.TypeServiceHealthChanged},
-		Handle: func(ctx context.Context, ev bus.Event) error {
-			health, err := bus.Decode[platformapi.ServiceHealthChanged](ev)
-			if err != nil || health.Service != platformapi.ServiceTMDB || !health.Healthy {
-				return err
-			}
-			return s.ResumeRefresh(ctx)
-		},
-	}
+	return s.ResumeRefresh(ctx)
 }

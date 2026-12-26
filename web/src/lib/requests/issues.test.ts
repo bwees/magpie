@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'svelte-sonner';
 import type {
+	ImportResponse,
 	IssueCommentResponse,
 	IssueListResponse,
 	IssueResponse,
@@ -9,7 +10,8 @@ import type {
 } from '$lib/sdk';
 import { LoadStatus } from '$lib/load-status';
 import { FakeLive, settle } from '$lib/live/fake-live';
-import { issue } from '$lib/testing/fixtures';
+import { ImportStatus, MediaKind } from '$lib/library/library';
+import { AT, issue } from '$lib/testing/fixtures';
 import type { IssuesApi } from './issues-api';
 import { IssueFix } from './issue-fix.svelte';
 import { IssuesTab } from './issues-tab.svelte';
@@ -23,7 +25,7 @@ import {
 	IssueStatus,
 	issueSubject,
 	resolvedByPerson,
-	waitingImportOf
+	waitingImportFor
 } from './issues';
 import { ReportIssue, WHOLE_TITLE, episodeOptions } from './report-issue.svelte';
 
@@ -35,25 +37,39 @@ const BOB = { id: 'U2', admin: false };
 const WAITING_DOWNLOAD = 'D1';
 const HTTP_CONFLICT = 409;
 
-function problem(
-	status: number,
-	data: { type: string; detail?: string; instance?: string }
-): Error {
+function problem(status: number, data: { code: string; detail?: string }): Error {
 	return Object.assign(new Error('problem'), { status, data });
 }
 
 const importWaiting = () =>
 	problem(HTTP_CONFLICT, {
-		type: IssueProblem.IMPORT_WAITING,
-		detail: 'Show.S01E02.WEB-DL is waiting for its files to be mapped',
-		instance: `/api/library/imports/${WAITING_DOWNLOAD}`
+		code: IssueProblem.IMPORT_WAITING,
+		detail: 'Show.S01E02.WEB-DL is waiting for its files to be mapped'
 	});
+
+function waitingImport(overrides: Partial<ImportResponse> = {}): ImportResponse {
+	return {
+		download: WAITING_DOWNLOAD,
+		title: issue().titleId,
+		titleName: 'Severance',
+		releaseName: 'Show.S01E02.WEB-DL',
+		kind: MediaKind.SERIES,
+		status: ImportStatus.MANUAL,
+		reason: '',
+		attempts: 1,
+		episodes: [],
+		files: [],
+		updatedAt: AT,
+		...overrides
+	};
+}
 
 class FakeIssues implements IssuesApi {
 	rows: IssueResponse[] = [issue()];
 	comments: IssueCommentResponse[] = [];
 	acts: { id: string; action: IssueAction; waitingRemoved?: boolean }[] = [];
 	removed: string[] = [];
+	waiting = [waitingImport()];
 	reported: ReportIssueRequest[] = [];
 	actResult: (waitingRemoved?: boolean) => Promise<void> = async () => {};
 	removeResult: () => Promise<void> = async () => {};
@@ -65,7 +81,7 @@ class FakeIssues implements IssuesApi {
 
 	async thread(id: string): Promise<IssueThreadResponse> {
 		const found = this.rows.find((row) => row.id === id);
-		if (!found) throw problem(404, { type: 'urn:magpie:problem:issue-not-found' });
+		if (!found) throw problem(404, { code: 'issue_not_found' });
 		return { issue: found, comments: this.comments };
 	}
 
@@ -95,6 +111,10 @@ class FakeIssues implements IssuesApi {
 		return issue({ id, status: IssueStatus.RESOLVED });
 	}
 
+	async waitingImports(): Promise<ImportResponse[]> {
+		return this.waiting;
+	}
+
 	async removeWaitingImport(downloadId: string): Promise<unknown> {
 		await this.removeResult();
 		this.removed.push(downloadId);
@@ -120,14 +140,17 @@ describe('issue helpers', () => {
 		expect(issueSubject(issue({ titleName: '', episode: undefined }))).toBe('Removed title');
 	});
 
-	it('reads the waiting download from an import-waiting problem only', () => {
-		expect(waitingImportOf(importWaiting())).toEqual({
-			downloadId: WAITING_DOWNLOAD,
-			message: 'Show.S01E02.WEB-DL is waiting for its files to be mapped'
-		});
-		expect(
-			waitingImportOf(problem(HTTP_CONFLICT, { type: 'urn:magpie:problem:issue-status' }))
-		).toBe(undefined);
+	it('finds the import that waits for the title and the episode of an issue', () => {
+		const episode = (id: string) => ({ id, name: '', season: 1, number: 1 });
+		const otherTitle = waitingImport({ title: 'other' });
+		const otherEpisode = waitingImport({ episodes: [episode('other')] });
+		const sameEpisode = waitingImport({ episodes: [episode(issue().episode?.id ?? '')] });
+		const unknownEpisodes = waitingImport();
+
+		expect(waitingImportFor(issue(), [otherTitle, otherEpisode])).toBeUndefined();
+		expect(waitingImportFor(issue(), [otherEpisode, sameEpisode])).toBe(sameEpisode);
+		expect(waitingImportFor(issue(), [otherEpisode, unknownEpisodes])).toBe(unknownEpisodes);
+		expect(waitingImportFor(issue({ episode: undefined }), [otherEpisode])).toBe(otherEpisode);
 	});
 
 	it('tells a person from the fix or a removed title', () => {
@@ -161,9 +184,23 @@ describe('IssueFix', () => {
 
 		expect(await fix.run('I1', 'Severance', IssueAction.REGRAB)).toBe(false);
 
-		expect(fix.held?.download.downloadId).toBe(WAITING_DOWNLOAD);
+		expect(fix.held?.download.download).toBe(WAITING_DOWNLOAD);
 		expect(fix.releasePath).toBe(IMPORTS_PATH);
 		expect(toast.error).not.toHaveBeenCalled();
+	});
+
+	it('shows the problem when the import does not wait any more', async () => {
+		const api = new FakeIssues();
+		api.waiting = [];
+		api.actResult = async () => {
+			throw importWaiting();
+		};
+		const fix = new IssueFix(async () => {}, api);
+
+		await fix.run('I1', 'Severance', IssueAction.REGRAB);
+
+		expect(fix.held).toBeUndefined();
+		expect(toast.error).toHaveBeenCalledOnce();
 	});
 
 	it('removes the waiting download, then re-grabs past it', async () => {
@@ -189,7 +226,7 @@ describe('IssueFix', () => {
 			if (!waitingRemoved) throw importWaiting();
 		};
 		api.removeResult = async () => {
-			throw problem(HTTP_CONFLICT, { type: 'urn:magpie:problem:import-not-stopped' });
+			throw problem(HTTP_CONFLICT, { code: 'import_not_stopped' });
 		};
 		const fix = new IssueFix(async () => {}, api);
 		await fix.run('I1', 'Severance', IssueAction.REGRAB);
@@ -206,7 +243,7 @@ describe('IssueFix', () => {
 			throw importWaiting();
 		};
 		api.removeResult = async () => {
-			throw problem(500, { type: 'urn:magpie:problem:internal' });
+			throw problem(500, { code: 'internal' });
 		};
 		const fix = new IssueFix(async () => {}, api);
 		await fix.run('I1', 'Severance', IssueAction.REGRAB);

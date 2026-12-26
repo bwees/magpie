@@ -12,6 +12,7 @@ import (
 	"magpie/internal/domain"
 	"magpie/internal/platform/parse"
 
+	"github.com/bwees/gusset/apperr"
 	"github.com/dlclark/regexp2/v2"
 )
 
@@ -45,7 +46,10 @@ const (
 	ReleaseTypeSeasonPack    ReleaseType = "SEASON_PACK"
 )
 
-var ErrInvalidFormat = errors.New("acquisition: invalid custom format")
+var (
+	ErrInvalidFormat  = apperr.New(apperr.KindInvalid, "invalid_custom_format", "the custom format is not valid")
+	ErrFormatNotFound = apperr.New(apperr.KindNotFound, "custom_format_not_found", "no such custom format")
+)
 
 // CustomFormat is a stored custom format. TrashScores holds TRaSH's score per score set for a format
 // linked to TRaSH by TrashID.
@@ -103,7 +107,7 @@ func CompileFormat(f CustomFormat) (CompiledFormat, error) {
 	for _, spec := range f.Specs {
 		c, err := compileSpec(spec)
 		if err != nil {
-			return CompiledFormat{}, fmt.Errorf("%w: %s: spec %q: %w", ErrInvalidFormat, f.Name, spec.Name, err)
+			return CompiledFormat{}, ErrInvalidFormat.With("%s: spec %q: %s", f.Name, spec.Name, err)
 		}
 		compiled.specs = append(compiled.specs, c)
 	}

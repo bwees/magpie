@@ -38,8 +38,8 @@ func (f *importFixture) importMP4With(t *testing.T, content string, streams []ap
 	if err := f.files.WriteFile(source, []byte(content)); err != nil {
 		t.Fatal(err)
 	}
-	f.prober.Set(source, api.MediaInfo{Container: "mov,mp4", Duration: movieRuntime, Streams: streams})
-	f.deliver(t, f.movieDownload(acquisitionapi.DontSeed, rel))
+	f.prober.Set(source, api.MediaInfo{Container: "mov,mp4", Duration: domain.Duration(movieRuntime), Streams: streams})
+	f.app.Deliver(t, f.movieDownload(acquisitionapi.DontSeed, rel))
 	events := f.imported(t)
 	file, err := f.repo.File(context.Background(), events[len(events)-1].MediaFile)
 	if err != nil {
@@ -66,7 +66,7 @@ func (f *importFixture) stage(t *testing.T, file api.MediaFile) transcodeapi.Tra
 	}
 	streams := movieStreams()
 	streams[0].Codec = transcodeapi.VideoCodecHEVC
-	f.prober.Set(staged, api.MediaInfo{Container: "matroska,webm", Duration: movieRuntime + 200*time.Millisecond, Streams: streams})
+	f.prober.Set(staged, api.MediaInfo{Container: "matroska,webm", Duration: domain.Duration(movieRuntime + 200*time.Millisecond), Streams: streams})
 	sum, err := f.hasher.SHA256(staged)
 	if err != nil {
 		t.Fatal(err)
@@ -77,31 +77,9 @@ func (f *importFixture) stage(t *testing.T, file api.MediaFile) transcodeapi.Tra
 	}
 }
 
-// verify hands TranscodeVerified to Library's handler and runs the swap it queued.
-func (f *importFixture) verify(t *testing.T, v transcodeapi.TranscodeVerified) {
-	t.Helper()
-	ctx := context.Background()
-	if err := library.Handle(ctx, f.db, library.NewTranscodeVerifiedHandler(f.service), v); err != nil {
-		t.Fatal(err)
-	}
-	for _, task := range f.queue.drain() {
-		ran, err := library.RunSwapTask(ctx, f.service, task)
-		if !ran {
-			t.Fatalf("unexpected task %T", task)
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 func (f *importFixture) rejections(t *testing.T) []api.TranscodeSwapRejected {
 	t.Helper()
-	var out []api.TranscodeSwapRejected
-	for _, ev := range f.events.ofType(api.TypeTranscodeSwapRejected) {
-		out = append(out, payload[api.TranscodeSwapRejected](t, ev))
-	}
-	return out
+	return f.app.Events[api.TranscodeSwapRejected]()
 }
 
 // Seed library #9.
@@ -110,7 +88,7 @@ func TestAVerifiedTranscodeIsSwappedIn(t *testing.T) {
 	file := f.importMP4(t, "h264 original")
 	v := f.stage(t, file)
 
-	f.verify(t, v)
+	f.app.Deliver(t, v)
 
 	got, err := f.repo.File(context.Background(), file.ID)
 	if err != nil {
@@ -125,10 +103,7 @@ func TestAVerifiedTranscodeIsSwappedIn(t *testing.T) {
 	if got.MediaInfo.Streams[0].Codec != transcodeapi.VideoCodecHEVC {
 		t.Fatalf("media info = %+v, want the transcode's", got.MediaInfo)
 	}
-	var transcoded []api.FileTranscoded
-	for _, ev := range f.events.ofType(api.TypeFileTranscoded) {
-		transcoded = append(transcoded, payload[api.FileTranscoded](t, ev))
-	}
+	transcoded := f.app.Events[api.FileTranscoded]()
 	if len(transcoded) != 1 || transcoded[0].Path != got.Path || transcoded[0].OldSize != file.Size || transcoded[0].NewSize != got.Size {
 		t.Fatalf("FileTranscoded = %+v", transcoded)
 	}
@@ -140,9 +115,9 @@ func TestAVerifiedTranscodeIsSwappedIn(t *testing.T) {
 		t.Fatalf("ETag after the swap = %q, %v; want a new one", source.ETag, err)
 	}
 
-	f.verify(t, v)
-	if n := len(f.events.ofType(api.TypeFileTranscoded)) + len(f.rejections(t)); n != 1 {
-		t.Fatalf("a redelivered TranscodeVerified published %d more events, want none", n-1)
+	f.app.Deliver(t, v)
+	if n := len(f.app.Events[api.FileTranscoded]()) + len(f.rejections(t)); n != 1 {
+		t.Fatalf("a second swap published %d more events, want none", n-1)
 	}
 }
 
@@ -155,7 +130,7 @@ func TestATranscodeOfAChangedFileIsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	f.verify(t, v)
+	f.app.Deliver(t, v)
 
 	if got := f.rejections(t); len(got) != 1 || got[0].Reason != api.SwapSourceChanged || got[0].Job != v.Job {
 		t.Fatalf("rejections = %+v, want SOURCE_CHANGED", got)
@@ -176,7 +151,7 @@ func TestATranscodeIsSwappedInAfterTheLibraryIsRemounted(t *testing.T) {
 	v := f.stage(t, file)
 	f.files.Remount("/data", remountedDevice)
 
-	f.verify(t, v)
+	f.app.Deliver(t, v)
 
 	if got := f.rejections(t); len(got) != 0 {
 		t.Fatalf("rejections = %+v, want none", got)
@@ -193,7 +168,7 @@ func TestATranscodeWithTheWrongHashIsRejected(t *testing.T) {
 	v := f.stage(t, file)
 	v.SHA256 = strings.Repeat("0", len(v.SHA256))
 
-	f.verify(t, v)
+	f.app.Deliver(t, v)
 
 	if got := f.rejections(t); len(got) != 1 || got[0].Reason != api.SwapHashMismatch {
 		t.Fatalf("rejections = %+v, want HASH_MISMATCH", got)
@@ -209,7 +184,7 @@ func TestATranscodeMissingAStreamIsRejected(t *testing.T) {
 	v := f.stage(t, file)
 	v.Stats.DroppedSubs = []int{2}
 
-	f.verify(t, v)
+	f.app.Deliver(t, v)
 
 	if got := f.rejections(t); len(got) != 1 || got[0].Reason != api.SwapProbeFailed || got[0].Detail == "" {
 		t.Fatalf("rejections = %+v, want PROBE_FAILED with a detail", got)
@@ -222,7 +197,7 @@ func TestATranscodeThatDropsTheCoverArtIsSwappedIn(t *testing.T) {
 	file := f.importMP4With(t, "h264 original", append(movieStreams(), cover))
 	v := f.stage(t, file)
 
-	f.verify(t, v)
+	f.app.Deliver(t, v)
 
 	if got := f.rejections(t); len(got) != 0 {
 		t.Fatalf("rejections = %+v, want none", got)
@@ -238,7 +213,7 @@ func TestATranscodeOfADeletedFileIsRejected(t *testing.T) {
 	v := f.stage(t, file)
 	v.MediaFile = domain.NewID[domain.MediaFileID]()
 
-	f.verify(t, v)
+	f.app.Deliver(t, v)
 
 	if got := f.rejections(t); len(got) != 1 || got[0].Reason != api.SwapFileGone {
 		t.Fatalf("rejections = %+v, want FILE_GONE", got)

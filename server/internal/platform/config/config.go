@@ -1,4 +1,5 @@
-// Package config reads the bootstrap environment. Everything else is a setting stored in SQLite.
+// Package config has the values that the operator sets before the start. Everything else is a setting stored
+// in SQLite.
 package config
 
 import (
@@ -7,114 +8,64 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 
-	"go.uber.org/fx"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/session"
+	"github.com/bwees/gusset/web"
 )
 
 const (
-	EnvPort    = "MAGPIE_PORT"
-	EnvDataDir = "MAGPIE_DATA_DIR"
-	EnvBaseURL = "MAGPIE_BASE_URL"
-	EnvWebDir  = "MAGPIE_WEB_DIR"
-
-	EnvAgentSecret       = "MAGPIE_AGENT_SECRET"
-	MinAgentSecretLength = 32
-
-	DefaultPort    = 3000
 	DefaultDataDir = "/data"
+	envDataDir     = "MAGPIE_DATA_DIR"
 
-	minPort        = 1
-	maxPort        = 65535
 	dataDirPerm    = 0o750
 	writeProbeName = ".magpie-write-check-*"
 )
 
 var (
-	ErrInvalidPort        = errors.New("port must be a number from 1 to 65535")
-	ErrDataDirNotWritable = errors.New("data dir is not a writable directory")
-	ErrInvalidBaseURL     = errors.New("base URL must be an absolute http(s) URL")
-	ErrNetworkFilesystem  = errors.New("data dir is on a network filesystem; SQLite needs local disk")
-	ErrAgentSecretMissing = errors.New("agent secret is required")
-	ErrAgentSecretShort   = fmt.Errorf("agent secret must be at least %d characters", MinAgentSecretLength)
+	ErrDataDirNotWritable = errors.New("the data dir is not a writable directory")
+	ErrNetworkFilesystem  = errors.New("the data dir is on a network filesystem; SQLite needs local disk")
 )
 
-var baseURLSchemes = map[string]bool{"http": true, "https": true}
-
-// Env is the validated bootstrap environment.
-type Env struct {
-	Port    int
-	DataDir string
-	// BaseURL is nil when MAGPIE_BASE_URL is unset.
-	BaseURL *url.URL
+type Config struct {
+	Port    uint16 `env:"MAGPIE_PORT" envDefault:"3000"`
+	DataDir string `env:"MAGPIE_DATA_DIR" envDefault:"/data"`
+	// BaseURL is the public address of the server, for links. It has no host when it is not set.
+	BaseURL url.URL `env:"MAGPIE_BASE_URL"`
 	// WebDir is the built SPA to serve. Empty in development, where Vite serves it.
-	WebDir string
-	// AgentSecret is the shared secret transcode agents present. Load requires it; an Env built in a test
-	// may leave it empty, which refuses every agent.
-	AgentSecret string
+	WebDir string `env:"MAGPIE_WEB_DIR"`
+	// AgentSecret is the shared secret that transcode agents present.
+	AgentSecret gusset.Secret  `env:"MAGPIE_AGENT_SECRET,required" minLength:"32"`
+	Web         web.Config     `envPrefix:"MAGPIE_"`
+	Session     session.Config `envPrefix:"MAGPIE_SESSION_"`
 }
 
-var Module = fx.Module("config", fx.Provide(Load))
-
-// Load reads and validates the process environment, creating the data dir if needed.
-func Load() (Env, error) {
-	return Parse(os.Getenv)
+func (c Config) Validate() error {
+	if u := c.BaseURL; u != (url.URL{}) && (u.Host == "" || u.Scheme != "http" && u.Scheme != "https") {
+		return errors.New("MAGPIE_BASE_URL must be an absolute http(s) URL")
+	}
+	return nil
 }
 
-// Parse validates the environment returned by getenv and reports every invalid variable at once.
-func Parse(getenv func(string) string) (Env, error) {
-	port, portErr := parsePort(getenv(EnvPort))
-	dataDir, dataDirErr := prepareDataDir(getenv(EnvDataDir))
-	baseURL, baseURLErr := parseBaseURL(getenv(EnvBaseURL))
-	agentSecret, agentSecretErr := parseAgentSecret(getenv(EnvAgentSecret))
-
-	if err := errors.Join(portErr, dataDirErr, baseURLErr, agentSecretErr); err != nil {
-		return Env{}, err
+// DataDir is the data dir for main, which needs it before gusset reads the configuration.
+func DataDir() string {
+	if dir := os.Getenv(envDataDir); dir != "" {
+		return dir
 	}
-
-	return Env{
-		Port:        port,
-		DataDir:     dataDir,
-		BaseURL:     baseURL,
-		WebDir:      getenv(EnvWebDir),
-		AgentSecret: agentSecret,
-	}, nil
+	return DefaultDataDir
 }
 
-func parseAgentSecret(raw string) (string, error) {
-	if raw == "" {
-		return "", fmt.Errorf("%s: %w", EnvAgentSecret, ErrAgentSecretMissing)
-	}
-	if len(raw) < MinAgentSecretLength {
-		return "", fmt.Errorf("%s: %w", EnvAgentSecret, ErrAgentSecretShort)
-	}
-	return raw, nil
-}
-
-func parsePort(raw string) (int, error) {
-	if raw == "" {
-		return DefaultPort, nil
-	}
-	port, err := strconv.Atoi(raw)
-	if err != nil || port < minPort || port > maxPort {
-		return 0, fmt.Errorf("%s=%q: %w", EnvPort, raw, ErrInvalidPort)
-	}
-	return port, nil
-}
-
-func prepareDataDir(raw string) (string, error) {
-	if raw == "" {
-		raw = DefaultDataDir
-	}
-	dir, err := filepath.Abs(raw)
+// PrepareDataDir creates the data dir if needed, and refuses one that SQLite cannot use.
+func (c Config) PrepareDataDir() (string, error) {
+	dir, err := filepath.Abs(c.DataDir)
 	if err != nil {
-		return "", fmt.Errorf("%s=%q: %w: %w", EnvDataDir, raw, ErrDataDirNotWritable, err)
+		return "", fmt.Errorf("%w: %w", ErrDataDirNotWritable, err)
 	}
 	if err := ensureWritableDir(dir); err != nil {
-		return "", fmt.Errorf("%s=%q: %w: %w", EnvDataDir, dir, ErrDataDirNotWritable, err)
+		return "", fmt.Errorf("%q: %w: %w", dir, ErrDataDirNotWritable, err)
 	}
 	if err := ensureLocalFilesystem(dir); err != nil {
-		return "", fmt.Errorf("%s=%q: %w", EnvDataDir, dir, err)
+		return "", fmt.Errorf("%q: %w", dir, err)
 	}
 	return dir, nil
 }
@@ -128,15 +79,4 @@ func ensureWritableDir(dir string) error {
 		return err
 	}
 	return errors.Join(probe.Close(), os.Remove(probe.Name()))
-}
-
-func parseBaseURL(raw string) (*url.URL, error) {
-	if raw == "" {
-		return nil, nil
-	}
-	u, err := url.Parse(raw)
-	if err != nil || !u.IsAbs() || u.Host == "" || !baseURLSchemes[u.Scheme] {
-		return nil, fmt.Errorf("%s=%q: %w", EnvBaseURL, raw, ErrInvalidBaseURL)
-	}
-	return u, nil
 }

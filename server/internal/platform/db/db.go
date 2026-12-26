@@ -9,24 +9,25 @@ import (
 	"fmt"
 	"log"
 	"net/url"
-	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 
 	"magpie/internal/platform/config"
-	"magpie/internal/platform/owner"
 
+	"github.com/bwees/gusset"
 	"github.com/ncruces/go-sqlite3"
 	"github.com/ncruces/go-sqlite3/gormlite"
-	"go.uber.org/fx"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 )
 
 const (
 	FileName = "magpie.db"
 
+	driverName      = "sqlite3"
 	fileScheme      = "file"
 	dsnTxLock       = "_txlock"
 	dsnTimeFormat   = "_timefmt"
@@ -54,135 +55,83 @@ var readerPragmas = []string{
 	"busy_timeout(5000)",
 }
 
-var ErrNotInWrite = errors.New("db: no write transaction in the context")
-
 // DB is the single writer connection plus a read-only pool. Every write goes through Write.
 type DB struct {
-	writer *gorm.DB
-	reader *gorm.DB
-	path   string
-	// writeTurn has one slot, held while a Write runs. A channel, unlike a mutex, lets a waiting
-	// Write give up when its ctx ends.
-	writeTurn chan struct{}
+	writer, reader *sql.DB
+	// orm opens the file on its first use, because a command such as openapi has no file. It is on the read-only
+	// pool: GORM sends a query when it opens, and a transaction can hold the one writer connection then.
+	orm        func() *gorm.DB
+	path       string
+	migrations []MigrationSet
 }
 
-func newDB(writer *gorm.DB, path string) *DB {
-	return &DB{writer: writer, path: path, writeTurn: make(chan struct{}, 1)}
-}
-
-var Module = fx.Module("db",
-	fx.Provide(New),
-	ProvideMigrations(owner.Platform, platformMigrations()),
-	// Migrations must run at startup even before any context asks for the database.
-	fx.Invoke(func(*DB) {}),
-)
-
-type Params struct {
-	fx.In
-
-	Lifecycle  fx.Lifecycle
-	Env        config.Env
-	Migrations []MigrationSet `group:"migrations"`
-}
-
-// New applies a staged restore, migrates every owner's schema and closes the pools when the app stops.
-func New(p Params) (*DB, error) {
-	d, err := Open(context.Background(), filepath.Join(p.Env.DataDir, FileName), BackupDir(p.Env.DataDir), p.Migrations)
+// OpenWriter returns the one connection that writes. gusset runs its transactions and its jobs on it.
+func OpenWriter(c config.Config) (*sql.DB, error) {
+	dir, err := c.PrepareDataDir()
 	if err != nil {
 		return nil, err
 	}
-	p.Lifecycle.Append(fx.StopHook(d.Close))
-	return d, nil
-}
-
-// Open prepares the database at path: it swaps in a staged restore, backs up into backupDir when
-// migrations are pending, runs them in owner order and opens the reader pool.
-func Open(ctx context.Context, path, backupDir string, sets []MigrationSet) (*DB, error) {
-	if err := applyStagedRestore(ctx, path, backupDir); err != nil {
-		return nil, fmt.Errorf("restoring %s: %w", path, err)
-	}
-
-	_, statErr := os.Stat(path)
-	existed := statErr == nil
-
-	writer, err := openGorm(writerDSN(path))
-	if err != nil {
-		return nil, fmt.Errorf("opening %s: %w", path, err)
-	}
-	writerSQL, err := writer.DB()
+	writer, err := sql.Open(driverName, writerDSN(filepath.Join(dir, FileName)))
 	if err != nil {
 		return nil, err
 	}
-	writerSQL.SetMaxOpenConns(1)
+	writer.SetMaxOpenConns(1)
+	return writer, nil
+}
 
-	d := newDB(writer, path)
-	if err := d.migrate(ctx, sets, existed, backupDir); err != nil {
-		return nil, errors.Join(fmt.Errorf("migrating %s: %w", path, err), closeGorm(writer))
+// New adds the read-only pool to the writer.
+func New(writer *sql.DB, c config.Config, migrations []MigrationSet) (*DB, error) {
+	dir, err := filepath.Abs(c.DataDir)
+	if err != nil {
+		return nil, err
 	}
+	path := filepath.Join(dir, FileName)
+	reader, err := sql.Open(driverName, readerDSN(path))
+	if err != nil {
+		return nil, err
+	}
+	reader.SetMaxOpenConns(runtime.GOMAXPROCS(0) * readersPerProc)
+	return &DB{writer: writer, reader: reader, orm: lazyGorm(reader), path: path, migrations: migrations}, nil
+}
 
-	d.reader, err = openGorm(readerDSN(path))
+// Open opens and migrates the database in a data dir without the application.
+func Open(ctx context.Context, dataDir string, migrations ...MigrationSet) (*DB, error) {
+	c := config.Config{DataDir: dataDir}
+	writer, err := OpenWriter(c)
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("opening reader pool: %w", err), closeGorm(writer))
+		return nil, err
 	}
-	readerSQL, err := d.reader.DB()
+	d, err := New(writer, c, migrations)
 	if err != nil {
-		return nil, errors.Join(err, closeGorm(writer))
+		return nil, errors.Join(err, writer.Close())
 	}
-	readerSQL.SetMaxOpenConns(runtime.GOMAXPROCS(0) * readersPerProc)
+	if err := d.Migrate(ctx); err != nil {
+		return nil, errors.Join(err, d.Close())
+	}
 	return d, nil
 }
 
-func (d *DB) Close() error {
-	return errors.Join(closeGorm(d.reader), closeGorm(d.writer))
-}
+func (d *DB) Close() error { return errors.Join(d.reader.Close(), d.writer.Close()) }
 
-// Conn returns the write transaction in ctx, or the read-only pool. Keep reads short and never hold one
-// across network I/O.
+// Conn returns the transaction in ctx, or the read-only pool. Keep reads short and never hold one across
+// network I/O.
 func (d *DB) Conn(ctx context.Context) *gorm.DB {
-	if transactionFrom(ctx) != nil {
-		return Tx(ctx)
+	conn := d.orm().WithContext(ctx)
+	if tx := gusset.CurrentTx(ctx); tx != nil {
+		conn.Statement.ConnPool = tx
 	}
-	return d.reader.WithContext(ctx)
+	return conn
 }
 
-// Write runs fn in an immediate transaction on the writer. The ctx of fn carries the transaction, so every
-// Conn that gets it reads and writes in the transaction. A Write inside a Write joins it. Hooks registered
-// with AfterCommit run after a successful commit and before the next write starts, so they see commits in
-// order. A Write still waiting for its turn when ctx ends returns ctx's error.
+// Write runs fn in a transaction. The ctx of fn carries the transaction, so every Conn that gets it reads and
+// writes in the transaction. A Write inside a Write joins it. A Write that waits for its turn when ctx ends
+// returns ctx's error.
 func (d *DB) Write(ctx context.Context, fn func(ctx context.Context) error) error {
-	if transactionFrom(ctx) != nil {
-		return fn(ctx)
-	}
-	select {
-	case d.writeTurn <- struct{}{}:
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	defer func() { <-d.writeTurn }()
-
-	tx := &transaction{}
-	err := d.writer.WithContext(ctx).Transaction(func(conn *gorm.DB) error {
-		tx.conn = conn
-		return fn(context.WithValue(ctx, transactionKey{}, tx))
-	})
-	if err != nil {
-		return err
-	}
-	for _, hook := range tx.afterCommit {
-		hook()
-	}
-	return nil
-}
-
-// WriterSQL is the writer connection for libraries that need database/sql, such as backlite.
-func (d *DB) WriterSQL() (*sql.DB, error) {
-	return d.writer.DB()
+	return gusset.Tx(ctx, d.writer, fn)
 }
 
 // Path is the database file.
-func (d *DB) Path() string {
-	return d.path
-}
+func (d *DB) Path() string { return d.path }
 
 var gormLogger = logger.New(log.Default(), logger.Config{
 	SlowThreshold:             slowQueryThreshold,
@@ -200,19 +149,16 @@ func init() {
 	})
 }
 
-func openGorm(dsn string) (*gorm.DB, error) {
-	return gorm.Open(gormlite.Open(dsn), &gorm.Config{Logger: gormLogger})
-}
-
-func closeGorm(gdb *gorm.DB) error {
-	if gdb == nil {
-		return nil
-	}
-	sqlDB, err := gdb.DB()
-	if err != nil {
-		return err
-	}
-	return sqlDB.Close()
+func lazyGorm(pool *sql.DB) func() *gorm.DB {
+	return sync.OnceValue(func() *gorm.DB {
+		orm, err := gorm.Open(gormlite.OpenDB(pool), &gorm.Config{Logger: gormLogger, SkipDefaultTransaction: true})
+		if err != nil {
+			// GORM returns no statement with an error, and each query needs one to report the error.
+			orm.Statement = &gorm.Statement{DB: orm, ConnPool: pool, Clauses: map[string]clause.Clause{}}
+			_ = orm.AddError(fmt.Errorf("open the database: %w", err))
+		}
+		return orm
+	})
 }
 
 func writerDSN(path string) string {

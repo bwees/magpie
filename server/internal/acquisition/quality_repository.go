@@ -12,6 +12,7 @@ import (
 	"magpie/internal/domain"
 	"magpie/internal/platform/db"
 	"magpie/internal/platform/parse"
+	"magpie/internal/platform/settings"
 
 	"gorm.io/gorm"
 )
@@ -98,11 +99,12 @@ type scoredFormat struct {
 
 // QualityRepository stores qualities, profiles, custom formats and the TRaSH guide profiles.
 type QualityRepository struct {
-	db *db.DB
+	db    *db.DB
+	store *settings.Store
 }
 
-func NewQualityRepository(d *db.DB) *QualityRepository {
-	return &QualityRepository{db: d}
+func NewQualityRepository(d *db.DB, store *settings.Store) *QualityRepository {
+	return &QualityRepository{db: d, store: store}
 }
 
 // Profile implements api.Reader.
@@ -131,7 +133,7 @@ func (r *QualityRepository) Profiles(ctx context.Context) ([]api.ProfileSummary,
 
 // DefaultProfile implements api.Reader.
 func (r *QualityRepository) DefaultProfile(ctx context.Context) (domain.ProfileID, error) {
-	return DefaultProfileKey.GetTx(r.db.Conn(ctx))
+	return DefaultProfileKey.Get(ctx, r.store)
 }
 
 // ScoringProfile loads a profile with every custom format compiled, ready for Evaluate.
@@ -139,13 +141,10 @@ func (r *QualityRepository) ScoringProfile(ctx context.Context, id domain.Profil
 	return loadScoringProfile(r.db.Conn(ctx), id)
 }
 
-// TitleProfile is the profile a title is searched and scored under.
+// TitleProfile is the profile a title is searched and scored under: the default profile for a title without
+// one, or whose profile is gone.
 func (r *QualityRepository) TitleProfile(ctx context.Context, title catalogapi.Title) (ScoringProfile, error) {
-	return loadTitleProfile(ctx, r.db.Conn(ctx), title)
-}
-
-// loadTitleProfile falls back to the default profile for a title without one, or whose profile is gone.
-func loadTitleProfile(ctx context.Context, conn *gorm.DB, title catalogapi.Title) (ScoringProfile, error) {
+	conn := r.db.Conn(ctx)
 	if title.Profile != "" {
 		profile, err := loadScoringProfile(conn, title.Profile)
 		if !errors.Is(err, api.ErrNotFound) {
@@ -153,13 +152,13 @@ func loadTitleProfile(ctx context.Context, conn *gorm.DB, title catalogapi.Title
 		}
 		slog.WarnContext(ctx, "the title's quality profile is gone; using the default profile", "title", title.ID, "profile", title.Profile)
 	}
-	fallback, err := DefaultProfileKey.GetTx(conn)
+	fallback, err := DefaultProfileKey.Get(ctx, r.store)
 	if err != nil {
 		return ScoringProfile{}, err
 	}
 	profile, err := loadScoringProfile(conn, fallback)
 	if errors.Is(err, api.ErrNotFound) {
-		return ScoringProfile{}, fmt.Errorf("%w: title %s has neither its profile %q nor the default %q", err, title.ID, title.Profile, fallback)
+		return ScoringProfile{}, ErrProfileNotFound.With("The title's quality profile is gone and so is the default profile; pick a default profile in Settings → Quality")
 	}
 	return profile, err
 }
@@ -227,7 +226,7 @@ func loadProfile(conn *gorm.DB, id domain.ProfileID) (api.Profile, error) {
 		return api.Profile{}, err
 	}
 	if len(rows) == 0 {
-		return api.Profile{}, api.ErrNotFound
+		return api.Profile{}, ErrProfileNotFound
 	}
 	row := rows[0]
 
@@ -409,7 +408,7 @@ func deleteProfile(tx *gorm.DB, id domain.ProfileID) error {
 		return result.Error
 	}
 	if result.RowsAffected == 0 {
-		return api.ErrNotFound
+		return ErrProfileNotFound
 	}
 	return nil
 }
@@ -437,7 +436,7 @@ func loadFormat(conn *gorm.DB, id api.CustomFormatID) (CustomFormat, error) {
 		return CustomFormat{}, err
 	}
 	if len(rows) == 0 {
-		return CustomFormat{}, api.ErrNotFound
+		return CustomFormat{}, ErrFormatNotFound
 	}
 	return formatFromRow(rows[0]), nil
 }
@@ -488,7 +487,7 @@ func deleteFormat(tx *gorm.DB, id api.CustomFormatID) error {
 		return result.Error
 	}
 	if result.RowsAffected == 0 {
-		return api.ErrNotFound
+		return ErrFormatNotFound
 	}
 	return nil
 }

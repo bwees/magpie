@@ -51,9 +51,6 @@ func mustParseCalibration(raw []byte) calibrationTable {
 	return table
 }
 
-// Presets from the highest quality to the smallest files.
-var presets = []api.Preset{api.PresetArchive, api.PresetHigh, api.PresetBalanced, api.PresetSmall}
-
 // Calibrations lists every encoder's calibration, by encoder name.
 func Calibrations() map[string]EncoderCalibration {
 	return maps.Clone(calibration.Encoders)
@@ -115,8 +112,4 @@ func vaapiQVBR(args map[string]string, qualityArg string, quality, maxRateKbps i
 
 func kbpsArg(kbps int) string {
 	return strconv.Itoa(kbps) + kbpsSuffix
-}
-
-func knownPreset(p api.Preset) bool {
-	return slices.Contains(presets, p)
 }

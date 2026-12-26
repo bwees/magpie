@@ -1,33 +1,30 @@
 package backup
 
 import (
-	"errors"
+	"context"
 	"net/http"
 	"time"
 
+	"magpie/internal/domain"
 	"magpie/internal/platform/db"
-	"magpie/internal/platform/httpserver"
-	"magpie/internal/platform/problem"
 
-	"github.com/go-fuego/fuego"
-)
-
-const (
-	tagPlatform = "platform"
-	pathName    = "name"
-
-	TypeBackupNotFound problem.Type = "urn:magpie:problem:backup-not-found"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/web"
 )
 
 type BackupResponse struct {
-	Name      string        `json:"name" validate:"required"`
-	Kind      db.BackupKind `json:"kind" validate:"required"`
-	CreatedAt time.Time     `json:"createdAt" validate:"required"`
-	Size      int64         `json:"size" validate:"required"`
+	Name      string        `json:"name"`
+	Kind      db.BackupKind `json:"kind"`
+	CreatedAt time.Time     `json:"createdAt"`
+	Size      int64         `json:"size"`
+}
+
+type BackupByName struct {
+	Name string `path:"name"`
 }
 
 type RestoreResponse struct {
-	Restarting bool `json:"restarting" validate:"required"`
+	Restarting bool `json:"restarting"`
 }
 
 type Controller struct {
@@ -38,31 +35,14 @@ func NewController(s *Service) *Controller {
 	return &Controller{service: s}
 }
 
-func (c *Controller) Register(api *fuego.Server) {
-	fuego.Get(api, "/platform/backups", c.list,
-		fuego.OptionOperationID("listBackups"),
-		fuego.OptionSummary("List database backups, newest first (admin)"),
-		fuego.OptionTags(tagPlatform),
-	)
-	fuego.Post(api, "/platform/backups", c.create,
-		fuego.OptionOperationID("createBackup"),
-		fuego.OptionSummary("Back up the database now (admin)"),
-		fuego.OptionTags(tagPlatform),
-		fuego.OptionDefaultStatusCode(http.StatusCreated),
-	)
-	fuego.Post(api, "/platform/backups/{name}/restore", c.restore,
-		fuego.OptionOperationID("restoreBackup"),
-		fuego.OptionSummary("Restore a backup and restart the server (admin)"),
-		fuego.OptionTags(tagPlatform),
-		fuego.OptionPath(pathName, "Backup file name from listBackups"),
-		fuego.OptionDefaultStatusCode(http.StatusAccepted),
-	)
+func (c *Controller) RegisterRoutes(r *web.Router) {
+	admin := web.Needs(domain.PermissionAdmin)
+	r.Get("/platform/backups", c.list, web.Route{Access: admin, ID: "listBackups", Summary: "List database backups, newest first (admin)"})
+	r.Post("/platform/backups", c.create, web.Route{Access: admin, ID: "createBackup", Summary: "Back up the database now (admin)", Timeout: dailyTimeout})
+	r.Post("/platform/backups/{name}/restore", c.restore, web.Route{Access: admin, Status: http.StatusAccepted, ID: "restoreBackup", Summary: "Restore a backup and restart the server (admin)", Timeout: dailyTimeout})
 }
 
-func (c *Controller) list(ctx fuego.ContextNoBody) ([]BackupResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
-	}
+func (c *Controller) list(context.Context, gusset.None) ([]BackupResponse, error) {
 	backups, err := c.service.List()
 	if err != nil {
 		return nil, err
@@ -74,28 +54,11 @@ func (c *Controller) list(ctx fuego.ContextNoBody) ([]BackupResponse, error) {
 	return response, nil
 }
 
-func (c *Controller) create(ctx fuego.ContextNoBody) (BackupResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return BackupResponse{}, err
-	}
-	backup, err := c.service.Manual(ctx.Context())
-	if err != nil {
-		return BackupResponse{}, err
-	}
-	return BackupResponse(backup), nil
+func (c *Controller) create(ctx context.Context, _ gusset.None) (BackupResponse, error) {
+	backup, err := c.service.Manual(ctx)
+	return BackupResponse(backup), err
 }
 
-func (c *Controller) restore(ctx fuego.ContextNoBody) (RestoreResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return RestoreResponse{}, err
-	}
-	name := ctx.PathParam(pathName)
-	err := c.service.Restore(name)
-	if errors.Is(err, db.ErrBackupNotFound) || errors.Is(err, db.ErrInvalidBackupName) {
-		return RestoreResponse{}, problem.New(TypeBackupNotFound, http.StatusNotFound, "no backup named "+name)
-	}
-	if err != nil {
-		return RestoreResponse{}, err
-	}
-	return RestoreResponse{Restarting: true}, nil
+func (c *Controller) restore(_ context.Context, in BackupByName) (RestoreResponse, error) {
+	return RestoreResponse{Restarting: true}, c.service.Restore(in.Name)
 }

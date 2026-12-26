@@ -2,344 +2,243 @@ package transcode
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"net/http"
-	"reflect"
 	"slices"
-	"strings"
 	"time"
 
 	"magpie/internal/domain"
-	"magpie/internal/platform/httpserver"
-	"magpie/internal/platform/problem"
+	"magpie/internal/platform/config"
 	"magpie/internal/transcode/api"
-	"magpie/internal/transcode/api/agentproto"
 
-	"github.com/go-fuego/fuego"
-)
-
-const (
-	tagTranscode = "transcode"
-	pathID       = "id"
-
-	TypeAgentNotFound  problem.Type = "urn:magpie:problem:agent-not-found"
-	TypeAgentNotOnline problem.Type = "urn:magpie:problem:agent-not-connected"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/web"
 )
 
 type AgentCapabilityResponse struct {
-	Capability string    `json:"capability" validate:"required"` // ENC_HEVC_10 | ENC_AV1_10 | DEC_HEVC_10 | DEC_H264_8 | PIPELINE_HEVC_10 | WHISPER_VULKAN
-	OK         bool      `json:"ok" validate:"required"`
-	Error      string    `json:"error" validate:"required"`
-	TestedAt   time.Time `json:"testedAt" validate:"required"`
+	Capability string    `json:"capability"` // ENC_HEVC_10 | ENC_AV1_10 | DEC_HEVC_10 | DEC_H264_8 | PIPELINE_HEVC_10 | WHISPER_VULKAN
+	OK         bool      `json:"ok"`
+	Error      string    `json:"error"`
+	TestedAt   time.Time `json:"testedAt"`
 }
 
 type AgentDeviceResponse struct {
-	ID           string                    `json:"id" validate:"required"`
-	Vendor       string                    `json:"vendor" validate:"required"`
-	Name         string                    `json:"name" validate:"required"`
-	Driver       string                    `json:"driver" validate:"required"`
-	MaxSessions  int                       `json:"maxSessions" validate:"required"` // 0 = unknown
-	Healthy      bool                      `json:"healthy" validate:"required"`
-	Slots        int                       `json:"slots" validate:"required"` // this GPU's own limit of concurrent jobs
-	Capabilities []AgentCapabilityResponse `json:"capabilities" validate:"required"`
+	ID           string                    `json:"id"`
+	Vendor       string                    `json:"vendor"`
+	Name         string                    `json:"name"`
+	Driver       string                    `json:"driver"`
+	MaxSessions  int                       `json:"maxSessions"` // 0 = unknown
+	Healthy      bool                      `json:"healthy"`
+	Slots        int                       `json:"slots"` // this GPU's own limit of concurrent jobs
+	Capabilities []AgentCapabilityResponse `json:"capabilities"`
 }
 
 type AgentResponse struct {
-	ID               string           `json:"id" validate:"required"`
-	Hostname         string           `json:"hostname" validate:"required"`
-	Version          string           `json:"version" validate:"required"`
-	FFmpegVersion    string           `json:"ffmpegVersion" validate:"required"`
-	Mode             api.TransferMode `json:"mode" validate:"required"`
+	ID               string           `json:"id"`
+	Hostname         string           `json:"hostname"`
+	Version          string           `json:"version"`
+	FFmpegVersion    string           `json:"ffmpegVersion"`
+	Mode             api.TransferMode `json:"mode"`
 	SlotsOverride    *int             `json:"slotsOverride"` // null uses the default slots per GPU
-	Online           bool             `json:"online" validate:"required"`
-	Draining         bool             `json:"draining" validate:"required"`
-	LastSeenAt       time.Time        `json:"lastSeenAt" validate:"required"`
-	ScratchFreeBytes int64            `json:"scratchFreeBytes" validate:"required"`
-	ThroughputBps    int64            `json:"throughputBps" validate:"required"` // 0 until the agent has transferred a job
+	Online           bool             `json:"online"`
+	Draining         bool             `json:"draining"`
+	LastSeenAt       time.Time        `json:"lastSeenAt"`
+	ScratchFreeBytes int64            `json:"scratchFreeBytes"`
+	ThroughputBps    int64            `json:"throughputBps"` // 0 until the agent has transferred a job
 	// UsableSlots is the jobs the healthy GPUs may run at once, as the scheduler counts them.
-	UsableSlots int `json:"usableSlots" validate:"required"`
+	UsableSlots int `json:"usableSlots"`
 	// LifetimeSavedBytes is what the agent's swapped transcodes saved.
-	LifetimeSavedBytes int64                 `json:"lifetimeSavedBytes" validate:"required"`
-	Devices            []AgentDeviceResponse `json:"devices" validate:"required"`
+	LifetimeSavedBytes int64                 `json:"lifetimeSavedBytes"`
+	Devices            []AgentDeviceResponse `json:"devices"`
+}
+
+type AgentByID struct {
+	ID domain.AgentID `path:"id"`
 }
 
 type UpdateAgentRequest struct {
-	SlotsOverride *int             `json:"slotsOverride"` // 0–8; null uses the default
-	Mode          api.TransferMode `json:"mode" validate:"required,oneof=DOWNLOAD_FIRST DIRECT_READ"`
+	AgentByID
+	// SlotsOverride replaces the default slots per GPU. Null uses the default, and 0 drains the agent through its slots.
+	SlotsOverride *int             `json:"slotsOverride" minimum:"0" maximum:"8"`
+	Mode          api.TransferMode `json:"mode"`
 	Draining      bool             `json:"draining"`
 }
 
 type RetestResponse struct {
-	Agent string `json:"agent" validate:"required"`
+	Agent string `json:"agent"`
 }
 
 type AgentSecretResponse struct {
-	Configured bool   `json:"configured" validate:"required"`
-	Masked     string `json:"masked" validate:"required"`
-	Secret     string `json:"secret" validate:"required"` // for the Copy button
+	Configured bool   `json:"configured"`
+	Masked     string `json:"masked"`
+	Secret     string `json:"secret"` // for the Copy button
 }
 
 type TranscodeSettingsResponse struct {
-	Enabled           bool                        `json:"enabled" validate:"required"`
-	TargetCodec       api.TargetCodec             `json:"targetCodec" validate:"required"` // HEVC_10 | AV1_10
-	Preset            api.Preset                  `json:"preset" validate:"required"`      // ARCHIVE | HIGH | BALANCED | SMALL
-	BitrateCapsMbps   map[api.ResolutionClass]int `json:"bitrateCapsMbps" validate:"required"`
-	SkipAlreadyTarget bool                        `json:"skipAlreadyTarget" validate:"required"`
-	SkipLowBitrate    bool                        `json:"skipLowBitrate" validate:"required"`
-	LowBitratePct     int                         `json:"lowBitratePct" validate:"required"`
-	MinSavingPct      int                         `json:"minSavingPct" validate:"required"`
+	Enabled           bool                        `json:"enabled"`
+	TargetCodec       api.TargetCodec             `json:"targetCodec"` // HEVC_10 | AV1_10
+	Preset            api.Preset                  `json:"preset"`      // ARCHIVE | HIGH | BALANCED | SMALL
+	BitrateCapsMbps   map[api.ResolutionClass]int `json:"bitrateCapsMbps"`
+	SkipAlreadyTarget bool                        `json:"skipAlreadyTarget"`
+	SkipLowBitrate    bool                        `json:"skipLowBitrate"`
+	LowBitratePct     int                         `json:"lowBitratePct"`
+	MinSavingPct      int                         `json:"minSavingPct"`
 	// EncoderOverrides replaces the calibrated quality value of an encoder.
-	EncoderOverrides   map[string]int `json:"encoderOverrides" validate:"required"`
-	TransferCap        int            `json:"transferCap" validate:"required"`
-	DefaultSlotsPerGPU int            `json:"defaultSlotsPerGpu" validate:"required"`
+	EncoderOverrides   map[string]int `json:"encoderOverrides"`
+	TransferCap        int            `json:"transferCap"`
+	DefaultSlotsPerGPU int            `json:"defaultSlotsPerGpu"`
 	// Encoders is the calibration table, read-only.
-	Encoders []EncoderCalibrationResponse `json:"encoders" validate:"required"`
+	Encoders []EncoderCalibrationResponse `json:"encoders"`
 }
 
 type EncoderCalibrationResponse struct {
-	Encoder    string             `json:"encoder" validate:"required"`    // hevc_nvenc, av1_qsv, libx265, …
-	QualityArg string             `json:"qualityArg" validate:"required"` // cq | global_quality | crf
-	Min        int                `json:"min" validate:"required"`
-	Max        int                `json:"max" validate:"required"`
-	Presets    map[api.Preset]int `json:"presets" validate:"required"`
+	Encoder    string             `json:"encoder"`    // hevc_nvenc, av1_qsv, libx265, …
+	QualityArg string             `json:"qualityArg"` // cq | global_quality | crf
+	Min        int                `json:"min"`
+	Max        int                `json:"max"`
+	Presets    map[api.Preset]int `json:"presets"`
 }
 
-// UpdateTranscodeSettingsRequest replaces every setting; the bounds are in 12-settings.
+// UpdateTranscodeSettingsRequest replaces every setting; the bounds are in 12-settings. Policy.validate checks the maps.
 type UpdateTranscodeSettingsRequest struct {
 	Enabled            bool                        `json:"enabled"`
-	TargetCodec        api.TargetCodec             `json:"targetCodec" validate:"required"`
-	Preset             api.Preset                  `json:"preset" validate:"required"`
-	BitrateCapsMbps    map[api.ResolutionClass]int `json:"bitrateCapsMbps" validate:"required"` // 1–200 each
+	TargetCodec        api.TargetCodec             `json:"targetCodec"`
+	Preset             api.Preset                  `json:"preset"`
+	BitrateCapsMbps    map[api.ResolutionClass]int `json:"bitrateCapsMbps"`
 	SkipAlreadyTarget  bool                        `json:"skipAlreadyTarget"`
 	SkipLowBitrate     bool                        `json:"skipLowBitrate"`
-	LowBitratePct      int                         `json:"lowBitratePct"`      // 10–100
-	MinSavingPct       int                         `json:"minSavingPct"`       // 0–90
-	EncoderOverrides   map[string]int              `json:"encoderOverrides"`   // within each encoder's range
-	TransferCap        int                         `json:"transferCap"`        // 1–16
-	DefaultSlotsPerGPU int                         `json:"defaultSlotsPerGpu"` // 1–4
+	LowBitratePct      int                         `json:"lowBitratePct" minimum:"10" maximum:"100"`
+	MinSavingPct       int                         `json:"minSavingPct" minimum:"0" maximum:"90"`
+	EncoderOverrides   map[string]int              `json:"encoderOverrides"`
+	TransferCap        int                         `json:"transferCap" minimum:"1" maximum:"16"`
+	DefaultSlotsPerGPU int                         `json:"defaultSlotsPerGpu" minimum:"1" maximum:"4"`
 }
 
 type JobResponse struct {
-	ID          string          `json:"id" validate:"required"`
-	Kind        api.JobKind     `json:"kind" validate:"required"`  // TRANSCODE | WHISPER
-	State       api.JobState    `json:"state" validate:"required"` // QUEUED … CANCELLED
-	MediaFile   string          `json:"mediaFile" validate:"required"`
-	Title       string          `json:"title" validate:"required"`
-	TitleName   string          `json:"titleName" validate:"required"`
-	Episodes    string          `json:"episodes" validate:"required"` // S01E02; empty for a movie
-	FileName    string          `json:"fileName" validate:"required"`
-	Origin      domain.Origin   `json:"origin" validate:"required"`      // DOWNLOAD | LIBRARY_SCAN | MIGRATION
-	TargetCodec api.TargetCodec `json:"targetCodec" validate:"required"` // HEVC_10 | AV1_10; empty for Whisper
-	Language    domain.Language `json:"language" validate:"required"`    // the subtitle Whisper writes; empty for a transcode
-	Agent       *string         `json:"agent"`                           // running it, or the last attempt's
-	AgentName   string          `json:"agentName" validate:"required"`
-	Attempt     int             `json:"attempt" validate:"required"`
-	MaxAttempts int             `json:"maxAttempts" validate:"required"`
-	Progress    float64         `json:"progress" validate:"required"`   // 0..1 within the current state
-	Prefetched  bool            `json:"prefetched" validate:"required"` // fetched ahead; encodes when its slot frees
-	Error       string          `json:"error" validate:"required"`
-	QueuedAt    time.Time       `json:"queuedAt" validate:"required"`
+	ID          string          `json:"id"`
+	Kind        api.JobKind     `json:"kind"`  // TRANSCODE | WHISPER
+	State       api.JobState    `json:"state"` // QUEUED … CANCELLED
+	MediaFile   string          `json:"mediaFile"`
+	Title       string          `json:"title"`
+	TitleName   string          `json:"titleName"`
+	Episodes    string          `json:"episodes"` // S01E02; empty for a movie
+	FileName    string          `json:"fileName"`
+	Origin      domain.Origin   `json:"origin"`               // DOWNLOAD | LIBRARY_SCAN | MIGRATION
+	TargetCodec api.TargetCodec `json:"targetCodec,omitzero"` // not for Whisper
+	Language    domain.Language `json:"language"`             // the subtitle Whisper writes; empty for a transcode
+	Agent       *string         `json:"agent"`                // running it, or the last attempt's
+	AgentName   string          `json:"agentName"`
+	Attempt     int             `json:"attempt"`
+	MaxAttempts int             `json:"maxAttempts"`
+	Progress    float64         `json:"progress"`   // 0..1 within the current state
+	Prefetched  bool            `json:"prefetched"` // fetched ahead; encodes when its slot frees
+	Error       string          `json:"error"`
+	QueuedAt    time.Time       `json:"queuedAt"`
 	NotBefore   *time.Time      `json:"notBefore"` // a retry waits until then
 	FinishedAt  *time.Time      `json:"finishedAt"`
 }
 
 type JobListResponse struct {
-	Jobs []JobResponse `json:"jobs" validate:"required"`
+	Jobs []JobResponse `json:"jobs"`
 	// Counts holds the jobs per state; states without jobs are absent.
-	Counts map[api.JobState]int `json:"counts" validate:"required"`
+	Counts map[api.JobState]int `json:"counts"`
 	// Total is the jobs the state and kind filters match, on every page.
-	Total int `json:"total" validate:"required"`
+	Total int `json:"total"`
 	// Backlog is the queued jobs of files found by a library scan or a migration.
-	Backlog int `json:"backlog" validate:"required"`
+	Backlog int `json:"backlog"`
 	// Skipped counts eligible files kept as they are, per reason; reasons without files are absent.
-	Skipped map[api.SkipReason]int `json:"skipped" validate:"required"`
+	Skipped map[api.SkipReason]int `json:"skipped"`
 }
 
-const (
-	queryState  = "state"
-	queryKind   = "kind"
-	queryLimit  = "limit"
-	queryOffset = "offset"
+type ListJobsRequest struct {
+	States []api.JobState `query:"state" doc:"Only jobs in these states"`
+	Kind   api.JobKind    `query:"kind" doc:"Only TRANSCODE or WHISPER jobs"`
+	Limit  int            `query:"limit" default:"200" minimum:"1" doc:"At most this many jobs"`
+	Offset int            `query:"offset" minimum:"0" doc:"Skip this many jobs of the order, for the next page"`
+}
 
-	TypeJobNotFound  problem.Type = "urn:magpie:problem:job-not-found"
-	TypeJobFinished  problem.Type = "urn:magpie:problem:job-finished"
-	TypeJobNotFailed problem.Type = "urn:magpie:problem:job-not-failed"
-
-	// The byte endpoints, relative to the API group.
-	sourceRoute = "/transcode/agents/jobs/{" + pathJobID + "}/source"
-	outputRoute = "/transcode/agents/jobs/{" + pathJobID + "}/output"
-)
+type JobByID struct {
+	ID domain.JobID `path:"id"`
+}
 
 type Controller struct {
-	service   *AgentService
-	jobs      *JobService
-	socket    *AgentSocket
-	transfers *Transfers
-	secret    AgentSecret
+	service *AgentService
+	jobs    *JobService
+	secret  gusset.Secret
 }
 
-func NewController(service *AgentService, jobs *JobService, socket *AgentSocket, transfers *Transfers, secret AgentSecret) *Controller {
-	return &Controller{service: service, jobs: jobs, socket: socket, transfers: transfers, secret: secret}
+func NewController(service *AgentService, jobs *JobService, c config.Config) *Controller {
+	return &Controller{service: service, jobs: jobs, secret: c.AgentSecret}
 }
 
-func (c *Controller) Register(s *fuego.Server) {
-	fuego.GetStd(s, strings.TrimPrefix(agentproto.ControlPath, httpserver.APIPrefix), c.socket.ServeHTTP, fuego.OptionHide())
-	fuego.GetStd(s, sourceRoute, c.transfers.ServeSource, fuego.OptionHide())
-	fuego.Handle(s, outputRoute, http.HandlerFunc(c.output))
+func (c *Controller) RegisterRoutes(r *web.Router) {
+	admin := web.Needs(domain.PermissionAdmin)
+	r.Get("/transcode/jobs", c.listJobs, web.Route{Access: admin, ID: "listTranscodeJobs", Summary: "Jobs agents hold, then queued jobs in offer order, then finished ones (admin)"})
+	r.Post("/transcode/jobs/{id}/cancel", c.cancelJob, web.Route{Access: admin, Status: http.StatusOK, ID: "cancelTranscodeJob", Summary: "Cancel an unfinished job; its agent drops it (admin)"})
+	r.Post("/transcode/jobs/{id}/retry", c.retryJob, web.Route{Access: admin, Status: http.StatusOK, ID: "retryTranscodeJob", Summary: "Queue a FAILED or NOT_WORTH_IT job again from its first attempt (admin)"})
+	r.Delete("/transcode/jobs/{id}", c.dismissJob, web.Route{Access: admin, ID: "dismissTranscodeJob", Summary: "Delete a FAILED or NOT_WORTH_IT job (admin)"})
 
-	fuego.Get(s, "/transcode/jobs", c.listJobs,
-		fuego.OptionOperationID("listTranscodeJobs"),
-		fuego.OptionSummary("Jobs agents hold, then queued jobs in offer order, then finished ones (admin)"),
-		fuego.OptionTags(tagTranscode),
-		fuego.OptionQueryArray(queryState, "Only jobs in these states", reflect.String),
-		fuego.OptionQuery(queryKind, "Only TRANSCODE or WHISPER jobs"),
-		fuego.OptionQueryInt(queryLimit, "At most this many jobs (default 200)"),
-		fuego.OptionQueryInt(queryOffset, "Skip this many jobs of the order, for the next page (default 0)"),
-	)
-	fuego.Post(s, "/transcode/jobs/{id}/cancel", c.cancelJob,
-		fuego.OptionOperationID("cancelTranscodeJob"),
-		fuego.OptionSummary("Cancel an unfinished job; its agent drops it (admin)"),
-		fuego.OptionTags(tagTranscode),
-		fuego.OptionPath(pathID, "Job ID"),
-	)
-	fuego.Post(s, "/transcode/jobs/{id}/retry", c.retryJob,
-		fuego.OptionOperationID("retryTranscodeJob"),
-		fuego.OptionSummary("Queue a FAILED or NOT_WORTH_IT job again from its first attempt (admin)"),
-		fuego.OptionTags(tagTranscode),
-		fuego.OptionPath(pathID, "Job ID"),
-	)
-	fuego.Delete(s, "/transcode/jobs/{id}", c.dismissJob,
-		fuego.OptionOperationID("dismissTranscodeJob"),
-		fuego.OptionSummary("Delete a FAILED or NOT_WORTH_IT job (admin)"),
-		fuego.OptionTags(tagTranscode),
-		fuego.OptionPath(pathID, "Job ID"),
-		fuego.OptionDefaultStatusCode(http.StatusNoContent),
-	)
+	r.Get("/transcode/agents", c.listAgents, web.Route{Access: admin, ID: "listAgents", Summary: "Agents with devices and tested capabilities, by hostname (admin)"})
+	r.Patch("/transcode/agents/{id}", c.updateAgent, web.Route{Access: admin, ID: "updateAgent", Summary: "Set an agent's slots override, transfer mode and draining (admin)"})
+	r.Post("/transcode/agents/{id}/retest", c.retestAgent, web.Route{Access: admin, Status: http.StatusAccepted, ID: "retestAgent", Summary: "Ask a connected agent to re-run its capability tests (admin)"})
+	r.Get("/transcode/secret", c.getSecret, web.Route{Access: admin, ID: "getAgentSecret", Summary: "The agent shared secret from MAGPIE_AGENT_SECRET, masked and for copying (admin)"})
+	r.Get("/transcode/settings", c.getSettings, web.Route{Access: admin, ID: "getTranscodeSettings", Summary: "Transcode settings (admin)"})
+	r.Put("/transcode/settings", c.updateSettings, web.Route{Access: admin, ID: "updateTranscodeSettings", Summary: "Update transcode settings; a policy change re-evaluates the backlog (admin)"})
 
-	fuego.Get(s, "/transcode/agents", c.listAgents,
-		fuego.OptionOperationID("listAgents"),
-		fuego.OptionSummary("Agents with devices and tested capabilities, by hostname (admin)"),
-		fuego.OptionTags(tagTranscode),
-	)
-	fuego.Patch(s, "/transcode/agents/{id}", c.updateAgent,
-		fuego.OptionOperationID("updateAgent"),
-		fuego.OptionSummary("Set an agent's slots override, transfer mode and draining (admin)"),
-		fuego.OptionTags(tagTranscode),
-		fuego.OptionPath(pathID, "Agent ID"),
-	)
-	fuego.Post(s, "/transcode/agents/{id}/retest", c.retestAgent,
-		fuego.OptionOperationID("retestAgent"),
-		fuego.OptionSummary("Ask a connected agent to re-run its capability tests (admin)"),
-		fuego.OptionTags(tagTranscode),
-		fuego.OptionPath(pathID, "Agent ID"),
-		fuego.OptionDefaultStatusCode(http.StatusAccepted),
-	)
-	fuego.Get(s, "/transcode/secret", c.getSecret,
-		fuego.OptionOperationID("getAgentSecret"),
-		fuego.OptionSummary("The agent shared secret from MAGPIE_AGENT_SECRET, masked and for copying (admin)"),
-		fuego.OptionTags(tagTranscode),
-	)
-	fuego.Get(s, "/transcode/settings", c.getSettings,
-		fuego.OptionOperationID("getTranscodeSettings"),
-		fuego.OptionSummary("Transcode settings (admin)"),
-		fuego.OptionTags(tagTranscode),
-	)
-	fuego.Put(s, "/transcode/settings", c.updateSettings,
-		fuego.OptionOperationID("updateTranscodeSettings"),
-		fuego.OptionSummary("Update transcode settings; a policy change re-evaluates the backlog (admin)"),
-		fuego.OptionTags(tagTranscode),
-	)
-	c.registerBacklog(s)
+	r.Get("/transcode/backlog", c.backlog, web.Route{Access: admin, ID: "getTranscodeBacklog", Summary: "Queued backlog jobs, eligible files and skips per reason (admin)"})
+	r.Post("/transcode/backlog/sweep", c.sweep, web.Route{Access: admin, Status: http.StatusAccepted, ID: "sweepTranscodeBacklog", Summary: "Re-evaluate every eligible and skipped file against the current policy, in the background (admin)"})
+	r.Get("/transcode/exclusions", c.listExclusions, web.Route{Access: admin, ID: "listTranscodeExclusions", Summary: "Titles and root folders kept out of transcoding (admin)"})
+	r.Put("/transcode/exclusions/{scope}/{ref}", c.exclude, web.Route{Access: admin, ID: "excludeFromTranscoding", Summary: "Keep a title or root folder out of transcoding; its queued jobs are cancelled (admin)"})
+	r.Delete("/transcode/exclusions/{scope}/{ref}", c.include, web.Route{Access: admin, ID: "includeInTranscoding", Summary: "End an exclusion and evaluate its files again (admin)"})
 }
 
-func (c *Controller) listAgents(ctx fuego.ContextNoBody) ([]AgentResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
-	}
-	agents, err := c.service.Agents(ctx.Context())
+func (c *Controller) listAgents(ctx context.Context, _ gusset.None) ([]AgentResponse, error) {
+	agents, err := c.service.Agents(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defaultSlots, err := c.service.DefaultSlots(ctx.Context())
+	return c.agentResponses(ctx, agents...)
+}
+
+func (c *Controller) updateAgent(ctx context.Context, in UpdateAgentRequest) (AgentResponse, error) {
+	agent, err := c.service.Update(ctx, in.ID, AgentOverrides{SlotsOverride: in.SlotsOverride, Mode: in.Mode, Draining: in.Draining})
+	if err != nil {
+		return AgentResponse{}, err
+	}
+	responses, err := c.agentResponses(ctx, agent)
+	if err != nil {
+		return AgentResponse{}, err
+	}
+	return responses[0], nil
+}
+
+func (c *Controller) agentResponses(ctx context.Context, agents ...api.Agent) ([]AgentResponse, error) {
+	defaultSlots, err := c.service.DefaultSlots(ctx)
 	if err != nil {
 		return nil, err
 	}
-	saved, err := c.jobs.SavedBytes(ctx.Context())
+	saved, err := c.jobs.SavedBytes(ctx)
 	if err != nil {
 		return nil, err
 	}
-	response := make([]AgentResponse, 0, len(agents))
+	responses := make([]AgentResponse, 0, len(agents))
 	for _, agent := range agents {
 		r := agentResponse(agent, defaultSlots)
 		r.LifetimeSavedBytes = saved[agent.ID]
-		response = append(response, r)
+		responses = append(responses, r)
 	}
-	return response, nil
+	return responses, nil
 }
 
-func (c *Controller) updateAgent(ctx fuego.ContextWithBody[UpdateAgentRequest]) (AgentResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return AgentResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return AgentResponse{}, err
-	}
-	id := domain.AgentID(ctx.PathParam(pathID))
-	agent, err := c.service.Update(ctx.Context(), id, AgentOverrides(body))
-	if errors.Is(err, ErrAgentNotFound) {
-		return AgentResponse{}, problem.New(TypeAgentNotFound, http.StatusNotFound, "no agent "+string(id))
-	}
-	if errors.Is(err, ErrInvalidSetting) {
-		return AgentResponse{}, problem.New(problem.TypeBadRequest, http.StatusBadRequest, err.Error())
-	}
-	if err != nil {
-		return AgentResponse{}, err
-	}
-	defaultSlots, err := c.service.DefaultSlots(ctx.Context())
-	if err != nil {
-		return AgentResponse{}, err
-	}
-	saved, err := c.jobs.SavedBytes(ctx.Context())
-	if err != nil {
-		return AgentResponse{}, err
-	}
-	response := agentResponse(agent, defaultSlots)
-	response.LifetimeSavedBytes = saved[agent.ID]
-	return response, nil
+func (c *Controller) retestAgent(ctx context.Context, in AgentByID) (RetestResponse, error) {
+	return RetestResponse{Agent: string(in.ID)}, c.service.Retest(ctx, in.ID)
 }
 
-func (c *Controller) retestAgent(ctx fuego.ContextNoBody) (RetestResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return RetestResponse{}, err
-	}
-	id := ctx.PathParam(pathID)
-	err := c.service.Retest(ctx.Context(), domain.AgentID(id))
-	if errors.Is(err, ErrAgentNotConnected) {
-		return RetestResponse{}, problem.New(TypeAgentNotOnline, http.StatusConflict, "agent "+id+" is not connected")
-	}
-	if err != nil {
-		return RetestResponse{}, err
-	}
-	return RetestResponse{Agent: id}, nil
+func (c *Controller) getSecret(context.Context, gusset.None) (AgentSecretResponse, error) {
+	return AgentSecretResponse{Configured: c.secret != "", Masked: masked(c.secret), Secret: c.secret.Reveal()}, nil
 }
 
-func (c *Controller) getSecret(ctx fuego.ContextNoBody) (AgentSecretResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return AgentSecretResponse{}, err
-	}
-	return AgentSecretResponse{Configured: c.secret != "", Masked: c.secret.Masked(), Secret: string(c.secret)}, nil
-}
-
-func (c *Controller) getSettings(ctx fuego.ContextNoBody) (TranscodeSettingsResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return TranscodeSettingsResponse{}, err
-	}
-	return c.settings(ctx.Context())
-}
-
-func (c *Controller) settings(ctx context.Context) (TranscodeSettingsResponse, error) {
+func (c *Controller) getSettings(ctx context.Context, _ gusset.None) (TranscodeSettingsResponse, error) {
 	agents, err := c.service.Settings(ctx)
 	if err != nil {
 		return TranscodeSettingsResponse{}, err
@@ -373,95 +272,28 @@ func encoderCalibrations() []EncoderCalibrationResponse {
 	return response
 }
 
-// updateSettings checks the policy and the agent settings before storing either.
-func (c *Controller) updateSettings(ctx fuego.ContextWithBody[UpdateTranscodeSettingsRequest]) (TranscodeSettingsResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return TranscodeSettingsResponse{}, err
-	}
-	body, err := ctx.Body()
+// updateSettings stores the policy first, because only the policy can still be wrong here.
+func (c *Controller) updateSettings(ctx context.Context, in UpdateTranscodeSettingsRequest) (TranscodeSettingsResponse, error) {
+	err := c.jobs.UpdatePolicy(ctx, Policy{
+		Enabled: in.Enabled, TargetCodec: in.TargetCodec, Preset: in.Preset, CapsMbps: in.BitrateCapsMbps,
+		SkipAlreadyTarget: in.SkipAlreadyTarget, SkipLowBitrate: in.SkipLowBitrate, LowBitratePct: in.LowBitratePct,
+		MinSavingPct: in.MinSavingPct, EncoderOverrides: in.EncoderOverrides,
+	})
 	if err != nil {
 		return TranscodeSettingsResponse{}, err
 	}
-	policy := Policy{
-		Enabled: body.Enabled, TargetCodec: body.TargetCodec, Preset: body.Preset, CapsMbps: body.BitrateCapsMbps,
-		SkipAlreadyTarget: body.SkipAlreadyTarget, SkipLowBitrate: body.SkipLowBitrate, LowBitratePct: body.LowBitratePct,
-		MinSavingPct: body.MinSavingPct, EncoderOverrides: body.EncoderOverrides,
-	}
-	agents := AgentSettings{TransferCap: body.TransferCap, DefaultSlotsPerGPU: body.DefaultSlotsPerGPU}
-	err = errors.Join(policy.validate(), agents.validate())
-	if err == nil {
-		err = c.service.UpdateSettings(ctx.Context(), agents)
-	}
-	if err == nil {
-		err = c.jobs.UpdatePolicy(ctx.Context(), policy)
-	}
-	if errors.Is(err, ErrInvalidSetting) {
-		return TranscodeSettingsResponse{}, problem.New(problem.TypeBadRequest, http.StatusBadRequest, err.Error())
-	}
-	if err != nil {
+	if err := c.service.UpdateSettings(ctx, AgentSettings{TransferCap: in.TransferCap, DefaultSlotsPerGPU: in.DefaultSlotsPerGPU}); err != nil {
 		return TranscodeSettingsResponse{}, err
 	}
-	return c.settings(ctx.Context())
+	return c.getSettings(ctx, gusset.None{})
 }
 
-// output takes HEAD for the committed offset and PUT for a chunk; the mux pattern has no method so both
-// reach it.
-func (c *Controller) output(w http.ResponseWriter, r *http.Request) {
-	switch r.Method {
-	case http.MethodHead:
-		c.transfers.OutputOffset(w, r)
-	case http.MethodPut:
-		c.transfers.PutOutput(w, r)
-	default:
-		w.Header().Set("Allow", http.MethodHead+", "+http.MethodPut)
-		problem.Write(w, r, problem.New(problem.TypeBadRequest, http.StatusMethodNotAllowed, "use HEAD or PUT"))
-	}
-}
-
-var jobStates = []api.JobState{
-	api.StateQueued, api.StateOffered, api.StateLeased, api.StateFetching, api.StateEncoding, api.StateChecking,
-	api.StateUploading, api.StateVerifying, api.StateVerified, api.StateSwapped, api.StateCompleted, api.StateFailed,
-	api.StateNotWorthIt, api.StateCancelled,
-}
-
-func (c *Controller) listJobs(ctx fuego.ContextNoBody) (JobListResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return JobListResponse{}, err
-	}
-	var filter JobFilter
-	for _, raw := range ctx.QueryParamArr(queryState) {
-		for state := range strings.SplitSeq(raw, ",") {
-			if !slices.Contains(jobStates, api.JobState(state)) {
-				return JobListResponse{}, problem.New(problem.TypeBadRequest, http.StatusBadRequest, "unknown state "+state)
-			}
-			filter.States = append(filter.States, api.JobState(state))
-		}
-	}
-	if kind := api.JobKind(ctx.QueryParam(queryKind)); kind != "" {
-		if kind != api.JobKindTranscode && kind != api.JobKindWhisper {
-			return JobListResponse{}, problem.New(problem.TypeBadRequest, http.StatusBadRequest, "kind must be TRANSCODE or WHISPER")
-		}
-		filter.Kind = kind
-	}
-	if ctx.QueryParam(queryLimit) != "" {
-		limit, err := ctx.QueryParamIntErr(queryLimit)
-		if err != nil || limit < 1 {
-			return JobListResponse{}, problem.New(problem.TypeBadRequest, http.StatusBadRequest, "limit must be a positive number")
-		}
-		filter.Limit = limit
-	}
-	if ctx.QueryParam(queryOffset) != "" {
-		offset, err := ctx.QueryParamIntErr(queryOffset)
-		if err != nil || offset < 0 {
-			return JobListResponse{}, problem.New(problem.TypeBadRequest, http.StatusBadRequest, "offset must be zero or more")
-		}
-		filter.Offset = offset
-	}
-	list, err := c.jobs.Jobs(ctx.Context(), filter)
+func (c *Controller) listJobs(ctx context.Context, in ListJobsRequest) (JobListResponse, error) {
+	list, err := c.jobs.Jobs(ctx, JobFilter(in))
 	if err != nil {
 		return JobListResponse{}, err
 	}
-	backlog, err := c.jobs.Backlog(ctx.Context())
+	backlog, err := c.jobs.Backlog(ctx)
 	if err != nil {
 		return JobListResponse{}, err
 	}
@@ -474,47 +306,27 @@ func (c *Controller) listJobs(ctx fuego.ContextNoBody) (JobListResponse, error) 
 	return response, nil
 }
 
-func (c *Controller) cancelJob(ctx fuego.ContextNoBody) (JobResponse, error) {
-	return c.act(ctx, func(id domain.JobID) error { return c.jobs.Cancel(ctx.Context(), id, ReasonCancelled) })
-}
-
-func (c *Controller) retryJob(ctx fuego.ContextNoBody) (JobResponse, error) {
-	return c.act(ctx, func(id domain.JobID) error { return c.jobs.Retry(ctx.Context(), id) })
-}
-
-func (c *Controller) dismissJob(ctx fuego.ContextNoBody) (any, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
-	}
-	id := domain.JobID(ctx.PathParam(pathID))
-	return nil, jobProblem(id, c.jobs.Dismiss(ctx.Context(), id))
-}
-
-func (c *Controller) act(ctx fuego.ContextNoBody, action func(domain.JobID) error) (JobResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
+func (c *Controller) cancelJob(ctx context.Context, in JobByID) (JobResponse, error) {
+	if err := c.jobs.Cancel(ctx, in.ID, ReasonCancelled); err != nil {
 		return JobResponse{}, err
 	}
-	id := domain.JobID(ctx.PathParam(pathID))
-	if err := jobProblem(id, action(id)); err != nil {
-		return JobResponse{}, err
-	}
-	view, err := c.jobs.Job(ctx.Context(), id)
-	if err != nil {
-		return JobResponse{}, err
-	}
-	return jobResponse(view), nil
+	return c.job(ctx, in.ID)
 }
 
-func jobProblem(id domain.JobID, err error) error {
-	switch {
-	case errors.Is(err, ErrJobNotFound):
-		return problem.New(TypeJobNotFound, http.StatusNotFound, "no job "+string(id))
-	case errors.Is(err, ErrJobFinished):
-		return problem.New(TypeJobFinished, http.StatusConflict, "the job has already finished")
-	case errors.Is(err, ErrJobNotFailed):
-		return problem.New(TypeJobNotFailed, http.StatusConflict, "only a failed or not-worth-it job can be retried or dismissed")
+func (c *Controller) retryJob(ctx context.Context, in JobByID) (JobResponse, error) {
+	if err := c.jobs.Retry(ctx, in.ID); err != nil {
+		return JobResponse{}, err
 	}
-	return err
+	return c.job(ctx, in.ID)
+}
+
+func (c *Controller) job(ctx context.Context, id domain.JobID) (JobResponse, error) {
+	view, err := c.jobs.Job(ctx, id)
+	return jobResponse(view), err
+}
+
+func (c *Controller) dismissJob(ctx context.Context, in JobByID) (gusset.None, error) {
+	return gusset.None{}, c.jobs.Dismiss(ctx, in.ID)
 }
 
 func jobResponse(v JobView) JobResponse {

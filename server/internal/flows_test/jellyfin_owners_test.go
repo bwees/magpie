@@ -18,7 +18,8 @@ import (
 	"magpie/internal/requests"
 	requestsapi "magpie/internal/requests/api"
 
-	"go.uber.org/fx"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/gussettest"
 )
 
 const (
@@ -34,7 +35,7 @@ const (
 type ownersFlow struct {
 	*requestFlow
 	jf              *jellyfintest.Server
-	ann, bo         *http.Cookie
+	ann, bo         *gussettest.Client
 	annJF, boJF     string
 	annUser, boUser domain.UserID
 	store           *settings.Store
@@ -43,7 +44,8 @@ type ownersFlow struct {
 func newOwnersFlow(t *testing.T) *ownersFlow {
 	t.Helper()
 	f := &ownersFlow{}
-	f.requestFlow = newRequestFlow(t, fx.Populate(&f.store))
+	f.requestFlow = newRequestFlow(t)
+	f.store = f.Get[*settings.Store]()
 	f.jf = jellyfintest.Start(t, filepath.Dir(f.movies))
 	f.jf.AddLibrary("Movies", "movies", f.movies)
 	conn := settings.JellyfinConnection{URL: f.jf.URL, APIKey: f.jf.APIKey}
@@ -53,31 +55,23 @@ func newOwnersFlow(t *testing.T) *ownersFlow {
 	f.annJF, f.boJF = f.jf.AddUser(annName, userPassword), f.jf.AddUser(boName, userPassword)
 	f.jellyfinAuth.AddUser(identity.JellyfinUser{ID: f.annJF, Name: annName}, userPassword)
 	f.jellyfinAuth.AddUser(identity.JellyfinUser{ID: f.boJF, Name: boName}, userPassword)
-	f.ann, f.bo = f.signIn(annName, userPassword), f.signIn(boName, userPassword)
-	f.annUser, f.boUser = f.me(f.ann), f.me(f.bo)
+	var ann, bo identity.MeResponse
+	f.ann, ann = f.signIn(annName, userPassword)
+	f.bo, bo = f.signIn(boName, userPassword)
+	f.annUser, f.boUser = ann.ID, bo.ID
 	return f
-}
-
-func (f *ownersFlow) me(session *http.Cookie) domain.UserID {
-	f.t.Helper()
-	f.session = session
-	return getJSON[identity.MeResponse](f.harness, "/api/identity/me").ID
 }
 
 // download approves the request when it waits, then runs the movie's release to its import.
 func (f *ownersFlow) download(tmdb domain.TmdbID, releaseName string, request requests.RequestResponse) (domain.TitleID, string) {
 	f.t.Helper()
-	item := release(releaseName, releaseSeeders)
+	item := f.release(releaseName, releaseSeeders)
 	f.answer(item)
 	if request.Status == requestsapi.StatusPending {
-		if rec := f.as(f.admin, http.MethodPost, requestsPath+"/"+string(request.ID)+"/approve", requests.ApproveRequestRequest{}); rec.Code != http.StatusOK {
-			f.t.Fatalf("approve = %d: %s", rec.Code, rec.Body)
-		}
+		f.approve(request.ID)
 	}
 	title := f.titleAdded(tmdb)
-	grab := f.startDownload(item, videoOf(item))
-	f.completeDownload(item, grab, englishSubbedMovie(), videoOf(item))
-	path := f.imported(grab.Download).Path
+	path := f.stack.download(item, englishSubbedMovie()).Path
 	// The stack's Jellyfin refresh is a fake, so the test asks the real Jellyfin to scan.
 	f.jf.Scan(path)
 	return title, path
@@ -121,14 +115,11 @@ func TestEachUserSeesOnlyTheirTitlesInJellyfinWithOneCopyOnDisk(t *testing.T) {
 	f.jf.AwaitTag(dunePath, ownerTag(f.annUser))
 	f.jf.AwaitTag(dunePath, ownerTag(f.boUser))
 	f.jf.AwaitTag(conclavePath, ownerTag(f.boUser))
-	f.session = f.bo
-	if got := getJSON[requests.RequestResponse](f.harness, requestsPath+"/"+string(joined.ID)); got.Status != requestsapi.StatusAvailable {
+	if got := f.bo.Get[requests.RequestResponse](requestsPath+"/"+string(joined.ID), nil); got.Status != requestsapi.StatusAvailable {
 		t.Errorf("Bo's joined request = %s, want AVAILABLE", got.Status)
 	}
 
-	if rec := f.as(f.ann, http.MethodPut, preferencesPath, identity.PreferencesRequest{OnlyOwnTitles: true}); rec.Code != http.StatusOK {
-		t.Fatalf("only my titles = %d: %s", rec.Code, rec.Body)
-	}
+	f.send[gusset.None](f.ann, http.StatusOK, http.MethodPut, preferencesPath, identity.PreferencesRequest{OnlyOwnTitles: true})
 	if got := f.jf.Visible(f.annJF); !slices.Equal(got, []string{dunePath}) {
 		t.Errorf("Ann sees %v, want only Dune", got)
 	}
@@ -136,10 +127,8 @@ func TestEachUserSeesOnlyTheirTitlesInJellyfinWithOneCopyOnDisk(t *testing.T) {
 		t.Errorf("Bo sees %v, want both movies", got)
 	}
 
-	if rec := f.as(f.bo, http.MethodDelete, myLibraryPath+string(dune), nil); rec.Code != http.StatusNoContent {
-		t.Fatalf("Bo removes Dune = %d: %s", rec.Code, rec.Body)
-	}
-	eventually(t, "Bo's tag gone from Dune", func() bool {
+	f.send[gusset.None](f.bo, http.StatusNoContent, http.MethodDelete, myLibraryPath+string(dune), nil)
+	f.eventually("Bo's tag gone from Dune", func() bool {
 		tags, _ := f.jf.Tags(dunePath)
 		return !slices.Contains(tags, ownerTag(f.boUser))
 	})
@@ -147,10 +136,8 @@ func TestEachUserSeesOnlyTheirTitlesInJellyfinWithOneCopyOnDisk(t *testing.T) {
 		t.Errorf("Dune's file after Bo removed it: %v, want it kept for Ann", err)
 	}
 
-	if rec := f.as(f.ann, http.MethodDelete, myLibraryPath+string(dune), nil); rec.Code != http.StatusNoContent {
-		t.Fatalf("Ann removes Dune = %d: %s", rec.Code, rec.Body)
-	}
-	eventually(t, "Dune's file deleted after its last owner removed it", func() bool {
+	f.send[gusset.None](f.ann, http.StatusNoContent, http.MethodDelete, myLibraryPath+string(dune), nil)
+	f.eventually("Dune's file deleted after its last owner removed it", func() bool {
 		_, err := os.Stat(dunePath)
 		return os.IsNotExist(err)
 	})

@@ -10,32 +10,18 @@ import (
 
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 	"magpie/internal/transcode/api"
-
-	"github.com/mikestefanello/backlite"
 )
 
 const (
-	verifyQueueName = "transcode.verify-upload"
-	// Probe errors retry through backlite before the attempt fails.
-	verifyQueueAttempts = 3
-	verifyQueueBackoff  = 30 * time.Second
+	// A failure of the check itself, such as a busy database, is tried again before the job stays VERIFYING.
+	verifyAttempts = 4
+	verifyTimeout  = 10 * time.Minute
 )
 
-// verifyTask runs the server's checks on an uploaded output.
-type verifyTask struct {
+// VerifyUpload runs the server's checks on an uploaded output.
+type VerifyUpload struct {
 	Job domain.JobID `json:"job"`
-}
-
-func (verifyTask) Config() backlite.QueueConfig {
-	return backlite.QueueConfig{Name: verifyQueueName, MaxAttempts: verifyQueueAttempts, Backoff: verifyQueueBackoff}
-}
-
-func newVerifyQueue(s *JobService) backlite.Queue {
-	return backlite.NewQueue(func(ctx context.Context, task verifyTask) error {
-		return s.Verify(ctx, task.Job)
-	})
 }
 
 // verdict is where a job that passed the server's checks goes next, and what it publishes.
@@ -44,12 +30,12 @@ type verdict struct {
 	event domain.Message
 }
 
-// Verify checks an uploaded output. A transcode must match the digest the agent reported, have the
+// VerifyUpload checks an uploaded output. A transcode must match the digest the agent reported, have the
 // codec, bit depth and duration ffprobe reads, and come from the source still leased; it then publishes
 // TranscodeVerified for Library to swap in. A Whisper subtitle must parse with at least one cue; it then
 // publishes WhisperCompleted and the job is done.
-func (s *JobService) Verify(ctx context.Context, id domain.JobID) error {
-	row, err := jobIn(s.deps.DB.Conn(ctx), id)
+func (s *JobService) VerifyUpload(ctx context.Context, job VerifyUpload) error {
+	row, err := jobIn(s.deps.DB.Conn(ctx), job.Job)
 	if errors.Is(err, ErrJobNotFound) || (err == nil && row.State != api.StateVerifying) {
 		return nil
 	}
@@ -73,12 +59,12 @@ func (s *JobService) Verify(ctx context.Context, id domain.JobID) error {
 		if err != nil || !moved {
 			return err
 		}
-		return s.deps.Bus.Publish(ctx, bus.EventOf(next.event))
+		return s.deps.Events.Publish(ctx, next.event)
 	})
 }
 
 // check returns where the job goes next, or the failure that ends the attempt. err is for trouble a
-// retry of the task may get past.
+// retry of the job may get past.
 func (s *JobService) check(ctx context.Context, row jobRow) (verdict, *failure, error) {
 	if row.Kind == api.JobKindWhisper {
 		return s.checkWhisper(row)
@@ -160,7 +146,7 @@ func (s *JobService) checkTranscode(ctx context.Context, row jobRow) (api.Transc
 			VideoCodec:   video.Codec,
 			BitDepth:     video.BitDepth,
 			VMAFMean:     result.Verify.VMAFMean,
-			DurationSec:  output.Duration.Seconds(),
+			DurationSec:  output.Duration.Std().Seconds(),
 			Agent:        agentOf(row),
 			Encoder:      spec.Transcode.Encoder,
 			DroppedAudio: dropped(streamsOf(source.MediaInfo, libraryapi.StreamAudio), spec.Transcode.KeepAudio),

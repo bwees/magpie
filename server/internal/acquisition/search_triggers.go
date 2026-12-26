@@ -8,7 +8,8 @@ import (
 	"magpie/internal/acquisition/api"
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
-	"magpie/internal/platform/db"
+
+	"github.com/bwees/gusset"
 )
 
 // searchedOnAdd are the origins whose titles are searched as soon as they are added. Scanned and migrated
@@ -20,7 +21,7 @@ func (s *SearchService) SearchAdded(ctx context.Context, e catalogapi.TitleAdded
 	if !slices.Contains(searchedOnAdd, e.Origin) {
 		return nil
 	}
-	on, err := SearchOnAddKey.GetTx(s.deps.DB.Conn(ctx))
+	on, err := SearchOnAddKey.Get(ctx, s.store)
 	if err != nil || !on {
 		return err
 	}
@@ -38,7 +39,7 @@ func (s *SearchService) SearchMonitored(ctx context.Context, e catalogapi.Monito
 	if len(e.Removed) > 0 || movieUnmonitored {
 		unmonitored := itemSet{}
 		unmonitored.add(e.Removed)
-		if err := dropPending(s.deps.DB.Conn(ctx), e.Title, unmonitored); err != nil {
+		if err := dropPending(s.db.Conn(ctx), e.Title, unmonitored); err != nil {
 			return err
 		}
 	}
@@ -53,18 +54,15 @@ func (s *SearchService) SearchMonitored(ctx context.Context, e catalogapi.Monito
 
 // ForgetTitle stops everything for a removed title: its searches, its held releases and its downloads.
 func (s *SearchService) ForgetTitle(ctx context.Context, e catalogapi.TitleRemoved) error {
-	if err := dropPending(s.deps.DB.Conn(ctx), e.Title, nil); err != nil {
+	if err := dropPending(s.db.Conn(ctx), e.Title, nil); err != nil {
 		return err
 	}
-	cancelSearches := func() { s.running.Go(func() { s.cancelTitle(e.Title) }) }
-	if err := db.AfterCommit(ctx, cancelSearches); err != nil {
-		return err
-	}
-	return s.deps.Jobs.EnqueueTx(ctx, removeTitleTask{Title: e.Title, DeleteFiles: e.DeleteFiles})
+	gusset.AfterCommit(ctx, func() { s.running.Go(func() { s.cancelTitle(e.Title) }) })
+	return s.jobs.Enqueue(ctx, RemoveTitleDownloads{Title: e.Title, DeleteFiles: e.DeleteFiles})
 }
 
 func (s *SearchService) cancelTitle(title domain.TitleID) {
-	for _, st := range s.deps.Searches.all() {
+	for _, st := range s.searches.all() {
 		if st.input.Title.ID == title {
 			s.cancel(st)
 		}
@@ -74,21 +72,21 @@ func (s *SearchService) cancelTitle(title domain.TitleID) {
 // queueWanted queues one AUTO search for the title's monitored, released items, narrowed to only when it is
 // set. A movie is searched when it is wanted.
 func (s *SearchService) queueWanted(ctx context.Context, title domain.TitleID, only []domain.EpisodeID) error {
-	episodes, wanted, err := s.deps.Catalog.Wanted(ctx, title)
+	episodes, wanted, err := s.catalog.Wanted(ctx, title)
 	if errors.Is(err, catalogapi.ErrNotFound) || (err == nil && !wanted) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	task := searchTask{Title: title, Episodes: []domain.EpisodeID{}, Trigger: api.TriggerAuto}
+	request := SearchRequest{Title: title, Episodes: []domain.EpisodeID{}, Trigger: api.TriggerAuto}
 	for _, ep := range episodes {
 		if only == nil || slices.Contains(only, ep.ID) {
-			task.Episodes = append(task.Episodes, ep.ID)
+			request.Episodes = append(request.Episodes, ep.ID)
 		}
 	}
-	if len(episodes) > 0 && len(task.Episodes) == 0 {
+	if len(episodes) > 0 && len(request.Episodes) == 0 {
 		return nil
 	}
-	return queueSearch(ctx, s.deps.Jobs, task, s.now().UTC())
+	return s.queue.add(ctx, request, 0)
 }

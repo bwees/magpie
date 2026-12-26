@@ -13,6 +13,8 @@ import (
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
 	"magpie/internal/subtitles/api"
+
+	"github.com/bwees/gusset"
 )
 
 const (
@@ -42,11 +44,17 @@ func (e *pausedError) Error() string {
 	return fmt.Sprintf("subtitles: OpenSubtitles paused until %s", e.until.Format(time.RFC3339))
 }
 
+func (e *pausedError) Unwrap() error { return ErrOpenSubtitlesPaused }
+
 // quotaWaitError: no downloads are left until the quota resets.
 type quotaWaitError struct{ until time.Time }
 
 func (e *quotaWaitError) Error() string {
 	return fmt.Sprintf("subtitles: no OpenSubtitles downloads left until %s", e.until.Format(time.RFC3339))
+}
+
+func (e *quotaWaitError) Unwrap() error {
+	return ErrQuotaExhausted.With("No OpenSubtitles downloads left today. They reset at %s.", e.until.UTC().Format(time.RFC3339))
 }
 
 // sidecarPath is <video basename>.<lang>[.forced|.sdh].srt.
@@ -83,14 +91,14 @@ func (t target) minScore(cfg Settings) int {
 }
 
 func (s *Service) target(ctx context.Context, id domain.MediaFileID) (target, error) {
-	file, err := s.deps.Library.File(ctx, id)
+	file, err := s.library.File(ctx, id)
 	if errors.Is(err, libraryapi.ErrNotFound) {
 		return target{}, errNoFileOnDisk
 	}
 	if err != nil {
 		return target{}, err
 	}
-	title, err := s.deps.Catalog.Title(ctx, file.Title)
+	title, err := s.catalog.Title(ctx, file.Title)
 	if errors.Is(err, catalogapi.ErrNotFound) {
 		return target{}, errNoFileOnDisk
 	}
@@ -101,7 +109,7 @@ func (s *Service) target(ctx context.Context, id domain.MediaFileID) (target, er
 	if title.Kind == domain.MediaKindSeries && len(file.Episodes) > 0 {
 		first := file.Episodes[0]
 		season, episode = first.Season, first.Number
-		if ep, err := s.deps.Catalog.Episode(ctx, first.Episode); err == nil {
+		if ep, err := s.catalog.Episode(ctx, first.Episode); err == nil {
 			season, episode = ep.AiredSeason, ep.AiredNumber
 		}
 	}
@@ -141,7 +149,7 @@ func (sr *searcher) search(ctx context.Context, q SearchQuery) ([]Candidate, err
 	var cands []Candidate
 	err := sr.s.withLogin(ctx, func() error {
 		var err error
-		cands, err = sr.s.deps.OpenSubtitles.Search(ctx, q)
+		cands, err = sr.s.openSubtitles.Search(ctx, q)
 		return err
 	})
 	if err != nil {
@@ -152,14 +160,15 @@ func (sr *searcher) search(ctx context.Context, q SearchQuery) ([]Candidate, err
 }
 
 // searchFile searches every open track of a file, downloads what scores high enough, and marks the rest missing.
-func (s *Service) searchFile(ctx context.Context, file domain.MediaFileID, priority Priority) error {
+func (s *Service) searchFile(ctx context.Context, job SearchFile) error {
+	file, priority := job.MediaFile, job.Priority
 	unlock := s.lockFile(file)
 	defer unlock()
-	st, known, err := s.deps.Repo.state(ctx, file)
+	st, known, err := s.repo.state(ctx, file)
 	if err != nil || !known {
 		return err
 	}
-	now := s.now()
+	now := s.clock.Now()
 	var due []wantedRow
 	for _, row := range st.Wanted {
 		open := row.Status == StatusPending || row.Status == StatusMissing
@@ -184,7 +193,7 @@ func (s *Service) searchFile(ctx context.Context, file domain.MediaFileID, prior
 	sr := s.newSearcher()
 	for i, row := range due {
 		err := s.searchTrack(ctx, sr, t, row, st.Blocked, cfg, priority)
-		if until, retry := retryTime(err, s.now()); retry {
+		if until, retry := retryTime(err, s.clock.Now()); retry {
 			return s.retryLater(ctx, file, due[i:], priority, until)
 		}
 		if err != nil {
@@ -211,16 +220,20 @@ func retryTime(err error, now time.Time) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+func (s *Service) startAt(at time.Time) gusset.EnqueueOptions {
+	return gusset.EnqueueOptions{Delay: at.Sub(s.clock.Now())}
+}
+
 // retryLater keeps the rows' status and books another search at until.
 func (s *Service) retryLater(ctx context.Context, file domain.MediaFileID, rows []wantedRow, priority Priority, until time.Time) error {
-	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+	return s.db.Write(ctx, func(ctx context.Context) error {
 		for _, row := range rows {
 			row.NextAttemptAt = &until
-			if err := saveWanted(s.deps.DB.Conn(ctx), []wantedRow{row}); err != nil {
+			if err := saveWanted(s.db.Conn(ctx), []wantedRow{row}); err != nil {
 				return err
 			}
 		}
-		return s.queueSearch(ctx, file, priority, until)
+		return s.jobs.Enqueue(ctx, SearchFile{MediaFile: file, Priority: priority}, s.startAt(until))
 	})
 }
 
@@ -263,22 +276,19 @@ func nextMissingAttempt(cfg Settings, created, now time.Time) time.Time {
 
 // markMissing moves a track to MISSING. SubtitleMissing is published only when it wasn't missing already.
 func (s *Service) markMissing(ctx context.Context, t target, row wantedRow, cfg Settings) error {
-	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		now := s.now()
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		now := s.clock.Now()
 		next := nextMissingAttempt(cfg, row.CreatedAt, now)
 		reason := missingReason(cfg, row, t.Title.OriginalLanguage)
 		wasMissing := row.Status == StatusMissing
 		row.Status, row.Reason, row.NextAttemptAt, row.Source, row.Candidate = StatusMissing, reason, &next, nil, nil
-		if err := saveWanted(s.deps.DB.Conn(ctx), []wantedRow{row}); err != nil {
+		if err := saveWanted(s.db.Conn(ctx), []wantedRow{row}); err != nil {
 			return err
 		}
-		if !wasMissing {
-			missing := api.SubtitleMissing{MediaFile: row.MediaFileID, Language: row.Language, Forced: row.Forced, Reason: reason}
-			if err := s.publish(ctx, missing); err != nil {
-				return err
-			}
+		if wasMissing {
+			return s.settle(ctx, row.MediaFileID)
 		}
-		return s.settle(ctx, row.MediaFileID)
+		return s.settle(ctx, row.MediaFileID, api.SubtitleMissing{MediaFile: row.MediaFileID, Language: row.Language, Forced: row.Forced, Reason: reason})
 	})
 }
 
@@ -293,13 +303,13 @@ func (s *Service) fetchAndStore(ctx context.Context, t target, row wantedRow, pi
 	if err != nil {
 		return err
 	}
-	return s.store(ctx, t, row.track(), pick, got)
+	return s.storeDownload(ctx, t, row.track(), pick, got)
 }
 
 // waitForQuota keeps the accepted candidate on the row and books the waiting downloads for the reset.
 func (s *Service) waitForQuota(ctx context.Context, row wantedRow, pick pendingDownload, priority Priority, until time.Time) error {
-	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		current, err := wantedOf(s.deps.DB.Conn(ctx), row.MediaFileID)
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		current, err := wantedOf(s.db.Conn(ctx), row.MediaFileID)
 		if err != nil {
 			return err
 		}
@@ -314,11 +324,11 @@ func (s *Service) waitForQuota(ctx context.Context, row wantedRow, pick pendingD
 			if r.Status != StatusSatisfied {
 				r.Status = StatusPending
 			}
-			if err := saveWanted(s.deps.DB.Conn(ctx), []wantedRow{r}); err != nil {
+			if err := saveWanted(s.db.Conn(ctx), []wantedRow{r}); err != nil {
 				return err
 			}
 		}
-		if err := s.deps.Jobs.EnqueueTxAt(ctx, downloadsTask{}, until); err != nil {
+		if err := s.jobs.Enqueue(ctx, DrainDownloads{}, s.startAt(until)); err != nil {
 			return err
 		}
 		return s.settle(ctx, row.MediaFileID)
@@ -340,7 +350,7 @@ func (s *Service) fetch(ctx context.Context, t target, fileID int64, cfg Setting
 	if !cfg.AutoSync {
 		return fetched{Content: content}, nil
 	}
-	synced, offset, err := s.deps.Syncer.Sync(ctx, t.File.Path, content)
+	synced, offset, err := s.syncer.Sync(ctx, t.File.Path, content)
 	switch {
 	case err == nil:
 		return fetched{Content: synced, Synced: true, Offset: offset}, nil
@@ -352,19 +362,19 @@ func (s *Service) fetch(ctx context.Context, t target, fileID int64, cfg Setting
 	return fetched{Content: content}, nil
 }
 
-// store writes a downloaded subtitle as the track's sidecar, replacing any provider or Whisper subtitle of
+// storeDownload writes a downloaded subtitle as the track's sidecar, replacing any provider or Whisper subtitle of
 // the track and anything else at that path, and publishes SubtitleAdded.
-func (s *Service) store(ctx context.Context, t target, track wantedTrack, pick pendingDownload, got fetched) error {
+func (s *Service) storeDownload(ctx context.Context, t target, track wantedTrack, pick pendingDownload, got fetched) error {
 	cfg, err := s.Settings(ctx)
 	if err != nil {
 		return err
 	}
-	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		st, known, err := loadState(s.deps.DB.Conn(ctx), t.File.ID)
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		st, known, err := loadState(s.db.Conn(ctx), t.File.ID)
 		if err != nil || !known {
 			return err
 		}
-		now := s.now()
+		now := s.clock.Now()
 		c := pick.Candidate
 		path := sidecarPath(t.File.Path, track.Language, track.Forced, c.HearingImpaired)
 		points, max, fileID := pick.Score.Points, pick.Score.Max, c.FileID
@@ -381,7 +391,7 @@ func (s *Service) store(ctx context.Context, t target, track wantedTrack, pick p
 			until := now.Add(window)
 			row.UpgradeUntil = &until
 		}
-		return s.keep(ctx, st, row, func() error { return s.deps.Sidecars.Write(path, got.Content) })
+		return s.keep(ctx, st, row, func() error { return s.sidecars.Write(path, got.Content) })
 	})
 }
 
@@ -404,10 +414,10 @@ func (s *Service) keep(ctx context.Context, st fileState, sub subtitleRow, write
 			stalePaths = append(stalePaths, old.Path)
 		}
 	}
-	if err := deleteSubtitles(s.deps.DB.Conn(ctx), replaced); err != nil {
+	if err := deleteSubtitles(s.db.Conn(ctx), replaced); err != nil {
 		return err
 	}
-	if err := saveSubtitle(s.deps.DB.Conn(ctx), sub); err != nil {
+	if err := saveSubtitle(s.db.Conn(ctx), sub); err != nil {
 		return err
 	}
 	if err := s.markSatisfied(ctx, st.Wanted, track, sub.Source); err != nil {
@@ -417,26 +427,22 @@ func (s *Service) keep(ctx context.Context, st fileState, sub subtitleRow, write
 		return err
 	}
 	for _, stale := range stalePaths {
-		used, err := pathInUse(s.deps.DB.Conn(ctx), stale)
+		used, err := pathInUse(s.db.Conn(ctx), stale)
 		if err != nil {
 			return err
 		}
 		if used {
 			continue
 		}
-		if err := s.deps.Sidecars.Remove(stale); err != nil {
+		if err := s.sidecars.Remove(stale); err != nil {
 			return err
 		}
 	}
-	added := api.SubtitleAdded{
+	return s.settle(ctx, sub.MediaFileID, api.SubtitleAdded{
 		MediaFile: sub.MediaFileID, Title: st.File.TitleID, Episodes: append([]domain.EpisodeID{}, st.File.EpisodeIDs...),
 		Language: sub.Language, Forced: sub.Forced, SDH: sub.SDH,
 		Source: sub.Source, Synced: sub.Synced, Replaces: replaces,
-	}
-	if err := s.publish(ctx, added); err != nil {
-		return err
-	}
-	return s.settle(ctx, sub.MediaFileID)
+	})
 }
 
 // markSatisfied closes the wanted row of a track, if the track is wanted.
@@ -444,7 +450,7 @@ func (s *Service) markSatisfied(ctx context.Context, rows []wantedRow, track wan
 	for _, row := range rows {
 		if row.Language == track.Language && row.Forced == track.Forced {
 			row.satisfy(source)
-			return saveWanted(s.deps.DB.Conn(ctx), []wantedRow{row})
+			return saveWanted(s.db.Conn(ctx), []wantedRow{row})
 		}
 	}
 	return nil
@@ -453,11 +459,11 @@ func (s *Service) markSatisfied(ctx context.Context, rows []wantedRow, track wan
 // download spends one download of the daily quota. Without quota it returns a *quotaWaitError and makes
 // no call.
 func (s *Service) download(ctx context.Context, fileID int64) ([]byte, error) {
-	sess, err := session(s.deps.DB.Conn(ctx))
+	sess, err := session(s.db.Conn(ctx))
 	if err != nil {
 		return nil, err
 	}
-	if ok, until := sess.quotaLeft(s.now()); !ok {
+	if ok, until := sess.quotaLeft(s.clock.Now()); !ok {
 		return nil, &quotaWaitError{until: until}
 	}
 	var content []byte
@@ -465,12 +471,12 @@ func (s *Service) download(ctx context.Context, fileID int64) ([]byte, error) {
 	var resetAt time.Time
 	err = s.withLogin(ctx, func() error {
 		var err error
-		content, remaining, resetAt, err = s.deps.OpenSubtitles.Download(ctx, fileID)
+		content, remaining, resetAt, err = s.openSubtitles.Download(ctx, fileID)
 		return err
 	})
 	if errors.Is(err, ErrQuotaExceeded) {
 		if resetAt.IsZero() {
-			resetAt = s.now().Add(quotaPeriod)
+			resetAt = s.clock.Now().Add(quotaPeriod)
 		}
 		return nil, errors.Join(s.recordQuota(ctx, 0, resetAt), &quotaWaitError{until: resetAt})
 	}
@@ -490,24 +496,24 @@ func (s *Service) recordQuota(ctx context.Context, remaining int, resetAt time.T
 }
 
 func (s *Service) updateSession(ctx context.Context, change func(*sessionRow)) error {
-	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		sess, err := session(s.deps.DB.Conn(ctx))
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		sess, err := session(s.db.Conn(ctx))
 		if err != nil {
 			return err
 		}
 		change(&sess)
-		return saveSession(s.deps.DB.Conn(ctx), sess)
+		return saveSession(s.db.Conn(ctx), sess)
 	})
 }
 
 // withLogin runs an OpenSubtitles call. On ErrAuth it logs in once and retries; a second rejection pauses
 // every call for authPause and is shown on the quota badge.
 func (s *Service) withLogin(ctx context.Context, call func() error) error {
-	sess, err := session(s.deps.DB.Conn(ctx))
+	sess, err := session(s.db.Conn(ctx))
 	if err != nil {
 		return err
 	}
-	if paused, until := sess.paused(s.now()); paused {
+	if paused, until := sess.paused(s.clock.Now()); paused {
 		return &pausedError{until: until}
 	}
 	err = call()
@@ -528,7 +534,7 @@ func (s *Service) withLogin(ctx context.Context, call func() error) error {
 }
 
 func (s *Service) login(ctx context.Context) error {
-	token, err := s.deps.OpenSubtitles.Login(ctx)
+	token, err := s.openSubtitles.Login(ctx)
 	if err != nil {
 		return err
 	}
@@ -536,7 +542,7 @@ func (s *Service) login(ctx context.Context) error {
 		expires := token.ExpiresAt
 		sess.VIP, sess.TokenExpiresAt, sess.PausedUntil, sess.Problem = token.VIP, &expires, nil, ""
 		if sess.DownloadsRemaining == nil && token.AllowedDownloads > 0 {
-			allowed, reset := token.AllowedDownloads, nextUTCMidnight(s.now())
+			allowed, reset := token.AllowedDownloads, nextUTCMidnight(s.clock.Now())
 			sess.DownloadsRemaining, sess.ResetAt = &allowed, &reset
 		}
 	})
@@ -548,7 +554,7 @@ func nextUTCMidnight(now time.Time) time.Time {
 }
 
 func (s *Service) pause(ctx context.Context, cause error) error {
-	until := s.now().Add(authPause)
+	until := s.clock.Now().Add(authPause)
 	slog.WarnContext(ctx, "OpenSubtitles rejected the login; pausing subtitle downloads", "until", until, "error", cause)
 	if err := s.updateSession(ctx, func(sess *sessionRow) { sess.PausedUntil, sess.Problem = &until, authProblem }); err != nil {
 		return err

@@ -12,6 +12,7 @@ import {
 	snoozeAttention,
 	type AttentionItemResponse,
 	type DiscoverDetailResponse,
+	type MediaKind,
 	type RequestResponse
 } from '$lib/sdk';
 import type { TitleDirectory } from '$lib/catalog/title-directory.svelte';
@@ -38,7 +39,7 @@ import type { AttentionList } from './attention-list.svelte';
 export interface NeedsYouApi {
 	searchAgain(titleId: string, label: string): Promise<void>;
 	request(id: string): Promise<RequestResponse>;
-	media(kind: string, tmdbId: number): Promise<DiscoverDetailResponse>;
+	media(kind: MediaKind, tmdbId: number): Promise<DiscoverDetailResponse>;
 	snooze(id: string, length: SnoozeLength): Promise<unknown>;
 	mute(id: string): Promise<unknown>;
 	dismiss(id: string): Promise<unknown>;
@@ -53,7 +54,7 @@ const automatic = new AutomaticSearch();
 export const SDK_NEEDS_YOU_API: NeedsYouApi = {
 	searchAgain: (titleId, label) => automatic.search({ titleId, label }),
 	request: (id) => getRequest(id),
-	media: (kind, tmdbId) => getDiscoverDetail(kind, String(tmdbId)),
+	media: (kind, tmdbId) => getDiscoverDetail(kind, tmdbId),
 	snooze: (id, length) => snoozeAttention(id, { length }),
 	mute: (id) => muteAttention(id),
 	dismiss: (id) => dismissAttention(id),

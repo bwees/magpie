@@ -1,31 +1,24 @@
 package activity
 
 import (
-	"bytes"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"magpie/internal/activity/api"
+
+	"github.com/bwees/gusset/gussettest"
+	"github.com/bwees/gusset/patch"
 )
 
 const urlsPath = "/api/activity/notification-urls"
 
-func call[T any](t *testing.T, handler http.Handler, method, path string, body any, wantStatus int) T {
+func call[T any](t *testing.T, client *gussettest.Client, method, path string, in any, wantStatus int) T {
 	t.Helper()
-	var payload bytes.Buffer
-	if body != nil {
-		if err := json.NewEncoder(&payload).Encode(body); err != nil {
-			t.Fatal(err)
-		}
-	}
-	req := httptest.NewRequest(method, path, &payload)
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
+	rec := client.Do(method, path, in)
 	var out T
 	if rec.Code != wantStatus {
 		t.Fatalf("%s %s = %d %s, want %d", method, path, rec.Code, rec.Body, wantStatus)
@@ -44,9 +37,9 @@ func TestRequesterCannotSubscribeToAdminKinds(t *testing.T) {
 	user := h.requester("alice")
 	me := h.serve(&user)
 
-	call[any](t, me, http.MethodPost, urlsPath, NotificationURLRequest{URL: ntfyURL, Kinds: []string{api.KindImportFailed}}, http.StatusUnprocessableEntity)
+	call[any](t, me, http.MethodPost, urlsPath, NotificationURLRequest{URL: ntfyURL, Kinds: patch.Set([]string{api.KindImportFailed})}, http.StatusUnprocessableEntity)
 
-	added := call[NotificationURLResponse](t, me, http.MethodPost, urlsPath, NotificationURLRequest{URL: ntfyURL, Kinds: []string{api.KindRequestAvailable}}, http.StatusCreated)
+	added := call[NotificationURLResponse](t, me, http.MethodPost, urlsPath, NotificationURLRequest{URL: ntfyURL, Kinds: patch.Set([]string{api.KindRequestAvailable})}, http.StatusCreated)
 	call[any](t, me, http.MethodPatch, urlsPath+"/"+added.ID, NotificationURLChangeRequest{Kinds: []string{api.KindGrabbed}}, http.StatusUnprocessableEntity)
 }
 
@@ -71,7 +64,7 @@ func TestANewURLWithoutKindsStartsWithTheDefaultKinds(t *testing.T) {
 		t.Errorf("requester URL kinds = %v, want all own request kinds %v", requesterURL.Kinds, wantRequester)
 	}
 
-	explicit := call[NotificationURLResponse](t, h.serve(&admin), http.MethodPost, urlsPath, NotificationURLRequest{URL: ntfyURL, Kinds: []string{}}, http.StatusCreated)
+	explicit := call[NotificationURLResponse](t, h.serve(&admin), http.MethodPost, urlsPath, NotificationURLRequest{URL: ntfyURL, Kinds: patch.Set([]string{})}, http.StatusCreated)
 	if len(explicit.Kinds) != 0 {
 		t.Errorf("explicit empty kinds = %v, want none", explicit.Kinds)
 	}
@@ -135,7 +128,7 @@ func TestEditingAURLKeepsWhatIsLeftOut(t *testing.T) {
 	admin := h.admin("admin")
 	me := h.serve(&admin)
 	added := call[NotificationURLResponse](t, me, http.MethodPost, urlsPath,
-		NotificationURLRequest{URL: ntfyURL, Kinds: []string{api.KindGrabbed, api.KindImportFailed, api.KindGrabbed}}, http.StatusCreated)
+		NotificationURLRequest{URL: ntfyURL, Kinds: patch.Set([]string{api.KindGrabbed, api.KindImportFailed, api.KindGrabbed})}, http.StatusCreated)
 	if !slices.Equal(added.Kinds, []string{api.KindImportFailed, api.KindGrabbed}) || added.Label != "Ntfy" {
 		t.Fatalf("added = %+v, want deduped kinds in catalogue order and the service as label", added)
 	}
@@ -166,7 +159,7 @@ func TestSendTestReportsTheOutcome(t *testing.T) {
 	h.sender.failNext(ErrRejected)
 	call[any](t, me, http.MethodPost, path, nil, http.StatusUnprocessableEntity)
 	h.sender.failNext(ErrUnavailable)
-	call[any](t, me, http.MethodPost, path, nil, http.StatusBadGateway)
+	call[any](t, me, http.MethodPost, path, nil, http.StatusServiceUnavailable)
 	if urls := get[[]NotificationURLResponse](t, me, urlsPath, http.StatusOK); urls[0].LastError == "" {
 		t.Errorf("url = %+v, want the failure stored", urls[0])
 	}
@@ -178,7 +171,7 @@ func TestNotificationKindsFollowTheRole(t *testing.T) {
 
 	requesterKinds := get[[]NotificationKindResponse](t, h.serve(&user), "/api/activity/notification-kinds", http.StatusOK)
 	for _, kind := range requesterKinds {
-		if kind.Scope != string(ScopeRequester) || kind.OptIn {
+		if kind.Scope != ScopeRequester || kind.OptIn {
 			t.Errorf("requester may subscribe to %+v", kind)
 		}
 	}
@@ -192,11 +185,12 @@ func TestNotificationsEndpoints(t *testing.T) {
 	h := newHarness(t)
 	alice, bob := h.requester("alice"), h.requester("bob")
 	h.deliver(h.approvedRequest(alice, h.movie()))
+	h.app.Advance(time.Minute)
 	h.deliver(h.approvedRequest(alice, h.movie()))
 	me := h.serve(&alice)
 
 	list := get[NotificationListResponse](t, me, "/api/activity/notifications", http.StatusOK)
-	if len(list.Notifications) != 2 || list.UnreadCount != 2 || !list.Notifications[0].CreatedAt.After(list.Notifications[1].CreatedAt) && list.Notifications[0].CreatedAt != list.Notifications[1].CreatedAt {
+	if len(list.Notifications) != 2 || list.UnreadCount != 2 || !list.Notifications[0].CreatedAt.After(list.Notifications[1].CreatedAt) {
 		t.Fatalf("list = %+v, want 2 unread, newest first", list)
 	}
 	first := list.Notifications[0].ID

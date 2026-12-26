@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"magpie/internal/library"
 	"magpie/internal/library/api"
 )
 
@@ -33,14 +34,12 @@ func TestAFileWithoutAnETagIsStampedFromDiskAndSwapsIn(t *testing.T) {
 	file := f.importMP4(t, "h264 original")
 	f.unstampETags(t)
 
-	if err := f.service.RestampETags(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	f.app.Enqueue(library.RestampETags{})
 
 	if f.etag(t, file) == "" {
 		t.Fatal("the file still has no ETag")
 	}
-	f.verify(t, f.stage(t, file))
+	f.app.Deliver(t, f.stage(t, file))
 	if got := f.rejections(t); len(got) != 0 {
 		t.Fatalf("rejections = %+v, want none", got)
 	}
@@ -51,9 +50,7 @@ func TestRestampingKeepsStoredETags(t *testing.T) {
 	file := f.importMP4(t, "h264 original")
 	stored := f.etag(t, file)
 
-	if err := f.service.RestampETags(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	f.app.Enqueue(library.RestampETags{})
 
 	if got := f.etag(t, file); got != stored {
 		t.Fatalf("ETag = %q, want the stored %q", got, stored)
@@ -68,9 +65,7 @@ func TestRestampingSkipsAFileGoneFromDisk(t *testing.T) {
 	}
 	f.unstampETags(t)
 
-	if err := f.service.RestampETags(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	f.app.Enqueue(library.RestampETags{})
 
 	if got := f.etag(t, file); got != "" {
 		t.Fatalf("ETag = %q, want none for a missing file", got)

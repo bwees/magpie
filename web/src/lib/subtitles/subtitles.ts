@@ -194,7 +194,7 @@ type NumberField = number | null;
 
 export interface SettingsDraft {
 	whisperEnabled: boolean;
-	whisperModel: string;
+	whisperModel: SubtitleSettingsBody['whisperModel'];
 	autoSync: boolean;
 	minScoreEpisode: NumberField;
 	minScoreMovie: NumberField;

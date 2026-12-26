@@ -4,9 +4,10 @@ package api
 
 import (
 	"context"
-	"errors"
 
 	"magpie/internal/domain"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 type Role string
@@ -15,6 +16,8 @@ const (
 	RoleAdmin     Role = "ADMIN"
 	RoleRequester Role = "REQUESTER"
 )
+
+func (Role) Values() []Role { return []Role{RoleAdmin, RoleRequester} }
 
 // Permissions are the per-user toggles. They are the same fields the request principal carries.
 type Permissions = domain.Permissions
@@ -36,7 +39,7 @@ type User struct {
 
 func (u User) IsAdmin() bool { return u.Role == RoleAdmin }
 
-var ErrNotFound = errors.New("identity: user not found")
+var ErrNotFound = apperr.ErrNotFound
 
 // Reader is read-only and backed by Identity's repository.
 type Reader interface {

@@ -3,21 +3,18 @@ package acquisition
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"magpie/internal/acquisition/api"
 	"magpie/internal/domain"
-	"magpie/internal/platform/bus"
 	"magpie/internal/platform/db"
-	"magpie/internal/platform/jobs"
 	"magpie/internal/platform/parse"
 	"magpie/internal/platform/settings"
 
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/apperr"
 	"github.com/dlclark/regexp2/v2"
-	"github.com/mikestefanello/backlite"
 )
 
 // BlockTermScore is TRaSH's "never grab" score, which the block-term action gives its format.
@@ -29,31 +26,32 @@ const (
 )
 
 var (
-	ErrInvalidProfile  = errors.New("acquisition: invalid quality profile")
-	ErrNameTaken       = errors.New("acquisition: name already in use")
-	ErrDefaultProfile  = errors.New("acquisition: the default profile can't be deleted")
-	ErrInvalidSettings = errors.New("acquisition: invalid settings")
+	ErrInvalidProfile  = apperr.New(apperr.KindInvalid, "invalid_profile", "the quality profile is not valid")
+	ErrProfileNotFound = apperr.New(apperr.KindNotFound, "profile_not_found", "no such quality profile")
+	ErrNameTaken       = apperr.New(apperr.KindConflict, "name_taken", "the name is already in use")
+	ErrDefaultProfile  = apperr.New(apperr.KindConflict, "default_profile", "pick another default profile before deleting this one")
+	ErrInvalidSettings = apperr.New(apperr.KindInvalid, "invalid_settings", "the settings are not valid")
 )
-
-var propersModes = []api.PropersMode{api.PropersPreferAndUpgrade, api.PropersDoNotUpgrade, api.PropersDoNotPrefer}
 
 // QualityService owns quality profiles, custom formats, the first-run presets and the quality settings.
 // A change that can alter file scores queues a rescore of the files it touches.
 type QualityService struct {
-	db    *db.DB
-	repo  *QualityRepository
-	store *settings.Store
-	jobs  jobs.Enqueuer
-	bus   *bus.Bus
-	now   func() time.Time
+	db     *db.DB
+	repo   *QualityRepository
+	store  *settings.Store
+	events *gusset.Events
+	jobs   *gusset.Jobs
+	clock  *gusset.Clock
 }
 
-func NewQualityService(d *db.DB, repo *QualityRepository, store *settings.Store, q jobs.Enqueuer, b *bus.Bus) *QualityService {
-	return &QualityService{db: d, repo: repo, store: store, jobs: q, bus: b, now: time.Now}
+func NewQualityService(
+	d *db.DB, repo *QualityRepository, store *settings.Store, events *gusset.Events, jobs *gusset.Jobs, clock *gusset.Clock,
+) *QualityService {
+	return &QualityService{db: d, repo: repo, store: store, events: events, jobs: jobs, clock: clock}
 }
 
 // rescoreEveryFile follows a custom format change, which can change scores under every profile.
-var rescoreEveryFile = rescoreTask{}
+var rescoreEveryFile = RescoreFiles{}
 
 // Qualities is Radarr's quality catalogue, which Magpie uses for movies and TV.
 func (s *QualityService) Qualities() []domain.Quality {
@@ -96,7 +94,7 @@ func (s *QualityService) UpdateProfile(ctx context.Context, p api.Profile) (api.
 		if err := s.saveValidProfile(ctx, &p); err != nil {
 			return err
 		}
-		return s.jobs.EnqueueTx(ctx, rescoreTask{Profile: p.ID})
+		return queueRescore(ctx, s.jobs, RescoreFiles{Profile: p.ID})
 	})
 	if err != nil {
 		return api.Profile{}, err
@@ -121,7 +119,7 @@ func (s *QualityService) saveValidProfile(ctx context.Context, p *api.Profile) e
 		return err
 	}
 	if taken {
-		return fmt.Errorf("%w: profile %q", ErrNameTaken, p.Name)
+		return ErrNameTaken.With("a profile has the name %q already", p.Name)
 	}
 	formats, err := loadFormats(s.db.Conn(ctx))
 	if err != nil {
@@ -130,20 +128,18 @@ func (s *QualityService) saveValidProfile(ctx context.Context, p *api.Profile) e
 	if err := applyOverrides(p, formatsByID(formats)); err != nil {
 		return err
 	}
-	return saveProfile(s.db.Conn(ctx), *p, s.now())
+	return saveProfile(s.db.Conn(ctx), *p, s.clock.Now())
 }
 
 func validateProfile(p api.Profile) error {
-	invalid := func(format string, args ...any) error {
-		return fmt.Errorf("%w: %s", ErrInvalidProfile, fmt.Sprintf(format, args...))
-	}
+	invalid := ErrInvalidProfile.With
 	if p.Name == "" {
 		return invalid("name is empty")
 	}
 	if len(p.Items) == 0 {
 		return invalid("no qualities")
 	}
-	if !slices.Contains(propersModes, p.PropersMode) {
+	if !slices.Contains(p.PropersMode.Values(), p.PropersMode) {
 		return invalid("unknown propers mode %q", p.PropersMode)
 	}
 	seen := map[int]bool{}
@@ -188,10 +184,10 @@ func applyOverrides(p *api.Profile, formats map[api.CustomFormatID]CustomFormat)
 	for i, score := range p.FormatScores {
 		f, ok := formats[score.Format]
 		if !ok {
-			return fmt.Errorf("%w: unknown custom format %q", ErrInvalidProfile, score.Format)
+			return ErrInvalidProfile.With("unknown custom format %q", score.Format)
 		}
 		if seen[score.Format] {
-			return fmt.Errorf("%w: format %q is scored twice", ErrInvalidProfile, f.Name)
+			return ErrInvalidProfile.With("format %q is scored twice", f.Name)
 		}
 		seen[score.Format] = true
 		trash, linked := trashScore(f, p.TrashScoreSet)
@@ -213,7 +209,7 @@ func trashScore(f CustomFormat, scoreSet string) (int, bool) {
 // DeleteProfile publishes ProfileDeleted, so Catalog moves the profile's titles to the default profile.
 func (s *QualityService) DeleteProfile(ctx context.Context, id domain.ProfileID) error {
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		defaultProfile, err := DefaultProfileKey.GetTx(s.db.Conn(ctx))
+		defaultProfile, err := DefaultProfileKey.Get(ctx, s.store)
 		if err != nil {
 			return err
 		}
@@ -223,10 +219,10 @@ func (s *QualityService) DeleteProfile(ctx context.Context, id domain.ProfileID)
 		if err := deleteProfile(s.db.Conn(ctx), id); err != nil {
 			return err
 		}
-		if err := s.jobs.EnqueueTx(ctx, rescoreTask{Profile: id}); err != nil {
+		if err := queueRescore(ctx, s.jobs, RescoreFiles{Profile: id}); err != nil {
 			return err
 		}
-		return s.bus.Publish(ctx, bus.EventOf(api.ProfileDeleted{Profile: id, ReplacedBy: defaultProfile}))
+		return s.events.Publish(ctx, api.ProfileDeleted{Profile: id, ReplacedBy: defaultProfile})
 	})
 }
 
@@ -247,7 +243,7 @@ func (s *QualityService) CreateFromPreset(ctx context.Context, preset api.Qualit
 
 func (s *QualityService) createPreset(ctx context.Context, preset api.QualityPreset) (api.Profile, error) {
 	if !knownPreset(preset) {
-		return api.Profile{}, fmt.Errorf("%w: unknown preset %q", ErrInvalidProfile, preset)
+		return api.Profile{}, ErrInvalidProfile.With("unknown preset %q", preset)
 	}
 	p := PresetProfile(preset)
 	p.ID = domain.NewID[domain.ProfileID]()
@@ -277,11 +273,11 @@ func presetScores(preset api.QualityPreset, formats []CustomFormat, scoreSet str
 	return scores
 }
 
-// SeedPresets creates the resolution presets on the first start and makes 1080p the default.
+// OnStart creates the resolution presets on the first start and makes 1080p the default.
 // Later starts do nothing, so presets the user deleted stay deleted.
-func (s *QualityService) SeedPresets(ctx context.Context) error {
+func (s *QualityService) OnStart(ctx context.Context) error {
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		seeded, err := presetsSeededKey.GetTx(s.db.Conn(ctx))
+		seeded, err := presetsSeededKey.Get(ctx, s.store)
 		if err != nil || seeded {
 			return err
 		}
@@ -294,12 +290,12 @@ func (s *QualityService) SeedPresets(ctx context.Context) error {
 				return err
 			}
 			if preset == DefaultPreset {
-				if err := DefaultProfileKey.SetTx(ctx, p.ID); err != nil {
+				if err := DefaultProfileKey.Set(ctx, s.store, p.ID); err != nil {
 					return err
 				}
 			}
 		}
-		return presetsSeededKey.SetTx(ctx, true)
+		return presetsSeededKey.Set(ctx, s.store, true)
 	})
 }
 
@@ -309,7 +305,7 @@ func (s *QualityService) Formats(ctx context.Context) ([]CustomFormat, error) {
 
 func (s *QualityService) CreateFormat(ctx context.Context, f CustomFormat) (CustomFormat, error) {
 	f.ID = domain.NewID[api.CustomFormatID]()
-	return s.writeFormat(ctx, f)
+	return s.writeFormat(ctx, f, false)
 }
 
 // UpdateFormat replaces a format's name and specs. Its TRaSH link and scores stay as stored.
@@ -319,14 +315,15 @@ func (s *QualityService) UpdateFormat(ctx context.Context, f CustomFormat) (Cust
 		return CustomFormat{}, err
 	}
 	f.TrashID, f.TrashScores = stored.TrashID, stored.TrashScores
-	return s.writeFormat(ctx, f, rescoreEveryFile)
+	return s.writeFormat(ctx, f, true)
 }
 
-// writeFormat saves a valid format and queues followUps in the same transaction.
-func (s *QualityService) writeFormat(ctx context.Context, f CustomFormat, followUps ...backlite.Task) (CustomFormat, error) {
+// writeFormat saves a valid format, and queues a rescore of every file in the same transaction when a profile
+// can already score the format.
+func (s *QualityService) writeFormat(ctx context.Context, f CustomFormat, rescore bool) (CustomFormat, error) {
 	f.Name = strings.TrimSpace(f.Name)
 	if f.Name == "" {
-		return CustomFormat{}, fmt.Errorf("%w: name is empty", ErrInvalidFormat)
+		return CustomFormat{}, ErrInvalidFormat.With("name is empty")
 	}
 	if _, err := CompileFormat(f); err != nil {
 		return CustomFormat{}, err
@@ -337,17 +334,12 @@ func (s *QualityService) writeFormat(ctx context.Context, f CustomFormat, follow
 			return err
 		}
 		if taken {
-			return fmt.Errorf("%w: custom format %q", ErrNameTaken, f.Name)
+			return ErrNameTaken.With("a custom format has the name %q already", f.Name)
 		}
-		if err := saveFormat(s.db.Conn(ctx), f, s.now()); err != nil {
+		if err := saveFormat(s.db.Conn(ctx), f, s.clock.Now()); err != nil || !rescore {
 			return err
 		}
-		for _, task := range followUps {
-			if err := s.jobs.EnqueueTx(ctx, task); err != nil {
-				return err
-			}
-		}
-		return nil
+		return queueRescore(ctx, s.jobs, rescoreEveryFile)
 	})
 	if err != nil {
 		return CustomFormat{}, err
@@ -360,7 +352,7 @@ func (s *QualityService) DeleteFormat(ctx context.Context, id api.CustomFormatID
 		if err := deleteFormat(s.db.Conn(ctx), id); err != nil {
 			return err
 		}
-		return s.jobs.EnqueueTx(ctx, rescoreEveryFile)
+		return queueRescore(ctx, s.jobs, rescoreEveryFile)
 	})
 }
 
@@ -369,7 +361,7 @@ func (s *QualityService) DeleteFormat(ctx context.Context, id api.CustomFormatID
 func (s *QualityService) BlockTerm(ctx context.Context, term string) (CustomFormat, error) {
 	term = strings.TrimSpace(term)
 	if term == "" {
-		return CustomFormat{}, fmt.Errorf("%w: the term is empty", ErrInvalidFormat)
+		return CustomFormat{}, ErrInvalidFormat.With("the term is empty")
 	}
 	f := CustomFormat{
 		ID:    domain.NewID[api.CustomFormatID](),
@@ -382,9 +374,9 @@ func (s *QualityService) BlockTerm(ctx context.Context, term string) (CustomForm
 			return err
 		}
 		if taken {
-			return fmt.Errorf("%w: %q is already blocked", ErrNameTaken, term)
+			return ErrNameTaken.With("%q is already blocked", term)
 		}
-		if err := saveFormat(s.db.Conn(ctx), f, s.now()); err != nil {
+		if err := saveFormat(s.db.Conn(ctx), f, s.clock.Now()); err != nil {
 			return err
 		}
 		ids, err := profileIDs(s.db.Conn(ctx))
@@ -396,7 +388,7 @@ func (s *QualityService) BlockTerm(ctx context.Context, term string) (CustomForm
 				return err
 			}
 		}
-		return s.jobs.EnqueueTx(ctx, rescoreEveryFile)
+		return queueRescore(ctx, s.jobs, rescoreEveryFile)
 	})
 	if err != nil {
 		return CustomFormat{}, err
@@ -429,10 +421,10 @@ func (s *QualityService) Settings(ctx context.Context) (QualitySettings, error) 
 
 func (s *QualityService) UpdateSettings(ctx context.Context, cfg QualitySettings) (QualitySettings, error) {
 	if cfg.DefaultDelay < MinDefaultDelay || cfg.DefaultDelay > MaxDefaultDelay {
-		return QualitySettings{}, fmt.Errorf("%w: the delay must be 0-%v", ErrInvalidSettings, MaxDefaultDelay)
+		return QualitySettings{}, ErrInvalidSettings.With("the delay must be 0-%v", MaxDefaultDelay)
 	}
 	if cfg.SettleWindow < MinSettleWindow || cfg.SettleWindow > MaxSettleWindow {
-		return QualitySettings{}, fmt.Errorf("%w: the settle window must be %v-%v", ErrInvalidSettings, MinSettleWindow, MaxSettleWindow)
+		return QualitySettings{}, ErrInvalidSettings.With("the settle window must be %v-%v", MinSettleWindow, MaxSettleWindow)
 	}
 	err := s.db.Write(ctx, func(ctx context.Context) error {
 		found, err := profileExists(s.db.Conn(ctx), cfg.DefaultProfile)
@@ -440,14 +432,14 @@ func (s *QualityService) UpdateSettings(ctx context.Context, cfg QualitySettings
 			return err
 		}
 		if !found {
-			return fmt.Errorf("%w: default profile %q doesn't exist", ErrInvalidSettings, cfg.DefaultProfile)
+			return ErrInvalidSettings.With("default profile %q doesn't exist", cfg.DefaultProfile)
 		}
 		return errors.Join(
-			DefaultProfileKey.SetTx(ctx, cfg.DefaultProfile),
-			DefaultDelayKey.SetTx(ctx, settings.Duration(cfg.DefaultDelay)),
-			SettleWindowKey.SetTx(ctx, settings.Duration(cfg.SettleWindow)),
-			TrashSyncEnabledKey.SetTx(ctx, cfg.TrashSyncEnabled),
-			UpgradesEnabledKey.SetTx(ctx, cfg.UpgradesEnabled),
+			DefaultProfileKey.Set(ctx, s.store, cfg.DefaultProfile),
+			DefaultDelayKey.Set(ctx, s.store, settings.Duration(cfg.DefaultDelay)),
+			SettleWindowKey.Set(ctx, s.store, settings.Duration(cfg.SettleWindow)),
+			TrashSyncEnabledKey.Set(ctx, s.store, cfg.TrashSyncEnabled),
+			UpgradesEnabledKey.Set(ctx, s.store, cfg.UpgradesEnabled),
 		)
 	})
 	if err != nil {

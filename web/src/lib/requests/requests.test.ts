@@ -3,6 +3,7 @@ import type {
 	CreateRequestRequest,
 	DiscoverDetailResponse,
 	DiscoverItemResponse,
+	MediaKind,
 	RequestListResponse,
 	RequestResponse
 } from '$lib/sdk';
@@ -54,8 +55,8 @@ function request(id: string, status: RequestStatus, user = ALICE.id, tmdbId = 1)
 	};
 }
 
-function conflict(type: RequestProblem): Error {
-	return Object.assign(new Error('conflict'), { status: HTTP_CONFLICT, data: { type } });
+function conflict(code: RequestProblem): Error {
+	return Object.assign(new Error('conflict'), { status: HTTP_CONFLICT, data: { code } });
 }
 
 class FakeApi implements RequestsApi {
@@ -124,7 +125,7 @@ class FakeApi implements RequestsApi {
 		return '2160p';
 	}
 
-	async media(kind: string, tmdbId: number): Promise<DiscoverDetailResponse> {
+	async media(kind: MediaKind, tmdbId: number): Promise<DiscoverDetailResponse> {
 		this.mediaCalls.push(tmdbId);
 		return {
 			kind,

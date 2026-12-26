@@ -3,7 +3,7 @@ import { HttpError } from '@oazapfts/runtime';
 import { AutomaticSearch, PROGRESS_HINT } from './automatic-search.svelte';
 import type { SearchTarget } from './search-target';
 
-const BAD_GATEWAY = 502;
+const SERVICE_UNAVAILABLE = 503;
 const MOVIE: SearchTarget = { titleId: 't1', label: 'Dune' };
 const EPISODE: SearchTarget = { titleId: 't2', episodeIds: ['e3'], label: 'S01E03' };
 
@@ -41,7 +41,7 @@ describe('AutomaticSearch', () => {
 
 	it('shows the server error', async () => {
 		const failure = new HttpError(
-			BAD_GATEWAY,
+			SERVICE_UNAVAILABLE,
 			{ detail: 'Prowlarr is unreachable' },
 			new Headers()
 		);

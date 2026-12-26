@@ -199,7 +199,7 @@ export class FileSubtitles {
 	watch(live: SubtitlesLive): () => void {
 		const stops = SUBTITLE_EVENTS.map((type) =>
 			live.on(type, (m) => {
-				if ((m.data as { mediaFile?: string }).mediaFile === this.#file) void this.load();
+				if (m.data.mediaFile === this.#file) void this.load();
 			})
 		);
 		stops.push(live.onReset(() => void this.load()));

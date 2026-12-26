@@ -55,8 +55,8 @@ export class TranscodeSettingsManager implements UnsavedSection {
 	backlog = $state<BacklogResponse>(EMPTY_BACKLOG);
 
 	enabled = $state(true);
-	targetCodec = $state<string>(TargetCodec.HEVC_10);
-	preset = $state<string>(Preset.HIGH);
+	targetCodec = $state<TranscodeSettingsResponse['targetCodec']>(TargetCodec.HEVC_10);
+	preset = $state<TranscodeSettingsResponse['preset']>(Preset.HIGH);
 	caps = $state<Record<string, number>>({});
 	skipAlreadyTarget = $state(true);
 	skipLowBitrate = $state(true);

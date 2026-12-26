@@ -60,13 +60,13 @@ func TestSetThenGetRoundTrips(t *testing.T) {
 	}
 }
 
-func TestSetTxRollsBackWithTheTransaction(t *testing.T) {
+func TestSetRollsBackWithTheTransaction(t *testing.T) {
 	store := newStore(t)
 	ctx := context.Background()
 	errAbort := errors.New("abort")
 
 	err := store.db.Write(ctx, func(ctx context.Context) error {
-		if err := retentionKey.SetTx(ctx, retention{Days: 1}); err != nil {
+		if err := retentionKey.Set(ctx, store, retention{Days: 1}); err != nil {
 			return err
 		}
 		return errAbort

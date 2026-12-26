@@ -3,16 +3,17 @@ package transcode
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"sync"
 
 	"magpie/internal/domain"
 	"magpie/internal/transcode/api/agentproto"
+
+	"github.com/bwees/gusset/apperr"
 )
 
-var ErrAgentNotConnected = errors.New("transcode: agent is not connected")
+var ErrAgentNotConnected = apperr.New(apperr.KindConflict, "agent_not_connected", "the agent is not connected")
 
 type envelopeID string
 

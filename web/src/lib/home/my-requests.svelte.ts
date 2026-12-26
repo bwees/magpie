@@ -1,10 +1,5 @@
 import { SvelteMap } from 'svelte/reactivity';
-import type {
-	DiscoverDetailResponse,
-	PipelineRowResponse,
-	ProjectionUpdated,
-	RequestResponse
-} from '$lib/sdk';
+import type { DiscoverDetailResponse, PipelineRowResponse, RequestResponse } from '$lib/sdk';
 import { DataBlock } from '$lib/data-block.svelte';
 import { LiveEventType, Projection, type LiveEvents } from '$lib/activity/activity-source';
 import { SDK_FEEDS, type ActivityFeeds } from '$lib/activity/feeds';
@@ -150,7 +145,7 @@ export class MyRequests {
 			}),
 			() => clearTimeout(settle),
 			live.on(LiveEventType.PROJECTION_UPDATED, (message) => {
-				const update = message.data as ProjectionUpdated;
+				const update = message.data;
 				if (update.projection !== Projection.PIPELINE || !update.title) return;
 				const changed = this.items.filter((request) => request.titleId === update.title);
 				void this.#loadStages(changed.map((request) => request.id));

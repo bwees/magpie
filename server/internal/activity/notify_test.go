@@ -6,18 +6,16 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	acquisitionapi "magpie/internal/acquisition/api"
 	"magpie/internal/activity/api"
 	"magpie/internal/domain"
 	identityapi "magpie/internal/identity/api"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 	requestsapi "magpie/internal/requests/api"
 	transcodeapi "magpie/internal/transcode/api"
 
-	"github.com/mikestefanello/backlite"
+	"github.com/bwees/gusset"
 )
 
 const (
@@ -46,24 +44,6 @@ func (h *harness) notifications(user domain.Principal) []api.Notification {
 		h.t.Fatal(err)
 	}
 	return notifications
-}
-
-func (h *harness) notificationsCreated() []api.NotificationCreated {
-	h.t.Helper()
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	var created []api.NotificationCreated
-	for _, ev := range h.published {
-		if ev.Type != api.TypeNotificationCreated {
-			continue
-		}
-		n, err := bus.Decode[api.NotificationCreated](ev)
-		if err != nil {
-			h.t.Fatal(err)
-		}
-		created = append(created, n)
-	}
-	return created
 }
 
 // subscribe adds a URL for user subscribed to kinds.
@@ -108,28 +88,12 @@ func TestRequestApprovedNotifiesOnlyTheRequester(t *testing.T) {
 	if got[0].Link != titleLink(title) || got[0].Read {
 		t.Errorf("notification = %+v, want an unread link to the title", got[0])
 	}
-	created := h.notificationsCreated()
+	created := h.app.Events[api.NotificationCreated]()
 	if len(created) != 1 || created[0].User != user.User || created[0].Notification != got[0].ID {
 		t.Errorf("NotificationCreated = %+v, want one for the requester", created)
 	}
 	if n := h.notifications(admin); len(n) != 0 {
 		t.Errorf("admin got %+v, want nothing", n)
-	}
-}
-
-func TestRedeliveredEventNotifiesOnce(t *testing.T) {
-	h := newHarness(t)
-	user := h.requester("alice")
-	ev := bus.EventOf(h.approvedRequest(user, h.movie()))
-
-	h.deliverEvent(ev)
-	h.deliverEvent(ev)
-
-	if got := h.notifications(user); len(got) != 1 {
-		t.Errorf("got %d notifications, want 1", len(got))
-	}
-	if created := h.notificationsCreated(); len(created) != 1 {
-		t.Errorf("got %d NotificationCreated, want 1", len(created))
 	}
 }
 
@@ -149,7 +113,7 @@ func TestImportFailedNotifiesEnabledAdminsAndTheirSubscribedURLs(t *testing.T) {
 	subscribed := h.subscribe(first, api.KindImportFailed)
 	h.subscribe(second, api.KindDownloadFailed)
 	title := h.movie()
-	h.jobs.sends()
+	h.sends()
 
 	importFailed(h, title)
 
@@ -164,7 +128,7 @@ func TestImportFailedNotifiesEnabledAdminsAndTheirSubscribedURLs(t *testing.T) {
 			t.Errorf("%s got %+v, want nothing", nobody.User, got)
 		}
 	}
-	sends := h.jobs.sends()
+	sends := h.sends()
 	if len(sends) != 1 || sends[0].URL != subscribed.ID || sends[0].Kind != api.KindImportFailed {
 		t.Fatalf("sends = %+v, want one to the subscribed URL", sends)
 	}
@@ -180,7 +144,7 @@ func TestAnAdminWhoSeesOnlyTheirTitlesGetsNoticesOnlyForThem(t *testing.T) {
 	h.subscribe(other, api.KindImportFailed)
 	title := h.movie()
 	h.requests.PutOwners(title, []domain.UserID{owner.User})
-	h.jobs.sends()
+	h.sends()
 
 	importFailed(h, title)
 	h.deliver(requestsapi.RequestCreated{Request: domain.NewID[domain.RequestID](), User: owner.User, Kind: domain.MediaKindMovie})
@@ -191,13 +155,13 @@ func TestAnAdminWhoSeesOnlyTheirTitlesGetsNoticesOnlyForThem(t *testing.T) {
 	if got := kindsOf(h.notifications(other)); !slices.Equal(got, []string{api.KindRequestPending}) {
 		t.Errorf("the other admin's notifications = %v, want only the request", got)
 	}
-	if sends := h.jobs.sends(); len(sends) != 0 {
+	if sends := h.sends(); len(sends) != 0 {
 		t.Errorf("sends = %+v, want none to the other admin's URL", sends)
 	}
 
 	h.requests.PutOwners(title, []domain.UserID{owner.User, other.User})
 	importFailed(h, title)
-	if sends := h.jobs.sends(); len(sends) != 1 {
+	if sends := h.sends(); len(sends) != 1 {
 		t.Errorf("sends = %+v, want one once the title is in the other admin's library", sends)
 	}
 }
@@ -209,7 +173,7 @@ func TestOptInKindsNeverGoInApp(t *testing.T) {
 	title := h.movie()
 
 	h.deliver(acquisitionapi.ReleaseGrabbed{Download: domain.NewID[domain.DownloadID](), Title: title, Release: releaseName})
-	if got, sends := h.notifications(admin), h.jobs.sends(); len(got) != 0 || len(sends) != 0 {
+	if got, sends := h.notifications(admin), h.sends(); len(got) != 0 || len(sends) != 0 {
 		t.Fatalf("without a subscriber: notifications %+v, sends %+v; want none", got, sends)
 	}
 
@@ -218,7 +182,7 @@ func TestOptInKindsNeverGoInApp(t *testing.T) {
 	if got := h.notifications(admin); len(got) != 0 {
 		t.Errorf("notifications = %+v, want none in-app for an opt-in kind", got)
 	}
-	if sends := h.jobs.sends(); len(sends) != 1 || sends[0].Kind != api.KindGrabbed {
+	if sends := h.sends(); len(sends) != 1 || sends[0].Kind != api.KindGrabbed {
 		t.Errorf("sends = %+v, want one GRABBED", sends)
 	}
 }
@@ -233,7 +197,7 @@ func TestBlockedFileRejectionIsOptIn(t *testing.T) {
 	h.deliver(acquisitionapi.ReleaseRejected{Title: title, Release: releaseName, Reason: acquisitionapi.RejectionReason("STALLED")})
 	h.deliver(acquisitionapi.ReleaseRejected{Title: title, Release: releaseName, Reason: acquisitionapi.RejectionReason("BLOCKED_FILE"), BlockedFile: &blocked})
 
-	if sends := h.jobs.sends(); len(sends) != 1 || !strings.Contains(sends[0].Message.Body, blocked) {
+	if sends := h.sends(); len(sends) != 1 || !strings.Contains(sends[0].Message.Body, blocked) {
 		t.Errorf("sends = %+v, want one naming the blocked file", sends)
 	}
 }
@@ -273,7 +237,7 @@ func TestRequesterURLsGetOnlyTheirOwnNotices(t *testing.T) {
 	h.deliver(h.approvedRequest(alice, h.movie()))
 
 	var urls []string
-	for _, send := range h.jobs.sends() {
+	for _, send := range h.sends() {
 		urls = append(urls, send.URL)
 	}
 	slices.Sort(urls)
@@ -308,23 +272,6 @@ func TestIssueRepliesByTheReporterGoToAdmins(t *testing.T) {
 	}
 }
 
-// deliverSends runs every queued send, and every retry it schedules, until none are left.
-func (h *harness) deliverSends() {
-	h.t.Helper()
-	pending := h.jobs.sends()
-	for len(pending) > 0 {
-		task := pending[0]
-		pending = pending[1:]
-		later := func(_ context.Context, next backlite.Task, _ time.Duration) error {
-			pending = append(pending, next.(sendTask))
-			return nil
-		}
-		if err := h.service.Deliver(context.Background(), task, later); err != nil {
-			h.t.Fatal(err)
-		}
-	}
-}
-
 func (h *harness) url(user domain.Principal, id string) NotificationURL {
 	h.t.Helper()
 	urls, err := h.service.NotificationURLs(context.Background(), user)
@@ -343,13 +290,20 @@ func TestUnavailableServiceIsRetriedThenItsErrorIsStored(t *testing.T) {
 	h := newHarness(t)
 	admin := h.admin("admin")
 	subscribed := h.subscribe(admin, api.KindImportFailed)
-	h.sender.failNext(ErrUnavailable, ErrUnavailable, ErrUnavailable)
+	h.sender.failNext(slices.Repeat([]error{ErrUnavailable}, sendAttempts)...)
 
-	importFailed(h, h.movie())
-	h.deliverSends()
+	err := h.db.Write(t.Context(), func(ctx context.Context) error {
+		return h.app.Get[*gusset.Events]().Publish(ctx, libraryapi.ImportFailed{Download: domain.NewID[domain.DownloadID](), Reason: importReason})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gaveUp := h.app.GaveUp(); len(gaveUp) != 1 {
+		t.Errorf("gave up %+v, want the send", gaveUp)
+	}
 
 	if sent := h.sender.messages(); len(sent) != 0 {
-		t.Errorf("sent %+v after three failures, want nothing", sent)
+		t.Errorf("sent %+v after each attempt failed, want nothing", sent)
 	}
 	got := h.url(admin, subscribed.ID)
 	if !strings.Contains(got.LastError, ErrUnavailable.Error()) || got.LastSentAt != nil {
@@ -366,13 +320,11 @@ func TestDeliveryClearsTheLastError(t *testing.T) {
 	subscribed := h.subscribe(admin, api.KindImportFailed)
 	h.sender.failNext(ErrRejected)
 	importFailed(h, h.movie())
-	h.deliverSends()
 	if got := h.url(admin, subscribed.ID); !strings.Contains(got.LastError, ErrRejected.Error()) {
 		t.Fatalf("url = %+v, want a refused message stored at once", got)
 	}
 
 	importFailed(h, h.movie())
-	h.deliverSends()
 
 	got := h.url(admin, subscribed.ID)
 	if got.LastError != "" || got.LastSentAt == nil || len(h.sender.messages()) != 1 {
@@ -383,11 +335,10 @@ func TestDeliveryClearsTheLastError(t *testing.T) {
 func TestSendsToADemotedAdminAreSkipped(t *testing.T) {
 	h := newHarness(t)
 	admin := h.admin("admin")
-	h.subscribe(admin, api.KindImportFailed)
-	importFailed(h, h.movie())
+	subscribed := h.subscribe(admin, api.KindImportFailed)
 	h.identity.Put(identityapi.User{ID: admin.User, Username: "admin", Role: identityapi.RoleRequester})
 
-	h.deliverSends()
+	h.app.Enqueue(SendNotification{URL: subscribed.ID, Kind: api.KindImportFailed, Message: testMessage})
 
 	if sent := h.sender.messages(); len(sent) != 0 {
 		t.Errorf("sent %+v to a requester, want an admin-only kind skipped", sent)
@@ -415,18 +366,14 @@ func TestNotificationURLRules(t *testing.T) {
 func TestNotificationsOlderThanTheRetentionArePruned(t *testing.T) {
 	h := newHarness(t)
 	user := h.requester("alice")
-	old := bus.EventOf(h.approvedRequest(user, h.movie()))
-	old.OccurredAt = ago(staleDays * day)
-	h.deliverEvent(old)
-	fresh := bus.EventOf(h.approvedRequest(user, h.movie()))
-	fresh.OccurredAt = ago(freshDays * day)
-	h.deliverEvent(fresh)
+	h.deliver(h.approvedRequest(user, h.movie()))
+	h.app.Advance((staleDays - freshDays) * day)
+	freshAt := h.app.Now()
+	h.deliver(h.approvedRequest(user, h.movie()))
 
-	if err := h.service.PruneNotifications(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	h.app.Advance(freshDays * day) // the prune runs each day
 
-	if got := h.notifications(user); len(got) != 1 || !got[0].CreatedAt.Equal(fresh.OccurredAt) {
+	if got := h.notifications(user); len(got) != 1 || !got[0].CreatedAt.Equal(freshAt) {
 		t.Errorf("notifications = %+v, want only the fresh one", got)
 	}
 }

@@ -13,29 +13,28 @@ import (
 
 // QueueFeeds queues one RSS read per indexer, so a slow or failing indexer holds up no other.
 func (s *SearchService) QueueFeeds(ctx context.Context) error {
-	indexers, err := s.deps.Repo.Indexers(ctx, false)
+	indexers, err := s.repo.Indexers(ctx, false)
 	if err != nil {
 		return err
 	}
+	feeds := make([]ReadFeed, 0, len(indexers))
 	for _, ix := range indexers {
-		if err := s.deps.Jobs.Enqueue(ctx, rssFeedTask{Indexer: ix.ProwlarrID}); err != nil {
-			return err
-		}
+		feeds = append(feeds, ReadFeed{Indexer: ix.ProwlarrID})
 	}
-	return nil
+	return s.jobs.EnqueueAll(ctx, feeds)
 }
 
 // SyncFeed reads one indexer's RSS feed, matches its items to wanted titles and decides them like an
 // automatic search would, with the RSS-only specs.
-func (s *SearchService) SyncFeed(ctx context.Context, prowlarrID int) error {
-	ix, err := s.deps.Repo.Indexer(ctx, prowlarrID)
+func (s *SearchService) SyncFeed(ctx context.Context, job ReadFeed) error {
+	ix, err := s.repo.Indexer(ctx, job.Indexer)
 	if errors.Is(err, api.ErrNotFound) {
 		return nil
 	}
 	if err != nil || ix.Status == IndexerGone {
 		return err
 	}
-	items, err := s.deps.Prowlarr.RSS(ctx, prowlarrID, feedCategories(ix.Caps))
+	items, err := s.prowlarr.RSS(ctx, job.Indexer, feedCategories(ix.Caps))
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -80,13 +79,13 @@ type wantedNames map[domain.MediaKind]map[string][]catalogapi.Title
 
 func (s *SearchService) wantedNames(ctx context.Context) (wantedNames, error) {
 	monitored := true
-	titles, err := s.deps.Catalog.Titles(ctx, catalogapi.TitleFilter{Monitored: &monitored})
+	titles, err := s.catalog.Titles(ctx, catalogapi.TitleFilter{Monitored: &monitored})
 	if err != nil {
 		return nil, err
 	}
 	names := wantedNames{domain.MediaKindMovie: {}, domain.MediaKindSeries: {}}
 	for _, t := range titles {
-		_, wanted, err := s.deps.Catalog.Wanted(ctx, t.ID)
+		_, wanted, err := s.catalog.Wanted(ctx, t.ID)
 		if err != nil {
 			return nil, err
 		}

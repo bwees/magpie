@@ -15,6 +15,6 @@ VOLUME /data
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --start-interval=2s --retries=3 \
-  CMD wget -q -O /dev/null "http://127.0.0.1:${MAGPIE_PORT}/api/health" || exit 1
+  CMD wget -q -O /dev/null "http://127.0.0.1:${MAGPIE_PORT}/readyz" || exit 1
 
 ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/magpie"]

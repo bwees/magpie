@@ -3,6 +3,7 @@ package requests
 import (
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	acquisitionapi "magpie/internal/acquisition/api"
@@ -10,6 +11,7 @@ import (
 	"magpie/internal/domain"
 	identityapi "magpie/internal/identity/api"
 	libraryapi "magpie/internal/library/api"
+	"magpie/internal/platform/apptest"
 	"magpie/internal/requests/api"
 	subtitlesapi "magpie/internal/subtitles/api"
 )
@@ -115,7 +117,7 @@ func TestReportingRejectsAnEpisodeOfAnotherTitle(t *testing.T) {
 		"unknown kind":    {TitleID: movie, Kind: "SMELL", Text: issueText},
 		"blank text":      {TitleID: movie, Kind: api.IssueKindVideo, Text: "  "},
 	} {
-		if rec := h.do(http.MethodPost, issuesPath, body, h.requester); rec.Code != http.StatusBadRequest {
+		if rec := h.do(http.MethodPost, issuesPath, body, h.requester); rec.Code != http.StatusUnprocessableEntity {
 			t.Errorf("%s = %d, want 400", name, rec.Code)
 		}
 	}
@@ -155,7 +157,7 @@ func TestOnlyAdminsRequestActions(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("requester action = %d, want 403", rec.Code)
 	}
-	if code := h.act(reported.ID, "REBOOT", false); code != http.StatusBadRequest {
+	if code := h.act(reported.ID, "REBOOT", false); code != http.StatusUnprocessableEntity {
 		t.Errorf("unknown action = %d, want 400", code)
 	}
 }
@@ -172,9 +174,9 @@ func TestARegrabWaitsForADownloadWaitingForMapping(t *testing.T) {
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("REGRAB = %d: %s, want 409", rec.Code, rec.Body)
 	}
-	p := decodeProblem(t, rec)
-	if p.Type != string(TypeImportWaiting) || p.Instance != "/api/library/imports/"+string(waiting.ID) {
-		t.Errorf("problem = %+v, want import-waiting naming %s", p, waiting.ID)
+	p := apptest.Problem(t, rec)
+	if p.Code != ErrImportWaiting.Code || !strings.Contains(p.Detail, waiting.ReleaseName) {
+		t.Errorf("problem = %+v, want import_waiting naming %s", p, waiting.ReleaseName)
 	}
 	if got := h.issue(reported.ID); got.Status != api.IssueStatusOpen || len(events[api.IssueActionRequested](h)) != 0 {
 		t.Errorf("status = %s, want OPEN and no event", got.Status)
@@ -211,8 +213,8 @@ func TestAnImportForTheEpisodeResolvesARegrabOnce(t *testing.T) {
 		t.Fatalf("status = %s after another episode and a scan, want ACTION_PENDING", got.Status)
 	}
 
-	imported := h.deliver(libraryapi.FileImported{Title: title, Episodes: []domain.EpisodeRef{{Episode: episodes[0]}}, Origin: domain.OriginDownload})
-	h.deliverEvent(imported)
+	h.deliver(libraryapi.FileImported{Title: title, Episodes: []domain.EpisodeRef{{Episode: episodes[0]}}, Origin: domain.OriginDownload})
+	h.deliver(libraryapi.FileImported{Title: title, Episodes: []domain.EpisodeRef{{Episode: episodes[0]}}, Origin: domain.OriginDownload})
 
 	if got := h.issue(reported.ID); got.Status != api.IssueStatusResolved {
 		t.Errorf("status = %s, want RESOLVED", got.Status)

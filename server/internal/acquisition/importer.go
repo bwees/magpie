@@ -11,6 +11,7 @@ import (
 	"magpie/internal/platform/db"
 	"magpie/internal/platform/settings"
 
+	"github.com/bwees/gusset"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -35,14 +36,15 @@ func (importSourceRow) TableName() string { return "acquisition_import_sources" 
 // source keys. A format or profile whose name is already stored is merged into it: the stored one is kept,
 // so a TRaSH-synced format stays TRaSH's.
 type Importer struct {
-	db  *db.DB
-	now func() time.Time
+	db    *db.DB
+	store *settings.Store
+	clock *gusset.Clock
 }
 
 var _ api.Importer = (*Importer)(nil)
 
-func NewImporter(d *db.DB) *Importer {
-	return &Importer{db: d, now: time.Now}
+func NewImporter(d *db.DB, store *settings.Store, clock *gusset.Clock) *Importer {
+	return &Importer{db: d, store: store, clock: clock}
 }
 
 func (i *Importer) ImportCustomFormats(ctx context.Context, in []api.ImportCustomFormat) (map[domain.SourceKey]api.CustomFormatID, error) {
@@ -81,7 +83,7 @@ func (i *Importer) importFormat(ctx context.Context, in api.ImportCustomFormat, 
 		if _, err := CompileFormat(f); err != nil {
 			return "", err
 		}
-		if err := saveFormat(i.db.Conn(ctx), f, i.now()); err != nil {
+		if err := saveFormat(i.db.Conn(ctx), f, i.clock.Now()); err != nil {
 			return "", err
 		}
 		id = f.ID
@@ -152,7 +154,7 @@ func (i *Importer) importProfile(ctx context.Context, in api.ImportQualityProfil
 	if err := applyOverrides(&p, formatsByID(formats)); err != nil {
 		return "", fmt.Errorf("profile %q: %w", name, err)
 	}
-	if err := saveProfile(i.db.Conn(ctx), p, i.now()); err != nil {
+	if err := saveProfile(i.db.Conn(ctx), p, i.clock.Now()); err != nil {
 		return "", err
 	}
 	return string(p.ID), saveImportSource(i.db.Conn(ctx), in.Source, importSourceProfile, string(p.ID))
@@ -171,7 +173,9 @@ func (i *Importer) ImportDelayProfiles(ctx context.Context, in []api.ImportDelay
 	if shortest == nil {
 		return nil
 	}
-	return i.db.Write(ctx, func(ctx context.Context) error { return DefaultDelayKey.SetTx(ctx, settings.Duration(*shortest)) })
+	return i.db.Write(ctx, func(ctx context.Context) error {
+		return DefaultDelayKey.Set(ctx, i.store, settings.Duration(*shortest))
+	})
 }
 
 // ImportBlocklist stores each row once as a permanent MIGRATED entry.

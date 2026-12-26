@@ -6,12 +6,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"magpie/internal/domain"
+	"magpie/internal/platform/apptest"
+	"magpie/internal/platform/config"
 	"magpie/internal/transcode/api"
 	"magpie/internal/transcode/api/agentproto"
 
@@ -20,7 +20,6 @@ import (
 )
 
 const (
-	testSecret      = "test-secret-0123456789abcdef-0123456789"
 	testHostname    = "gpu-box"
 	testVersion     = "1.2.3"
 	testFFmpeg      = "7.1.2-Jellyfin"
@@ -31,27 +30,11 @@ const (
 	testHeartbeatEvery = 50 * time.Millisecond
 )
 
-var testStart = time.Date(2026, 10, 11, 12, 0, 0, 0, time.UTC)
-
-type testClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func (c *testClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *testClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-}
+// testStart is the time of a new application.
+var testStart = time.Date(2035, time.January, 1, 12, 0, 0, 0, time.UTC)
 
 func (f *fixture) dial(id domain.AgentID, secret string) (*websocket.Conn, *http.Response, error) {
-	return dialAgent(f.server.URL+agentproto.ControlPath, id, secret)
+	return dialAgent(f.app.URL()+agentproto.ControlPath, id, secret)
 }
 
 func dialAgent(socketURL string, id domain.AgentID, secret string) (*websocket.Conn, *http.Response, error) {
@@ -80,16 +63,6 @@ func (f *fixture) agentRows() int64 {
 		f.t.Fatal(err)
 	}
 	return n
-}
-
-func (f *fixture) published(eventType string) []string {
-	f.t.Helper()
-	var payloads []string
-	err := f.db.Conn(context.Background()).Table("platform_outbox").Where("type = ?", eventType).Order("seq").Pluck("payload", &payloads).Error
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return payloads
 }
 
 func (f *fixture) agent(id domain.AgentID) api.Agent {
@@ -138,7 +111,7 @@ func testHello(id domain.AgentID) agentproto.Hello {
 // connect dials, sends hello and returns the agent with the server's Welcome.
 func (f *fixture) connect(hello agentproto.Hello) (*testAgent, agentproto.Welcome) {
 	f.t.Helper()
-	conn, _, err := f.dial(hello.AgentID, testSecret)
+	conn, _, err := f.dial(hello.AgentID, apptest.AgentSecret)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -235,7 +208,7 @@ func TestWrongSecretIsRejectedWithoutCreatingAnAgent(t *testing.T) {
 
 func TestUnsetSecretRefusesEveryAgent(t *testing.T) {
 	f := newFixture(t)
-	server := httptest.NewServer(NewAgentSocket(f.service, f.jobs, NewAgentHub(), NewWake(), f.lifetime, "", DefaultTimings))
+	server := httptest.NewServer(NewAgentSocket(f.service, f.jobs, NewAgentHub(), NewWake(), f.lifetime, config.Config{}, DefaultTimings))
 	t.Cleanup(server.Close)
 
 	header := http.Header{}
@@ -251,7 +224,7 @@ func TestUnsetSecretRefusesEveryAgent(t *testing.T) {
 func TestMalformedAgentIDIsRejected(t *testing.T) {
 	f := newFixture(t)
 
-	_, resp, err := f.dial("not-a-ulid", testSecret)
+	_, resp, err := f.dial("not-a-ulid", apptest.AgentSecret)
 
 	if err == nil || resp == nil || resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("dial error %v, response %v; want 400", err, resp)
@@ -292,7 +265,7 @@ func TestFirstHelloRegistersTheAgent(t *testing.T) {
 	if av1 := capabilityNamed(dev, agentproto.CapEncAV110); av1.OK || av1.Error != sessionError {
 		t.Fatalf("AV1 capability = %+v, want failed with %q", av1, sessionError)
 	}
-	if online := f.published(api.TypeAgentOnline); len(online) != 1 {
+	if online := f.published[api.AgentOnline](); len(online) != 1 {
 		t.Fatalf("AgentOnline published %d times, want once", len(online))
 	}
 }
@@ -333,7 +306,7 @@ func TestStopClosesAgentSocketsBeforeItReturns(t *testing.T) {
 	if err := <-closed; websocket.CloseStatus(err) != websocket.StatusNormalClosure {
 		t.Fatalf("agent read error = %v, want a normal close", err)
 	}
-	if offline := f.published(api.TypeAgentOffline); len(offline) != 0 {
+	if offline := f.published[api.AgentOffline](); len(offline) != 0 {
 		t.Fatalf("AgentOffline = %v, want none: a restart leaves agents to reconnect", offline)
 	}
 }
@@ -348,8 +321,8 @@ func TestClosingTheSocketTakesTheAgentOfflineAtOnce(t *testing.T) {
 	}
 
 	f.eventuallyAgent(id, "offline", func(a api.Agent) bool { return !a.Online })
-	offline := f.published(api.TypeAgentOffline)
-	if len(offline) != 1 || !strings.Contains(offline[0], string(id)) {
+	offline := f.published[api.AgentOffline]()
+	if len(offline) != 1 || offline[0].Agent != id {
 		t.Fatalf("AgentOffline = %v, want one for %s", offline, id)
 	}
 }
@@ -363,7 +336,7 @@ func TestAReconnectedAgentStaysOnline(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !f.agent(id).Online || len(f.published(api.TypeAgentOffline)) != 0 {
+	if !f.agent(id).Online || len(f.published[api.AgentOffline]()) != 0 {
 		t.Fatal("an older socket closing took the connected agent offline")
 	}
 }
@@ -372,10 +345,10 @@ func TestASilentSocketIsDroppedAfterTheOfflineWindow(t *testing.T) {
 	f := newFixture(t)
 	timings := DefaultTimings
 	timings.HeartbeatEvery = testHeartbeatEvery
-	server := httptest.NewServer(NewAgentSocket(f.service, f.jobs, f.hub, NewWake(), f.lifetime, testSecret, timings))
+	server := httptest.NewServer(NewAgentSocket(f.service, f.jobs, f.hub, NewWake(), f.lifetime, config.Config{AgentSecret: apptest.AgentSecret}, timings))
 	t.Cleanup(server.Close)
 	id := domain.NewID[domain.AgentID]()
-	conn, _, err := dialAgent(server.URL, id, testSecret)
+	conn, _, err := dialAgent(server.URL, id, apptest.AgentSecret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +393,7 @@ func TestAgentSocketIsRefusedOnceStopped(t *testing.T) {
 	f := newFixture(t)
 	f.lifetime.Stop()
 
-	_, resp, err := f.dial(domain.NewID[domain.AgentID](), testSecret)
+	_, resp, err := f.dial(domain.NewID[domain.AgentID](), apptest.AgentSecret)
 
 	if err == nil || resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("dial error %v, response %v; want 503", err, resp)
@@ -429,7 +402,7 @@ func TestAgentSocketIsRefusedOnceStopped(t *testing.T) {
 
 func TestHelloMustNameTheConnectingAgent(t *testing.T) {
 	f := newFixture(t)
-	conn, _, err := f.dial(domain.NewID[domain.AgentID](), testSecret)
+	conn, _, err := f.dial(domain.NewID[domain.AgentID](), apptest.AgentSecret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,7 +427,7 @@ func TestMissedHeartbeatsTakeTheAgentOfflineAndReconnectingBringsItBack(t *testi
 	ctx := context.Background()
 
 	for range DefaultTimings.MissedHeartbeats {
-		f.clock.Advance(DefaultTimings.HeartbeatEvery)
+		f.app.Advance(DefaultTimings.HeartbeatEvery)
 		if err := f.service.Heartbeat(ctx, id, agentproto.Heartbeat{ScratchFree: testScratchFree}); err != nil {
 			t.Fatal(err)
 		}
@@ -462,26 +435,26 @@ func TestMissedHeartbeatsTakeTheAgentOfflineAndReconnectingBringsItBack(t *testi
 			t.Fatal(err)
 		}
 	}
-	if !f.agent(id).Online || len(f.published(api.TypeAgentOffline)) != 0 {
+	if !f.agent(id).Online || len(f.published[api.AgentOffline]()) != 0 {
 		t.Fatal("agent went offline while heartbeating")
 	}
 
-	f.clock.Advance(offlineAfter(DefaultTimings) + time.Second)
+	f.app.Advance(offlineAfter(DefaultTimings) + time.Second)
 	if err := f.service.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if f.agent(id).Online {
 		t.Fatal("agent still online after 3 missed heartbeats")
 	}
-	offline := f.published(api.TypeAgentOffline)
-	if len(offline) != 1 || !strings.Contains(offline[0], string(id)) {
+	offline := f.published[api.AgentOffline]()
+	if len(offline) != 1 || offline[0].Agent != id {
 		t.Fatalf("AgentOffline = %v, want one for %s", offline, id)
 	}
 
 	if err := f.service.Sweep(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(f.published(api.TypeAgentOffline)); n != 1 {
+	if n := len(f.published[api.AgentOffline]()); n != 1 {
 		t.Fatalf("AgentOffline published %d times, want once", n)
 	}
 
@@ -489,7 +462,7 @@ func TestMissedHeartbeatsTakeTheAgentOfflineAndReconnectingBringsItBack(t *testi
 	if !f.agent(id).Online {
 		t.Fatal("reconnected agent is offline")
 	}
-	if n := len(f.published(api.TypeAgentOnline)); n != 2 {
+	if n := len(f.published[api.AgentOnline]()); n != 2 {
 		t.Fatalf("AgentOnline published %d times, want 2 (connect and reconnect)", n)
 	}
 }
@@ -506,7 +479,7 @@ func TestRetestUpdatesCapabilities(t *testing.T) {
 		t.Fatalf("retest device = %q, want all devices", retest.DeviceID)
 	}
 
-	f.clock.Advance(time.Minute)
+	f.app.Advance(time.Minute)
 	report := testHello(id).Devices[0]
 	report.Capabilities = []agentproto.CapabilityResult{
 		{Capability: agentproto.CapEncHEVC10, OK: true},
@@ -580,7 +553,7 @@ func TestUnhealthyDeviceFreesSlotsAndIsRetestedLater(t *testing.T) {
 		t.Fatalf("free slots after DeviceUnhealthy = %d, want 0", free[key])
 	}
 
-	f.clock.Advance(DefaultTimings.RetestDelay - time.Second)
+	f.app.Advance(DefaultTimings.RetestDelay - time.Second)
 	keepAlive := func() {
 		if err := f.service.Heartbeat(ctx, id, agentproto.Heartbeat{ScratchFree: testScratchFree}); err != nil {
 			t.Fatal(err)
@@ -590,7 +563,7 @@ func TestUnhealthyDeviceFreesSlotsAndIsRetestedLater(t *testing.T) {
 		}
 	}
 	keepAlive()
-	f.clock.Advance(time.Second)
+	f.app.Advance(time.Second)
 	keepAlive()
 
 	if retest := decodeBody[agentproto.Retest](t, a.expect(agentproto.TypeRetest)); retest.DeviceID != testDevice {

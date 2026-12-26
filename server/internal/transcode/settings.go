@@ -4,23 +4,15 @@ import (
 	"strings"
 	"time"
 
-	"magpie/internal/platform/config"
 	"magpie/internal/platform/owner"
 	"magpie/internal/platform/settings"
+
+	"github.com/bwees/gusset"
 )
 
 const (
 	defaultTransferCap = 2
-	MinTransferCap     = 1
-	MaxTransferCap     = 16
-
 	defaultSlotsPerGPU = 1
-	MinSlotsPerGPU     = 1
-	MaxSlotsPerGPU     = 4
-
-	// A per-agent override of 0 drains the agent through its slots.
-	MinSlotsOverride = 0
-	MaxSlotsOverride = 8
 )
 
 // AgentSettings are the server-wide agent settings an admin edits under Settings → Agents.
@@ -68,13 +60,6 @@ func offlineAfter(t Timings) time.Duration {
 	return t.HeartbeatEvery * time.Duration(t.MissedHeartbeats)
 }
 
-// AgentSecret is the shared secret from MAGPIE_AGENT_SECRET. Empty refuses every agent.
-type AgentSecret string
-
-func newAgentSecret(env config.Env) AgentSecret {
-	return AgentSecret(env.AgentSecret)
-}
-
 const (
 	maskRune   = "•"
 	maskLength = 12
@@ -82,13 +67,13 @@ const (
 	maskVisibleTail = 4
 )
 
-// Masked hides all but the last few characters, for display next to the Copy button.
-func (s AgentSecret) Masked() string {
-	if s == "" {
+// masked hides all but the last few characters of a secret, for display next to the Copy button.
+func masked(secret gusset.Secret) string {
+	if secret == "" {
 		return ""
 	}
 	mask := strings.Repeat(maskRune, maskLength)
-	runes := []rune(string(s))
+	runes := []rune(secret.Reveal())
 	if len(runes) <= 2*maskVisibleTail {
 		return mask
 	}

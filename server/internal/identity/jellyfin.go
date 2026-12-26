@@ -9,8 +9,9 @@ import (
 
 	"magpie/internal/domain"
 	"magpie/internal/identity/api"
-	"magpie/internal/platform/bus"
 
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/apperr"
 	"gorm.io/gorm"
 )
 
@@ -18,10 +19,10 @@ import (
 const takenUsernameShape = "%s-%s"
 
 var (
-	ErrJellyfinSignInOff    = errors.New("identity: Jellyfin sign-in is turned off")
-	ErrJellyfinUserDisabled = errors.New("identity: the Jellyfin account is disabled")
-	ErrUserDisabled         = errors.New("identity: the Magpie account is disabled")
-	ErrQuickConnectOff      = errors.New("identity: Quick Connect is turned off in Jellyfin")
+	ErrJellyfinSignInOff    = apperr.New(apperr.KindForbidden, "jellyfin_sign_in_off", "Jellyfin sign-in is turned off; the local admin can still sign in")
+	ErrJellyfinUserDisabled = apperr.New(apperr.KindForbidden, "jellyfin_user_disabled", "this Jellyfin account is disabled")
+	ErrUserDisabled         = apperr.New(apperr.KindForbidden, "user_disabled", "this account is disabled in Magpie; ask an admin")
+	ErrQuickConnectOff      = apperr.New(apperr.KindForbidden, "quick_connect_off", "Quick Connect is turned off in Jellyfin")
 	ErrQuickConnectPending  = errors.New("identity: Quick Connect is waiting for approval")
 )
 
@@ -48,19 +49,19 @@ func (s *Service) SignInMethods(ctx context.Context) (SignInMethods, error) {
 }
 
 // SignInJellyfin checks a username and password with Jellyfin. Wrong passwords count towards the rate limit.
-func (s *Service) SignInJellyfin(ctx context.Context, clientIP, username, password, userAgent string) (api.User, issuedSession, error) {
+func (s *Service) SignInJellyfin(ctx context.Context, clientIP, username, password, userAgent string) (api.User, gusset.Secret, error) {
 	if !s.limiter.Allowed(clientIP) {
-		return api.User{}, issuedSession{}, ErrTooManySignIns
+		return api.User{}, "", ErrTooManySignIns
 	}
 	if err := s.requireJellyfinAllowed(ctx); err != nil {
-		return api.User{}, issuedSession{}, err
+		return api.User{}, "", err
 	}
 	account, err := s.jellyfin.AuthenticateByName(ctx, strings.TrimSpace(username), password)
 	if errors.Is(err, ErrInvalidCredentials) {
 		s.limiter.Failed(clientIP)
 	}
 	if err != nil {
-		return api.User{}, issuedSession{}, err
+		return api.User{}, "", err
 	}
 	return s.signInJellyfinAccount(ctx, account, userAgent)
 }
@@ -90,27 +91,27 @@ func (s *Service) StartQuickConnect(ctx context.Context) (QuickConnectStart, err
 
 // PollQuickConnect signs the user in once they approved the code in Jellyfin. Until then it returns
 // ErrQuickConnectPending; once Jellyfin or Magpie forgot the handle, ErrExpired.
-func (s *Service) PollQuickConnect(ctx context.Context, handle, userAgent string) (api.User, issuedSession, error) {
+func (s *Service) PollQuickConnect(ctx context.Context, handle, userAgent string) (api.User, gusset.Secret, error) {
 	if err := s.requireJellyfinAllowed(ctx); err != nil {
-		return api.User{}, issuedSession{}, err
+		return api.User{}, "", err
 	}
 	secret, ok := s.quickConnects.secret(handle)
 	if !ok {
-		return api.User{}, issuedSession{}, ErrExpired
+		return api.User{}, "", ErrExpired
 	}
 	approved, err := s.jellyfin.QuickConnectPoll(ctx, secret)
 	if errors.Is(err, ErrExpired) {
 		s.quickConnects.remove(handle)
 	}
 	if err != nil {
-		return api.User{}, issuedSession{}, err
+		return api.User{}, "", err
 	}
 	if !approved {
-		return api.User{}, issuedSession{}, ErrQuickConnectPending
+		return api.User{}, "", ErrQuickConnectPending
 	}
 	account, err := s.jellyfin.AuthenticateWithQuickConnect(ctx, secret)
 	if err != nil {
-		return api.User{}, issuedSession{}, err
+		return api.User{}, "", err
 	}
 	s.quickConnects.remove(handle)
 	return s.signInJellyfinAccount(ctx, account, userAgent)
@@ -118,18 +119,19 @@ func (s *Service) PollQuickConnect(ctx context.Context, handle, userAgent string
 
 // signInJellyfinAccount creates the Magpie user on first sign-in and issues a session.
 // Jellyfin's IsAdministrator is ignored: only a Magpie admin can promote a user.
-func (s *Service) signInJellyfinAccount(ctx context.Context, account JellyfinUser, userAgent string) (api.User, issuedSession, error) {
+func (s *Service) signInJellyfinAccount(ctx context.Context, account JellyfinUser, userAgent string) (api.User, gusset.Secret, error) {
 	if account.IsDisabled {
-		return api.User{}, issuedSession{}, ErrJellyfinUserDisabled
+		return api.User{}, "", ErrJellyfinUserDisabled
 	}
 	var (
-		row    userRow
-		issued issuedSession
+		row   userRow
+		token gusset.Secret
 	)
 	err := s.db.Write(ctx, func(ctx context.Context) error {
 		var err error
 		row, err = s.repo.userByJellyfinID(ctx, account.ID)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		created := errors.Is(err, gorm.ErrRecordNotFound)
+		if created {
 			row, err = s.createJellyfinUser(ctx, account)
 		}
 		if err != nil {
@@ -138,23 +140,25 @@ func (s *Service) signInJellyfinAccount(ctx context.Context, account JellyfinUse
 		if row.Disabled {
 			return ErrUserDisabled
 		}
-		now := s.now()
+		now := s.clock.Now()
 		row.DisplayName = account.Name
 		row.LastLoginAt = &now
 		if err := s.repo.recordLogin(ctx, row.ID, row.DisplayName, now); err != nil {
 			return err
 		}
-		issued, err = s.startSession(ctx, row.ID, userAgent)
-		return err
+		if token, err = s.sessions.Start(ctx, &Session{UserID: row.ID, UserAgent: userAgent}); err != nil || !created {
+			return err
+		}
+		return s.events.Publish(ctx, api.UserCreated{User: row.ID, Role: row.Role, Source: api.UserSourceJellyfin})
 	})
 	if err != nil {
-		return api.User{}, issuedSession{}, err
+		return api.User{}, "", err
 	}
-	return row.user(), issued, nil
+	return row.user(), token, nil
 }
 
 func (s *Service) createJellyfinUser(ctx context.Context, account JellyfinUser) (userRow, error) {
-	defaults, err := defaultsKey.GetTx(s.db.Conn(ctx))
+	defaults, err := defaultsKey.Get(ctx, s.store)
 	if err != nil {
 		return userRow{}, err
 	}
@@ -175,12 +179,8 @@ func (s *Service) createJellyfinUser(ctx context.Context, account JellyfinUser) 
 		Permissions:    defaults,
 		JellyfinUserID: &jellyfinID,
 	})
-	row.CreatedAt = s.now()
-	if err := s.repo.insertUser(ctx, row); err != nil {
-		return userRow{}, err
-	}
-	created := api.UserCreated{User: row.ID, Role: row.Role, Source: api.UserSourceJellyfin}
-	return row, s.bus.Publish(ctx, bus.EventOf(created))
+	row.CreatedAt = s.clock.Now()
+	return row, s.repo.insertUser(ctx, row)
 }
 
 func (s *Service) jellyfinAllowed(ctx context.Context) (bool, error) {

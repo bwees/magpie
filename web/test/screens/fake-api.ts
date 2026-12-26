@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test';
 import type { MeResponse, SearchResponse, StartSearchRequest } from '../../src/lib/sdk';
 import * as data from './fake-data';
 import * as settings from './fake-data-settings';
+import { LIVE_OPEN_PACKETS, LIVE_PATH } from './fake-socket';
 
 enum Method {
 	GET = 'GET',
@@ -31,7 +32,6 @@ const OK = 200;
 const NOT_FOUND = 404;
 const SVG_TYPE = 'image/svg+xml';
 const JSON_TYPE = 'application/json';
-export const LIVE_PATH = /\/api\/live$/;
 
 export interface FakeResponse {
 	status: number;
@@ -236,7 +236,9 @@ export class FakeApi {
 	}
 
 	async install(page: Page): Promise<void> {
-		await page.routeWebSocket(LIVE_PATH, () => {});
+		await page.routeWebSocket(new RegExp(LIVE_PATH), (socket) =>
+			LIVE_OPEN_PACKETS.forEach((packet) => socket.send(packet))
+		);
 		await page.route(/\/api\//, (route) => {
 			const request = route.request();
 			return route.fulfill(
@@ -260,6 +262,6 @@ export class FakeApi {
 			}
 		}
 		this.unhandled.push(`${method} ${url.pathname}${url.search}`);
-		return json(NOT_FOUND, { title: 'Not in the fake API' });
+		return json(NOT_FOUND, { code: 'not_found', title: 'Not in the fake API' });
 	}
 }

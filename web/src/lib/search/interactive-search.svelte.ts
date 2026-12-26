@@ -19,7 +19,6 @@ import {
 	type SearchResultsReceived
 } from '$lib/sdk';
 import type { LiveConnection } from '$lib/live/live-connection';
-import { searchTopic, type LiveMessage } from '$lib/live/protocol';
 import { mergeRanked, rankedOrder, unseen } from './release-order';
 import type { SearchTarget } from './search-target';
 
@@ -106,7 +105,7 @@ export const ACQUISITION_SEARCH_API: SearchApi = {
 export type SearchLive = Pick<LiveConnection, 'on' | 'onReset' | 'subscribe' | 'unsubscribe'>;
 
 export function isAccepted(release: ReleaseDecision): boolean {
-	return (release.rejections ?? []).length === 0;
+	return release.rejections.length === 0;
 }
 
 /** One interactive search: starting it, streaming its results from the live socket, and grabbing. */
@@ -169,7 +168,7 @@ export class InteractiveSearch {
 		try {
 			const started = await this.#api.start(target);
 			this.#apply(started);
-			this.#live.subscribe(searchTopic(started.searchId));
+			await this.#live.subscribe(started.searchId, target.titleId);
 			// Answers sent before the subscription reached the server are in the cached state.
 			this.#apply(await this.#api.get(started.searchId));
 		} catch (error) {
@@ -188,7 +187,7 @@ export class InteractiveSearch {
 		}
 		this.searchId = undefined;
 		this.phase = SearchPhase.IDLE;
-		this.#live.unsubscribe(searchTopic(id));
+		this.#live.unsubscribe(id);
 		if (!this.completed) {
 			this.#api.cancel(id).catch(() => undefined);
 		}
@@ -293,18 +292,12 @@ export class InteractiveSearch {
 	}
 
 	#watch(): void {
-		const onResults = (message: LiveMessage) =>
-			this.#onResults(message.data as SearchResultsReceived);
-		const onCompleted = (message: LiveMessage) =>
-			this.#onCompleted(message.data as SearchCompleted);
 		const stops = [
-			this.#live.on(SearchEventType.RESULTS, onResults),
-			this.#live.on(SearchEventType.COMPLETED, onCompleted),
-			this.#live.on(SearchEventType.GRABBED, (m) => this.#onGrabbed(m.data as ReleaseGrabbed)),
-			this.#live.on(SearchEventType.REJECTED, (m) => this.#onRejected(m.data as ReleaseRejected)),
-			this.#live.on(SearchEventType.PROGRESSED, (m) =>
-				this.#onProgressed(m.data as DownloadProgressed)
-			),
+			this.#live.on(SearchEventType.RESULTS, (m) => this.#onResults(m.data)),
+			this.#live.on(SearchEventType.COMPLETED, (m) => this.#onCompleted(m.data)),
+			this.#live.on(SearchEventType.GRABBED, (m) => this.#onGrabbed(m.data)),
+			this.#live.on(SearchEventType.REJECTED, (m) => this.#onRejected(m.data)),
+			this.#live.on(SearchEventType.PROGRESSED, (m) => this.#onProgressed(m.data)),
 			this.#live.onReset(() => void this.#refresh())
 		];
 		this.#unwatch = () => stops.forEach((stop) => stop());
@@ -340,9 +333,8 @@ export class InteractiveSearch {
 			return;
 		}
 		this.#setStatus({ name: event.indexer, status: event.status, message: event.message });
-		const releases = event.releases ?? [];
-		this.#add(releases);
-		this.order = mergeRanked(this.order, releases);
+		this.#add(event.releases);
+		this.order = mergeRanked(this.order, event.releases);
 	}
 
 	#onCompleted(event: SearchCompleted): void {

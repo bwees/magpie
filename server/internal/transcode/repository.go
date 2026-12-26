@@ -11,6 +11,7 @@ import (
 	"magpie/internal/transcode/api"
 	"magpie/internal/transcode/api/agentproto"
 
+	"github.com/bwees/gusset/apperr"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -22,7 +23,7 @@ const (
 )
 
 var (
-	ErrAgentNotFound  = errors.New("transcode: agent not found")
+	ErrAgentNotFound  = apperr.New(apperr.KindNotFound, "agent_not_found", "no such agent")
 	ErrDeviceNotFound = errors.New("transcode: device not found")
 )
 

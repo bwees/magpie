@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
@@ -17,10 +16,8 @@ import (
 	"magpie/internal/library"
 	"magpie/internal/library/api"
 	"magpie/internal/library/api/contracttest"
-	"magpie/internal/platform/access"
-	"magpie/internal/platform/config"
-	"magpie/internal/platform/db/dbtest"
-	"magpie/internal/platform/httpserver"
+
+	"github.com/bwees/gusset/gussettest"
 )
 
 const (
@@ -39,29 +36,16 @@ func batchFile(title domain.TitleID, transcoded bool, episodes ...domain.Episode
 	}}
 }
 
-func serveLibrary(t *testing.T, admin bool, files ...contracttest.StoredFile) http.Handler {
+func (f *importFixture) seedFiles(t *testing.T, files ...contracttest.StoredFile) {
 	t.Helper()
-	return serveLibraryWith(t, catalogtest.NewFake(catalogtest.Fixture{}), admin, files...)
-}
-
-func serveLibraryWith(t *testing.T, catalog catalogapi.Reader, admin bool, files ...contracttest.StoredFile) http.Handler {
-	t.Helper()
-	d := dbtest.Open(t, library.Migrations())
-	if err := library.SeedFiles(context.Background(), d, files); err != nil {
+	if err := library.SeedFiles(context.Background(), f.db, files); err != nil {
 		t.Fatal(err)
 	}
-	service := library.NewService(library.Deps{DB: d, Repo: library.NewRepository(d), Catalog: catalog})
-	mux := httpserver.Build(config.Env{}, httpserver.ModeServe, []httpserver.Controller{library.NewController(service, access.NewFileGate(nil))}).Mux
-	principal := domain.Principal{User: domain.NewID[domain.UserID](), Admin: admin}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mux.ServeHTTP(w, r.WithContext(domain.WithPrincipal(r.Context(), principal)))
-	})
 }
 
-func getJSON[T any](t *testing.T, h http.Handler, path string, wantStatus int) T {
+func getJSON[T any](t *testing.T, client *gussettest.Client, path string, wantStatus int) T {
 	t.Helper()
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	rec := client.Do(http.MethodGet, path, nil)
 	if rec.Code != wantStatus {
 		t.Fatalf("GET %s = %d %s, want %d", path, rec.Code, rec.Body, wantStatus)
 	}
@@ -77,7 +61,9 @@ func getJSON[T any](t *testing.T, h http.Handler, path string, wantStatus int) T
 func TestBatchFilesListsTitlesInOrderAndFiltersOnTranscoded(t *testing.T) {
 	first, second := domain.NewID[domain.TitleID](), domain.NewID[domain.TitleID]()
 	plain, done := batchFile(first, false), batchFile(second, true)
-	h := serveLibrary(t, true, plain, done)
+	f := newImportFixture(t, oneDevice)
+	f.seedFiles(t, plain, done)
+	h := f.as(true)
 
 	all := getJSON[[]library.MediaFileResponse](t, h, fmt.Sprintf("/api/library/files?titles=%s&titles=%s", second, first), http.StatusOK)
 	if len(all) != 2 || all[0].ID != done.File.ID || all[1].ID != plain.File.ID {
@@ -90,15 +76,15 @@ func TestBatchFilesListsTitlesInOrderAndFiltersOnTranscoded(t *testing.T) {
 }
 
 func TestBatchFilesNeedsExactlyOneTitleSelector(t *testing.T) {
-	h := serveLibrary(t, true)
+	h := newImportFixture(t, oneDevice).as(true)
 	title := domain.NewID[domain.TitleID]()
-	getJSON[any](t, h, "/api/library/files", http.StatusBadRequest)
-	getJSON[any](t, h, fmt.Sprintf("/api/library/files?title=%s&titles=%s", title, title), http.StatusBadRequest)
-	getJSON[any](t, h, fmt.Sprintf("/api/library/files?titles=%s&transcoded=maybe", title), http.StatusBadRequest)
+	getJSON[any](t, h, "/api/library/files", http.StatusUnprocessableEntity)
+	getJSON[any](t, h, fmt.Sprintf("/api/library/files?title=%s&titles=%s", title, title), http.StatusUnprocessableEntity)
+	getJSON[any](t, h, fmt.Sprintf("/api/library/files?titles=%s&transcoded=maybe", title), http.StatusUnprocessableEntity)
 
 	tooMany := strings.Repeat("titles=x&", tooManyTitles)
-	getJSON[any](t, h, "/api/library/files?"+tooMany, http.StatusBadRequest)
-	getJSON[any](t, h, "/api/library/coverage?"+tooMany, http.StatusBadRequest)
+	getJSON[any](t, h, "/api/library/files?"+tooMany, http.StatusUnprocessableEntity)
+	getJSON[any](t, h, "/api/library/coverage?"+tooMany, http.StatusUnprocessableEntity)
 }
 
 // coverageSeries is a monitored series in the catalog fake whose episodes are wanted unless listed in unwanted.
@@ -120,45 +106,45 @@ func coverageSeries(catalog *catalogtest.Fake, episodes int, unwanted ...int) (d
 // LB03: a file for an unwanted episode must not hide a missing wanted episode.
 func TestCoverageCountsOnlyFilesOfWantedEpisodes(t *testing.T) {
 	const wantedEpisodes, special = 4, 5
-	catalog := catalogtest.NewFake(catalogtest.Fixture{})
-	series, refs := coverageSeries(catalog, special, special)
-	files := []contracttest.StoredFile{
+	f := newImportFixture(t, oneDevice)
+	series, refs := coverageSeries(f.catalog, special, special)
+	f.seedFiles(t,
 		batchFile(series, false, refs[0]), batchFile(series, false, refs[1]), batchFile(series, false, refs[2]),
 		batchFile(series, false, refs[special-1]),
-	}
+	)
 
-	coverage := getJSON[[]library.TitleCoverageResponse](t, serveLibraryWith(t, catalog, true, files...),
-		"/api/library/coverage?titles="+string(series), http.StatusOK)
+	coverage := getJSON[[]library.TitleCoverageResponse](t, f.as(true), "/api/library/coverage?titles="+string(series), http.StatusOK)
 	if len(coverage) != 1 || coverage[0].EpisodesWithFile != wantedEpisodes-1 || coverage[0].EpisodesWanted != wantedEpisodes {
 		t.Errorf("coverage = %+v, want 3 of 4 wanted episodes with a file", coverage)
 	}
 }
 
 func TestCoverageSortsByMissingEpisodes(t *testing.T) {
-	catalog := catalogtest.NewFake(catalogtest.Fixture{})
-	complete, refs := coverageSeries(catalog, 1)
-	missing, _ := coverageSeries(catalog, 3)
-	h := serveLibraryWith(t, catalog, true, batchFile(complete, false, refs[0]))
+	f := newImportFixture(t, oneDevice)
+	complete, refs := coverageSeries(f.catalog, 1)
+	missing, _ := coverageSeries(f.catalog, 3)
+	f.seedFiles(t, batchFile(complete, false, refs[0]))
+	h := f.as(true)
 	query := fmt.Sprintf("/api/library/coverage?titles=%s&titles=%s", complete, missing)
 
 	coverage := getJSON[[]library.TitleCoverageResponse](t, h, query+"&sort=MISSING", http.StatusOK)
 	if len(coverage) != 2 || coverage[0].Title != missing || coverage[1].Title != complete {
 		t.Errorf("coverage = %+v, want the series with the most missing episodes first", coverage)
 	}
-	getJSON[any](t, h, query+"&sort=SIZE", http.StatusBadRequest)
+	getJSON[any](t, h, query+"&sort=SIZE", http.StatusUnprocessableEntity)
 }
 
 func TestCoverageCountsEpisodesPerTitleForAdminsOnly(t *testing.T) {
-	catalog := catalogtest.NewFake(catalogtest.Fixture{})
-	series, refs := coverageSeries(catalog, 1)
+	f := newImportFixture(t, oneDevice)
+	series, refs := coverageSeries(f.catalog, 1)
 	empty := domain.NewID[domain.TitleID]()
-	file := batchFile(series, false, refs[0])
+	f.seedFiles(t, batchFile(series, false, refs[0]))
 
-	coverage := getJSON[[]library.TitleCoverageResponse](t, serveLibraryWith(t, catalog, true, file),
+	coverage := getJSON[[]library.TitleCoverageResponse](t, f.as(true),
 		fmt.Sprintf("/api/library/coverage?titles=%s&titles=%s", series, empty), http.StatusOK)
 	want := []library.TitleCoverageResponse{{Title: series, EpisodesWithFile: 1, EpisodesWanted: 1, SizeBytes: batchFileSize}, {Title: empty}}
 	if len(coverage) != len(want) || coverage[0] != want[0] || coverage[1] != want[1] {
 		t.Errorf("coverage = %+v, want %+v", coverage, want)
 	}
-	getJSON[any](t, serveLibrary(t, false), "/api/library/coverage?titles="+string(series), http.StatusForbidden)
+	getJSON[any](t, f.as(false), "/api/library/coverage?titles="+string(series), http.StatusForbidden)
 }

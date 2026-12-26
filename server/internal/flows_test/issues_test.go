@@ -31,7 +31,7 @@ const (
 
 func (s *stack) attentionFor(ref string) []activity.AttentionItemResponse {
 	s.t.Helper()
-	items := getJSON[[]activity.AttentionItemResponse](s.harness, attentionPath)
+	items := s.admin.Get[[]activity.AttentionItemResponse](attentionPath, nil)
 	return slices.DeleteFunc(items, func(a activity.AttentionItemResponse) bool { return a.Ref != ref })
 }
 
@@ -44,25 +44,24 @@ func TestIssueRegrabReplacesATranscodedFileAndResolves(t *testing.T) {
 	s.movieOnTMDB(issueTmdb, issueName, movieYear)
 	// The indexer's answer stays cached, so the REGRAB's search sees the same two releases; the reported
 	// one has more seeders and was grabbed first.
-	reportedItem, replacement := release(reportedRelease, topSeeders), release(regrabRelease, releaseSeeders)
+	reportedItem, replacement := s.release(reportedRelease, topSeeders), s.release(regrabRelease, releaseSeeders)
 	s.answer(reportedItem, replacement)
-	s.request(s.session, issueTmdb)
+	s.request(s.admin, issueTmdb)
 	title := s.titleAdded(issueTmdb)
 	reported := s.download(reportedItem, h264Movie())
 	done := s.runTranscode(agent, reported)
-	settles(t, "the transcoded file", func() []string { return s.swappedProblems(done) })
+	s.settles("the transcoded file", func() []string { return s.swappedProblems(done) })
 	s.drain(agent)
 
-	rec := s.do(http.MethodPost, issuesPath, requests.ReportIssueRequest{TitleID: title, Kind: requestsapi.IssueKindVideo, Text: issueDescription})
-	issue := decodeBody[requests.IssueResponse](t, rec.Code, rec.Body.Bytes(), http.StatusCreated)
-	eventually(t, "the issue shows in Needs you", func() bool {
+	issue := s.send[requests.IssueResponse](s.admin, http.StatusCreated, http.MethodPost, issuesPath, requests.ReportIssueRequest{TitleID: title, Kind: requestsapi.IssueKindVideo, Text: issueDescription})
+	s.eventually("the issue shows in Needs you", func() bool {
 		return slices.ContainsFunc(s.attentionFor(string(issue.ID)), func(a activity.AttentionItemResponse) bool {
 			return a.Kind == activityapi.AttentionIssueOpen
 		})
 	})
 
-	rec = s.do(http.MethodPost, issuesPath+"/"+string(issue.ID)+"/actions", requests.IssueActionRequest{Action: requestsapi.IssueActionRegrab})
-	if pending := decodeBody[requests.IssueResponse](t, rec.Code, rec.Body.Bytes(), http.StatusOK); pending.Status != requestsapi.IssueStatusActionPending {
+	pending := s.send[requests.IssueResponse](s.admin, http.StatusOK, http.MethodPost, issuesPath+"/"+string(issue.ID)+"/actions", requests.IssueActionRequest{Action: requestsapi.IssueActionRegrab})
+	if pending.Status != requestsapi.IssueStatusActionPending {
 		t.Fatalf("issue = %+v, want ACTION_PENDING", pending)
 	}
 	if grab := s.grabbed(replacement); grab.Trigger != acquisitionapi.TriggerRegrab {
@@ -72,13 +71,13 @@ func TestIssueRegrabReplacesATranscodedFileAndResolves(t *testing.T) {
 
 	resolved := func() []string {
 		var problems []string
-		entries := getJSON[[]acquisition.BlocklistEntryResponse](s.harness, blocklistPath)
+		entries := s.admin.Get[[]acquisition.BlocklistEntryResponse](blocklistPath, nil)
 		if !slices.ContainsFunc(entries, func(e acquisition.BlocklistEntryResponse) bool {
 			return e.ReleaseName == reportedRelease && e.Reason == acquisitionapi.BlocklistIssue && e.ExpiresAt == nil
 		}) {
 			problems = append(problems, fmt.Sprintf("blocklist = %+v, want the reported release for the issue", entries))
 		}
-		started := published(s.harness, acquisitionapi.TypeSearchStarted, func(e acquisitionapi.SearchStarted) bool {
+		started := s.published(func(e acquisitionapi.SearchStarted) bool {
 			return e.Trigger == acquisitionapi.TriggerRegrab && e.Title == title
 		})
 		if len(started) != 1 {
@@ -87,19 +86,19 @@ func TestIssueRegrabReplacesATranscodedFileAndResolves(t *testing.T) {
 		if upgraded.Replaces == nil || *upgraded.Replaces != reported.MediaFile {
 			problems = append(problems, fmt.Sprintf("FileImported.Replaces = %v, want the transcoded file", upgraded.Replaces))
 		}
-		deleted := published(s.harness, libraryapi.TypeFileDeleted, func(e libraryapi.FileDeleted) bool { return e.MediaFile == reported.MediaFile })
+		deleted := s.published(func(e libraryapi.FileDeleted) bool { return e.MediaFile == reported.MediaFile })
 		if len(deleted) != 1 || deleted[0].Reason != libraryapi.DeleteUpgraded {
 			problems = append(problems, fmt.Sprintf("FileDeleted = %+v, want the transcoded file UPGRADED", deleted))
 		}
-		files := getJSON[[]library.MediaFileResponse](s.harness, libraryFilesPath+titleQuery+string(title))
+		files := s.admin.Get[[]library.MediaFileResponse](libraryFilesPath+titleQuery+string(title), nil)
 		if len(files) != 1 || files[0].ID != upgraded.MediaFile || files[0].Transcoded {
 			problems = append(problems, fmt.Sprintf("library files = %+v, want only the replacement", files))
 		}
-		thread := getJSON[requests.IssueThreadResponse](s.harness, issuesPath+"/"+string(issue.ID))
+		thread := s.admin.Get[requests.IssueThreadResponse](issuesPath+"/"+string(issue.ID), nil)
 		if thread.Issue.Status != requestsapi.IssueStatusResolved || thread.Issue.ResolvedBy != requestsapi.IssueResolvedByAction {
 			problems = append(problems, fmt.Sprintf("issue = %+v, want RESOLVED by the action", thread.Issue))
 		}
-		byAction := published(s.harness, requestsapi.TypeIssueResolved, func(e requestsapi.IssueResolved) bool { return e.Issue == issue.ID })
+		byAction := s.published(func(e requestsapi.IssueResolved) bool { return e.Issue == issue.ID })
 		if len(byAction) != 1 || byAction[0].By != requestsapi.IssueResolvedByAction {
 			problems = append(problems, fmt.Sprintf("IssueResolved = %+v, want one by ACTION", byAction))
 		}
@@ -108,8 +107,9 @@ func TestIssueRegrabReplacesATranscodedFileAndResolves(t *testing.T) {
 		}
 		return problems
 	}
-	settles(t, "the regrabbed issue", resolved)
+	s.settles("the regrabbed issue", resolved)
 
-	s.redeliverAll()
-	settles(t, "the regrabbed issue after redelivery", resolved)
+	s.repeat[library.ImportDownload]()
+	s.repeat[acquisition.CheckDownload]()
+	s.settles("the regrabbed issue after its jobs ran again", resolved)
 }

@@ -7,25 +7,19 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"sync"
 	"testing"
 	"time"
 
 	"magpie/internal/catalog"
 	"magpie/internal/catalog/fakes"
 	"magpie/internal/domain"
-	"magpie/internal/platform/bus"
-	"magpie/internal/platform/config"
+	"magpie/internal/platform/apptest"
 	"magpie/internal/platform/db"
-	"magpie/internal/platform/db/dbtest"
-	"magpie/internal/platform/httpserver"
 	"magpie/internal/platform/settings"
 
-	"github.com/go-fuego/fuego"
-	"github.com/mikestefanello/backlite"
+	"github.com/bwees/gusset"
 )
 
 const (
@@ -33,192 +27,69 @@ const (
 	backdropPath = "/backdrop.jpg"
 	posterWidth  = 400
 	posterHeight = 600
+
+	releaseClock            = "catalog.Service.RunReleaseClock"
+	movieRefresh            = "catalog.Service.RefreshMovies"
+	continuingSeriesRefresh = "catalog.Service.RefreshContinuingSeries"
+	endedSeriesRefresh      = "catalog.Service.RefreshEndedSeries"
 )
 
-var startOfTest = time.Date(2026, 10, 11, 12, 0, 0, 0, time.UTC)
+// startOfTest is the time when each application starts.
+var startOfTest = time.Date(2035, time.January, 1, 12, 0, 0, 0, time.UTC)
 
-// testClock is read by the service and moved by the test between steps.
-type testClock struct {
-	mu  sync.Mutex
-	now time.Time
-}
+// eventLog keeps the types of all events in their order.
+type eventLog struct{ types []string }
 
-func (c *testClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
+func (l *eventLog) RegisterHandlers(h *gusset.Handlers) { h.AnyEvent(l.record) }
 
-func (c *testClock) Set(t time.Time) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = t
-}
-
-func (c *testClock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
-}
-
-type recordedTask struct {
-	task backlite.Task
-	wait time.Duration
-}
-
-// taskRecorder stands in for backlite: tasks are kept until runJobs processes them.
-type taskRecorder struct {
-	mu    sync.Mutex
-	tasks []recordedTask
-}
-
-func (r *taskRecorder) add(task backlite.Task, wait time.Duration) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.tasks = append(r.tasks, recordedTask{task: task, wait: wait})
-}
-
-func (r *taskRecorder) Enqueue(_ context.Context, task backlite.Task) error {
-	r.add(task, 0)
-	return nil
-}
-
-func (r *taskRecorder) EnqueueTx(ctx context.Context, task backlite.Task) error {
-	return db.AfterCommit(ctx, func() { r.add(task, 0) })
-}
-
-func (r *taskRecorder) later(_ context.Context, task backlite.Task, wait time.Duration) error {
-	r.add(task, wait)
-	return nil
-}
-
-func (r *taskRecorder) next() (recordedTask, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if len(r.tasks) == 0 {
-		return recordedTask{}, false
+func (l *eventLog) record(_ context.Context, event any) error {
+	if m, ok := event.(domain.Message); ok {
+		l.types = append(l.types, m.Type())
 	}
-	next := r.tasks[0]
-	r.tasks = r.tasks[1:]
-	return next, true
+	return nil
 }
 
 type harness struct {
 	t       *testing.T
+	app     *apptest.App
 	db      *db.DB
 	tmdb    *fakes.TMDB
 	service *catalog.Service
 	repo    *catalog.Repository
 	store   *settings.Store
-	clock   *testClock
-	tasks   *taskRecorder
-	queues  map[string]backlite.Queue
-	waits   []time.Duration
-	server  *fuego.Server
+	log     *eventLog
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	d := dbtest.Open(t, catalog.Migrations())
-	h := &harness{
-		t:     t,
-		db:    d,
-		tmdb:  fakes.NewTMDB(),
-		repo:  catalog.NewRepository(d),
-		store: settings.NewStore(d),
-		clock: &testClock{now: startOfTest},
-		tasks: &taskRecorder{},
-	}
-	images := catalog.NewImageCache(config.Env{DataDir: t.TempDir()}, h.tmdb)
-	h.service = catalog.NewService(h.repo, d, bus.New(), h.tmdb, h.store, images)
-	h.service.SetClock(h.clock.Now)
-	h.queues = map[string]backlite.Queue{}
-	for _, q := range []backlite.Queue{
-		catalog.AddTitleQueue(h.service, h.tasks.later),
-		catalog.NewRefreshTitleQueue(h.service),
-		catalog.NewMovieRefreshQueue(h.service),
-		catalog.NewSeriesRefreshQueue(h.service),
-		catalog.NewReleaseClockQueue(h.service),
-		catalog.MatchFolderQueue(h.service, h.tasks.later),
-	} {
-		h.queues[q.Config().Name] = q
-	}
-	h.server = httpserver.Build(config.Env{}, httpserver.ModeServe, []httpserver.Controller{
-		catalog.NewController(h.service, h.repo, h.tasks),
-		catalog.NewScanReviewController(h.service),
-	})
+	h := &harness{t: t, tmdb: fakes.NewTMDB(), log: &eventLog{}}
+	h.app = apptest.New(t, []db.MigrationSet{catalog.Migrations()},
+		catalog.NewRepository, catalog.NewImageCache, catalog.NewService, catalog.NewController, catalog.NewScanReviewController,
+		apptest.Value(h.tmdb), apptest.Value(h.log),
+	)
+	h.db, h.repo, h.service, h.store = h.app.DB(), h.app.Get[*catalog.Repository](), h.app.Get[*catalog.Service](), h.app.Get[*settings.Store]()
 	h.tmdb.PutImage(posterPath, testJPEG(t, posterWidth, posterHeight))
 	h.tmdb.PutImage(backdropPath, testJPEG(t, posterHeight, posterWidth))
 	return h
 }
 
-func (h *harness) handle(handler bus.Handler, m domain.Message) error {
-	ev := bus.EventOf(m)
-	return h.db.Write(context.Background(), func(ctx context.Context) error { return handler.Handle(ctx, ev) })
-}
-
-// deliver hands an event to the RequestApproved handler, as the dispatcher would.
+// deliver publishes an event of another context, and waits for the jobs.
 func (h *harness) deliver(m domain.Message) {
 	h.t.Helper()
-	if err := h.handle(catalog.NewRequestApprovedHandler(h.service, h.tasks), m); err != nil {
-		h.t.Fatalf("handling %s: %v", m.Type(), err)
-	}
+	h.app.Deliver(h.t, m)
 }
 
-func (h *harness) deliverHealth(m domain.Message) {
+// run starts a schedule now, and waits for its end.
+func (h *harness) run(schedule string) {
 	h.t.Helper()
-	if err := h.handle(catalog.NewTmdbHealthHandler(h.service), m); err != nil {
+	if err := h.app.Get[*gusset.Jobs]().RunSchedule(context.Background(), schedule); err != nil {
 		h.t.Fatal(err)
 	}
+	h.app.Settle()
 }
 
-// runJobs processes queued tasks, including ones they queue, until none are left.
-func (h *harness) runJobs() {
-	h.t.Helper()
-	for {
-		next, ok := h.tasks.next()
-		if !ok {
-			return
-		}
-		if next.wait > 0 {
-			h.waits = append(h.waits, next.wait)
-		}
-		payload, err := json.Marshal(next.task)
-		if err != nil {
-			h.t.Fatal(err)
-		}
-		if err := h.queues[next.task.Config().Name].Process(context.Background(), payload); err != nil {
-			h.t.Fatalf("job %s: %v", next.task.Config().Name, err)
-		}
-	}
-}
-
-func (h *harness) runTask(task backlite.Task) {
-	h.t.Helper()
-	h.tasks.add(task, 0)
-	h.runJobs()
-}
-
-// events decodes every published event of one type, in publish order.
-func events[T domain.Message](h *harness) []T {
-	h.t.Helper()
-	var zero T
-	var rows []struct{ Payload string }
-	err := h.db.Conn(context.Background()).Table("platform_outbox").Select("payload").
-		Where("type = ?", zero.Type()).Order("seq").Find(&rows).Error
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	decoded := make([]T, 0, len(rows))
-	for _, row := range rows {
-		var payload T
-		if err := json.Unmarshal([]byte(row.Payload), &payload); err != nil {
-			h.t.Fatal(err)
-		}
-		decoded = append(decoded, payload)
-	}
-	return decoded
-}
+// events lists every published event of one type, in publish order.
+func events[T domain.Message](h *harness) []T { return h.app.Events[T]() }
 
 type cachedImage struct {
 	LocalPath string
@@ -248,23 +119,10 @@ func (h *harness) ageImage(title domain.TitleID, kind string, fetchedAt time.Tim
 
 func (h *harness) request(method, path string, body any, principal *domain.Principal) *httptest.ResponseRecorder {
 	h.t.Helper()
-	var reader io.Reader
-	if body != nil {
-		encoded, err := json.Marshal(body)
-		if err != nil {
-			h.t.Fatal(err)
-		}
-		reader = bytes.NewReader(encoded)
+	if principal == nil {
+		return h.app.Visitor().Root().Do(method, path, body)
 	}
-	ctx := context.Background()
-	if principal != nil {
-		ctx = domain.WithPrincipal(ctx, *principal)
-	}
-	req := httptest.NewRequestWithContext(ctx, method, path, reader)
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	h.server.Mux.ServeHTTP(rec, req)
-	return rec
+	return h.app.As(*principal).Do(method, path, body)
 }
 
 var (

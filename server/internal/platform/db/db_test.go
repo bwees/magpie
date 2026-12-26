@@ -14,11 +14,12 @@ import (
 )
 
 const (
-	latestPlatformMigration = 4
+	latestPlatformMigration = 5
 	parallelWriters         = 50
 )
 
 type testDB struct {
+	dir       string
 	path      string
 	backupDir string
 }
@@ -26,12 +27,12 @@ type testDB struct {
 func newTestDB(t *testing.T) testDB {
 	t.Helper()
 	dir := t.TempDir()
-	return testDB{path: filepath.Join(dir, FileName), backupDir: BackupDir(dir)}
+	return testDB{dir: dir, path: filepath.Join(dir, FileName), backupDir: BackupDir(dir)}
 }
 
 func (td testDB) open(t *testing.T, extra ...MigrationSet) *DB {
 	t.Helper()
-	d, err := Open(context.Background(), td.path, td.backupDir, append([]MigrationSet{PlatformMigrations()}, extra...))
+	d, err := Open(context.Background(), td.dir, append([]MigrationSet{PlatformMigrations()}, extra...)...)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -72,7 +73,7 @@ func TestOpenMigratesEmptyDatabase(t *testing.T) {
 	if version != latestPlatformMigration {
 		t.Errorf("schema version = %d, want %d", version, latestPlatformMigration)
 	}
-	for _, table := range []string{"platform_settings", "platform_outbox", "platform_subscriptions", "platform_handler_queue", "platform_processed_events", "platform_schedules", "platform_migration"} {
+	for _, table := range []string{"platform_settings", "platform_migration"} {
 		if !d.Conn(context.Background()).Migrator().HasTable(table) {
 			t.Errorf("%s missing after migration", table)
 		}
@@ -98,7 +99,7 @@ func TestWriterPoolSettings(t *testing.T) {
 	}
 	for pragma, want := range pragmas {
 		var got string
-		if err := d.writer.Raw("PRAGMA " + pragma).Scan(&got).Error; err != nil {
+		if err := d.writer.QueryRow("PRAGMA " + pragma).Scan(&got); err != nil {
 			t.Fatalf("pragma %s: %v", pragma, err)
 		}
 		if !strings.EqualFold(got, want) {
@@ -106,11 +107,7 @@ func TestWriterPoolSettings(t *testing.T) {
 		}
 	}
 
-	writer, err := d.WriterSQL()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := writer.Stats().MaxOpenConnections; got != 1 {
+	if got := d.writer.Stats().MaxOpenConnections; got != 1 {
 		t.Errorf("writer max open connections = %d, want 1", got)
 	}
 	if !strings.Contains(writerDSN(d.Path()), dsnTxLock+"="+txLockImmediate) {
@@ -158,38 +155,6 @@ func TestParallelWritersNeverSeeLockedDatabase(t *testing.T) {
 	}
 	if count != parallelWriters {
 		t.Errorf("rows = %d, want %d", count, parallelWriters)
-	}
-}
-
-func TestAfterCommitRunsOnlyAfterCommit(t *testing.T) {
-	d := newTestDB(t).open(t)
-	ctx := context.Background()
-	errRollback := errors.New("rollback")
-
-	var committed, rolledBack bool
-	if err := d.Write(ctx, func(ctx context.Context) error {
-		return AfterCommit(ctx, func() { committed = true })
-	}); err != nil {
-		t.Fatal(err)
-	}
-	err := d.Write(ctx, func(ctx context.Context) error {
-		if err := AfterCommit(ctx, func() { rolledBack = true }); err != nil {
-			return err
-		}
-		return errRollback
-	})
-
-	if !errors.Is(err, errRollback) {
-		t.Fatalf("err = %v, want rollback", err)
-	}
-	if !committed || rolledBack {
-		t.Errorf("committed hook ran = %v, rolled-back hook ran = %v", committed, rolledBack)
-	}
-}
-
-func TestAfterCommitRequiresWrite(t *testing.T) {
-	if err := AfterCommit(context.Background(), func() {}); !errors.Is(err, ErrNotInWrite) {
-		t.Fatalf("err = %v, want ErrNotInWrite", err)
 	}
 }
 
@@ -277,7 +242,7 @@ func TestFailingMigrationAbortsAndKeepsBackup(t *testing.T) {
 	}
 
 	broken := sqlSet(owner.Identity, map[string]string{"00001_broken.sql": "CREATE TABLE identity_users (;"})
-	_, err := Open(context.Background(), td.path, td.backupDir, []MigrationSet{PlatformMigrations(), broken})
+	_, err := Open(context.Background(), td.dir, PlatformMigrations(), broken)
 	if err == nil {
 		t.Fatal("open succeeded with a broken migration")
 	}
@@ -286,9 +251,11 @@ func TestFailingMigrationAbortsAndKeepsBackup(t *testing.T) {
 	if len(backups) != 1 {
 		t.Fatalf("pre-migration backups = %d, want 1", len(backups))
 	}
-	restored, err := Open(context.Background(), filepath.Join(td.backupDir, backups[0].Name), t.TempDir(), []MigrationSet{PlatformMigrations()})
-	if err != nil {
-		t.Fatalf("backup does not open: %v", err)
+	if err := StageRestore(td.path, td.backupDir, backups[0].Name); err != nil {
+		t.Fatal(err)
 	}
-	_ = restored.Close()
+	if err := ApplyStagedRestore(t.Context(), td.dir); err != nil {
+		t.Fatal(err)
+	}
+	td.open(t)
 }

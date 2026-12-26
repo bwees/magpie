@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"magpie/internal/domain"
+
+	"github.com/bwees/gusset"
 )
 
 // TransferRank orders transfers waiting for the server-wide cap: higher goes first.
@@ -52,14 +54,14 @@ type TransferGate struct {
 	mu      sync.Mutex
 	holders map[TransferHolder]struct{}
 	waiting map[TransferHolder]waiter
-	now     func() time.Time
+	clock   *gusset.Clock
 }
 
-func NewTransferGate() *TransferGate {
+func NewTransferGate(clock *gusset.Clock) *TransferGate {
 	return &TransferGate{
 		holders: map[TransferHolder]struct{}{},
 		waiting: map[TransferHolder]waiter{},
-		now:     time.Now,
+		clock:   clock,
 	}
 }
 
@@ -68,7 +70,7 @@ func NewTransferGate() *TransferGate {
 func (g *TransferGate) Acquire(h TransferHolder, rank TransferRank, capacity int) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	now := g.now()
+	now := g.clock.Now()
 	maps.DeleteFunc(g.waiting, func(_ TransferHolder, w waiter) bool { return now.Sub(w.lastSeen) > waiterTimeout })
 	if _, held := g.holders[h]; held {
 		return true

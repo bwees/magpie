@@ -52,6 +52,7 @@
 		"vitest": "^4.0.0"
 	},
 	"dependencies": {
-		"@oazapfts/runtime": "^1.0.1"
+		"@oazapfts/runtime": "^1.0.1",
+		"socket.io-client": "^4.8.4"
 	}
 }

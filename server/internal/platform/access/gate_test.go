@@ -3,14 +3,13 @@ package access
 import (
 	"context"
 	"errors"
-	"net/http"
 	"testing"
 
 	"magpie/internal/domain"
 	requestsapi "magpie/internal/requests/api"
 	requeststest "magpie/internal/requests/api/contracttest"
 
-	"github.com/go-fuego/fuego"
+	"github.com/bwees/gusset/apperr"
 )
 
 type gateFixture struct {
@@ -68,13 +67,12 @@ func TestFileGateAllows(t *testing.T) {
 
 func TestFileGateRequireForbidsOthersTitles(t *testing.T) {
 	f := newGateFixture()
-	ctx := domain.WithPrincipal(context.Background(), domain.Principal{User: f.me, Permissions: domain.Permissions{ManageFiles: true}})
+	ctx, manager := context.Background(), domain.Principal{User: f.me, Permissions: domain.Permissions{ManageFiles: true}}
 
-	if err := f.gate.Require(ctx, f.myTitle); err != nil {
+	if err := f.gate.Require(ctx, manager, f.myTitle); err != nil {
 		t.Fatalf("own title: %v", err)
 	}
-	var p fuego.HTTPError
-	if err := f.gate.Require(ctx, f.otherTitle); !errors.As(err, &p) || p.Status != http.StatusForbidden {
+	if err := f.gate.Require(ctx, manager, f.otherTitle); !errors.Is(err, apperr.ErrForbidden) {
 		t.Fatalf("someone else's title: got %v, want 403", err)
 	}
 }
@@ -84,8 +82,8 @@ func TestFilterKeepsManagedTitles(t *testing.T) {
 	titles := []domain.TitleID{f.myTitle, f.otherTitle, f.myTitle}
 	same := func(t domain.TitleID) domain.TitleID { return t }
 
-	manager := domain.WithPrincipal(context.Background(), domain.Principal{User: f.me, Permissions: domain.Permissions{ManageFiles: true}})
-	kept, err := Filter(manager, f.gate, titles, same)
+	manager := domain.Principal{User: f.me, Permissions: domain.Permissions{ManageFiles: true}}
+	kept, err := Filter(context.Background(), f.gate, manager, titles, same)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,9 +91,8 @@ func TestFilterKeepsManagedTitles(t *testing.T) {
 		t.Fatalf("Filter kept %v, want only %s twice", kept, f.myTitle)
 	}
 
-	requester := domain.WithPrincipal(context.Background(), domain.Principal{User: f.me})
-	var p fuego.HTTPError
-	if _, err := Filter(requester, f.gate, titles, same); !errors.As(err, &p) || p.Status != http.StatusForbidden {
-		t.Fatalf("requester without the toggle: got %v, want 403", err)
+	requester := domain.Principal{User: f.me}
+	if kept, err := Filter(context.Background(), f.gate, requester, titles, same); err != nil || len(kept) != 0 {
+		t.Fatalf("requester without the toggle: got %v, %v, want nothing", kept, err)
 	}
 }

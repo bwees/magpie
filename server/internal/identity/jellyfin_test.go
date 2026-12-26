@@ -63,6 +63,7 @@ func TestRepeatJellyfinSignInReusesTheUser(t *testing.T) {
 
 	renamed := alice
 	renamed.Name = "Alice"
+	e.app.Advance(time.Minute)
 	e.jellyfin.AddUser(renamed, alicePassword)
 	e.signInJellyfin(aliceName, alicePassword)
 
@@ -103,8 +104,8 @@ func TestJellyfinDownAnswers503AndLocalAdminStillSignsIn(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("Jellyfin sign-in = %d, want 503", rec.Code)
 	}
-	if got := problemType(t, rec); got != string(identity.TypeJellyfinUnavailable) {
-		t.Errorf("type = %q, want %q", got, identity.TypeJellyfinUnavailable)
+	if got := problemCode(t, rec); got != identity.ErrUnavailable.Code {
+		t.Errorf("code = %q, want %q", got, identity.ErrUnavailable.Code)
 	}
 	rec = e.do(http.MethodPost, pathLoginLocal, identity.CredentialsRequest{Username: adminUsername, Password: adminPassword}, nil)
 	if rec.Code != http.StatusOK {
@@ -124,8 +125,8 @@ func TestJellyfinDisabledAccountIsRejectedWithoutCreatingAUser(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("sign-in = %d, want 403", rec.Code)
 	}
-	if got := problemType(t, rec); got != string(identity.TypeJellyfinUserDisabled) {
-		t.Errorf("type = %q, want %q", got, identity.TypeJellyfinUserDisabled)
+	if got := problemCode(t, rec); got != identity.ErrJellyfinUserDisabled.Code {
+		t.Errorf("code = %q, want %q", got, identity.ErrJellyfinUserDisabled.Code)
 	}
 	if got := e.rowCount(identityUsersTable); got != users {
 		t.Errorf("users = %d, want %d", got, users)
@@ -137,7 +138,7 @@ func TestDisabledMagpieUserCannotSignInThroughJellyfin(t *testing.T) {
 	e.jellyfin.AddUser(alice, alicePassword)
 	e.signInJellyfin(aliceName, alicePassword)
 	user := e.userByJellyfinID(aliceJellyfinID)
-	if rec := e.patchUser(user.ID, identity.UpdateUserRequest{Disabled: ptr(true)}, e.admin); rec.Code != http.StatusOK {
+	if rec := e.patchUser(user.ID, identity.UserChange{Disabled: ptr(true)}, e.admin); rec.Code != http.StatusOK {
 		t.Fatalf("disable = %d: %s", rec.Code, rec.Body)
 	}
 
@@ -145,8 +146,8 @@ func TestDisabledMagpieUserCannotSignInThroughJellyfin(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("sign-in = %d, want 403", rec.Code)
 	}
-	if got := problemType(t, rec); got != string(identity.TypeUserDisabled) {
-		t.Errorf("type = %q, want %q", got, identity.TypeUserDisabled)
+	if got := problemCode(t, rec); got != identity.ErrUserDisabled.Code {
+		t.Errorf("code = %q, want %q", got, identity.ErrUserDisabled.Code)
 	}
 }
 
@@ -265,8 +266,8 @@ func TestQuickConnectTurnedOffInJellyfin(t *testing.T) {
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("start = %d, want 403", rec.Code)
 	}
-	if got := problemType(t, rec); got != string(identity.TypeQuickConnectOff) {
-		t.Errorf("type = %q, want %q", got, identity.TypeQuickConnectOff)
+	if got := problemCode(t, rec); got != identity.ErrQuickConnectOff.Code {
+		t.Errorf("code = %q, want %q", got, identity.ErrQuickConnectOff.Code)
 	}
 }
 

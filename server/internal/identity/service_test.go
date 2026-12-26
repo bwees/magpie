@@ -1,255 +1,130 @@
-package identity
+package identity_test
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
+	"io/fs"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"magpie/internal/domain"
+	"magpie/internal/identity"
 	"magpie/internal/identity/api"
-	"magpie/internal/platform/bus"
-	"magpie/internal/platform/config"
 	"magpie/internal/platform/db"
-	"magpie/internal/platform/db/dbtest"
-	"magpie/internal/platform/httpserver"
-	"magpie/internal/platform/problem"
-	"magpie/internal/platform/settings"
-
-	"github.com/go-fuego/fuego"
 )
 
 const (
-	adminUsername   = "admin"
-	adminPassword   = "correct horse battery"
-	newPassword     = "staple battery horse"
-	shortPassword   = "elevenchars"
-	wrongPassword   = "not the password"
-	clientAddr      = "192.0.2.10:51000"
-	otherClientAddr = "198.51.100.7:51000"
-	adminOnlyPath   = "/api/test/admin-only"
-	pathSetup       = "/api/identity/setup/admin"
-	pathLogin       = "/api/identity/login/local"
-	pathLogout      = "/api/identity/logout"
-	pathMe          = "/api/identity/me"
-	pathPassword    = "/api/identity/local-admin/password"
-	pathHealth      = "/api/health"
-	tokenBytes      = 32
-	argon2idPrefix  = "$argon2id$"
-	failedSignInCap = 10
+	newPassword    = "staple battery horse"
+	shortPassword  = "elevenchars"
+	pathLogout     = "/api/identity/logout"
+	pathPassword   = "/api/identity/local-admin/password"
+	argon2idPrefix = "$argon2id$"
+	// touchInterval and idle are the rules of gusset/session.
+	touchInterval = time.Hour
+	idle          = 90 * 24 * time.Hour
 	// busyWriterLimit is well past SessionWriteWait, so a request that waits out the writer fails.
 	busyWriterLimit = 5 * time.Second
+
+	// oldPasswordHash is adminPassword, hashed by the code before gusset/secret.
+	oldPasswordHash = "$argon2id$v=19$m=19456,t=2,p=1$gCnWx4GpZo2D2Reea07Q6A$Jyex2ttNAJajSe65DQYYzbxlvLCASOd0/xyGsXaBevA"
 )
 
-var startOfTest = time.Date(2026, 10, 11, 12, 0, 0, 0, time.UTC)
-
-type adminOnlyController struct{}
-
-type adminOnlyResponse struct {
-	OK bool `json:"ok"`
-}
-
-func (adminOnlyController) Register(api *fuego.Server) {
-	fuego.Get(api, "/test/admin-only", func(c fuego.ContextNoBody) (adminOnlyResponse, error) {
-		if err := httpserver.RequireAdmin(c.Context()); err != nil {
-			return adminOnlyResponse{}, err
-		}
-		return adminOnlyResponse{OK: true}, nil
-	}, fuego.OptionOperationID("testAdminOnly"))
-}
-
-type testEnv struct {
-	t       *testing.T
-	db      *db.DB
-	repo    *Repository
-	service *Service
-	clock   time.Time
-	handler http.Handler
-}
-
-func newTestEnv(t *testing.T) *testEnv {
-	t.Helper()
-	d := dbtest.Open(t, Migrations())
-	repo := NewRepository(d)
-	env := &testEnv{t: t, db: d, repo: repo, clock: startOfTest}
-	store := settings.NewStore(d)
-	env.service = NewService(d, bus.New(), repo, nil, nil, store, nil)
-	env.service.now = func() time.Time { return env.clock }
-	env.service.limiter.now = env.service.now
-	setup := NewSetupService(store, nil, nil)
-	controllers := []httpserver.Controller{httpserver.NewHealthController(), NewController(env.service, setup), adminOnlyController{}}
-	env.handler = httpserver.Build(config.Env{}, httpserver.ModeServe, controllers, env.service.Middleware).Mux
-	return env
-}
-
-func (e *testEnv) advance(d time.Duration) {
-	e.clock = e.clock.Add(d)
-}
-
-func (e *testEnv) request(method, path string, body any, from string, cookie *http.Cookie) *httptest.ResponseRecorder {
+func (e *env) storedSession(token string) *identity.Session {
 	e.t.Helper()
-	var payload bytes.Buffer
-	if body != nil {
-		if err := json.NewEncoder(&payload).Encode(body); err != nil {
-			e.t.Fatal(err)
-		}
-	}
-	req := httptest.NewRequestWithContext(context.Background(), method, path, &payload)
-	req.Header.Set("Content-Type", "application/json")
-	req.RemoteAddr = from
-	if cookie != nil {
-		req.AddCookie(cookie)
-	}
-	rec := httptest.NewRecorder()
-	e.handler.ServeHTTP(rec, req)
-	return rec
-}
-
-func (e *testEnv) do(method, path string, body any, cookie *http.Cookie) *httptest.ResponseRecorder {
-	e.t.Helper()
-	return e.request(method, path, body, clientAddr, cookie)
-}
-
-func (e *testEnv) setup() *http.Cookie {
-	e.t.Helper()
-	rec := e.do(http.MethodPost, pathSetup, CredentialsRequest{Username: adminUsername, Password: adminPassword}, nil)
-	if rec.Code != http.StatusOK {
-		e.t.Fatalf("setup = %d: %s", rec.Code, rec.Body)
-	}
-	return sessionCookie(e.t, rec)
-}
-
-func (e *testEnv) storedSession(token string) sessionRow {
-	e.t.Helper()
-	var row sessionRow
-	if err := e.db.Conn(context.Background()).Where("token_hash = ?", hashToken(token)).Take(&row).Error; err != nil {
+	sum := sha256.Sum256([]byte(token))
+	stored, err := e.app.Get[*identity.SessionRepository]().ByTokenHash(context.Background(), hex.EncodeToString(sum[:]))
+	if err != nil {
 		e.t.Fatalf("session row: %v", err)
 	}
-	return row
-}
-
-func sessionCookie(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
-	t.Helper()
-	for _, c := range rec.Result().Cookies() {
-		if c.Name == SessionCookie {
-			return c
-		}
-	}
-	t.Fatalf("no %s cookie in %v", SessionCookie, rec.Result().Header)
-	return nil
-}
-
-func problemType(t *testing.T, rec *httptest.ResponseRecorder) problem.Type {
-	t.Helper()
-	var body fuego.HTTPError
-	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
-		t.Fatalf("decode problem: %v", err)
-	}
-	return problem.Type(body.Type)
-}
-
-func outboxUserCreated(t *testing.T, d *db.DB) []api.UserCreated {
-	t.Helper()
-	var payloads []string
-	if err := d.Conn(context.Background()).Table("platform_outbox").Where("type = ?", api.TypeUserCreated).Pluck("payload", &payloads).Error; err != nil {
-		t.Fatal(err)
-	}
-	events := make([]api.UserCreated, 0, len(payloads))
-	for _, p := range payloads {
-		var ev api.UserCreated
-		if err := json.Unmarshal([]byte(p), &ev); err != nil {
-			t.Fatal(err)
-		}
-		events = append(events, ev)
-	}
-	return events
+	return stored
 }
 
 // Seed 1.
 func TestSetupCreatesTheLocalAdminOnce(t *testing.T) {
-	env := newTestEnv(t)
-	cookie := env.setup()
+	e := newEnv(t)
 
-	users, err := env.repo.All(context.Background())
+	users, err := e.repo.All(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(users) != 1 || !users[0].LocalAdmin || users[0].Role != api.RoleAdmin {
 		t.Fatalf("users = %+v, want one local admin", users)
 	}
-	events := outboxUserCreated(t, env.db)
 	want := api.UserCreated{User: users[0].ID, Role: api.RoleAdmin, Source: api.UserSourceLocal}
-	if len(events) != 1 || events[0] != want {
-		t.Errorf("outbox UserCreated = %+v, want [%+v]", events, want)
+	if events := e.userCreated(); len(events) != 1 || events[0] != want {
+		t.Errorf("UserCreated = %+v, want [%+v]", events, want)
 	}
-	if rec := env.do(http.MethodGet, pathMe, nil, cookie); rec.Code != http.StatusOK {
+	if rec := e.do(http.MethodGet, pathMe, nil, e.admin); rec.Code != http.StatusOK {
 		t.Errorf("me with the setup cookie = %d", rec.Code)
 	}
 
-	rec := env.do(http.MethodPost, pathSetup, CredentialsRequest{Username: "second", Password: adminPassword}, nil)
+	rec := e.do(http.MethodPost, pathSetup, identity.CredentialsRequest{Username: "second", Password: adminPassword}, nil)
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("second setup = %d, want 409", rec.Code)
 	}
-	if got := problemType(t, rec); got != TypeSetupComplete {
-		t.Errorf("type = %q, want %q", got, TypeSetupComplete)
+	if got := problemCode(t, rec); got != identity.ErrSetupComplete.Code {
+		t.Errorf("code = %q, want %q", got, identity.ErrSetupComplete.Code)
 	}
 }
 
 // Seed 2.
 func TestEveryOtherRouteAnswersSetupRequired(t *testing.T) {
-	env := newTestEnv(t)
+	e := newEnvWithoutAdmin(t, t.TempDir())
 
 	for _, route := range []struct{ method, path string }{
 		{http.MethodGet, pathMe},
-		{http.MethodPost, pathLogin},
+		{http.MethodPost, pathLoginLocal},
 		{http.MethodPost, pathLogout},
-		{http.MethodGet, adminOnlyPath},
+		{http.MethodGet, pathUsers},
 		{http.MethodGet, "/api/unknown"},
+		{http.MethodGet, "/api/transcode/agents"},
 	} {
-		rec := env.do(route.method, route.path, CredentialsRequest{Username: adminUsername, Password: adminPassword}, nil)
+		rec := e.do(route.method, route.path, identity.CredentialsRequest{Username: adminUsername, Password: adminPassword}, nil)
 		if rec.Code != http.StatusConflict {
 			t.Errorf("%s %s = %d, want 409", route.method, route.path, rec.Code)
 			continue
 		}
-		if got := problemType(t, rec); got != TypeSetupRequired {
-			t.Errorf("%s %s type = %q, want %q", route.method, route.path, got, TypeSetupRequired)
+		if got := problemCode(t, rec); got != "setup_required" {
+			t.Errorf("%s %s code = %q, want setup_required", route.method, route.path, got)
 		}
 	}
-	if rec := env.do(http.MethodGet, pathHealth, nil, nil); rec.Code != http.StatusOK {
-		t.Errorf("health during setup = %d, want 200", rec.Code)
+	for path, want := range map[string]int{
+		"/api/openapi.json":                       http.StatusOK,
+		"/api/transcode/agents/ws":                http.StatusNotFound, // Transcode is not in this application
+		"/api/transcode/agents/jobs/job-1/source": http.StatusNotFound,
+	} {
+		if rec := e.do(http.MethodGet, path, nil, nil); rec.Code != want {
+			t.Errorf("%s during setup = %d, want %d", path, rec.Code, want)
+		}
 	}
 
-	env.setup()
-	if rec := env.do(http.MethodGet, pathMe, nil, nil); rec.Code != http.StatusUnauthorized {
+	e.do(http.MethodPost, pathSetup, identity.CredentialsRequest{Username: adminUsername, Password: adminPassword}, nil)
+	if rec := e.do(http.MethodGet, pathMe, nil, nil); rec.Code != http.StatusUnauthorized {
 		t.Errorf("me without a session after setup = %d, want 401", rec.Code)
 	}
 }
 
 func TestLocalAdminPasswordNeedsTwelveCharacters(t *testing.T) {
-	env := newTestEnv(t)
-	rec := env.do(http.MethodPost, pathSetup, CredentialsRequest{Username: adminUsername, Password: shortPassword}, nil)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("setup with %d chars = %d, want 400", len(shortPassword), rec.Code)
+	e := newEnvWithoutAdmin(t, t.TempDir())
+	rec := e.do(http.MethodPost, pathSetup, identity.CredentialsRequest{Username: adminUsername, Password: shortPassword}, nil)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("setup with %d chars = %d, want 422", len(shortPassword), rec.Code)
 	}
-	if got := problemType(t, rec); got != TypeWeakPassword {
-		t.Errorf("type = %q, want %q", got, TypeWeakPassword)
+	if got := problemCode(t, rec); got != identity.ErrWeakPassword.Code {
+		t.Errorf("code = %q, want %q", got, identity.ErrWeakPassword.Code)
 	}
 }
 
 func TestLocalAdminPasswordIsStoredWithArgon2id(t *testing.T) {
-	env := newTestEnv(t)
-	env.setup()
+	e := newEnv(t)
 
 	var hash string
-	if err := env.db.Conn(context.Background()).Table("identity_users").Where("is_local_admin").Pluck("password_hash", &hash).Error; err != nil {
+	if err := e.db.Conn(context.Background()).Table(identityUsersTable).Where("is_local_admin").Pluck("password_hash", &hash).Error; err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(hash, argon2idPrefix) || strings.Contains(hash, adminPassword) {
@@ -257,20 +132,15 @@ func TestLocalAdminPasswordIsStoredWithArgon2id(t *testing.T) {
 	}
 }
 
-func TestSessionCookieIsARandomTokenStoredOnlyAsItsHash(t *testing.T) {
-	env := newTestEnv(t)
-	cookie := env.setup()
+func TestSessionCookieIsStoredOnlyAsItsHash(t *testing.T) {
+	e := newEnv(t)
 
-	if !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
-		t.Errorf("cookie HttpOnly=%v SameSite=%v, want HttpOnly Lax", cookie.HttpOnly, cookie.SameSite)
+	if !e.admin.HttpOnly || e.admin.SameSite != http.SameSiteLaxMode {
+		t.Errorf("cookie HttpOnly=%v SameSite=%v, want HttpOnly Lax", e.admin.HttpOnly, e.admin.SameSite)
 	}
-	raw, err := base64.RawURLEncoding.DecodeString(cookie.Value)
-	if err != nil || len(raw) != tokenBytes {
-		t.Fatalf("token decodes to %d bytes (%v), want %d", len(raw), err, tokenBytes)
-	}
-	sum := sha256.Sum256([]byte(cookie.Value))
+	sum := sha256.Sum256([]byte(e.admin.Value))
 	var stored []string
-	if err := env.db.Conn(context.Background()).Table("identity_sessions").Pluck("token_hash", &stored).Error; err != nil {
+	if err := e.db.Conn(context.Background()).Table(identitySessionTable).Pluck("token_hash", &stored).Error; err != nil {
 		t.Fatal(err)
 	}
 	if len(stored) != 1 || stored[0] != hex.EncodeToString(sum[:]) {
@@ -279,112 +149,117 @@ func TestSessionCookieIsARandomTokenStoredOnlyAsItsHash(t *testing.T) {
 }
 
 func TestLocalSignInAndSignOut(t *testing.T) {
-	env := newTestEnv(t)
-	env.setup()
+	e := newEnv(t)
 
-	if rec := env.do(http.MethodPost, pathLogin, CredentialsRequest{Username: adminUsername, Password: wrongPassword}, nil); rec.Code != http.StatusUnauthorized {
+	if rec := e.signInLocal(wrongPassword); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("wrong password = %d, want 401", rec.Code)
 	}
-	rec := env.do(http.MethodPost, pathLogin, CredentialsRequest{Username: strings.ToUpper(adminUsername), Password: adminPassword}, nil)
+	rec := e.do(http.MethodPost, pathLoginLocal, identity.CredentialsRequest{Username: strings.ToUpper(adminUsername), Password: adminPassword}, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("sign-in = %d: %s", rec.Code, rec.Body)
 	}
 	cookie := sessionCookie(t, rec)
 
-	rec = env.do(http.MethodGet, pathMe, nil, cookie)
-	var me MeResponse
-	if err := json.NewDecoder(rec.Body).Decode(&me); err != nil || rec.Code != http.StatusOK {
-		t.Fatalf("me = %d, %v", rec.Code, err)
-	}
+	me := decode[identity.MeResponse](t, e.do(http.MethodGet, pathMe, nil, cookie))
 	if me.Role != api.RoleAdmin || !me.LocalAdmin || !me.Permissions.ReportIssues {
 		t.Errorf("me = %+v", me)
 	}
 
-	if rec := env.do(http.MethodPost, pathLogout, nil, cookie); rec.Code != http.StatusOK {
-		t.Fatalf("logout = %d", rec.Code)
+	rec = e.do(http.MethodPost, pathLogout, nil, cookie)
+	if rec.Code != http.StatusOK || sessionCookie(t, rec).MaxAge >= 0 {
+		t.Fatalf("logout = %d, %v, want 200 and no cookie", rec.Code, rec.Result().Cookies())
 	}
-	if rec := env.do(http.MethodGet, pathMe, nil, cookie); rec.Code != http.StatusUnauthorized {
+	if rec := e.do(http.MethodGet, pathMe, nil, cookie); rec.Code != http.StatusUnauthorized {
 		t.Errorf("me after logout = %d, want 401", rec.Code)
 	}
 }
 
 // Seed 14.
 func TestTenFailedSignInsFromOneIPBlockTheEleventh(t *testing.T) {
-	env := newTestEnv(t)
-	env.setup()
-	wrong := CredentialsRequest{Username: adminUsername, Password: wrongPassword}
-	right := CredentialsRequest{Username: adminUsername, Password: adminPassword}
+	e := newEnv(t)
 
 	for range failedSignInCap {
-		if rec := env.do(http.MethodPost, pathLogin, wrong, nil); rec.Code != http.StatusUnauthorized {
+		if rec := e.signInLocal(wrongPassword); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("failed sign-in = %d, want 401", rec.Code)
 		}
 	}
-	rec := env.do(http.MethodPost, pathLogin, right, nil)
+	rec := e.signInLocal(adminPassword)
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("11th sign-in = %d, want 429", rec.Code)
 	}
-	if got := problemType(t, rec); got != TypeTooManySignIns {
-		t.Errorf("type = %q, want %q", got, TypeTooManySignIns)
+	if got := problemCode(t, rec); got != identity.ErrTooManySignIns.Code {
+		t.Errorf("code = %q, want %q", got, identity.ErrTooManySignIns.Code)
 	}
-	if rec := env.request(http.MethodPost, pathLogin, right, otherClientAddr, nil); rec.Code != http.StatusOK {
+	right := identity.CredentialsRequest{Username: adminUsername, Password: adminPassword}
+	if rec := do(e.app.Visitor().Root(), http.MethodPost, pathLoginLocal, right, nil); rec.Code != http.StatusOK {
 		t.Errorf("sign-in from another IP = %d, want 200", rec.Code)
 	}
 
-	env.advance(SignInWindow)
-	if rec := env.do(http.MethodPost, pathLogin, right, nil); rec.Code != http.StatusOK {
+	e.app.Advance(identity.SignInWindow)
+	if rec := e.signInLocal(adminPassword); rec.Code != http.StatusOK {
 		t.Errorf("sign-in after the window = %d, want 200", rec.Code)
 	}
 }
 
-// Seed 15.
-func TestSessionUnusedForThirtyDaysIsRejected(t *testing.T) {
-	env := newTestEnv(t)
-	cookie := env.setup()
+func TestCorrectSignInsNeitherBlockNorForgiveTheFailures(t *testing.T) {
+	e := newEnv(t)
 
-	env.advance(SessionLifetime)
-	if rec := env.do(http.MethodGet, pathMe, nil, cookie); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("me after 30 idle days = %d, want 401", rec.Code)
+	for range failedSignInCap - 1 {
+		e.signInLocal(wrongPassword)
 	}
-	var left int64
-	if err := env.db.Conn(context.Background()).Table("identity_sessions").Count(&left).Error; err != nil {
-		t.Fatal(err)
+	for range 2 {
+		if rec := e.signInLocal(adminPassword); rec.Code != http.StatusOK {
+			t.Fatalf("sign-in after 9 failures = %d, want 200", rec.Code)
+		}
 	}
-	if left != 0 {
+	e.signInLocal(wrongPassword)
+	if rec := e.signInLocal(adminPassword); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("sign-in after 10 failures = %d, want 429", rec.Code)
+	}
+}
+
+// Seed 15.
+func TestAnUnusedSessionIsRejectedAndDeleted(t *testing.T) {
+	e := newEnv(t)
+
+	e.app.Advance(idle)
+	if rec := e.do(http.MethodGet, pathMe, nil, e.admin); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("me after %v without use = %d, want 401", idle, rec.Code)
+	}
+	e.app.Advance(24 * time.Hour)
+	if left := e.rowCount(identitySessionTable); left != 0 {
 		t.Errorf("%d expired sessions left in the table", left)
 	}
 }
 
-func TestSessionSlidesAndIsTouchedAtMostEveryFiveMinutes(t *testing.T) {
-	env := newTestEnv(t)
-	cookie := env.setup()
-	created := env.storedSession(cookie.Value)
+func TestAUsedSessionStaysAndIsTouchedAtMostEachHour(t *testing.T) {
+	e := newEnv(t)
+	created := e.storedSession(e.admin.Value)
 
-	env.advance(SessionTouchInterval - time.Minute)
-	if rec := env.do(http.MethodGet, pathMe, nil, cookie); rec.Code != http.StatusOK {
+	e.app.Advance(touchInterval - time.Minute)
+	if rec := e.do(http.MethodGet, pathMe, nil, e.admin); rec.Code != http.StatusOK {
 		t.Fatalf("me = %d", rec.Code)
 	}
-	if got := env.storedSession(cookie.Value); !got.LastSeenAt.Equal(created.LastSeenAt) {
-		t.Errorf("last_seen_at written after %v: %v", SessionTouchInterval-time.Minute, got.LastSeenAt)
+	if got := e.storedSession(e.admin.Value); !got.UsedAt.Equal(created.UsedAt) {
+		t.Errorf("used_at written after %v: %v", touchInterval-time.Minute, got.UsedAt)
 	}
 
-	env.advance(time.Minute)
-	if rec := env.do(http.MethodGet, pathMe, nil, cookie); rec.Code != http.StatusOK {
+	e.app.Advance(time.Minute)
+	if rec := e.do(http.MethodGet, pathMe, nil, e.admin); rec.Code != http.StatusOK {
 		t.Fatalf("me = %d", rec.Code)
 	}
-	touched := env.storedSession(cookie.Value)
-	if !touched.LastSeenAt.Equal(env.clock) || !touched.ExpiresAt.Equal(env.clock.Add(SessionLifetime)) {
-		t.Errorf("after %v: last_seen=%v expires=%v, want %v and +30d", SessionTouchInterval, touched.LastSeenAt, touched.ExpiresAt, env.clock)
+	if got := e.storedSession(e.admin.Value); !got.UsedAt.Equal(e.app.Now()) || !got.StartedAt.Equal(created.StartedAt) {
+		t.Errorf("after %v: used=%v started=%v, want %v and %v", touchInterval, got.UsedAt, got.StartedAt, e.app.Now(), created.StartedAt)
 	}
 
-	env.advance(SessionLifetime - time.Minute)
-	if rec := env.do(http.MethodGet, pathMe, nil, cookie); rec.Code != http.StatusOK {
-		t.Errorf("me inside the slid window = %d, want 200", rec.Code)
+	e.app.Advance(idle - time.Minute)
+	if rec := e.do(http.MethodGet, pathMe, nil, e.admin); rec.Code != http.StatusOK {
+		t.Errorf("me inside the moved window = %d, want 200", rec.Code)
 	}
 }
 
 // holdWriter keeps a write transaction open until release is called or the test ends.
-func (e *testEnv) holdWriter() (release func()) {
+func (e *env) holdWriter() (release func()) {
 	e.t.Helper()
 	held := make(chan struct{})
 	released := make(chan struct{})
@@ -408,16 +283,15 @@ func (e *testEnv) holdWriter() (release func()) {
 }
 
 func TestSessionTouchIsSkippedWhileTheWriterIsBusy(t *testing.T) {
-	env := newTestEnv(t)
-	cookie := env.setup()
-	created := env.storedSession(cookie.Value)
-	env.advance(SessionTouchInterval)
+	e := newEnv(t)
+	created := e.storedSession(e.admin.Value)
+	e.app.Advance(touchInterval)
 
-	release := env.holdWriter()
+	release := e.holdWriter()
 	stuck := time.AfterFunc(busyWriterLimit, release)
 	defer stuck.Stop()
 	begun := time.Now()
-	rec := env.do(http.MethodGet, pathMe, nil, cookie)
+	rec := e.do(http.MethodGet, pathMe, nil, e.admin)
 	took := time.Since(begun)
 	release()
 
@@ -427,109 +301,131 @@ func TestSessionTouchIsSkippedWhileTheWriterIsBusy(t *testing.T) {
 	if took >= busyWriterLimit {
 		t.Errorf("waited %v for a busy writer", took)
 	}
-	if renewed := rec.Result().Cookies(); len(renewed) != 0 {
-		t.Errorf("renewed the cookie without touching the session: %v", renewed)
-	}
-	if got := env.storedSession(cookie.Value); !got.LastSeenAt.Equal(created.LastSeenAt) {
-		t.Errorf("last_seen_at = %v, want it untouched", got.LastSeenAt)
+	if got := e.storedSession(e.admin.Value); !got.UsedAt.Equal(created.UsedAt) {
+		t.Errorf("used_at = %v, want it untouched", got.UsedAt)
 	}
 
-	if rec := env.do(http.MethodGet, pathMe, nil, cookie); rec.Code != http.StatusOK {
+	if rec := e.do(http.MethodGet, pathMe, nil, e.admin); rec.Code != http.StatusOK {
 		t.Fatalf("me with the writer free = %d", rec.Code)
 	}
-	if got := env.storedSession(cookie.Value); !got.LastSeenAt.Equal(env.clock) {
-		t.Errorf("last_seen_at = %v once the writer is free, want %v", got.LastSeenAt, env.clock)
-	}
-}
-
-func TestExpiredSessionIsRejectedWhileTheWriterIsBusy(t *testing.T) {
-	env := newTestEnv(t)
-	cookie := env.setup()
-	env.advance(SessionLifetime)
-
-	release := env.holdWriter()
-	stuck := time.AfterFunc(busyWriterLimit, release)
-	defer stuck.Stop()
-	begun := time.Now()
-	rec := env.do(http.MethodGet, pathMe, nil, cookie)
-	took := time.Since(begun)
-	release()
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("me with an expired session and a busy writer = %d, want 401", rec.Code)
-	}
-	if took >= busyWriterLimit {
-		t.Errorf("waited %v for a busy writer", took)
-	}
-	env.storedSession(cookie.Value) // fails the test if the skipped delete ran anyway
-
-	if rec := env.do(http.MethodGet, pathMe, nil, cookie); rec.Code != http.StatusUnauthorized {
-		t.Fatalf("me with the writer free = %d, want 401", rec.Code)
-	}
-	var left int64
-	if err := env.db.Conn(context.Background()).Table("identity_sessions").Count(&left).Error; err != nil {
-		t.Fatal(err)
-	}
-	if left != 0 {
-		t.Errorf("%d expired sessions left once the writer is free", left)
+	if got := e.storedSession(e.admin.Value); !got.UsedAt.Equal(e.app.Now()) {
+		t.Errorf("used_at = %v once the writer is free, want %v", got.UsedAt, e.app.Now())
 	}
 }
 
 func TestAdminOnlyRoutesForbidRequesters(t *testing.T) {
-	env := newTestEnv(t)
-	adminCookie := env.setup()
-
-	requester := userRow{ID: domain.NewID[domain.UserID](), Username: "bob", DisplayName: "Bob", Role: api.RoleRequester, CreatedAt: env.clock}
-	var issued issuedSession
-	err := env.db.Write(context.Background(), func(ctx context.Context) error {
-		if err := env.repo.insertUser(ctx, requester); err != nil {
-			return err
-		}
-		var err error
-		issued, err = env.service.startSession(ctx, requester.ID, "")
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	requesterCookie := &http.Cookie{Name: SessionCookie, Value: issued.Token}
+	e := newEnv(t)
+	_, requester := e.requester(bob, bobPassword)
 
 	cases := map[string]struct {
 		cookie *http.Cookie
 		want   int
 	}{
-		"admin":     {adminCookie, http.StatusOK},
-		"requester": {requesterCookie, http.StatusForbidden},
+		"admin":     {e.admin, http.StatusOK},
+		"requester": {requester, http.StatusForbidden},
 		"anonymous": {nil, http.StatusUnauthorized},
 	}
 	for name, tc := range cases {
-		if rec := env.do(http.MethodGet, adminOnlyPath, nil, tc.cookie); rec.Code != tc.want {
+		if rec := e.do(http.MethodGet, pathUsers, nil, tc.cookie); rec.Code != tc.want {
 			t.Errorf("%s = %d, want %d", name, rec.Code, tc.want)
 		}
 	}
 }
 
 func TestChangeLocalAdminPassword(t *testing.T) {
-	env := newTestEnv(t)
-	cookie := env.setup()
-
-	if rec := env.do(http.MethodPut, pathPassword, ChangePasswordRequest{CurrentPassword: wrongPassword, NewPassword: newPassword}, cookie); rec.Code != http.StatusUnauthorized {
-		t.Errorf("wrong current password = %d, want 401", rec.Code)
-	}
-	if rec := env.do(http.MethodPut, pathPassword, ChangePasswordRequest{CurrentPassword: adminPassword, NewPassword: shortPassword}, cookie); rec.Code != http.StatusBadRequest {
-		t.Errorf("short new password = %d, want 400", rec.Code)
-	}
-	if rec := env.do(http.MethodPut, pathPassword, ChangePasswordRequest{CurrentPassword: adminPassword, NewPassword: newPassword}, cookie); rec.Code != http.StatusOK {
-		t.Fatalf("change = %d: %s", rec.Code, rec.Body)
+	e := newEnv(t)
+	other := sessionCookie(t, e.signInLocal(adminPassword))
+	change := func(current, next string) int {
+		return e.do(http.MethodPut, pathPassword, identity.ChangePasswordRequest{CurrentPassword: current, NewPassword: next}, e.admin).Code
 	}
 
-	if rec := env.do(http.MethodGet, pathMe, nil, cookie); rec.Code != http.StatusOK {
+	if got := change(wrongPassword, newPassword); got != http.StatusUnauthorized {
+		t.Errorf("wrong current password = %d, want 401", got)
+	}
+	if got := change(adminPassword, shortPassword); got != http.StatusUnprocessableEntity {
+		t.Errorf("short new password = %d, want 422", got)
+	}
+	if got := change(adminPassword, newPassword); got != http.StatusOK {
+		t.Fatalf("change = %d", got)
+	}
+
+	if rec := e.do(http.MethodGet, pathMe, nil, e.admin); rec.Code != http.StatusOK {
 		t.Errorf("the session that changed the password = %d, want 200", rec.Code)
 	}
-	if rec := env.do(http.MethodPost, pathLogin, CredentialsRequest{Username: adminUsername, Password: adminPassword}, nil); rec.Code != http.StatusUnauthorized {
+	if rec := e.do(http.MethodGet, pathMe, nil, other); rec.Code != http.StatusUnauthorized {
+		t.Errorf("the other session = %d, want 401", rec.Code)
+	}
+	if rec := e.signInLocal(adminPassword); rec.Code != http.StatusUnauthorized {
 		t.Errorf("old password = %d, want 401", rec.Code)
 	}
-	if rec := env.do(http.MethodPost, pathLogin, CredentialsRequest{Username: adminUsername, Password: newPassword}, nil); rec.Code != http.StatusOK {
+	if rec := e.signInLocal(newPassword); rec.Code != http.StatusOK {
 		t.Errorf("new password = %d, want 200", rec.Code)
 	}
+}
+
+// The database of an older version has its own password hashes, and sessions with an expiry.
+func TestAnOlderDatabaseKeepsThePasswordAndTheSessions(t *testing.T) {
+	const live, expired = "live-token", "expired-token"
+	dir := t.TempDir()
+	d, err := db.Open(context.Background(), dir, db.PlatformMigrations(), db.MigrationSet{Owner: identity.Migrations().Owner, FS: migrationsBefore(t, "00004")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := domain.NewID[domain.UserID]()
+	err = d.Write(context.Background(), func(ctx context.Context) error {
+		if err := d.Conn(ctx).Exec(`INSERT INTO identity_users (id, username, display_name, role, is_local_admin, password_hash, created_at)
+			VALUES (?, ?, ?, 'ADMIN', TRUE, ?, '2026-01-01 00:00:00.000')`, admin, adminUsername, adminUsername, oldPasswordHash).Error; err != nil {
+			return err
+		}
+		for token, expires := range map[string]string{live: "2035-01-30 00:00:00.000", expired: "2026-01-30 00:00:00.000"} {
+			sum := sha256.Sum256([]byte(token))
+			if err := d.Conn(ctx).Exec(`INSERT INTO identity_sessions (token_hash, user_id, created_at, last_seen_at, expires_at)
+				VALUES (?, ?, '2034-12-01 00:00:00.000', '2034-12-31 00:00:00.000', ?)`, hex.EncodeToString(sum[:]), admin, expires).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	e := newEnvWithoutAdmin(t, dir)
+
+	for token, want := range map[string]int{live: http.StatusOK, expired: http.StatusUnauthorized} {
+		if rec := e.do(http.MethodGet, pathMe, nil, &http.Cookie{Name: identity.SessionCookie, Value: token}); rec.Code != want {
+			t.Errorf("me with %s = %d, want %d", token, rec.Code, want)
+		}
+	}
+	if rec := e.signInLocal(adminPassword); rec.Code != http.StatusOK {
+		t.Errorf("sign-in with the old hash = %d, want 200", rec.Code)
+	}
+	if rec := e.signInLocal(wrongPassword); rec.Code != http.StatusUnauthorized {
+		t.Errorf("wrong password with the old hash = %d, want 401", rec.Code)
+	}
+}
+
+// migrationsBefore has the migrations of Identity with a lower number.
+func migrationsBefore(t *testing.T, number string) fs.FS {
+	t.Helper()
+	all := identity.Migrations().FS
+	names, err := fs.Glob(all, "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := fstest.MapFS{}
+	for _, name := range names {
+		if name >= number {
+			continue
+		}
+		content, err := fs.ReadFile(all, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		older[name] = &fstest.MapFile{Data: content}
+	}
+	return older
 }

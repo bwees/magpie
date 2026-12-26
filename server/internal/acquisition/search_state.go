@@ -13,9 +13,6 @@ import (
 	"magpie/internal/platform/parse"
 )
 
-// IndexerPending is an indexer that hasn't answered yet. Events carry only the three final statuses.
-const IndexerPending api.IndexerRunStatus = "PENDING"
-
 // IndexerRun is one indexer's part in a search.
 type IndexerRun struct {
 	Indexer Indexer
@@ -123,7 +120,7 @@ func (st *search) claimSettle() bool {
 }
 
 func (st *search) allReported() bool {
-	return !slices.ContainsFunc(st.runs, func(r IndexerRun) bool { return r.Status == IndexerPending })
+	return !slices.ContainsFunc(st.runs, func(r IndexerRun) bool { return r.Status == api.IndexerPending })
 }
 
 func (st *search) closeWindow() searchStep {
@@ -131,6 +128,11 @@ func (st *search) closeWindow() searchStep {
 	defer st.mu.Unlock()
 	st.windowClosed = true
 	return st.step()
+}
+
+// grabPending says if the automatic grab still has to run. Caller holds mu.
+func (st *search) grabPending() bool {
+	return st.settle == settleQueued || (st.settle == settleWaiting && !st.cancelled)
 }
 
 // finishSettle records that the automatic grab ran; held says it left releases pending.
@@ -247,7 +249,7 @@ func (st *search) fail(ix Indexer, message string) searchStep {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	i := st.runIndex(ix.ProwlarrID)
-	if i < 0 || st.runs[i].Status != IndexerPending {
+	if i < 0 || st.runs[i].Status != api.IndexerPending {
 		return searchStep{}
 	}
 	st.runs[i].Status, st.runs[i].Message = api.IndexerFailed, message
@@ -302,7 +304,7 @@ func (st *search) cancelPending(message string) searchStep {
 	}
 	st.cancelled = true
 	for i, run := range st.runs {
-		if run.Status != IndexerPending {
+		if run.Status != api.IndexerPending {
 			continue
 		}
 		st.runs[i].Status, st.runs[i].Message = api.IndexerFailed, message
@@ -314,8 +316,7 @@ func (st *search) cancelPending(message string) searchStep {
 // completion returns SearchCompleted the first time every indexer has reported and any automatic grab
 // has run. Caller holds mu.
 func (st *search) completion() (api.SearchCompleted, bool) {
-	grabPending := st.settle == settleQueued || (st.settle == settleWaiting && !st.cancelled)
-	if st.completed || grabPending || !st.allReported() {
+	if st.completed || st.grabPending() || !st.allReported() {
 		return api.SearchCompleted{}, false
 	}
 	st.completed = true

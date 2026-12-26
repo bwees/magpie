@@ -3,22 +3,19 @@ package transcode
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"maps"
 	"slices"
 	"time"
 
 	"magpie/internal/domain"
-	"magpie/internal/platform/bus"
 	"magpie/internal/platform/db"
-	"magpie/internal/platform/jobs"
 	"magpie/internal/platform/settings"
 	"magpie/internal/transcode/api"
 	"magpie/internal/transcode/api/agentproto"
-)
 
-var ErrInvalidSetting = errors.New("transcode: setting out of range")
+	"github.com/bwees/gusset"
+)
 
 // AgentOverrides are the per-agent settings an admin edits on Activity → Agents.
 type AgentOverrides struct {
@@ -28,52 +25,26 @@ type AgentOverrides struct {
 	Draining      bool
 }
 
-var transferModes = []api.TransferMode{api.TransferDownloadFirst, api.TransferDirectRead}
-
-func (o AgentOverrides) validate() error {
-	if o.SlotsOverride != nil && (*o.SlotsOverride < MinSlotsOverride || *o.SlotsOverride > MaxSlotsOverride) {
-		return fmt.Errorf("%w: slots must be %d–%d", ErrInvalidSetting, MinSlotsOverride, MaxSlotsOverride)
-	}
-	if !slices.Contains(transferModes, o.Mode) {
-		return fmt.Errorf("%w: unknown transfer mode %q", ErrInvalidSetting, o.Mode)
-	}
-	return nil
-}
-
-func (s AgentSettings) validate() error {
-	if s.TransferCap < MinTransferCap || s.TransferCap > MaxTransferCap {
-		return fmt.Errorf("%w: transfer cap must be %d–%d", ErrInvalidSetting, MinTransferCap, MaxTransferCap)
-	}
-	if s.DefaultSlotsPerGPU < MinSlotsPerGPU || s.DefaultSlotsPerGPU > MaxSlotsPerGPU {
-		return fmt.Errorf("%w: default jobs per GPU must be %d–%d", ErrInvalidSetting, MinSlotsPerGPU, MaxSlotsPerGPU)
-	}
-	return nil
-}
-
 // AgentService registers agents, tracks their liveness and capabilities, and pushes admin changes to them.
 type AgentService struct {
 	db      *db.DB
-	bus     *bus.Bus
+	events  *gusset.Events
+	jobs    *gusset.Jobs
+	clock   *gusset.Clock
 	repo    *AgentRepository
 	hub     *AgentHub
 	store   *settings.Store
-	queue   jobs.Enqueuer
 	timings Timings
-	now     func() time.Time
 }
 
-func NewAgentService(d *db.DB, b *bus.Bus, repo *AgentRepository, hub *AgentHub, store *settings.Store, queue jobs.Enqueuer, timings Timings) *AgentService {
-	return &AgentService{
-		db:      d,
-		bus:     b,
-		repo:    repo,
-		hub:     hub,
-		store:   store,
-		queue:   queue,
-		timings: timings,
-		now:     func() time.Time { return time.Now().UTC() },
-	}
+func NewAgentService(
+	d *db.DB, events *gusset.Events, jobs *gusset.Jobs, clock *gusset.Clock,
+	repo *AgentRepository, hub *AgentHub, store *settings.Store, timings Timings,
+) *AgentService {
+	return &AgentService{db: d, events: events, jobs: jobs, clock: clock, repo: repo, hub: hub, store: store, timings: timings}
 }
+
+func (s *AgentService) now() time.Time { return s.clock.Now().UTC() }
 
 // rememberPassed records the capabilities the devices passed. The first agent to pass a target's test
 // encode sweeps the files skipped for want of one.
@@ -82,7 +53,7 @@ func (s *AgentService) rememberPassed(ctx context.Context, id domain.AgentID, de
 	if err != nil || !liftsNoCapableAgent(first) {
 		return err
 	}
-	return s.queue.EnqueueTx(ctx, sweepTask{Reason: api.SkipNoCapableAgent})
+	return s.jobs.Enqueue(ctx, SweepBacklog{Reason: api.SkipNoCapableAgent}, sweepOnce)
 }
 
 // Connect registers the agent on its first Hello, refreshes it on later ones, and returns its Welcome.
@@ -98,7 +69,7 @@ func (s *AgentService) Connect(ctx context.Context, hello agentproto.Hello) (age
 			return err
 		}
 		if !wasOnline {
-			if err := s.bus.Publish(ctx, bus.EventOf(api.AgentOnline{Agent: hello.AgentID, Hostname: hello.Hostname})); err != nil {
+			if err := s.events.Publish(ctx, api.AgentOnline{Agent: hello.AgentID, Hostname: hello.Hostname}); err != nil {
 				return err
 			}
 		}
@@ -119,7 +90,7 @@ func (s *AgentService) Heartbeat(ctx context.Context, id domain.AgentID, heartbe
 		if err != nil {
 			return err
 		}
-		return s.bus.Publish(ctx, bus.EventOf(api.AgentOnline{Agent: id, Hostname: row.Hostname}))
+		return s.events.Publish(ctx, api.AgentOnline{Agent: id, Hostname: row.Hostname})
 	})
 }
 
@@ -160,11 +131,18 @@ func (s *AgentService) Disconnected(ctx context.Context, id domain.AgentID) erro
 	})
 }
 
-func (s *AgentService) takeOffline(ctx context.Context, agent agentRow) error {
-	if err := s.repo.setOffline(ctx, domain.AgentID(agent.ID)); err != nil {
-		return err
+func (s *AgentService) takeOffline(ctx context.Context, agents ...agentRow) error {
+	for _, agent := range agents {
+		if err := s.repo.setOffline(ctx, domain.AgentID(agent.ID)); err != nil {
+			return err
+		}
 	}
-	return s.bus.Publish(ctx, bus.EventOf(api.AgentOffline{Agent: domain.AgentID(agent.ID), Since: agent.LastSeenAt}))
+	for _, agent := range agents {
+		if err := s.events.Publish(ctx, api.AgentOffline{Agent: domain.AgentID(agent.ID), Since: agent.LastSeenAt}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // DeviceUnhealthy frees the device's slots. The sweep asks for a retest after RetestDelay.
@@ -184,10 +162,8 @@ func (s *AgentService) Sweep(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		for _, agent := range silent {
-			if err := s.takeOffline(ctx, agent); err != nil {
-				return err
-			}
+		if err := s.takeOffline(ctx, silent...); err != nil {
+			return err
 		}
 		retests, err = s.repo.dueRetests(ctx, now, now.Add(s.timings.RetestDelay))
 		return err
@@ -211,9 +187,6 @@ func (s *AgentService) Retest(ctx context.Context, id domain.AgentID) error {
 
 // Update stores an agent's overrides and sends them to it. Turning draining on also sends Drain.
 func (s *AgentService) Update(ctx context.Context, id domain.AgentID, overrides AgentOverrides) (api.Agent, error) {
-	if err := overrides.validate(); err != nil {
-		return api.Agent{}, err
-	}
 	var before, after api.Agent
 	var welcome agentproto.Welcome
 	err := s.db.Write(ctx, func(ctx context.Context) error {
@@ -252,12 +225,9 @@ func (s *AgentService) Settings(ctx context.Context) (AgentSettings, error) {
 
 // UpdateSettings stores the agent settings and sends every connected agent its new slots.
 func (s *AgentService) UpdateSettings(ctx context.Context, updated AgentSettings) error {
-	if err := updated.validate(); err != nil {
-		return err
-	}
 	welcomes := map[domain.AgentID]agentproto.Welcome{}
 	err := s.db.Write(ctx, func(ctx context.Context) error {
-		if err := agentSettingsKey.SetTx(ctx, updated); err != nil {
+		if err := agentSettingsKey.Set(ctx, s.store, updated); err != nil {
 			return err
 		}
 		for _, id := range s.hub.Connected() {
@@ -289,7 +259,7 @@ func (s *AgentService) welcomeTx(ctx context.Context, id domain.AgentID) (agentp
 	if err != nil {
 		return agentproto.Welcome{}, err
 	}
-	current, err := agentSettingsKey.GetTx(s.db.Conn(ctx))
+	current, err := agentSettingsKey.Get(ctx, s.store)
 	if err != nil {
 		return agentproto.Welcome{}, err
 	}

@@ -5,17 +5,22 @@ import (
 	"time"
 
 	"magpie/internal/domain"
+	"magpie/internal/platform/apptest"
 )
 
 func holder(direction TransferDirection) TransferHolder {
 	return TransferHolder{Job: domain.NewID[domain.JobID](), Direction: direction}
 }
 
+func newGate(t *testing.T) (*TransferGate, *apptest.App) {
+	t.Helper()
+	app := apptest.New(t, nil, NewTransferGate)
+	return app.Get[*TransferGate](), app
+}
+
 // Seed 20: with the cap full, a waiting download gets the freed slot before a prefetch that asked first.
 func TestFreedSlotGoesToTheWaitingDownloadBeforeAPrefetch(t *testing.T) {
-	clock := &testClock{now: testStart}
-	gate := NewTransferGate()
-	gate.now = clock.Now
+	gate, app := newGate(t)
 	const capacity = 2
 	first, second := holder(DirectionOutput), holder(DirectionOutput)
 	for _, h := range []TransferHolder{first, second} {
@@ -29,7 +34,7 @@ func TestFreedSlotGoesToTheWaitingDownloadBeforeAPrefetch(t *testing.T) {
 	}
 
 	gate.Release(first)
-	clock.Advance(RetryAfter)
+	app.Advance(RetryAfter)
 
 	if gate.Acquire(prefetch, RankPrefetch, capacity) {
 		t.Fatal("the prefetch took the slot a download is waiting for")
@@ -40,7 +45,7 @@ func TestFreedSlotGoesToTheWaitingDownloadBeforeAPrefetch(t *testing.T) {
 }
 
 func TestUploadsGoAheadOfDownloadsThatWaitedLonger(t *testing.T) {
-	gate := NewTransferGate()
+	gate, _ := newGate(t)
 	busy, download, upload := holder(DirectionSource), holder(DirectionSource), holder(DirectionOutput)
 	gate.Acquire(busy, RankDownload, 1)
 	gate.Acquire(download, RankDownload, 1)
@@ -54,15 +59,13 @@ func TestUploadsGoAheadOfDownloadsThatWaitedLonger(t *testing.T) {
 }
 
 func TestAWaiterThatStopsAskingLosesItsPlace(t *testing.T) {
-	clock := &testClock{now: testStart}
-	gate := NewTransferGate()
-	gate.now = clock.Now
+	gate, app := newGate(t)
 	busy, gone, prefetch := holder(DirectionSource), holder(DirectionOutput), holder(DirectionSource)
 	gate.Acquire(busy, RankDownload, 1)
 	gate.Acquire(gone, RankUpload, 1)
 
 	gate.Release(busy)
-	clock.Advance(waiterTimeout + time.Second)
+	app.Advance(waiterTimeout + time.Second)
 
 	if !gate.Acquire(prefetch, RankPrefetch, 1) {
 		t.Fatal("a slot stayed reserved for an upload that gave up")
@@ -70,7 +73,7 @@ func TestAWaiterThatStopsAskingLosesItsPlace(t *testing.T) {
 }
 
 func TestReleaseJobFreesADirectReadSlot(t *testing.T) {
-	gate := NewTransferGate()
+	gate, _ := newGate(t)
 	direct := holder(DirectionSource)
 	gate.Acquire(direct, RankDownload, 1)
 	if !gate.Acquire(direct, RankDownload, 1) {

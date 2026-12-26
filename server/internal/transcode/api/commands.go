@@ -21,6 +21,5 @@ type RunAgentJob struct {
 	Model     string             `json:"model"` // WhisperModelLargeV3Turbo by default
 }
 
-func (RunAgentJob) Type() string          { return TypeRunAgentJob }
-func (c RunAgentJob) AggregateID() string { return string(c.MediaFile) }
-func (RunAgentJob) Durable() bool         { return true }
+func (RunAgentJob) Type() string   { return TypeRunAgentJob }
+func (RunAgentJob) Recorded() bool { return false }

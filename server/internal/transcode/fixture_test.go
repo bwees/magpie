@@ -10,9 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
-	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -27,22 +25,18 @@ import (
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
 	librarytest "magpie/internal/library/api/contracttest"
-	"magpie/internal/platform/bus"
-	"magpie/internal/platform/config"
+	"magpie/internal/platform/apptest"
 	"magpie/internal/platform/db"
-	"magpie/internal/platform/db/dbtest"
-	"magpie/internal/platform/httpserver"
 	"magpie/internal/platform/settings"
 	"magpie/internal/transcode/api"
 	"magpie/internal/transcode/api/agentproto"
 
-	"github.com/mikestefanello/backlite"
+	"github.com/bwees/gusset"
 )
 
 const (
 	eventuallyWithin = 5 * time.Second
 	eventuallyEvery  = 5 * time.Millisecond
-	socketBuffer     = 64 << 10
 
 	movieMbps   = 12
 	movieWidth  = 1920
@@ -52,84 +46,74 @@ const (
 
 type fixture struct {
 	t         *testing.T
+	app       *apptest.App
 	db        *db.DB
-	clock     *testClock
-	bus       *bus.Bus
 	store     *settings.Store
 	service   *AgentService
 	jobs      *JobService
 	hub       *AgentHub
-	socket    *AgentSocket
 	transfers *Transfers
 	gate      *TransferGate
 	lifetime  *Lifetime
 	library   *librarytest.Fake
 	catalog   *catalogtest.Fake
 	prober    *testProber
-	queue     *testQueue
+	events    *recorder
 	root      string
-	server    *httptest.Server
 }
 
+// newFixture has no Loop, so that a test decides when the scheduler runs.
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	d := dbtest.Open(t, Migrations())
-	clock := &testClock{now: testStart}
-	store := settings.NewStore(d)
-	b := bus.New()
-	agents := NewAgentRepository(d)
-	hub := NewAgentHub()
-	queue := &testQueue{}
-	service := NewAgentService(d, b, agents, hub, store, queue, DefaultTimings)
-	service.now = clock.Now
-	gate := NewTransferGate()
-	gate.now = clock.Now
-	lifetime := NewLifetime()
-	t.Cleanup(lifetime.Stop)
-	wake := NewWake()
+	return startFixture(t, apptest.New, NewController)
+}
+
+// startFixture starts Transcode without its admin routes. extra has more constructors.
+func startFixture(t *testing.T, start func(testing.TB, []db.MigrationSet, ...any) *apptest.App, extra ...any) *fixture {
+	t.Helper()
 	f := &fixture{
-		t: t, db: d, clock: clock, bus: b, store: store, service: service, hub: hub, gate: gate, lifetime: lifetime,
-		library: librarytest.NewFake(librarytest.Fixture{}), catalog: catalogtest.NewFake(catalogtest.Fixture{}),
-		prober: &testProber{infos: map[string]libraryapi.MediaInfo{}, videoEnds: map[string]time.Duration{}}, queue: queue, root: t.TempDir(),
+		t: t, library: librarytest.NewFake(librarytest.Fixture{}), catalog: catalogtest.NewFake(catalogtest.Fixture{}),
+		prober: &testProber{infos: map[string]libraryapi.MediaInfo{}, videoEnds: map[string]time.Duration{}}, events: &recorder{}, root: t.TempDir(),
 	}
+	f.app = start(t, []db.MigrationSet{Migrations()}, append([]any{
+		NewAgentRepository, NewJobRepository, NewAgentHub, NewTransferGate, NewLifetime, NewWake, apptest.Value(DefaultTimings),
+		NewAgentService, NewJobService, NewAgentSocket, NewTransfers,
+		apptest.Value(f.library), apptest.Value(f.catalog), apptest.Value(f.prober), apptest.Value(f.events), apptest.Value(osFileStat{}),
+	}, extra...)...)
+	f.db, f.store, f.lifetime = f.app.DB(), f.app.Get[*settings.Store](), f.app.Get[*Lifetime]()
+	f.service, f.jobs, f.transfers = f.app.Get[*AgentService](), f.app.Get[*JobService](), f.app.Get[*Transfers]()
+	f.hub, f.gate = f.app.Get[*AgentHub](), f.app.Get[*TransferGate]()
 	f.knownEncoder(agentproto.CapEncHEVC10)
-	f.jobs = NewJobService(JobDeps{
-		DB: d, Bus: b, Jobs: NewJobRepository(d, agents, store), Agents: agents, Hub: hub, Store: store,
-		Library: f.library, Catalog: f.catalog, Files: osFileStat{}, Prober: f.prober, Queue: f.queue, Gate: gate,
-		Lifetime: lifetime, Wake: wake, Timings: DefaultTimings,
-	})
-	f.jobs.now = clock.Now
-	f.socket = NewAgentSocket(service, f.jobs, hub, wake, lifetime, AgentSecret(testSecret), DefaultTimings)
-	f.transfers = NewTransfers(f.jobs, gate, AgentSecret(testSecret), lifetime)
-	controller := NewController(service, f.jobs, f.socket, f.transfers, testSecret)
-	f.server = httptest.NewServer(httpserver.Build(config.Env{}, httpserver.ModeServe, []httpserver.Controller{controller}).Mux)
-	t.Cleanup(f.server.Close)
 	return f
 }
 
-// withServerTimeouts serves the fixture with read and write timeouts, as the real server has. Its sockets
-// have small buffers: the kernel otherwise grows them to many megabytes, and an agent that reads slowly
-// leaves the server blocked until most of that is read. Call it before an agent connects.
-func (f *fixture) withServerTimeouts(timeout time.Duration) {
-	f.t.Helper()
-	handler := f.server.Config.Handler
-	f.server.Close()
-	f.server = httptest.NewUnstartedServer(handler)
-	f.server.Config.ReadTimeout = timeout
-	f.server.Config.WriteTimeout = timeout
-	f.server.Config.ConnContext = func(ctx context.Context, conn net.Conn) context.Context {
-		_ = conn.(*net.TCPConn).SetWriteBuffer(socketBuffer)
-		return ctx
-	}
-	f.server.Start()
-	f.server.Client().Transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
-		if err != nil {
-			return nil, err
+// recorder keeps the events in the transaction of the publisher, so a test that sees the new state of a job
+// also finds its events.
+type recorder struct {
+	mu     sync.Mutex
+	events []any
+}
+
+func (r *recorder) RegisterHandlers(h *gusset.Handlers) { h.AnyEvent(r.record) }
+
+func (r *recorder) record(_ context.Context, event any) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, event)
+	return nil
+}
+
+// published lists the events of one type, in publish order.
+func (f *fixture) published[T any]() []T {
+	f.events.mu.Lock()
+	defer f.events.mu.Unlock()
+	events := []T{}
+	for _, event := range f.events.events {
+		if e, ok := event.(T); ok {
+			events = append(events, e)
 		}
-		return conn, conn.(*net.TCPConn).SetReadBuffer(socketBuffer)
 	}
-	f.t.Cleanup(f.server.Close)
+	return events
 }
 
 // osFileStat is the disk adapter's FileStat, which the transcode package can't import.
@@ -160,6 +144,15 @@ func (p *testProber) set(path string, info libraryapi.MediaInfo) {
 	p.infos[path] = info
 }
 
+// setMissing is set for a path without media info.
+func (p *testProber) setMissing(path string, info libraryapi.MediaInfo) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.infos[path]; !ok {
+		p.infos[path] = info
+	}
+}
+
 func (p *testProber) forget(path string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -183,27 +176,7 @@ func (p *testProber) VideoEnd(ctx context.Context, path string) (time.Duration, 
 	if end, ok := p.videoEnds[path]; ok {
 		return end, err
 	}
-	return info.Duration, err
-}
-
-type testQueue struct {
-	mu    sync.Mutex
-	tasks []backlite.Task
-}
-
-func (q *testQueue) Enqueue(_ context.Context, task backlite.Task) error {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	q.tasks = append(q.tasks, task)
-	return nil
-}
-
-func (q *testQueue) EnqueueTx(ctx context.Context, task backlite.Task) error {
-	return q.Enqueue(context.Background(), task)
-}
-
-func (q *testQueue) EnqueueTxAt(ctx context.Context, task backlite.Task, _ time.Time) error {
-	return q.Enqueue(context.Background(), task)
+	return info.Duration.Std(), err
 }
 
 // knownEncoder records that some agent once passed the capability. The fixture starts with HEVC, so
@@ -230,44 +203,11 @@ func (f *fixture) setPolicy(change func(*Policy)) {
 	}
 }
 
-// runTasks runs the backlite tasks queued so far, and those they queue, until none are left.
-func (f *fixture) runTasks() {
+// settle waits for the jobs that are due and the work that they leave for after their commit.
+func (f *fixture) settle() {
 	f.t.Helper()
-	for tasks := f.queue.drain(); len(tasks) > 0; tasks = f.queue.drain() {
-		for _, task := range tasks {
-			var err error
-			switch t := task.(type) {
-			case verifyTask:
-				err = f.jobs.Verify(context.Background(), t.Job)
-			case sweepTask:
-				err = f.jobs.SweepBacklog(context.Background(), t)
-			}
-			if err != nil {
-				f.t.Fatal(err)
-			}
-		}
-		f.lifetime.Wait()
-	}
-}
-
-func (q *testQueue) drain() []backlite.Task {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	tasks := q.tasks
-	q.tasks = nil
-	return tasks
-}
-
-// runVerify runs the verify tasks queued so far.
-func (f *fixture) runVerify() {
-	f.t.Helper()
-	for _, task := range f.queue.drain() {
-		if v, ok := task.(verifyTask); ok {
-			if err := f.jobs.Verify(context.Background(), v.Job); err != nil {
-				f.t.Fatal(err)
-			}
-		}
-	}
+	f.app.Settle()
+	f.lifetime.Wait()
 }
 
 // sourceFile is a library file on disk in the fixture's root folder.
@@ -279,7 +219,7 @@ type sourceFile struct {
 func h264Movie(size int64) libraryapi.MediaInfo {
 	return libraryapi.MediaInfo{
 		Container:   "matroska,webm",
-		Duration:    movieLength,
+		Duration:    domain.Duration(movieLength),
 		BitrateKbps: movieMbps * kbpsPerMbps,
 		Width:       movieWidth,
 		Height:      movieHeight,
@@ -328,17 +268,13 @@ func (f *fixture) replaceSource(file sourceFile) {
 
 func (f *fixture) cutoff(file sourceFile, origin domain.Origin) {
 	f.t.Helper()
-	met := acquisitionapi.CutoffMet{File: file.ID, Title: file.Title, Origin: origin}
-	f.handle(newCutoffMetHandler(f.jobs), met)
+	f.deliver(acquisitionapi.CutoffMet{File: file.ID, Title: file.Title, Origin: origin})
 }
 
-// handle runs a bus handler on one message in its own transaction, as the dispatcher would.
-func (f *fixture) handle(h bus.Handler, m domain.Message) {
+// deliver publishes an event of another context, and waits for the work that it causes.
+func (f *fixture) deliver(m domain.Message) {
 	f.t.Helper()
-	err := f.db.Write(context.Background(), func(ctx context.Context) error { return h.Handle(ctx, bus.EventOf(m)) })
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	f.app.Deliver(f.t, m)
 	f.lifetime.Wait()
 }
 
@@ -422,23 +358,27 @@ func (f *fixture) beat(a *testAgent, job domain.JobID, stage agentproto.Stage, p
 	f.eventually(job, string(stage), func(r jobRow) bool { return r.State == stageStates[stage] && r.Progress == progress })
 }
 
-// request sends an agent HTTP request to the fixture's server.
+// request sends an agent HTTP request to the fixture's server, and closes the response after the test.
 func (f *fixture) request(agent domain.AgentID, method, path string, header http.Header, body []byte) *http.Response {
 	f.t.Helper()
-	req, err := http.NewRequest(method, f.server.URL+path, bytes.NewReader(body))
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	for k, v := range header {
-		req.Header[k] = v
-	}
-	req.Header.Set(agentproto.HeaderAuthorization, agentproto.BearerPrefix+testSecret)
-	req.Header.Set(agentproto.HeaderAgentID, string(agent))
-	resp, err := f.server.Client().Do(req)
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	resp := f.open(agent, method, path, header, body)
 	f.t.Cleanup(func() { _ = resp.Body.Close() })
+	return resp
+}
+
+func (f *fixture) open(agent domain.AgentID, method, path string, header http.Header, body []byte) *http.Response {
+	f.t.Helper()
+	req, err := http.NewRequest(method, f.app.URL()+path, bytes.NewReader(body))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	maps.Copy(req.Header, header)
+	req.Header.Set(agentproto.HeaderAuthorization, agentproto.BearerPrefix+apptest.AgentSecret)
+	req.Header.Set(agentproto.HeaderAgentID, string(agent))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		f.t.Fatal(err)
+	}
 	return resp
 }
 
@@ -481,15 +421,17 @@ func hevcOutput() libraryapi.MediaInfo {
 	return info
 }
 
-// uploadAndReport puts the whole output, then reports the result, and waits for VERIFYING.
+// uploadAndReport puts the whole output, then reports the result, and waits for the server's checks.
 func (f *fixture) uploadAndReport(a *testAgent, spec agentproto.JobSpec, output []byte) {
 	f.t.Helper()
 	f.beat(a, spec.Job, agentproto.StageUploading, 0)
+	f.prober.setMissing(f.job(spec.Job).StagingPath, hevcOutput())
 	if resp := f.put(a.id, spec.Job, 0, output, output, true); resp.StatusCode != http.StatusNoContent {
 		f.t.Fatalf("upload = %d: %s", resp.StatusCode, readAll(f.t, resp))
 	}
 	a.send(agentproto.TypeJobResult, agentproto.JobResult{Job: spec.Job, Outcome: agentproto.OutcomeUploaded, Verify: passingReport(output)})
-	f.inState(spec.Job, api.StateVerifying)
+	f.eventually(spec.Job, "the result", func(r jobRow) bool { return r.State != api.StateUploading })
+	f.settle()
 }
 
 func exists(path string) bool {

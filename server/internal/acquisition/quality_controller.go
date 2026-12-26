@@ -2,27 +2,15 @@ package acquisition
 
 import (
 	"cmp"
-	"errors"
+	"context"
 	"net/http"
 	"time"
 
 	"magpie/internal/acquisition/api"
 	"magpie/internal/domain"
-	"magpie/internal/platform/httpserver"
-	"magpie/internal/platform/jobs"
-	"magpie/internal/platform/problem"
 
-	"github.com/go-fuego/fuego"
-)
-
-const (
-	pathProfileID = "id"
-	pathFormatID  = "id"
-
-	TypeProfileNotFound problem.Type = "urn:magpie:problem:profile-not-found"
-	TypeFormatNotFound  problem.Type = "urn:magpie:problem:custom-format-not-found"
-	TypeNameTaken       problem.Type = "urn:magpie:problem:name-taken"
-	TypeDefaultProfile  problem.Type = "urn:magpie:problem:default-profile"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/web"
 )
 
 type QualityResponse struct {
@@ -36,8 +24,8 @@ type ProfileSummaryResponse struct {
 	ID             domain.ProfileID  `json:"id"`
 	Name           string            `json:"name"`
 	UpgradeAllowed bool              `json:"upgradeAllowed"`
-	Preset         api.QualityPreset `json:"preset,omitempty"`
-	TrashProfileID string            `json:"trashProfileId,omitempty"`
+	Preset         api.QualityPreset `json:"preset,omitzero"`
+	TrashProfileID string            `json:"trashProfileId,omitzero"`
 }
 
 type QualityGroupResponse struct {
@@ -46,8 +34,8 @@ type QualityGroupResponse struct {
 }
 
 type ProfileItemResponse struct {
-	Group             *QualityGroupResponse `json:"group,omitempty"`
-	Qualities         []QualityResponse     `json:"qualities" validate:"required"`
+	Group             *QualityGroupResponse `json:"group,omitzero"`
+	Qualities         []QualityResponse     `json:"qualities"`
 	Allowed           bool                  `json:"allowed"`
 	MinMBPerMin       float64               `json:"minMbPerMin"`
 	PreferredMBPerMin float64               `json:"preferredMbPerMin"`
@@ -65,23 +53,23 @@ type ProfileResponse struct {
 	ID             domain.ProfileID      `json:"id"`
 	Name           string                `json:"name"`
 	UpgradeAllowed bool                  `json:"upgradeAllowed"`
-	Preset         api.QualityPreset     `json:"preset,omitempty"`
-	Items          []ProfileItemResponse `json:"items" validate:"required"`
+	Preset         api.QualityPreset     `json:"preset,omitzero"`
+	Items          []ProfileItemResponse `json:"items"`
 	// Cutoff is the index into items of the cutoff quality or group.
 	Cutoff                int                   `json:"cutoff"`
 	MinFormatScore        int                   `json:"minFormatScore"`
 	CutoffFormatScore     int                   `json:"cutoffFormatScore"`
 	MinUpgradeFormatScore int                   `json:"minUpgradeFormatScore"`
 	PropersMode           api.PropersMode       `json:"propersMode"`
-	FormatScores          []FormatScoreResponse `json:"formatScores" validate:"required"`
-	TrashProfileID        string                `json:"trashProfileId,omitempty"`
-	TrashScoreSet         string                `json:"trashScoreSet,omitempty"`
+	FormatScores          []FormatScoreResponse `json:"formatScores"`
+	TrashProfileID        string                `json:"trashProfileId,omitzero"`
+	TrashScoreSet         string                `json:"trashScoreSet,omitzero"`
 }
 
 // ProfileItemRequest is one quality, or a group of equally ranked qualities when groupName is set.
 type ProfileItemRequest struct {
-	GroupName         string  `json:"groupName,omitempty"`
-	QualityIDs        []int   `json:"qualityIds" validate:"required"`
+	GroupName         string  `json:"groupName,omitzero"`
+	QualityIDs        []int   `json:"qualityIds"`
 	Allowed           bool    `json:"allowed"`
 	MinMBPerMin       float64 `json:"minMbPerMin"`
 	PreferredMBPerMin float64 `json:"preferredMbPerMin"`
@@ -97,13 +85,22 @@ type FormatScoreRequest struct {
 type ProfileRequest struct {
 	Name                  string               `json:"name"`
 	UpgradeAllowed        bool                 `json:"upgradeAllowed"`
-	Items                 []ProfileItemRequest `json:"items" validate:"required"`
+	Items                 []ProfileItemRequest `json:"items"`
 	Cutoff                int                  `json:"cutoff"`
 	MinFormatScore        int                  `json:"minFormatScore"`
 	CutoffFormatScore     int                  `json:"cutoffFormatScore"`
 	MinUpgradeFormatScore int                  `json:"minUpgradeFormatScore"`
 	PropersMode           api.PropersMode      `json:"propersMode"`
-	FormatScores          []FormatScoreRequest `json:"formatScores" validate:"required"`
+	FormatScores          []FormatScoreRequest `json:"formatScores"`
+}
+
+type UpdateProfileRequest struct {
+	ProfileByID
+	ProfileRequest
+}
+
+type ProfileByID struct {
+	ID domain.ProfileID `path:"id"`
 }
 
 type FromPresetRequest struct {
@@ -123,15 +120,24 @@ type FormatSpecDTO struct {
 type CustomFormatResponse struct {
 	ID                  api.CustomFormatID `json:"id"`
 	Name                string             `json:"name"`
-	TrashID             string             `json:"trashId,omitempty"`
+	TrashID             string             `json:"trashId,omitzero"`
 	IncludeWhenRenaming bool               `json:"includeWhenRenaming"`
-	Specs               []FormatSpecDTO    `json:"specs" validate:"required"`
+	Specs               []FormatSpecDTO    `json:"specs"`
 }
 
 type CustomFormatRequest struct {
 	Name                string          `json:"name"`
 	IncludeWhenRenaming bool            `json:"includeWhenRenaming"`
-	Specs               []FormatSpecDTO `json:"specs" validate:"required"`
+	Specs               []FormatSpecDTO `json:"specs"`
+}
+
+type UpdateCustomFormatRequest struct {
+	CustomFormatByID
+	CustomFormatRequest
+}
+
+type CustomFormatByID struct {
+	ID api.CustomFormatID `path:"id"`
 }
 
 type BlockTermRequest struct {
@@ -140,9 +146,9 @@ type BlockTermRequest struct {
 
 type TrashStatusResponse struct {
 	Enabled       bool       `json:"enabled"`
-	LastAttemptAt *time.Time `json:"lastAttemptAt,omitempty"`
-	LastSyncedAt  *time.Time `json:"lastSyncedAt,omitempty"`
-	LastError     string     `json:"lastError,omitempty"`
+	LastAttemptAt *time.Time `json:"lastAttemptAt,omitzero"`
+	LastSyncedAt  *time.Time `json:"lastSyncedAt,omitzero"`
+	LastError     string     `json:"lastError,omitzero"`
 }
 
 type TrashProfileResponse struct {
@@ -151,7 +157,7 @@ type TrashProfileResponse struct {
 	Name        string    `json:"name"`
 	ScoreSet    string    `json:"scoreSet"`
 	Cutoff      string    `json:"cutoff"`
-	Qualities   []string  `json:"qualities" validate:"required"` // allowed items, most preferred first
+	Qualities   []string  `json:"qualities"` // allowed items, most preferred first
 	FormatCount int       `json:"formatCount"`
 	SyncedAt    time.Time `json:"syncedAt"`
 }
@@ -171,72 +177,45 @@ type AcquisitionSettingsRequest struct {
 	SettleWindowSeconds int              `json:"settleWindowSeconds"`
 	TrashSyncEnabled    bool             `json:"trashSyncEnabled"`
 	// UpgradesEnabled left out keeps the current value.
-	UpgradesEnabled *bool `json:"upgradesEnabled,omitempty"`
+	UpgradesEnabled *bool `json:"upgradesEnabled,omitzero"`
 }
 
 // QualityController serves Settings → Quality and the profile pickers.
 type QualityController struct {
 	quality *QualityService
 	trash   *TrashSyncService
-	jobs    jobs.Enqueuer
 }
 
-func NewQualityController(q *QualityService, t *TrashSyncService, j jobs.Enqueuer) *QualityController {
-	return &QualityController{quality: q, trash: t, jobs: j}
+func NewQualityController(q *QualityService, t *TrashSyncService) *QualityController {
+	return &QualityController{quality: q, trash: t}
 }
 
-func (c *QualityController) Register(s *fuego.Server) {
-	tags := fuego.OptionTags(tagAcquisition)
-	profilePath := fuego.OptionPath(pathProfileID, "Profile ID")
-	formatPath := fuego.OptionPath(pathFormatID, "Custom format ID")
+func (c *QualityController) RegisterRoutes(r *web.Router) {
+	admin, signedIn := web.Needs(domain.PermissionAdmin), web.SignedIn()
+	r.Get("/acquisition/qualities", c.qualities, web.Route{Access: signedIn, ID: "listQualities", Summary: "Radarr's 30 qualities, used for movies and TV"})
+	// Request dialogs and the title page of every user pick a profile.
+	r.Get("/acquisition/profiles", c.listProfiles, web.Route{Access: signedIn, ID: "listProfiles", Summary: "Quality profiles ordered by name, for profile pickers"})
+	r.Get("/acquisition/profiles/{id}", c.getProfile, web.Route{Access: admin, ID: "getProfile", Summary: "A profile with items, groups, sizes and format scores (admin)"})
+	r.Post("/acquisition/profiles", c.createProfile, web.Route{Access: admin, ID: "createProfile", Summary: "Create a quality profile (admin)"})
+	r.Post("/acquisition/profiles/from-preset", c.createFromPreset, web.Route{Access: admin, ID: "createProfileFromPreset", Summary: "Create a 720P, 1080P or 2160P resolution preset (admin)"})
+	r.Put("/acquisition/profiles/{id}", c.updateProfile, web.Route{Access: admin, ID: "updateProfile", Summary: "Replace a quality profile (admin)"})
+	r.Delete("/acquisition/profiles/{id}", c.deleteProfile, web.Route{Access: admin, ID: "deleteProfile", Summary: "Delete a quality profile other than the default (admin)"})
 
-	fuego.Get(s, "/acquisition/qualities", c.qualities, tags,
-		fuego.OptionOperationID("listQualities"), fuego.OptionSummary("Radarr's 30 qualities, used for movies and TV"))
-	fuego.Get(s, "/acquisition/profiles", c.listProfiles, tags,
-		fuego.OptionOperationID("listProfiles"), fuego.OptionSummary("Quality profiles ordered by name, for profile pickers"))
-	fuego.Get(s, "/acquisition/profiles/{id}", c.getProfile, tags, profilePath,
-		fuego.OptionOperationID("getProfile"), fuego.OptionSummary("A profile with items, groups, sizes and format scores (admin)"))
-	fuego.Post(s, "/acquisition/profiles", c.createProfile, tags,
-		fuego.OptionOperationID("createProfile"), fuego.OptionSummary("Create a quality profile (admin)"),
-		fuego.OptionDefaultStatusCode(http.StatusCreated))
-	fuego.Post(s, "/acquisition/profiles/from-preset", c.createFromPreset, tags,
-		fuego.OptionOperationID("createProfileFromPreset"), fuego.OptionSummary("Create a 720P, 1080P or 2160P resolution preset (admin)"),
-		fuego.OptionDefaultStatusCode(http.StatusCreated))
-	fuego.Put(s, "/acquisition/profiles/{id}", c.updateProfile, tags, profilePath,
-		fuego.OptionOperationID("updateProfile"), fuego.OptionSummary("Replace a quality profile (admin)"))
-	fuego.Delete(s, "/acquisition/profiles/{id}", c.deleteProfile, tags, profilePath,
-		fuego.OptionOperationID("deleteProfile"), fuego.OptionSummary("Delete a quality profile other than the default (admin)"),
-		fuego.OptionDefaultStatusCode(http.StatusNoContent))
+	r.Get("/acquisition/custom-formats", c.listFormats, web.Route{Access: admin, ID: "listCustomFormats", Summary: "Custom formats ordered by name (admin)"})
+	r.Post("/acquisition/custom-formats", c.createFormat, web.Route{Access: admin, ID: "createCustomFormat", Summary: "Create a custom format (admin)"})
+	r.Post("/acquisition/custom-formats/block-term", c.blockTerm, web.Route{Access: admin, ID: "blockTerm", Summary: "Create a format for a release-name term scored -10000 in every profile (admin)"})
+	r.Put("/acquisition/custom-formats/{id}", c.updateFormat, web.Route{Access: admin, ID: "updateCustomFormat", Summary: "Replace a custom format's name and specs (admin)"})
+	r.Delete("/acquisition/custom-formats/{id}", c.deleteFormat, web.Route{Access: admin, ID: "deleteCustomFormat", Summary: "Delete a custom format and its scores (admin)"})
 
-	fuego.Get(s, "/acquisition/custom-formats", c.listFormats, tags,
-		fuego.OptionOperationID("listCustomFormats"), fuego.OptionSummary("Custom formats ordered by name (admin)"))
-	fuego.Post(s, "/acquisition/custom-formats", c.createFormat, tags,
-		fuego.OptionOperationID("createCustomFormat"), fuego.OptionSummary("Create a custom format (admin)"),
-		fuego.OptionDefaultStatusCode(http.StatusCreated))
-	fuego.Post(s, "/acquisition/custom-formats/block-term", c.blockTerm, tags,
-		fuego.OptionOperationID("blockTerm"), fuego.OptionSummary("Create a format for a release-name term scored -10000 in every profile (admin)"),
-		fuego.OptionDefaultStatusCode(http.StatusCreated))
-	fuego.Put(s, "/acquisition/custom-formats/{id}", c.updateFormat, tags, formatPath,
-		fuego.OptionOperationID("updateCustomFormat"), fuego.OptionSummary("Replace a custom format's name and specs (admin)"))
-	fuego.Delete(s, "/acquisition/custom-formats/{id}", c.deleteFormat, tags, formatPath,
-		fuego.OptionOperationID("deleteCustomFormat"), fuego.OptionSummary("Delete a custom format and its scores (admin)"),
-		fuego.OptionDefaultStatusCode(http.StatusNoContent))
+	r.Get("/acquisition/trash/status", c.trashStatus, web.Route{Access: admin, ID: "getTrashStatus", Summary: "TRaSH sync setting and last attempt (admin)"})
+	r.Post("/acquisition/trash/sync", c.syncTrash, web.Route{Access: admin, Status: http.StatusAccepted, ID: "syncTrash", Summary: "Queue a TRaSH Guides sync now (admin)"})
+	r.Get("/acquisition/trash/profiles", c.trashProfiles, web.Route{Access: admin, ID: "listTrashProfiles", Summary: "TRaSH guide profiles as of the last sync (admin)"})
 
-	fuego.Get(s, "/acquisition/trash/status", c.trashStatus, tags,
-		fuego.OptionOperationID("getTrashStatus"), fuego.OptionSummary("TRaSH sync setting and last attempt (admin)"))
-	fuego.Post(s, "/acquisition/trash/sync", c.syncTrash, tags,
-		fuego.OptionOperationID("syncTrash"), fuego.OptionSummary("Queue a TRaSH Guides sync now (admin)"),
-		fuego.OptionDefaultStatusCode(http.StatusAccepted))
-	fuego.Get(s, "/acquisition/trash/profiles", c.trashProfiles, tags,
-		fuego.OptionOperationID("listTrashProfiles"), fuego.OptionSummary("TRaSH guide profiles as of the last sync (admin)"))
-
-	fuego.Get(s, "/acquisition/settings", c.settings, tags,
-		fuego.OptionOperationID("getAcquisitionSettings"), fuego.OptionSummary("Default profile, delay, settle window and TRaSH sync (admin)"))
-	fuego.Put(s, "/acquisition/settings", c.updateSettings, tags,
-		fuego.OptionOperationID("updateAcquisitionSettings"), fuego.OptionSummary("Change the default profile, delay, settle window and TRaSH sync (admin)"))
+	r.Get("/acquisition/settings", c.settings, web.Route{Access: admin, ID: "getAcquisitionSettings", Summary: "Default profile, delay, settle window and TRaSH sync (admin)"})
+	r.Put("/acquisition/settings", c.updateSettings, web.Route{Access: admin, ID: "updateAcquisitionSettings", Summary: "Change the default profile, delay, settle window and TRaSH sync (admin)"})
 }
 
-func (c *QualityController) qualities(ctx fuego.ContextNoBody) ([]QualityResponse, error) {
+func (c *QualityController) qualities(context.Context, gusset.None) ([]QualityResponse, error) {
 	qualities := c.quality.Qualities()
 	out := make([]QualityResponse, 0, len(qualities))
 	for _, q := range qualities {
@@ -245,186 +224,85 @@ func (c *QualityController) qualities(ctx fuego.ContextNoBody) ([]QualityRespons
 	return out, nil
 }
 
-// listProfiles is open to every signed-in user: request dialogs and the title page pick from it.
-func (c *QualityController) listProfiles(ctx fuego.ContextNoBody) ([]ProfileSummaryResponse, error) {
-	profiles, err := c.quality.Profiles(ctx.Context())
-	if err != nil {
-		return nil, err
-	}
+func (c *QualityController) listProfiles(ctx context.Context, _ gusset.None) ([]ProfileSummaryResponse, error) {
+	profiles, err := c.quality.Profiles(ctx)
 	out := make([]ProfileSummaryResponse, 0, len(profiles))
 	for _, p := range profiles {
 		out = append(out, ProfileSummaryResponse(p))
 	}
-	return out, nil
+	return out, err
 }
 
-func (c *QualityController) getProfile(ctx fuego.ContextNoBody) (ProfileResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return ProfileResponse{}, err
-	}
-	p, err := c.quality.Profile(ctx.Context(), domain.ProfileID(ctx.PathParam(pathProfileID)))
-	if err != nil {
-		return ProfileResponse{}, qualityProblem(err)
-	}
-	return profileResponse(p), nil
+func (c *QualityController) getProfile(ctx context.Context, in ProfileByID) (ProfileResponse, error) {
+	p, err := c.quality.Profile(ctx, in.ID)
+	return profileResponse(p), err
 }
 
-func (c *QualityController) createProfile(ctx fuego.ContextWithBody[ProfileRequest]) (ProfileResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return ProfileResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return ProfileResponse{}, err
-	}
-	p, err := c.quality.CreateProfile(ctx.Context(), body.toProfile(""))
-	if err != nil {
-		return ProfileResponse{}, qualityProblem(err)
-	}
-	return profileResponse(p), nil
+func (c *QualityController) createProfile(ctx context.Context, in ProfileRequest) (ProfileResponse, error) {
+	p, err := c.quality.CreateProfile(ctx, in.toProfile(""))
+	return profileResponse(p), err
 }
 
-func (c *QualityController) createFromPreset(ctx fuego.ContextWithBody[FromPresetRequest]) (ProfileResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return ProfileResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return ProfileResponse{}, err
-	}
-	p, err := c.quality.CreateFromPreset(ctx.Context(), body.Preset)
-	if err != nil {
-		return ProfileResponse{}, qualityProblem(err)
-	}
-	return profileResponse(p), nil
+func (c *QualityController) createFromPreset(ctx context.Context, in FromPresetRequest) (ProfileResponse, error) {
+	p, err := c.quality.CreateFromPreset(ctx, in.Preset)
+	return profileResponse(p), err
 }
 
-func (c *QualityController) updateProfile(ctx fuego.ContextWithBody[ProfileRequest]) (ProfileResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return ProfileResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return ProfileResponse{}, err
-	}
-	p, err := c.quality.UpdateProfile(ctx.Context(), body.toProfile(domain.ProfileID(ctx.PathParam(pathProfileID))))
-	if err != nil {
-		return ProfileResponse{}, qualityProblem(err)
-	}
-	return profileResponse(p), nil
+func (c *QualityController) updateProfile(ctx context.Context, in UpdateProfileRequest) (ProfileResponse, error) {
+	p, err := c.quality.UpdateProfile(ctx, in.toProfile(in.ID))
+	return profileResponse(p), err
 }
 
-func (c *QualityController) deleteProfile(ctx fuego.ContextNoBody) (any, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
-	}
-	return nil, qualityProblem(c.quality.DeleteProfile(ctx.Context(), domain.ProfileID(ctx.PathParam(pathProfileID))))
+func (c *QualityController) deleteProfile(ctx context.Context, in ProfileByID) (gusset.None, error) {
+	return gusset.None{}, c.quality.DeleteProfile(ctx, in.ID)
 }
 
-func (c *QualityController) listFormats(ctx fuego.ContextNoBody) ([]CustomFormatResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
-	}
-	formats, err := c.quality.Formats(ctx.Context())
-	if err != nil {
-		return nil, err
-	}
+func (c *QualityController) listFormats(ctx context.Context, _ gusset.None) ([]CustomFormatResponse, error) {
+	formats, err := c.quality.Formats(ctx)
 	out := make([]CustomFormatResponse, 0, len(formats))
 	for _, f := range formats {
 		out = append(out, formatResponse(f))
 	}
-	return out, nil
+	return out, err
 }
 
-func (c *QualityController) createFormat(ctx fuego.ContextWithBody[CustomFormatRequest]) (CustomFormatResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return CustomFormatResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return CustomFormatResponse{}, err
-	}
-	f, err := c.quality.CreateFormat(ctx.Context(), body.toFormat(""))
-	if err != nil {
-		return CustomFormatResponse{}, qualityProblem(err)
-	}
-	return formatResponse(f), nil
+func (c *QualityController) createFormat(ctx context.Context, in CustomFormatRequest) (CustomFormatResponse, error) {
+	f, err := c.quality.CreateFormat(ctx, in.toFormat(""))
+	return formatResponse(f), err
 }
 
-func (c *QualityController) updateFormat(ctx fuego.ContextWithBody[CustomFormatRequest]) (CustomFormatResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return CustomFormatResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return CustomFormatResponse{}, err
-	}
-	f, err := c.quality.UpdateFormat(ctx.Context(), body.toFormat(api.CustomFormatID(ctx.PathParam(pathFormatID))))
-	if err != nil {
-		return CustomFormatResponse{}, formatProblem(err)
-	}
-	return formatResponse(f), nil
+func (c *QualityController) updateFormat(ctx context.Context, in UpdateCustomFormatRequest) (CustomFormatResponse, error) {
+	f, err := c.quality.UpdateFormat(ctx, in.toFormat(in.ID))
+	return formatResponse(f), err
 }
 
-func (c *QualityController) deleteFormat(ctx fuego.ContextNoBody) (any, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
-	}
-	return nil, formatProblem(c.quality.DeleteFormat(ctx.Context(), api.CustomFormatID(ctx.PathParam(pathFormatID))))
+func (c *QualityController) deleteFormat(ctx context.Context, in CustomFormatByID) (gusset.None, error) {
+	return gusset.None{}, c.quality.DeleteFormat(ctx, in.ID)
 }
 
-func (c *QualityController) blockTerm(ctx fuego.ContextWithBody[BlockTermRequest]) (CustomFormatResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return CustomFormatResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return CustomFormatResponse{}, err
-	}
-	f, err := c.quality.BlockTerm(ctx.Context(), body.Term)
-	if err != nil {
-		return CustomFormatResponse{}, qualityProblem(err)
-	}
-	return formatResponse(f), nil
+func (c *QualityController) blockTerm(ctx context.Context, in BlockTermRequest) (CustomFormatResponse, error) {
+	f, err := c.quality.BlockTerm(ctx, in.Term)
+	return formatResponse(f), err
 }
 
-func (c *QualityController) trashStatus(ctx fuego.ContextNoBody) (TrashStatusResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return TrashStatusResponse{}, err
-	}
-	return c.trashStatusResponse(ctx)
-}
-
-func (c *QualityController) syncTrash(ctx fuego.ContextNoBody) (TrashStatusResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return TrashStatusResponse{}, err
-	}
-	if err := RequestTrashSync(ctx.Context(), c.jobs); err != nil {
-		return TrashStatusResponse{}, err
-	}
-	return c.trashStatusResponse(ctx)
-}
-
-func (c *QualityController) trashStatusResponse(ctx fuego.ContextNoBody) (TrashStatusResponse, error) {
-	state, err := c.trash.Status(ctx.Context())
+func (c *QualityController) trashStatus(ctx context.Context, _ gusset.None) (TrashStatusResponse, error) {
+	state, err := c.trash.Status(ctx)
 	if err != nil {
 		return TrashStatusResponse{}, err
 	}
-	cfg, err := c.quality.Settings(ctx.Context())
-	if err != nil {
-		return TrashStatusResponse{}, err
-	}
-	return TrashStatusResponse{Enabled: cfg.TrashSyncEnabled, LastAttemptAt: state.LastAttemptAt, LastSyncedAt: state.LastSyncedAt, LastError: state.LastError}, nil
+	cfg, err := c.quality.Settings(ctx)
+	return TrashStatusResponse{Enabled: cfg.TrashSyncEnabled, LastAttemptAt: state.LastAttemptAt, LastSyncedAt: state.LastSyncedAt, LastError: state.LastError}, err
 }
 
-func (c *QualityController) trashProfiles(ctx fuego.ContextNoBody) ([]TrashProfileResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return nil, err
+func (c *QualityController) syncTrash(ctx context.Context, _ gusset.None) (TrashStatusResponse, error) {
+	if err := c.trash.RequestSync(ctx); err != nil {
+		return TrashStatusResponse{}, err
 	}
-	profiles, err := c.trash.GuideProfiles(ctx.Context())
-	if err != nil {
-		return nil, err
-	}
+	return c.trashStatus(ctx, gusset.None{})
+}
+
+func (c *QualityController) trashProfiles(ctx context.Context, _ gusset.None) ([]TrashProfileResponse, error) {
+	profiles, err := c.trash.GuideProfiles(ctx)
 	out := make([]TrashProfileResponse, 0, len(profiles))
 	for _, g := range profiles {
 		allowed := []string{}
@@ -438,75 +316,27 @@ func (c *QualityController) trashProfiles(ctx fuego.ContextNoBody) ([]TrashProfi
 			Cutoff: g.Profile.Cutoff, Qualities: allowed, FormatCount: len(g.Profile.Formats), SyncedAt: g.SyncedAt,
 		})
 	}
-	return out, nil
+	return out, err
 }
 
-func (c *QualityController) settings(ctx fuego.ContextNoBody) (AcquisitionSettingsResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return AcquisitionSettingsResponse{}, err
-	}
-	cfg, err := c.quality.Settings(ctx.Context())
-	if err != nil {
-		return AcquisitionSettingsResponse{}, err
-	}
-	return settingsResponse(cfg), nil
+func (c *QualityController) settings(ctx context.Context, _ gusset.None) (AcquisitionSettingsResponse, error) {
+	cfg, err := c.quality.Settings(ctx)
+	return settingsResponse(cfg), err
 }
 
-func (c *QualityController) updateSettings(ctx fuego.ContextWithBody[AcquisitionSettingsRequest]) (AcquisitionSettingsResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return AcquisitionSettingsResponse{}, err
-	}
-	body, err := ctx.Body()
+func (c *QualityController) updateSettings(ctx context.Context, in AcquisitionSettingsRequest) (AcquisitionSettingsResponse, error) {
+	current, err := c.quality.Settings(ctx)
 	if err != nil {
 		return AcquisitionSettingsResponse{}, err
 	}
-	current, err := c.quality.Settings(ctx.Context())
-	if err != nil {
-		return AcquisitionSettingsResponse{}, err
-	}
-	cfg, err := c.quality.UpdateSettings(ctx.Context(), QualitySettings{
-		DefaultProfile:   body.DefaultProfileID,
-		DefaultDelay:     time.Duration(body.DefaultDelayMinutes) * time.Minute,
-		SettleWindow:     time.Duration(body.SettleWindowSeconds) * time.Second,
-		TrashSyncEnabled: body.TrashSyncEnabled,
-		UpgradesEnabled:  *cmp.Or(body.UpgradesEnabled, &current.UpgradesEnabled),
+	cfg, err := c.quality.UpdateSettings(ctx, QualitySettings{
+		DefaultProfile:   in.DefaultProfileID,
+		DefaultDelay:     time.Duration(in.DefaultDelayMinutes) * time.Minute,
+		SettleWindow:     time.Duration(in.SettleWindowSeconds) * time.Second,
+		TrashSyncEnabled: in.TrashSyncEnabled,
+		UpgradesEnabled:  *cmp.Or(in.UpgradesEnabled, &current.UpgradesEnabled),
 	})
-	if err != nil {
-		return AcquisitionSettingsResponse{}, qualityProblem(err)
-	}
-	return settingsResponse(cfg), nil
-}
-
-// qualityProblem maps quality errors to problems; a not-found is a profile.
-func qualityProblem(err error) error {
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, api.ErrNotFound):
-		return problem.New(TypeProfileNotFound, http.StatusNotFound, "no such quality profile")
-	}
-	return commonProblem(err)
-}
-
-func formatProblem(err error) error {
-	if errors.Is(err, api.ErrNotFound) {
-		return problem.New(TypeFormatNotFound, http.StatusNotFound, "no such custom format")
-	}
-	return commonProblem(err)
-}
-
-func commonProblem(err error) error {
-	switch {
-	case err == nil:
-		return nil
-	case errors.Is(err, ErrNameTaken):
-		return problem.New(TypeNameTaken, http.StatusConflict, err.Error())
-	case errors.Is(err, ErrDefaultProfile):
-		return problem.New(TypeDefaultProfile, http.StatusConflict, "pick another default profile before deleting this one")
-	case errors.Is(err, ErrInvalidProfile), errors.Is(err, ErrInvalidFormat), errors.Is(err, ErrInvalidSettings):
-		return problem.New(problem.TypeBadRequest, http.StatusBadRequest, err.Error())
-	}
-	return err
+	return settingsResponse(cfg), err
 }
 
 func qualityResponse(q domain.Quality) QualityResponse {

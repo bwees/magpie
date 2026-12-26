@@ -1,5 +1,5 @@
 import { SvelteMap } from 'svelte/reactivity';
-import type { DownloadProgressed, JobProgressed, PipelineRowResponse } from '$lib/sdk';
+import type { PipelineRowResponse } from '$lib/sdk';
 import { nanosecondsToSeconds } from '$lib/downloads/downloads';
 import { LiveEventType, type LiveEvents } from './activity-source';
 import { downloadPhaseLabel, jobPhaseLabel, StepState } from './steps';
@@ -172,7 +172,7 @@ export class LiveProgressStore {
 	connect(live: LiveEvents): () => void {
 		const stops = [
 			live.on(LiveEventType.DOWNLOAD_PROGRESSED, (message) => {
-				const progress = message.data as DownloadProgressed;
+				const progress = message.data;
 				this.#sample(WorkKind.DOWNLOAD, progress.download, progress, {
 					phase: progress.state,
 					phaseLabel: downloadPhaseLabel(progress.state),
@@ -180,7 +180,7 @@ export class LiveProgressStore {
 				});
 			}),
 			live.on(LiveEventType.JOB_PROGRESSED, (message) => {
-				const progress = message.data as JobProgressed;
+				const progress = message.data;
 				this.#sample(WorkKind.JOB, progress.job, progress, {
 					phase: progress.stage,
 					phaseLabel: jobPhaseLabel(progress.stage)

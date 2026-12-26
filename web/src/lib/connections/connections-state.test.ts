@@ -6,7 +6,7 @@ import { ConnectionsState } from './connections-state.svelte';
 import { HealthStatus, SERVICE_HEALTH_CHANGED, SERVICES, Service, updateFor } from './services';
 
 const REFUSED = 'connection refused';
-const BAD_REQUEST = 400;
+const UNPROCESSABLE = 422;
 
 vi.mock('svelte-sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 
@@ -94,7 +94,7 @@ describe('ConnectionsState test', () => {
 		expect(form.lastTest?.testedAt).toBeTruthy();
 
 		sdk.probeConnection.mockRejectedValueOnce(
-			new HttpError(BAD_REQUEST, { detail: 'URL needs http:// or https://' }, new Headers())
+			new HttpError(UNPROCESSABLE, { detail: 'URL needs http:// or https://' }, new Headers())
 		);
 		await state.test(Service.PROWLARR);
 		expect(form.lastTest?.passed).toBe(false);

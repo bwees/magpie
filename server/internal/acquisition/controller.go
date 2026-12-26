@@ -1,34 +1,30 @@
 package acquisition
 
 import (
+	"context"
 	"errors"
 	"net/http"
-	"strconv"
 	"time"
 
-	"magpie/internal/acquisition/api"
-	"magpie/internal/platform/httpserver"
-	"magpie/internal/platform/problem"
+	"magpie/internal/domain"
 	"magpie/internal/platform/settings"
 
-	"github.com/go-fuego/fuego"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/apperr"
+	"github.com/bwees/gusset/web"
 )
 
-const (
-	tagAcquisition = "acquisition"
-	pathIndexerID  = "id"
-
-	TypeIndexerNotFound      problem.Type = "urn:magpie:problem:indexer-not-found"
-	TypeProwlarrUnauthorized problem.Type = "urn:magpie:problem:prowlarr-unauthorized"
-	TypeProwlarrUnavailable  problem.Type = "urn:magpie:problem:prowlarr-unavailable"
+var (
+	ErrProwlarrUnauthorized = apperr.New(apperr.KindUnavailable, "prowlarr_unauthorized", "Prowlarr rejected the API key")
+	ErrProwlarrUnavailable  = apperr.New(apperr.KindUnavailable, "prowlarr_unavailable", "Prowlarr is unreachable")
 )
 
 type IndexerCapsResponse struct {
 	MovieSearch bool           `json:"movieSearch"`
-	MovieParams []TorznabParam `json:"movieParams" validate:"required"`
+	MovieParams []TorznabParam `json:"movieParams"`
 	TVSearch    bool           `json:"tvSearch"`
-	TVParams    []TorznabParam `json:"tvParams" validate:"required"`
-	Categories  []int          `json:"categories" validate:"required"`
+	TVParams    []TorznabParam `json:"tvParams"`
+	Categories  []int          `json:"categories"`
 }
 
 type IndexerResponse struct {
@@ -37,34 +33,36 @@ type IndexerResponse struct {
 	Privacy           IndexerPrivacy      `json:"privacy"`
 	Status            IndexerStatus       `json:"status"`
 	LastError         string              `json:"lastError"`
-	FailingSince      *time.Time          `json:"failingSince,omitempty"`
+	FailingSince      *time.Time          `json:"failingSince,omitzero"`
 	AverageResponseMs int64               `json:"averageResponseMs"`
-	LastOKAt          *time.Time          `json:"lastOkAt,omitempty"`
+	LastOKAt          *time.Time          `json:"lastOkAt,omitzero"`
 	Caps              IndexerCapsResponse `json:"caps"`
 	Priority          int                 `json:"priority"`
 	MinSeeders        int                 `json:"minSeeders"`
 	SeedingOverride   SeedingOverride     `json:"seedingOverride"`
-	SeedRatio         *float64            `json:"seedRatio,omitempty"`
-	SeedDays          *int                `json:"seedDays,omitempty"`
+	SeedRatio         *float64            `json:"seedRatio,omitzero"`
+	SeedDays          *int                `json:"seedDays,omitzero"`
 }
 
 type IndexerListResponse struct {
-	Indexers []IndexerResponse `json:"indexers" validate:"required"`
+	Indexers []IndexerResponse `json:"indexers"`
 	// ProwlarrURL is "" when no Prowlarr connection is set up.
 	ProwlarrURL string `json:"prowlarrUrl"`
 	// LastSyncedAt is the latest sync attempt since the server started.
-	LastSyncedAt *time.Time `json:"lastSyncedAt,omitempty"`
+	LastSyncedAt *time.Time `json:"lastSyncedAt,omitzero"`
 	// SyncError is set when that attempt failed, e.g. Prowlarr was unreachable.
-	SyncError string `json:"syncError,omitempty"`
+	SyncError string `json:"syncError,omitzero"`
 }
 
 // UpdateIndexerRequest replaces Magpie's settings for one indexer. Omitted seeding goals use the global goal.
 type UpdateIndexerRequest struct {
+	// ID is Prowlarr's.
+	ID              int             `path:"id"`
 	Priority        int             `json:"priority"`
 	MinSeeders      int             `json:"minSeeders"`
 	SeedingOverride SeedingOverride `json:"seedingOverride"`
-	SeedRatio       *float64        `json:"seedRatio,omitempty"`
-	SeedDays        *int            `json:"seedDays,omitempty"`
+	SeedRatio       *float64        `json:"seedRatio,omitzero"`
+	SeedDays        *int            `json:"seedDays,omitzero"`
 }
 
 type IndexerOptionsResponse struct {
@@ -87,124 +85,55 @@ func NewController(s *Service) *Controller {
 	return &Controller{service: s}
 }
 
-func (c *Controller) Register(api *fuego.Server) {
-	fuego.Get(api, "/acquisition/indexers", c.listIndexers,
-		fuego.OptionOperationID("listIndexers"),
-		fuego.OptionSummary("List Prowlarr's indexers with Magpie's settings (admin)"),
-		fuego.OptionTags(tagAcquisition),
-	)
-	fuego.Put(api, "/acquisition/indexers/{id}", c.updateIndexer,
-		fuego.OptionOperationID("updateIndexer"),
-		fuego.OptionSummary("Replace Magpie's settings for one indexer (admin)"),
-		fuego.OptionTags(tagAcquisition),
-		fuego.OptionPath(pathIndexerID, "Prowlarr's indexer ID", fuego.ParamInteger()),
-	)
-	fuego.Post(api, "/acquisition/indexers/sync", c.syncIndexers,
-		fuego.OptionOperationID("syncIndexers"),
-		fuego.OptionSummary("Pull the indexer list from Prowlarr now (admin)"),
-		fuego.OptionTags(tagAcquisition),
-	)
-	fuego.Get(api, "/acquisition/indexer-options", c.indexerOptions,
-		fuego.OptionOperationID("getIndexerOptions"),
-		fuego.OptionSummary("Sync interval, search timeout and result cache for all indexers (admin)"),
-		fuego.OptionTags(tagAcquisition),
-	)
-	fuego.Put(api, "/acquisition/indexer-options", c.setIndexerOptions,
-		fuego.OptionOperationID("setIndexerOptions"),
-		fuego.OptionSummary("Change the options that apply to all indexers (admin)"),
-		fuego.OptionTags(tagAcquisition),
-	)
+func (c *Controller) RegisterRoutes(r *web.Router) {
+	admin := web.Needs(domain.PermissionAdmin)
+	r.Get("/acquisition/indexers", c.listIndexers, web.Route{Access: admin, ID: "listIndexers", Summary: "List Prowlarr's indexers with Magpie's settings (admin)"})
+	r.Put("/acquisition/indexers/{id}", c.updateIndexer, web.Route{Access: admin, ID: "updateIndexer", Summary: "Replace Magpie's settings for one indexer (admin)"})
+	r.Post("/acquisition/indexers/sync", c.syncIndexers, web.Route{Access: admin, Status: http.StatusOK, ID: "syncIndexers", Summary: "Pull the indexer list from Prowlarr now (admin)"})
+	r.Get("/acquisition/indexer-options", c.indexerOptions, web.Route{Access: admin, ID: "getIndexerOptions", Summary: "Sync interval, search timeout and result cache for all indexers (admin)"})
+	r.Put("/acquisition/indexer-options", c.setIndexerOptions, web.Route{Access: admin, ID: "setIndexerOptions", Summary: "Change the options that apply to all indexers (admin)"})
 }
 
-func (c *Controller) listIndexers(ctx fuego.ContextNoBody) (IndexerListResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return IndexerListResponse{}, err
-	}
-	list, err := c.service.Indexers(ctx.Context())
-	if err != nil {
-		return IndexerListResponse{}, err
-	}
-	return listResponse(list), nil
+func (c *Controller) listIndexers(ctx context.Context, _ gusset.None) (IndexerListResponse, error) {
+	list, err := c.service.Indexers(ctx)
+	return listResponse(list), err
 }
 
-func (c *Controller) syncIndexers(ctx fuego.ContextNoBody) (IndexerListResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return IndexerListResponse{}, err
+func (c *Controller) syncIndexers(ctx context.Context, _ gusset.None) (IndexerListResponse, error) {
+	if err := c.service.SyncIndexers(ctx); err != nil {
+		return IndexerListResponse{}, prowlarrError(err)
 	}
-	if err := c.service.SyncIndexers(ctx.Context()); err != nil {
-		return IndexerListResponse{}, prowlarrProblem(err)
-	}
-	list, err := c.service.Indexers(ctx.Context())
-	if err != nil {
-		return IndexerListResponse{}, err
-	}
-	return listResponse(list), nil
+	return c.listIndexers(ctx, gusset.None{})
 }
 
-func (c *Controller) updateIndexer(ctx fuego.ContextWithBody[UpdateIndexerRequest]) (IndexerResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return IndexerResponse{}, err
-	}
-	id, err := strconv.Atoi(ctx.PathParam(pathIndexerID))
-	if err != nil {
-		return IndexerResponse{}, problem.New(problem.TypeBadRequest, http.StatusBadRequest, "indexer ID must be a number")
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return IndexerResponse{}, err
-	}
-	ix, err := c.service.UpdateIndexer(ctx.Context(), id, IndexerSettings(body))
-	switch {
-	case errors.Is(err, ErrInvalidIndexerSettings):
-		return IndexerResponse{}, problem.New(problem.TypeBadRequest, http.StatusBadRequest, err.Error())
-	case errors.Is(err, api.ErrNotFound):
-		return IndexerResponse{}, problem.New(TypeIndexerNotFound, http.StatusNotFound, "no indexer "+strconv.Itoa(id))
-	case err != nil:
-		return IndexerResponse{}, err
-	}
-	return indexerResponse(ix), nil
+func (c *Controller) updateIndexer(ctx context.Context, in UpdateIndexerRequest) (IndexerResponse, error) {
+	ix, err := c.service.UpdateIndexer(ctx, in.ID, IndexerSettings{
+		Priority: in.Priority, MinSeeders: in.MinSeeders, SeedingOverride: in.SeedingOverride, SeedRatio: in.SeedRatio, SeedDays: in.SeedDays,
+	})
+	return indexerResponse(ix), err
 }
 
-func (c *Controller) indexerOptions(ctx fuego.ContextNoBody) (IndexerOptionsResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return IndexerOptionsResponse{}, err
-	}
-	options, err := c.service.IndexerOptions(ctx.Context())
-	if err != nil {
-		return IndexerOptionsResponse{}, err
-	}
-	return optionsResponse(options), nil
+func (c *Controller) indexerOptions(ctx context.Context, _ gusset.None) (IndexerOptionsResponse, error) {
+	options, err := c.service.IndexerOptions(ctx)
+	return optionsResponse(options), err
 }
 
-func (c *Controller) setIndexerOptions(ctx fuego.ContextWithBody[IndexerOptionsRequest]) (IndexerOptionsResponse, error) {
-	if err := httpserver.RequireAdmin(ctx.Context()); err != nil {
-		return IndexerOptionsResponse{}, err
-	}
-	body, err := ctx.Body()
-	if err != nil {
-		return IndexerOptionsResponse{}, err
-	}
+func (c *Controller) setIndexerOptions(ctx context.Context, in IndexerOptionsRequest) (IndexerOptionsResponse, error) {
 	options := IndexerOptions{
-		SyncInterval:  settings.Duration(time.Duration(body.SyncIntervalMinutes) * time.Minute),
-		SearchTimeout: settings.Duration(time.Duration(body.SearchTimeoutSeconds) * time.Second),
-		ResultCache:   settings.Duration(time.Duration(body.ResultCacheMinutes) * time.Minute),
+		SyncInterval:  settings.Duration(time.Duration(in.SyncIntervalMinutes) * time.Minute),
+		SearchTimeout: settings.Duration(time.Duration(in.SearchTimeoutSeconds) * time.Second),
+		ResultCache:   settings.Duration(time.Duration(in.ResultCacheMinutes) * time.Minute),
 	}
-	err = c.service.SetIndexerOptions(ctx.Context(), options)
-	if errors.Is(err, ErrInvalidIndexerOptions) {
-		return IndexerOptionsResponse{}, problem.New(problem.TypeBadRequest, http.StatusBadRequest, err.Error())
-	}
-	if err != nil {
-		return IndexerOptionsResponse{}, err
-	}
-	return optionsResponse(options), nil
+	return optionsResponse(options), c.service.SetIndexerOptions(ctx, options)
 }
 
-func prowlarrProblem(err error) error {
+// prowlarrError is what a person sees when a sync that they asked for failed.
+func prowlarrError(err error) error {
 	switch {
 	case errors.Is(err, ErrUnauthorized):
-		return problem.New(TypeProwlarrUnauthorized, http.StatusBadGateway, "Prowlarr rejected the API key")
+		return ErrProwlarrUnauthorized
 	case errors.Is(err, ErrUnavailable), errors.Is(err, ErrTimeout):
-		return problem.New(TypeProwlarrUnavailable, http.StatusBadGateway, syncErrorMessage(err))
+		return ErrProwlarrUnavailable.With("%s", syncErrorMessage(err))
 	}
 	return err
 }
@@ -271,10 +200,10 @@ func indexerResponse(ix Indexer) IndexerResponse {
 		LastOKAt:          ix.LastOKAt,
 		Caps: IndexerCapsResponse{
 			MovieSearch: ix.Caps.MovieSearch,
-			MovieParams: nonNil(ix.Caps.MovieParams),
+			MovieParams: ix.Caps.MovieParams,
 			TVSearch:    ix.Caps.TVSearch,
-			TVParams:    nonNil(ix.Caps.TVParams),
-			Categories:  nonNil(ix.Caps.Categories),
+			TVParams:    ix.Caps.TVParams,
+			Categories:  ix.Caps.Categories,
 		},
 		Priority:        ix.Settings.Priority,
 		MinSeeders:      ix.Settings.MinSeeders,

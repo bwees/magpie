@@ -5,9 +5,9 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
@@ -15,12 +15,7 @@ import (
 	"magpie/internal/acquisition/api"
 	"magpie/internal/acquisition/fakes"
 	catalogapi "magpie/internal/catalog/api"
-	catalogtest "magpie/internal/catalog/api/contracttest"
 	"magpie/internal/domain"
-	librarytest "magpie/internal/library/api/contracttest"
-	"magpie/internal/platform/bus"
-	"magpie/internal/platform/db"
-	"magpie/internal/platform/db/dbtest"
 	"magpie/internal/platform/settings"
 )
 
@@ -59,156 +54,53 @@ var (
 	}
 )
 
-type recorder struct {
-	mu     sync.Mutex
-	events []bus.Event
-	added  chan struct{}
-}
-
-func newRecorder(b *bus.Bus) *recorder {
-	r := &recorder{added: make(chan struct{}, 1)}
-	b.Subscribe(func(ev bus.Event) {
-		r.mu.Lock()
-		r.events = append(r.events, ev)
-		r.mu.Unlock()
-		select {
-		case r.added <- struct{}{}:
-		default:
-		}
-	})
-	return r
-}
-
-func (r *recorder) ofType(eventType string) []bus.Event {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return slices.DeleteFunc(slices.Clone(r.events), func(ev bus.Event) bool { return ev.Type != eventType })
-}
-
-// waitFor blocks until n events of the type arrived.
-func (r *recorder) waitFor(t *testing.T, eventType string, n int) []bus.Event {
+// until waits for work of a search, which runs in goroutines of its own.
+func until(t *testing.T, what string, done func() bool) {
 	t.Helper()
-	deadline := time.After(waitForEvent)
-	for {
-		if got := r.ofType(eventType); len(got) >= n {
-			return got
-		}
-		select {
-		case <-r.added:
-		case <-deadline:
-			t.Fatalf("got %d %s events, want %d", len(r.ofType(eventType)), eventType, n)
+	for deadline := time.Now().Add(waitForEvent); !done(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s didn't occur", what)
 		}
 	}
 }
 
-func payload[T any](t *testing.T, ev bus.Event) T {
+// waitFor blocks until n events of the type were published.
+func waitFor[E any](t *testing.T, f searchFixture, n int) []E {
 	t.Helper()
-	v, err := bus.Decode[T](ev)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return v
+	until(t, fmt.Sprintf("%d %T", n, *new(E)), func() bool { return len(f.app.Events[E]()) >= n })
+	return f.app.Events[E]()
 }
 
 type searchFixture struct {
 	fixture
-	db        *db.DB
 	quality   *acquisition.QualityService
 	searches  *acquisition.SearchService
 	downloads *acquisition.DownloadService
-	// downloadDeps build the download service again, as a restart does.
-	downloadDeps acquisition.DownloadDeps
-	cutoff       *acquisition.CutoffService
-	jobs         *recordingQueue
-	clock        *clock
-	catalog      *catalogtest.Fake
-	library      *librarytest.Fake
-	qbit         *fakes.QBittorrent
-	disk         *downloadDisk
-	events       *recorder
-	title        catalogapi.Title
+	cutoff    *acquisition.CutoffService
+	title     catalogapi.Title
 }
 
 func newSearchFixture(t *testing.T) searchFixture {
 	t.Helper()
-	ctx := context.Background()
-	d := dbtest.Open(t, acquisition.Migrations())
-	store := settings.NewStore(d)
-	repo := acquisition.NewRepository(d)
-	quality := acquisition.NewQualityRepository(d)
-	jobs := &recordingQueue{}
-	b := bus.New()
-	events := newRecorder(b)
-	qualityService := acquisition.NewQualityService(d, quality, store, jobs, b)
-	if err := qualityService.SeedPresets(ctx); err != nil {
-		t.Fatal(err)
-	}
+	f := searchFixture{fixture: newFixture(t)}
+	f.quality, f.searches = f.app.Get[*acquisition.QualityService](), f.app.Get[*acquisition.SearchService]()
+	f.downloads, f.cutoff = f.app.Get[*acquisition.DownloadService](), f.app.Get[*acquisition.CutoffService]()
 	options := acquisition.IndexerOptions{
 		SyncInterval:  settings.Duration(acquisition.DefaultIndexerSyncInterval),
 		SearchTimeout: settings.Duration(searchTimeout),
 		ResultCache:   settings.Duration(acquisition.DefaultResultCache),
 	}
-	if err := acquisition.IndexerOptionsKey.Set(ctx, store, options); err != nil {
+	if err := acquisition.IndexerOptionsKey.Set(context.Background(), f.store, options); err != nil {
 		t.Fatal(err)
 	}
 
 	imdb := movieImdb
-	title := catalogapi.Title{
+	f.title = catalogapi.Title{
 		ID: domain.NewID[domain.TitleID](), Kind: domain.MediaKindMovie, Name: "Movie Title", Year: 2024,
 		External: domain.ExternalIDs{Tmdb: movieTmdb, Imdb: &imdb}, RuntimeMinutes: 120, Monitored: true, Released: true,
 	}
-	f := searchFixture{
-		fixture: fixture{repo: repo, prowlarr: fakes.NewProwlarr(), store: store},
-		db:      d,
-		quality: qualityService,
-		catalog: catalogtest.NewFake(catalogtest.Fixture{Titles: []catalogapi.Title{title}}),
-		library: librarytest.NewFake(librarytest.Fixture{}),
-		qbit:    fakes.NewQBittorrent(),
-		disk:    &downloadDisk{savePath: savePath},
-		events:  events,
-		title:   title,
-		jobs:    jobs,
-	}
-	f.service = acquisition.NewService(repo, f.prowlarr, store)
-	registry := acquisition.NewSearchRegistry()
-	f.searches = acquisition.NewSearchService(acquisition.SearchDeps{
-		DB: d, Repo: repo, Quality: quality, Catalog: f.catalog, Library: f.library,
-		Prowlarr: f.prowlarr, QBittorrent: f.qbit, Store: store, Bus: b, Searches: registry, Jobs: f.jobs,
-	})
-	t.Cleanup(f.searches.Close)
-	f.clock = &clock{now: time.Now().Truncate(time.Second)}
-	f.downloadDeps = acquisition.DownloadDeps{
-		DB: d, Repo: repo, Catalog: f.catalog, Prowlarr: f.prowlarr, QBittorrent: f.qbit, Location: f.disk, Files: f.disk,
-		Store: store, Bus: b, Jobs: f.jobs, Searches: registry,
-	}
-	f = f.restarted()
-	f.cutoff = acquisition.NewCutoffService(acquisition.CutoffDeps{DB: d, Repo: repo, Catalog: f.catalog, Store: store, Bus: b})
+	f.catalog.PutTitle(f.title)
 	return f
-}
-
-// restarted has a new download service on the same database, which remembers nothing in memory.
-func (f searchFixture) restarted() searchFixture {
-	f.downloads = acquisition.NewDownloadService(f.downloadDeps)
-	acquisition.SetDownloadClock(f.downloads, f.clock.Now)
-	return f
-}
-
-// clock is the download service's time, moved by tests to reach timeouts.
-type clock struct {
-	mu  sync.Mutex
-	now time.Time
-}
-
-func (c *clock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.now
-}
-
-func (c *clock) Advance(d time.Duration) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.now = c.now.Add(d)
 }
 
 func (f searchFixture) indexer(t *testing.T, id int, name string, caps acquisition.TorznabCaps, delay time.Duration, items ...acquisition.TorznabItem) {
@@ -241,16 +133,20 @@ func (f searchFixture) start(t *testing.T) acquisition.SearchSnapshot {
 
 func (f searchFixture) completed(t *testing.T) api.SearchCompleted {
 	t.Helper()
-	return payload[api.SearchCompleted](t, f.events.waitFor(t, api.TypeSearchCompleted, 1)[0])
+	return waitFor[api.SearchCompleted](t, f, 1)[0]
 }
 
-func results(t *testing.T, events []bus.Event) []api.SearchResultsReceived {
+// finished waits until the search completed, and returns it.
+func (f searchFixture) finished(t *testing.T, id domain.SearchID) (s acquisition.SearchSnapshot) {
 	t.Helper()
-	out := make([]api.SearchResultsReceived, 0, len(events))
-	for _, ev := range events {
-		out = append(out, payload[api.SearchResultsReceived](t, ev))
-	}
-	return out
+	until(t, "the end of search "+string(id), func() bool {
+		var err error
+		if s, err = f.searches.Search(id); err != nil {
+			t.Fatal(err)
+		}
+		return s.Completed
+	})
+	return s
 }
 
 // Seed acquisition #3.
@@ -264,7 +160,7 @@ func TestSearchStreamsOneResultPerIndexerAndTimesOut(t *testing.T) {
 	done := f.completed(t)
 	time.Sleep(quietPeriod)
 
-	got := results(t, f.events.ofType(api.TypeSearchResultsReceived))
+	got := f.app.Events[api.SearchResultsReceived]()
 	statuses := map[string]api.IndexerRunStatus{}
 	for _, r := range got {
 		statuses[r.Indexer] = r.Status
@@ -288,11 +184,11 @@ func TestSearchStreamsOneResultPerIndexerAndTimesOut(t *testing.T) {
 		t.Errorf("counts total=%d accepted=%d, want 2 and 1", done.Total, done.Accepted)
 	}
 
-	startedEvents := f.events.ofType(api.TypeSearchStarted)
+	startedEvents := f.app.Events[api.SearchStarted]()
 	if len(startedEvents) != 1 {
 		t.Fatalf("got %d SearchStarted, want 1", len(startedEvents))
 	}
-	if s := payload[api.SearchStarted](t, startedEvents[0]); s.Trigger != api.TriggerInteractive || !s.Interactive || len(s.Indexers) != 3 {
+	if s := startedEvents[0]; s.Trigger != api.TriggerInteractive || !s.Interactive || len(s.Indexers) != 3 {
 		t.Errorf("SearchStarted = %+v", s)
 	}
 	if stuck := f.stored(t, stuckID); stuck.Status != acquisition.IndexerFailing || stuck.LastError == "" {
@@ -307,7 +203,7 @@ func TestReleaseDecisionsCarryQualityFormatsAndRank(t *testing.T) {
 	f.indexer(t, fastID, "Fast", idCaps, 0, freeleech, release(rejectedName))
 
 	f.start(t)
-	got := results(t, f.events.waitFor(t, api.TypeSearchResultsReceived, 1))[0]
+	got := waitFor[api.SearchResultsReceived](t, f, 1)[0]
 
 	if len(got.Releases) != 2 {
 		t.Fatalf("releases = %+v", got.Releases)
@@ -329,7 +225,7 @@ func TestReleaseDecisionsCarryFeatures(t *testing.T) {
 	f.indexer(t, fastID, "Fast", idCaps, 0, release("Movie.Title.2024.1080p.WEB-DL.DDP5.1.Atmos.DV.H.264-GRP"), release(acceptedName))
 
 	f.start(t)
-	got := results(t, f.events.waitFor(t, api.TypeSearchResultsReceived, 1))[0]
+	got := waitFor[api.SearchResultsReceived](t, f, 1)[0]
 
 	if len(got.Releases) != 2 {
 		t.Fatalf("releases = %+v", got.Releases)
@@ -348,7 +244,7 @@ func TestALateAnswerStillStreamsIntoAnOpenSearch(t *testing.T) {
 	f.indexer(t, slowID, "Late", idCaps, lateAnswer, release(acceptedName))
 
 	started := f.start(t)
-	got := results(t, f.events.waitFor(t, api.TypeSearchResultsReceived, 2))
+	got := waitFor[api.SearchResultsReceived](t, f, 2)
 
 	if got[0].Status != api.IndexerFailed || got[1].Status != api.IndexerDone || len(got[1].Releases) != 1 {
 		t.Fatalf("events = %+v, want FAILED then a late DONE with the release", got)
@@ -377,7 +273,7 @@ func TestInteractiveSearchNeverGrabsAndOverridePassesTheGrabCheck(t *testing.T) 
 	if done.Outcome != api.OutcomeReleasesFound || done.Grabbed != nil {
 		t.Errorf("SearchCompleted = %+v, want RELEASES_FOUND with no grab", done)
 	}
-	if n := len(f.events.ofType(api.TypeReleaseGrabbed)); n != 0 || f.qbit.Called(fakes.QBittorrentAddTorrent) != 0 {
+	if n := len(f.app.Events[api.ReleaseGrabbed]()); n != 0 || f.qbit.Called(fakes.QBittorrentAddTorrent) != 0 {
 		t.Errorf("an interactive search grabbed: %d ReleaseGrabbed", n)
 	}
 
@@ -402,7 +298,7 @@ func TestInteractiveSearchNeverGrabsAndOverridePassesTheGrabCheck(t *testing.T) 
 	if err != nil || result.Status != acquisition.GrabChecking {
 		t.Fatalf("grab with override = %+v, %v; want a magnet waiting for its check", result, err)
 	}
-	grabbed := payload[api.ReleaseGrabbed](t, f.events.waitFor(t, api.TypeReleaseGrabbed, 1)[0])
+	grabbed := waitFor[api.ReleaseGrabbed](t, f, 1)[0]
 	if !grabbed.Override || grabbed.Download != *result.Download || grabbed.Trigger != api.TriggerInteractive {
 		t.Errorf("ReleaseGrabbed = %+v, want Override", grabbed)
 	}
@@ -419,7 +315,7 @@ func TestQueriesUseSupportedIDsThenTitleAndYear(t *testing.T) {
 	f.indexer(t, titleIndexer, "Title only", titleOnlyCaps, 0)
 
 	f.start(t)
-	got := results(t, f.events.waitFor(t, api.TypeSearchResultsReceived, 2))
+	got := waitFor[api.SearchResultsReceived](t, f, 2)
 
 	imdbQueries := f.prowlarr.Queries(imdbIndexer)
 	if len(imdbQueries) != 1 || imdbQueries[0].Imdb != movieImdb || imdbQueries[0].Tmdb != 0 || imdbQueries[0].Query != "" {
@@ -450,7 +346,7 @@ func TestAnEmptyIDSearchFallsBackToTheTitle(t *testing.T) {
 	f.sync(t)
 
 	f.start(t)
-	got := results(t, f.events.waitFor(t, api.TypeSearchResultsReceived, 1))[0]
+	got := waitFor[api.SearchResultsReceived](t, f, 1)[0]
 
 	queries := f.prowlarr.Queries(fastID)
 	if len(queries) != 2 || queries[0].Tmdb != movieTmdb || queries[0].Imdb != movieImdb || queries[1].Query != "Movie Title 2024" {
@@ -469,9 +365,9 @@ func TestResultsAreCachedPerIndexerAndQuery(t *testing.T) {
 	f.indexer(t, fastID, "Fast", idCaps, 0, release(acceptedName))
 
 	f.start(t)
-	f.events.waitFor(t, api.TypeSearchCompleted, 1)
+	waitFor[api.SearchCompleted](t, f, 1)
 	f.start(t)
-	second := results(t, f.events.waitFor(t, api.TypeSearchResultsReceived, 2))[1]
+	second := waitFor[api.SearchResultsReceived](t, f, 2)[1]
 
 	if n := len(f.prowlarr.Queries(fastID)); n != 1 {
 		t.Errorf("Prowlarr was asked %d times, want once", n)
@@ -491,7 +387,7 @@ func TestCancelStopsInFlightQueries(t *testing.T) {
 	}
 	done := f.completed(t)
 
-	got := results(t, f.events.ofType(api.TypeSearchResultsReceived))
+	got := f.app.Events[api.SearchResultsReceived]()
 	if len(got) != 1 || got[0].Status != api.IndexerFailed {
 		t.Errorf("events = %+v, want the pending indexer FAILED", got)
 	}
@@ -513,7 +409,7 @@ func TestFailingIndexerIsRecordedAndReportsItsError(t *testing.T) {
 	f.prowlarr.FailIndexer(fastID, &acquisition.ErrIndexerFailed{Code: 429, Message: "Request limit reached"})
 
 	f.start(t)
-	got := results(t, f.events.waitFor(t, api.TypeSearchResultsReceived, 1))[0]
+	got := waitFor[api.SearchResultsReceived](t, f, 1)[0]
 
 	if got.Status != api.IndexerFailed || got.Message != "Request limit reached" {
 		t.Errorf("result = %+v", got)

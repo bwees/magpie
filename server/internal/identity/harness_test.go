@@ -1,7 +1,6 @@
 package identity_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -12,20 +11,20 @@ import (
 	"magpie/internal/identity"
 	"magpie/internal/identity/api"
 	"magpie/internal/identity/fakes"
-	"magpie/internal/platform/bus"
+	"magpie/internal/platform/apptest"
 	"magpie/internal/platform/config"
 	"magpie/internal/platform/db"
-	"magpie/internal/platform/db/dbtest"
-	"magpie/internal/platform/httpserver"
 	"magpie/internal/platform/settings"
 
-	"github.com/go-fuego/fuego"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/gussettest"
+	"github.com/bwees/gusset/session"
+	"github.com/bwees/gusset/web"
 )
 
 const (
 	adminUsername = "admin"
 	adminPassword = "correct horse battery"
-	clientAddr    = "192.0.2.10:51000"
 
 	pathSetup            = "/api/identity/setup/admin"
 	pathLoginLocal       = "/api/identity/login/local"
@@ -43,41 +42,24 @@ const (
 	identitySessionTable = "identity_sessions"
 )
 
-// env runs Identity's routes behind its middleware, with a fake Jellyfin, after first-run setup.
+// env runs the module of Identity with gusset's sessions, and with a fake Jellyfin.
 type env struct {
 	t        *testing.T
+	app      *gussettest.App
 	db       *db.DB
 	repo     *identity.Repository
 	jellyfin *fakes.JellyfinAuth
 	filter   *fakes.JellyfinFilter
 	checker  *fakes.ConnectionChecker
 	folders  *fakes.RootFolders
-	handler  http.Handler
+	browser  *gussettest.Client
 	admin    *http.Cookie
 }
 
+// newEnv is the application after the first-run setup.
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	d := dbtest.Open(t, identity.Migrations())
-	repo := identity.NewRepository(d)
-	jellyfin := fakes.NewJellyfinAuth()
-	store := settings.NewStore(d)
-	checker := fakes.NewConnectionChecker()
-	folders := fakes.NewRootFolders()
-	filter := fakes.NewJellyfinFilter()
-	service := identity.NewService(d, bus.New(), repo, jellyfin, filter, store, nil)
-	setup := identity.NewSetupService(store, checker, folders)
-	controllers := []httpserver.Controller{identity.NewController(service, setup)}
-	e := &env{
-		t:        t,
-		db:       d,
-		repo:     repo,
-		jellyfin: jellyfin,
-		filter:   filter,
-		checker:  checker,
-		folders:  folders,
-		handler:  httpserver.Build(config.Env{}, httpserver.ModeServe, controllers, service.Middleware).Mux,
-	}
+	e := newEnvWithoutAdmin(t, t.TempDir())
 	rec := e.do(http.MethodPost, pathSetup, identity.CredentialsRequest{Username: adminUsername, Password: adminPassword}, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("setup = %d: %s", rec.Code, rec.Body)
@@ -86,23 +68,46 @@ func newEnv(t *testing.T) *env {
 	return e
 }
 
+func newEnvWithoutAdmin(t *testing.T, dataDir string) *env {
+	t.Helper()
+	e := &env{
+		t:        t,
+		jellyfin: fakes.NewJellyfinAuth(),
+		filter:   fakes.NewJellyfinFilter(),
+		checker:  fakes.NewConnectionChecker(),
+		folders:  fakes.NewRootFolders(),
+	}
+	build := func(c config.Config) gusset.App {
+		return gusset.App{Modules: []gusset.Module{web.Module(c.Web), session.Module[identity.Session](c.Session), identity.Module, {Name: "test", Layers: gusset.Layers{"test": {
+			db.OpenWriter, apptest.Value([]db.MigrationSet{db.PlatformMigrations(), identity.Migrations()}), db.New, settings.NewStore,
+			apptest.Value(e.jellyfin), apptest.Value(e.filter), apptest.Value(e.checker), apptest.Value(e.folders),
+		}}}}}
+	}
+	e.app = gussettest.New(t, build, gussettest.Options[config.Config]{Config: func(c *config.Config) {
+		c.DataDir, c.AgentSecret = dataDir, apptest.AgentSecret
+	}})
+	e.db, e.repo = e.app.Get[*db.DB](), e.app.Get[*identity.Repository]()
+	e.browser = e.app.Visitor().Root()
+	return e
+}
+
+// do sends each request from the same address, with only this cookie.
 func (e *env) do(method, path string, body any, cookie *http.Cookie) *httptest.ResponseRecorder {
 	e.t.Helper()
-	var payload bytes.Buffer
-	if body != nil {
-		if err := json.NewEncoder(&payload).Encode(body); err != nil {
-			e.t.Fatal(err)
-		}
-	}
-	req := httptest.NewRequestWithContext(context.Background(), method, path, &payload)
-	req.Header.Set(contentTypeHeader, jsonContentType)
-	req.RemoteAddr = clientAddr
+	return do(e.browser, method, path, body, cookie)
+}
+
+func do(from *gussettest.Client, method, path string, body any, cookie *http.Cookie) *httptest.ResponseRecorder {
+	header := ""
 	if cookie != nil {
-		req.AddCookie(cookie)
+		header = cookie.Name + "=" + cookie.Value
 	}
-	rec := httptest.NewRecorder()
-	e.handler.ServeHTTP(rec, req)
-	return rec
+	return from.With("Cookie", header).Do(method, path, body)
+}
+
+func (e *env) signInLocal(password string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	return e.do(http.MethodPost, pathLoginLocal, identity.CredentialsRequest{Username: adminUsername, Password: password}, nil)
 }
 
 // signInJellyfin signs in through the Jellyfin form and returns the session cookie.
@@ -139,26 +144,11 @@ func (e *env) rowCount(table string) int64 {
 	return n
 }
 
-func (e *env) userCreated() []api.UserCreated {
-	e.t.Helper()
-	var payloads []string
-	if err := e.db.Conn(context.Background()).Table("platform_outbox").Where("type = ?", api.TypeUserCreated).Pluck("payload", &payloads).Error; err != nil {
-		e.t.Fatal(err)
-	}
-	events := make([]api.UserCreated, 0, len(payloads))
-	for _, p := range payloads {
-		var ev api.UserCreated
-		if err := json.Unmarshal([]byte(p), &ev); err != nil {
-			e.t.Fatal(err)
-		}
-		events = append(events, ev)
-	}
-	return events
-}
+func (e *env) userCreated() []api.UserCreated { return e.app.Events[api.UserCreated]() }
 
-func (e *env) patchUser(id domain.UserID, change identity.UpdateUserRequest, cookie *http.Cookie) *httptest.ResponseRecorder {
+func (e *env) patchUser(id domain.UserID, change identity.UserChange, cookie *http.Cookie) *httptest.ResponseRecorder {
 	e.t.Helper()
-	return e.do(http.MethodPatch, pathUsers+urlPathSeparator+string(id), change, cookie)
+	return e.do(http.MethodPatch, pathUsers+"/{id}", identity.UpdateUserRequest{ID: id, UserChange: change}, cookie)
 }
 
 func sessionCookie(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
@@ -181,9 +171,9 @@ func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	return v
 }
 
-func problemType(t *testing.T, rec *httptest.ResponseRecorder) string {
+func problemCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 	t.Helper()
-	return decode[fuego.HTTPError](t, rec).Type
+	return apptest.Problem(t, rec).Code
 }
 
 func ptr[T any](v T) *T { return &v }

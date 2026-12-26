@@ -39,6 +39,7 @@ function issuesApi(overrides: Partial<IssuesApi> = {}): IssuesApi {
 		comment: vi.fn(),
 		act: vi.fn(async () => issue()),
 		resolve: vi.fn(async () => issue()),
+		waitingImports: vi.fn(async () => []),
 		removeWaitingImport: vi.fn(async () => undefined),
 		...overrides
 	} as IssuesApi;

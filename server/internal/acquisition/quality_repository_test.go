@@ -3,19 +3,18 @@ package acquisition
 import (
 	"context"
 	"testing"
-	"time"
 
 	"magpie/internal/acquisition/api"
 	"magpie/internal/acquisition/api/contracttest"
-	"magpie/internal/platform/db"
 	"magpie/internal/platform/db/dbtest"
 	"magpie/internal/platform/parse"
+	"magpie/internal/platform/settings"
 )
 
 func TestReaderMeetsTheContract(t *testing.T) {
 	contracttest.Run(t, func(t *testing.T, f contracttest.Fixture) api.Reader {
-		d := dbtest.Open(t, Migrations())
-		now := time.Now()
+		a := newQualityApp(t)
+		d, now := a.DB(), a.Now()
 		err := d.Write(context.Background(), func(ctx context.Context) error {
 			for _, p := range f.Profiles {
 				for _, s := range p.FormatScores {
@@ -49,12 +48,12 @@ func TestReaderMeetsTheContract(t *testing.T) {
 			if f.DefaultProfile == "" {
 				return nil
 			}
-			return DefaultProfileKey.SetTx(ctx, f.DefaultProfile)
+			return DefaultProfileKey.Set(ctx, a.Get[*settings.Store](), f.DefaultProfile)
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return NewReader(NewQualityRepository(d), NewRepository(d))
+		return a.Get[*Reader]()
 	})
 }
 
@@ -82,9 +81,4 @@ func TestQualitiesTableHoldsRadarrsThirtyIDs(t *testing.T) {
 			t.Errorf("row %d = %+v, want %+v", i, rows[i], want)
 		}
 	}
-}
-
-func openQualityDB(t *testing.T) *db.DB {
-	t.Helper()
-	return dbtest.Open(t, Migrations())
 }

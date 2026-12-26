@@ -2,9 +2,9 @@ import { createContext } from 'svelte';
 import {
 	apiErrorMessage,
 	apiErrorStatus,
-	apiProblemType,
+	apiProblemCode,
 	getMe,
-	ProblemType,
+	ProblemCode,
 	signOut
 } from '$lib/sdk';
 import type { MeResponse } from '$lib/sdk';
@@ -135,7 +135,7 @@ export class SessionState {
 
 	#failed(error: unknown): void {
 		this.user = undefined;
-		if (apiProblemType(error) === ProblemType.SETUP_REQUIRED) {
+		if (apiProblemCode(error) === ProblemCode.SETUP_REQUIRED) {
 			this.status = SessionStatus.SETUP_REQUIRED;
 		} else if (apiErrorStatus(error) === HTTP_UNAUTHORIZED) {
 			this.status = SessionStatus.SIGNED_OUT;

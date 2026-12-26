@@ -4,13 +4,15 @@ package access
 
 import (
 	"context"
-	"net/http"
 	"slices"
 
 	"magpie/internal/domain"
-	"magpie/internal/platform/problem"
 	requestsapi "magpie/internal/requests/api"
+
+	"github.com/bwees/gusset/apperr"
 )
+
+var errForbidden = apperr.Forbidden("you can't manage this title's files")
 
 // FileGate lets admins manage every title's files, and users with ManageFiles the titles whose requests
 // they may see: their own, or every requested title with ViewOthersRequests.
@@ -22,63 +24,32 @@ func NewFileGate(requests requestsapi.Reader) *FileGate {
 	return &FileGate{requests: requests}
 }
 
-// RequireManager returns a problem unless the request's principal is an admin or has ManageFiles. It refuses
-// everyone else before a handler looks up what the title is.
-func RequireManager(ctx context.Context) error {
-	_, err := manager(ctx)
+// Require returns an error unless the user may manage the title's files.
+func (g *FileGate) Require(ctx context.Context, user domain.Principal, title domain.TitleID) error {
+	allowed, err := g.Allows(ctx, user, title)
+	if err == nil && !allowed {
+		err = errForbidden
+	}
 	return err
 }
 
-func manager(ctx context.Context) (domain.Principal, error) {
-	principal, ok := domain.PrincipalFrom(ctx)
-	if !ok {
-		return domain.Principal{}, problem.New(problem.TypeUnauthorized, http.StatusUnauthorized, "sign in first")
-	}
-	if !principal.Admin && !principal.Permissions.ManageFiles {
-		return domain.Principal{}, forbidden
-	}
-	return principal, nil
-}
-
-// Require returns a problem unless the request's principal may manage title's files.
-func (g *FileGate) Require(ctx context.Context, title domain.TitleID) error {
-	principal, err := manager(ctx)
-	if err != nil {
-		return err
-	}
-	allowed, err := g.Allows(ctx, principal, title)
-	if err != nil {
-		return err
-	}
-	if !allowed {
-		return forbidden
-	}
-	return nil
-}
-
-var forbidden = problem.New(problem.TypeForbidden, http.StatusForbidden, "you can't manage this title's files")
-
-func (g *FileGate) Allows(ctx context.Context, principal domain.Principal, title domain.TitleID) (bool, error) {
-	if principal.Admin {
+func (g *FileGate) Allows(ctx context.Context, user domain.Principal, title domain.TitleID) (bool, error) {
+	if user.Admin {
 		return true, nil
 	}
-	if !principal.Permissions.ManageFiles {
+	if !user.Permissions.ManageFiles {
 		return false, nil
 	}
 	requesters, err := g.requests.Requesters(ctx, title)
 	if err != nil {
 		return false, err
 	}
-	return slices.Contains(requesters, principal.User) || (principal.Permissions.ViewOthersRequests && len(requesters) > 0), nil
+	return slices.Contains(requesters, user.User) || (user.Permissions.ViewOthersRequests && len(requesters) > 0), nil
 }
 
-// Filter keeps the items whose title the request's principal may manage.
-func Filter[T any](ctx context.Context, g *FileGate, items []T, titleOf func(T) domain.TitleID) ([]T, error) {
-	principal, err := manager(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if principal.Admin {
+// Filter keeps the items whose title the user may manage.
+func Filter[T any](ctx context.Context, g *FileGate, user domain.Principal, items []T, titleOf func(T) domain.TitleID) ([]T, error) {
+	if user.Admin {
 		return items, nil
 	}
 	allowed := map[domain.TitleID]bool{}
@@ -87,7 +58,8 @@ func Filter[T any](ctx context.Context, g *FileGate, items []T, titleOf func(T) 
 		title := titleOf(item)
 		ok, seen := allowed[title]
 		if !seen {
-			if ok, err = g.Allows(ctx, principal, title); err != nil {
+			var err error
+			if ok, err = g.Allows(ctx, user, title); err != nil {
 				return nil, err
 			}
 			allowed[title] = ok

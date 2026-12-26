@@ -142,8 +142,8 @@ func TestListTitlesSearchesAndFilters(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"?kind=SHOW", "?monitored=maybe", "?sort=RATING"} {
-		if rec := h.request(http.MethodGet, titlesPath+bad, nil, requester); rec.Code != http.StatusBadRequest {
-			t.Errorf("%s = %d, want 400", bad, rec.Code)
+		if rec := h.request(http.MethodGet, titlesPath+bad, nil, requester); rec.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s = %d, want 422", bad, rec.Code)
 		}
 	}
 }
@@ -187,8 +187,8 @@ func TestDiscoverDetailReadsTheLibraryOrTmdb(t *testing.T) {
 	if rec := h.request(http.MethodGet, discoverPath+"/SERIES/1", nil, requester); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown TMDB ID = %d, want 404", rec.Code)
 	}
-	if rec := h.request(http.MethodGet, discoverPath+"/PERSON/1", nil, requester); rec.Code != http.StatusBadRequest {
-		t.Errorf("unknown kind = %d, want 400", rec.Code)
+	if rec := h.request(http.MethodGet, discoverPath+"/PERSON/1", nil, requester); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("unknown kind = %d, want 422", rec.Code)
 	}
 }
 
@@ -197,7 +197,7 @@ func TestDiscoverReportsTmdbUnavailable(t *testing.T) {
 	h.tmdb.FailAlways(fakes.TMDBSearch, catalog.ErrTmdbUnavailable)
 
 	rec := h.request(http.MethodGet, discoverPath+"?q=dune", nil, requester)
-	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), string(catalog.TypeTmdbUnavailable)) {
+	if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "tmdb_unavailable") {
 		t.Errorf("status %d: %s", rec.Code, rec.Body)
 	}
 }
@@ -229,11 +229,15 @@ func TestImagesAreServedResized(t *testing.T) {
 			t.Errorf("%s: %dx%d, want width %d", tc.query, cfg.Width, cfg.Height, tc.width)
 		}
 	}
+	rec := h.request(http.MethodGet, path+"?w=342", nil, requester)
+	if got := rec.Header(); got.Get("Cache-Control") != "public, max-age=86400" || got.Get("ETag") == "" || got.Get("Content-Type") != "image/jpeg" {
+		t.Errorf("headers = %v, want a JPEG that the browser keeps for a day", got)
+	}
 	if rec := h.request(http.MethodGet, imagesPath+string(title.ID)+"/"+api.ImageKindLogo, nil, requester); rec.Code != http.StatusNotFound {
 		t.Errorf("uncached logo = %d, want 404", rec.Code)
 	}
-	if rec := h.request(http.MethodGet, path+"?w=-4", nil, requester); rec.Code != http.StatusBadRequest {
-		t.Errorf("negative width = %d, want 400", rec.Code)
+	if rec := h.request(http.MethodGet, path+"?w=-4", nil, requester); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("negative width = %d, want 422", rec.Code)
 	}
 }
 
@@ -253,14 +257,14 @@ func TestSettingsRoundTripAndValidate(t *testing.T) {
 	}
 
 	bad := catalog.UpdateCatalogSettingsRequest{Language: "english", ReleaseRegion: "BR"}
-	if rec := h.request(http.MethodPut, settingsPath, bad, admin); rec.Code != http.StatusBadRequest {
-		t.Errorf("invalid language = %d, want 400", rec.Code)
+	if rec := h.request(http.MethodPut, settingsPath, bad, admin); rec.Code != http.StatusUnprocessableEntity {
+		t.Errorf("invalid language = %d, want 422", rec.Code)
 	}
 }
 
 func TestAttributionCarriesTheTmdbNoticeAndLogo(t *testing.T) {
 	h := newHarness(t)
-	got := decodeJSON[catalog.AttributionResponse](t, h.request(http.MethodGet, "/api/catalog/attribution", nil, nil))
+	got := decodeJSON[catalog.AttributionResponse](t, h.request(http.MethodGet, "/api/catalog/attribution", nil, requester))
 	if got.Notice != "This product uses the TMDB API but is not endorsed or certified by TMDB." {
 		t.Errorf("notice = %q", got.Notice)
 	}
@@ -273,12 +277,12 @@ func TestRefreshQueuesAJob(t *testing.T) {
 	h := newHarness(t)
 	title := addMovie(t, h, conclave())
 
+	before := h.tmdb.Called(fakes.TMDBMovie)
 	rec := h.request(http.MethodPost, titlesPath+"/"+string(title.ID)+"/refresh", nil, admin)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
-	before := h.tmdb.Called(fakes.TMDBMovie)
-	h.runJobs()
+	h.app.Settle()
 	if h.tmdb.Called(fakes.TMDBMovie) != before+1 {
 		t.Error("refresh job did not read TMDB")
 	}

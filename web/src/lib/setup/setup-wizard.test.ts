@@ -54,7 +54,7 @@ const ONE_FOLDER: HardlinkCheckResponse = {
 const PASSWORD = 'twelve chars plus';
 const TMDB_KEY = 'tmdb-key';
 const REFUSED = 'connection refused';
-const BAD_REQUEST = 400;
+const UNPROCESSABLE = 422;
 
 function progress(done: WizardStep[], skipped: WizardStep[] = []): SetupProgressResponse {
 	return {
@@ -202,7 +202,7 @@ describe('SetupWizard', () => {
 	it('shows the server reason when it refuses a step', async () => {
 		sdk.probeConnection.mockResolvedValueOnce(probeResult(HealthStatus.HEALTHY));
 		sdk.setSetupStep.mockRejectedValueOnce(
-			new HttpError(BAD_REQUEST, { detail: 'the connection check did not pass' }, new Headers())
+			new HttpError(UNPROCESSABLE, { detail: 'the connection check did not pass' }, new Headers())
 		);
 		const wizard = await wizardPastAdmin();
 

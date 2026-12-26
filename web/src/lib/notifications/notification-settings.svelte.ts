@@ -218,7 +218,7 @@ export class NotificationSettings {
 
 	saveLabel(card: NotificationUrlCard): Promise<void> {
 		if (!card.labelChanged) return Promise.resolve();
-		return this.#update(card, { label: card.label.trim(), kinds: null });
+		return this.#update(card, { label: card.label.trim() });
 	}
 
 	askRemove(card: NotificationUrlCard): void {

@@ -17,7 +17,7 @@ import (
 	transcodeapi "magpie/internal/transcode/api"
 	"magpie/internal/transcode/api/agentproto"
 
-	"go.uber.org/fx"
+	"github.com/bwees/gusset"
 )
 
 const (
@@ -64,7 +64,7 @@ func radarrWithOneMovie() migrate.ArrLibrary {
 
 func (s *stack) migration() migrate.MigrationResponse {
 	s.t.Helper()
-	return getJSON[migrate.MigrationResponse](s.harness, migrationPath)
+	return s.admin.Get[migrate.MigrationResponse](migrationPath, nil)
 }
 
 // migrate walks the import wizard: Radarr connected, Sonarr skipped, Radarr's folder mapped to the server's,
@@ -84,23 +84,15 @@ func (s *stack) migrate(radarrRoot string) {
 		{http.MethodPost, migrationPath + "/dry-run", nil, http.StatusAccepted},
 	}
 	for _, step := range steps {
-		if rec := s.do(step.method, step.path, step.body); rec.Code != step.status {
-			s.t.Fatalf("%s %s = %d: %s", step.method, step.path, rec.Code, rec.Body)
-		}
+		s.send[gusset.None](s.admin, step.status, step.method, step.path, step.body)
 	}
-	eventually(s.t, "the dry run reaches review", func() bool { return s.migration().Phase == migrate.PhaseReview })
+	s.eventually("the dry run reaches review", func() bool { return s.migration().Phase == migrate.PhaseReview })
 	for _, queue := range migrate.ReviewQueues {
-		if rec := s.do(http.MethodPost, migrationPath+"/reviews/skip", migrate.MigrationSkipQueueRequest{Queue: queue}); rec.Code != http.StatusOK {
-			s.t.Fatalf("skip %s = %d: %s", queue, rec.Code, rec.Body)
-		}
+		s.send[gusset.None](s.admin, http.StatusOK, http.MethodPost, migrationPath+"/reviews/skip", migrate.MigrationSkipQueueRequest{Queue: queue})
 	}
-	if rec := s.do(http.MethodPut, migrationPath+"/cutover", migrate.MigrationCutoverRequest{Confirmed: true}); rec.Code != http.StatusOK {
-		s.t.Fatalf("cutover = %d: %s", rec.Code, rec.Body)
-	}
-	if rec := s.do(http.MethodPost, migrationPath+"/commit", nil); rec.Code != http.StatusAccepted {
-		s.t.Fatalf("commit = %d: %s", rec.Code, rec.Body)
-	}
-	eventually(s.t, "the commit finishes", func() bool { return s.migration().Phase == migrate.PhaseDone })
+	s.send[gusset.None](s.admin, http.StatusOK, http.MethodPut, migrationPath+"/cutover", migrate.MigrationCutoverRequest{Confirmed: true})
+	s.send[gusset.None](s.admin, http.StatusAccepted, http.MethodPost, migrationPath+"/commit", nil)
+	s.eventually("the commit finishes", func() bool { return s.migration().Phase == migrate.PhaseDone })
 }
 
 // The migration: a Radarr movie is imported through the wizard. Catalog adds it and Library links its file
@@ -108,7 +100,7 @@ func (s *stack) migrate(radarrRoot string) {
 func TestARadarrMovieIsMigratedLinkedAndQueuedInTheBacklog(t *testing.T) {
 	arr := migratefakes.NewArr()
 	arr.Put(radarrWithOneMovie())
-	s := newStack(t, fx.Decorate(func(migrate.Arr) migrate.Arr { return arr }))
+	s := newStack(t, arr)
 	agent := connectAgent(s.harness, agentproto.CapEncHEVC10)
 	s.drain(agent)
 	s.movieOnTMDB(migratedTmdb, migratedName, migratedYear)
@@ -118,33 +110,33 @@ func TestARadarrMovieIsMigratedLinkedAndQueuedInTheBacklog(t *testing.T) {
 
 	migrated := func() []string {
 		var problems []string
-		added := published(s.harness, catalogapi.TypeTitleAdded, func(e catalogapi.TitleAdded) bool { return e.External.Tmdb == migratedTmdb })
+		added := s.published(func(e catalogapi.TitleAdded) bool { return e.External.Tmdb == migratedTmdb })
 		if len(added) != 1 || added[0].Origin != domain.OriginMigration {
 			return append(problems, fmt.Sprintf("TitleAdded = %+v, want one MIGRATION", added))
 		}
-		imported := published(s.harness, libraryapi.TypeFileImported, func(e libraryapi.FileImported) bool { return e.Title == added[0].Title })
+		imported := s.published(func(e libraryapi.FileImported) bool { return e.Title == added[0].Title })
 		if len(imported) != 1 || imported[0].Origin != domain.OriginMigration || imported[0].Path != video || imported[0].Download != nil {
 			return append(problems, fmt.Sprintf("FileImported = %+v, want %s linked as MIGRATION", imported, filepath.Base(video)))
 		}
 		file := imported[0].MediaFile
-		if searches := s.outbox(acquisitionapi.TypeSearchStarted); len(searches) != 0 {
+		if searches := s.Events[acquisitionapi.SearchStarted](); len(searches) != 0 {
 			problems = append(problems, fmt.Sprintf("searches started: %v, want none", searches))
 		}
-		met := published(s.harness, acquisitionapi.TypeCutoffMet, func(e acquisitionapi.CutoffMet) bool { return e.File == file })
+		met := s.published(func(e acquisitionapi.CutoffMet) bool { return e.File == file })
 		if len(met) != 1 || met[0].Origin != domain.OriginMigration {
 			problems = append(problems, fmt.Sprintf("CutoffMet = %+v, want one MIGRATION", met))
 		}
-		queued := published(s.harness, transcodeapi.TypeJobQueued, func(e transcodeapi.JobQueued) bool { return e.MediaFile == file })
+		queued := s.published(func(e transcodeapi.JobQueued) bool { return e.MediaFile == file })
 		if len(queued) != 1 || queued[0].Origin != domain.OriginMigration {
 			problems = append(problems, fmt.Sprintf("JobQueued = %+v, want one MIGRATION transcode", queued))
 		}
-		if backlog := getJSON[transcode.BacklogResponse](s.harness, transcodeBacklogPath); backlog.Backlog != 1 {
+		if backlog := s.admin.Get[transcode.BacklogResponse](transcodeBacklogPath, nil); backlog.Backlog != 1 {
 			problems = append(problems, fmt.Sprintf("backlog = %+v, want the migrated file queued", backlog))
 		}
 		return problems
 	}
-	settles(t, "the migrated movie", migrated)
+	s.settles("the migrated movie", migrated)
 
-	s.redeliverAll()
-	settles(t, "the migrated movie after redelivery", migrated)
+	s.repeat[migrate.RunMigration]()
+	s.settles("the migrated movie after its jobs ran again", migrated)
 }

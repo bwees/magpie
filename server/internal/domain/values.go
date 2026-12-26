@@ -1,11 +1,15 @@
 package domain
 
+import "time"
+
 type MediaKind string
 
 const (
 	MediaKindMovie  MediaKind = "MOVIE"
 	MediaKindSeries MediaKind = "SERIES"
 )
+
+func (MediaKind) Values() []MediaKind { return []MediaKind{MediaKindMovie, MediaKindSeries} }
 
 type ExternalIDs struct {
 	Tmdb TmdbID  `json:"tmdb"`
@@ -42,3 +46,9 @@ const (
 	OriginMigration   Origin = "MIGRATION"
 	OriginDownload    Origin = "DOWNLOAD"
 )
+
+// Duration is a time.Duration that JSON has as its number of nanoseconds. encoding/json/v2, which sends the live
+// events, refuses a plain time.Duration.
+type Duration time.Duration
+
+func (d Duration) Std() time.Duration { return time.Duration(d) }

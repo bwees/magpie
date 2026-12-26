@@ -13,7 +13,7 @@ const RegexPatternPrefix = "regex:"
 
 const caseInsensitive = "(?i)"
 
-var ErrInvalidPattern = errors.New("acquisition: invalid blocked-file pattern")
+var ErrInvalidPattern = errors.New("invalid blocked-file pattern")
 
 // DefaultBlockedPatterns are the Blocked file patterns a new install starts with.
 var DefaultBlockedPatterns = []string{

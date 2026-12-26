@@ -2,8 +2,6 @@ package migrate_test
 
 import (
 	"context"
-	"encoding/json"
-	"sync"
 	"testing"
 	"time"
 
@@ -12,13 +10,10 @@ import (
 	catalogtest "magpie/internal/catalog/api/contracttest"
 	"magpie/internal/domain"
 	librarytest "magpie/internal/library/api/contracttest"
-	"magpie/internal/platform/bus"
+	"magpie/internal/platform/apptest"
 	"magpie/internal/platform/db"
-	"magpie/internal/platform/db/dbtest"
 	"magpie/internal/platform/migrate"
 	"magpie/internal/platform/migrate/fakes"
-
-	"github.com/mikestefanello/backlite"
 )
 
 const (
@@ -58,38 +53,13 @@ const (
 
 var addedAt = time.Date(2023, 1, 2, 0, 0, 0, 0, time.UTC)
 
-// queued stands in for backlite: tasks wait until run processes them.
-type queued struct {
-	mu    sync.Mutex
-	tasks []backlite.Task
-}
-
-func (q *queued) Enqueue(_ context.Context, task backlite.Task) error {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	q.tasks = append(q.tasks, task)
-	return nil
-}
-
-func (q *queued) EnqueueTx(ctx context.Context, task backlite.Task) error {
-	return db.AfterCommit(ctx, func() { _ = q.Enqueue(db.Tx(ctx).Statement.Context, task) })
-}
-
-func (q *queued) take() []backlite.Task {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	tasks := q.tasks
-	q.tasks = nil
-	return tasks
-}
-
 type harness struct {
 	t           *testing.T
+	app         *apptest.App
 	service     *migrate.Service
 	arr         *fakes.Arr
 	tmdb        *fakes.TMDB
 	disk        *fakes.Disk
-	jobs        *queued
 	catalog     *catalogtest.ImporterFake
 	acquisition *acquisitiontest.ImporterFake
 	library     *librarytest.ImporterFake
@@ -99,7 +69,7 @@ type harness struct {
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	h := &harness{
-		t: t, arr: fakes.NewArr(), tmdb: fakes.NewTMDB(), disk: fakes.NewDisk(), jobs: &queued{},
+		t: t, arr: fakes.NewArr(), tmdb: fakes.NewTMDB(), disk: fakes.NewDisk(),
 		catalog: catalogtest.NewImporterFake(catalogtest.ImporterWorld{
 			Movies: []domain.TmdbID{conclaveTmdb},
 			Series: []catalogtest.ImporterSeries{{Tmdb: blueyTmdb, Seasons: map[int]int{1: 2}}, {Tmdb: fireflyTmdb, Seasons: map[int]int{1: 4, 2: 4}}},
@@ -111,10 +81,9 @@ func newHarness(t *testing.T) *harness {
 		}),
 		activity: activitytest.NewImporterFake(),
 	}
-	h.service = migrate.NewService(migrate.Params{
-		DB: dbtest.Open(t), Bus: bus.New(), Jobs: h.jobs, Arr: h.arr, TMDB: h.tmdb, Disk: h.disk,
-		Importers: migrate.Importers{Catalog: h.catalog, Acquisition: h.acquisition, Library: h.library, Activity: h.activity},
-	})
+	h.app = apptest.New(t, []db.MigrationSet{}, migrate.NewService, migrate.NewController, apptest.Value(h.arr), apptest.Value(h.tmdb), apptest.Value(h.disk),
+		apptest.Value(migrate.Importers{Catalog: h.catalog, Acquisition: h.acquisition, Library: h.library, Activity: h.activity}))
+	h.service = h.app.Get[*migrate.Service]()
 	h.arr.Put(sonarrLibrary())
 	h.arr.Put(radarrLibrary())
 	h.putTMDB()
@@ -235,23 +204,10 @@ func (h *harness) putTMDB() {
 	h.tmdb.PutGroup(fireflyTmdb, migrate.TmdbGroup{ID: "firefly-tv", Name: "TV Order", Type: migrate.GroupTV, Seasons: []migrate.TmdbGroupSeason{{Order: 1}}})
 }
 
-// run processes queued tasks until none are left.
+// run waits for the dry run or the commit, which can fail.
 func (h *harness) run() {
 	h.t.Helper()
-	queue := migrate.NewQueue(h.service)
-	for {
-		tasks := h.jobs.take()
-		if len(tasks) == 0 {
-			return
-		}
-		for _, task := range tasks {
-			payload, err := json.Marshal(task)
-			if err != nil {
-				h.t.Fatal(err)
-			}
-			_ = queue.Process(context.Background(), payload)
-		}
-	}
+	h.app.GaveUp()
 }
 
 func (h *harness) state() migrate.Session {

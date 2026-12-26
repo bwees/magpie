@@ -31,8 +31,7 @@ func whisperHello(hostname string) agentproto.Hello {
 
 func (f *fixture) runAgentJob(file sourceFile, language domain.Language) {
 	f.t.Helper()
-	run := api.RunAgentJob{Kind: api.JobKindWhisper, MediaFile: file.ID, Language: language, Model: api.WhisperModelLargeV3Turbo}
-	f.handle(newRunAgentJobHandler(f.jobs), run)
+	f.deliver(api.RunAgentJob{Kind: api.JobKindWhisper, MediaFile: file.ID, Language: language, Model: api.WhisperModelLargeV3Turbo})
 }
 
 // Seed 25.
@@ -48,10 +47,9 @@ func TestWhisperJobRunsOnlyOnAWhisperDeviceAndCompletes(t *testing.T) {
 		t.Fatalf("spec = %+v, want a Whisper job uploading an SRT", spec)
 	}
 	f.uploadAndReport(whisper, spec, []byte(whisperSubtitle))
-	f.runVerify()
 
 	staged := f.job(spec.Job).StagingPath
-	completed := decodeEvents[api.WhisperCompleted](t, f.published(api.TypeWhisperCompleted))
+	completed := f.published[api.WhisperCompleted]()
 	want := api.WhisperCompleted{Job: spec.Job, MediaFile: file.ID, Language: english, StagedPath: staged}
 	if len(completed) != 1 || completed[0] != want {
 		t.Fatalf("WhisperCompleted = %+v, want %+v", completed, want)
@@ -71,17 +69,14 @@ func TestEmptyWhisperSubtitleFailsTheJob(t *testing.T) {
 	f.uploadAndReport(whisper, spec, []byte("\n"))
 	staged := f.job(spec.Job).StagingPath
 
-	f.runVerify()
-
-	failed := decodeEvents[api.JobFailed](t, f.published(api.TypeJobFailed))
+	failed := f.published[api.JobFailed]()
 	want := api.JobFailed{Job: spec.Job, Kind: api.JobKindWhisper, MediaFile: file.ID, Reason: ReasonNoCues, Final: true, Language: english}
 	if len(failed) != 1 || failed[0] != want {
 		t.Fatalf("JobFailed = %+v, want %+v", failed, want)
 	}
-	if n := len(f.published(api.TypeWhisperCompleted)); n != 0 {
+	if n := len(f.published[api.WhisperCompleted]()); n != 0 {
 		t.Errorf("WhisperCompleted published %d times, want none", n)
 	}
-	f.lifetime.Wait()
 	if job := f.job(spec.Job); job.State != api.StateFailed || exists(staged) {
 		t.Fatalf("job = %s, staged kept = %v; want FAILED and the upload removed", job.State, exists(staged))
 	}
@@ -91,7 +86,7 @@ func TestEmptyWhisperSubtitleFailsTheJob(t *testing.T) {
 func TestWhisperOffsetIsTheAudioStartAfterTheVideo(t *testing.T) {
 	f := newFixture(t)
 	info := h264Movie(0)
-	info.Streams[englishAudio].StartTime = audioLateBy
+	info.Streams[englishAudio].StartTime = domain.Duration(audioLateBy)
 	file := f.addFile(info)
 	f.runAgentJob(file, english)
 	whisper, _ := f.connect(whisperHello("whisper-box"))
@@ -119,7 +114,7 @@ func TestWhisperJobIsOfferedAheadOfAnEarlierTranscode(t *testing.T) {
 	f := newFixture(t)
 	movie := f.addFile(h264Movie(0))
 	f.cutoff(movie, domain.OriginDownload)
-	f.clock.Advance(time.Minute)
+	f.app.Advance(time.Minute)
 	f.runAgentJob(movie, english)
 	hello := capableHello("both")
 	hello.Devices[0].Capabilities = append(hello.Devices[0].Capabilities, agentproto.CapabilityResult{Capability: agentproto.CapWhisperVulkan, OK: true})
@@ -140,7 +135,7 @@ func TestRepeatedRunAgentJobQueuesOneJob(t *testing.T) {
 	if job.Kind != api.JobKindWhisper || job.Language != english || job.WhisperModel != api.WhisperModelLargeV3Turbo || job.Priority != priorityWhisper {
 		t.Fatalf("job = %+v", job)
 	}
-	queued := decodeEvents[api.JobQueued](t, f.published(api.TypeJobQueued))
+	queued := f.published[api.JobQueued]()
 	if len(queued) != 1 || queued[0].Kind != api.JobKindWhisper {
 		t.Fatalf("JobQueued = %+v, want one Whisper job", queued)
 	}
@@ -156,12 +151,12 @@ func TestCancelledTranscodeJobPublishesJobCancelled(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cancelled := decodeEvents[api.JobCancelled](t, f.published(api.TypeJobCancelled))
+	cancelled := f.published[api.JobCancelled]()
 	want := api.JobCancelled{Job: job.ID, MediaFile: file.ID, Reason: ReasonCancelled}
 	if len(cancelled) != 1 || cancelled[0] != want {
 		t.Fatalf("JobCancelled = %+v, want %+v", cancelled, want)
 	}
-	if failed := f.published(api.TypeJobFailed); len(failed) != 0 {
+	if failed := f.published[api.JobFailed](); len(failed) != 0 {
 		t.Fatalf("JobFailed = %+v, want none for a transcode", failed)
 	}
 }
@@ -176,7 +171,7 @@ func TestCancelledWhisperJobRepliesWithAFinalJobFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	failed := decodeEvents[api.JobFailed](t, f.published(api.TypeJobFailed))
+	failed := f.published[api.JobFailed]()
 	want := api.JobFailed{Job: job.ID, Kind: api.JobKindWhisper, MediaFile: file.ID, Reason: ReasonCancelled, Final: true, Language: english}
 	if len(failed) != 1 || failed[0] != want {
 		t.Fatalf("JobFailed = %+v, want %+v", failed, want)

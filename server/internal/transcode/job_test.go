@@ -2,7 +2,6 @@ package transcode
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"slices"
 	"strconv"
@@ -13,23 +12,10 @@ import (
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/bus"
+	"magpie/internal/platform/apptest"
 	"magpie/internal/transcode/api"
 	"magpie/internal/transcode/api/agentproto"
 )
-
-func decodeEvents[T any](t *testing.T, payloads []string) []T {
-	t.Helper()
-	events := make([]T, 0, len(payloads))
-	for _, raw := range payloads {
-		var e T
-		if err := json.Unmarshal([]byte(raw), &e); err != nil {
-			t.Fatal(err)
-		}
-		events = append(events, e)
-	}
-	return events
-}
 
 // Seed 1.
 func TestCutoffQueuesATranscodeCappedAtTheResolutionsRate(t *testing.T) {
@@ -50,6 +36,18 @@ func TestCutoffQueuesATranscodeCappedAtTheResolutionsRate(t *testing.T) {
 	}
 }
 
+func TestTheLoopOffersAJobAsSoonAsItIsQueued(t *testing.T) {
+	f := startFixture(t, apptest.New, NewController, NewLoop)
+	a, _ := f.connect(capableHello("gpu-a"))
+	file := f.addFile(h264Movie(0))
+
+	f.cutoff(file, domain.OriginDownload)
+
+	if offer := decodeBody[agentproto.JobOffer](t, a.expect(agentproto.TypeJobOffer)); offer.Spec.Job != f.onlyJob(file).ID {
+		t.Fatalf("offer = %+v, want the job of the file", offer.Spec)
+	}
+}
+
 // Seed 2.
 func TestCutoffSkipsAFileAlreadyInTheTargetCodecUnderItsCap(t *testing.T) {
 	f := newFixture(t)
@@ -59,18 +57,18 @@ func TestCutoffSkipsAFileAlreadyInTheTargetCodecUnderItsCap(t *testing.T) {
 
 	f.cutoff(file, domain.OriginDownload)
 
-	skipped := decodeEvents[api.TranscodeSkipped](t, f.published(api.TypeTranscodeSkipped))
+	skipped := f.published[api.TranscodeSkipped]()
 	if len(skipped) != 1 || skipped[0].Reason != api.SkipAlreadyTarget {
 		t.Fatalf("skips = %+v, want ALREADY_TARGET", skipped)
 	}
 	f.cutoff(file, domain.OriginDownload)
-	if n := len(f.published(api.TypeTranscodeSkipped)); n != 1 {
+	if n := len(f.published[api.TranscodeSkipped]()); n != 1 {
 		t.Fatalf("skipped %d times, want once under one policy", n)
 	}
 }
 
 // Seed 7.
-func TestRedeliveredCutoffMetQueuesOneJob(t *testing.T) {
+func TestARepeatedCutoffMetQueuesOneJob(t *testing.T) {
 	f := newFixture(t)
 	file := f.addFile(h264Movie(0))
 
@@ -78,7 +76,7 @@ func TestRedeliveredCutoffMetQueuesOneJob(t *testing.T) {
 	f.cutoff(file, domain.OriginDownload)
 
 	f.onlyJob(file)
-	if n := len(f.published(api.TypeJobQueued)); n != 1 {
+	if n := len(f.published[api.JobQueued]()); n != 1 {
 		t.Fatalf("JobQueued published %d times, want once", n)
 	}
 }
@@ -91,18 +89,18 @@ func TestLifecycleEventsAcrossALeaseExpiry(t *testing.T) {
 	a, _ := f.connect(capableHello("gpu-a"))
 
 	spec := f.lease(a)
-	f.clock.Advance(DefaultTimings.LeaseTTL + time.Second)
+	f.app.Advance(DefaultTimings.LeaseTTL + time.Second)
 	f.schedule()
 	f.inState(spec.Job, api.StateQueued)
 	_ = a.conn.CloseNow()
 	b, _ := f.connect(capableHello("gpu-b"))
 	f.lease(b)
 
-	queued := decodeEvents[api.JobQueued](t, f.published(api.TypeJobQueued))
+	queued := f.published[api.JobQueued]()
 	if len(queued) != 1 || queued[0].Origin != domain.OriginLibraryScan || queued[0].Title != file.Title {
 		t.Fatalf("JobQueued = %+v, want one with origin LIBRARY_SCAN", queued)
 	}
-	started := decodeEvents[api.JobStarted](t, f.published(api.TypeJobStarted))
+	started := f.published[api.JobStarted]()
 	want := []api.JobStarted{
 		{Job: spec.Job, Kind: api.JobKindTranscode, MediaFile: file.ID, Agent: a.id, Attempt: 1},
 		{Job: spec.Job, Kind: api.JobKindTranscode, MediaFile: file.ID, Agent: b.id, Attempt: 2},
@@ -121,23 +119,23 @@ func TestLeaseExpiryRequeuesAwayFromTheAgentForTwoMinutes(t *testing.T) {
 	spec := f.lease(a)
 	f.beat(a, spec.Job, agentproto.StageEncoding, 0.5)
 
-	f.clock.Advance(DefaultTimings.LeaseTTL + time.Second)
+	f.app.Advance(DefaultTimings.LeaseTTL + time.Second)
 	f.schedule()
 
 	job := f.inState(spec.Job, api.StateQueued)
 	if job.Attempt != 2 || job.AgentID != nil {
 		t.Fatalf("job = %+v, want attempt 2 and no agent", job)
 	}
-	failed := decodeEvents[api.JobFailed](t, f.published(api.TypeJobFailed))
+	failed := f.published[api.JobFailed]()
 	if len(failed) != 1 || failed[0].Final {
 		t.Fatalf("JobFailed = %+v, want one that isn't final", failed)
 	}
-	f.clock.Advance(DefaultTimings.AvoidAgent - 2*time.Second)
+	f.app.Advance(DefaultTimings.AvoidAgent - 2*time.Second)
 	f.schedule()
 	if job := f.job(spec.Job); job.State != api.StateQueued {
 		t.Fatalf("job = %s, want it kept from agent A for 2 minutes", job.State)
 	}
-	f.clock.Advance(2 * time.Second)
+	f.app.Advance(2 * time.Second)
 	if offer := f.offered(a); offer.Spec.Job != spec.Job {
 		t.Fatalf("offer = %s, want %s once the 2 minutes passed", offer.Spec.Job, spec.Job)
 	}
@@ -153,14 +151,18 @@ func (f *fixture) setPrefetch(id domain.JobID, prefetch bool) {
 	}
 }
 
-func nextProgress(t *testing.T, progressed <-chan api.JobProgressed) api.JobProgressed {
-	t.Helper()
-	select {
-	case p := <-progressed:
-		return p
-	case <-time.After(5 * time.Second):
-		t.Fatal("no JobProgressed")
-		return api.JobProgressed{}
+// progress waits for the nth JobProgressed, which the server publishes after the commit.
+func (f *fixture) progress(n int) api.JobProgressed {
+	f.t.Helper()
+	deadline := time.Now().Add(eventuallyWithin)
+	for {
+		if events := f.published[api.JobProgressed](); len(events) >= n {
+			return events[n-1]
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatalf("no JobProgressed number %d", n)
+		}
+		time.Sleep(eventuallyEvery)
 	}
 }
 
@@ -170,22 +172,15 @@ func TestProgressSaysWhetherTheJobStillWaitsAsAPrefetch(t *testing.T) {
 	f.cutoff(file, domain.OriginDownload)
 	a, _ := f.connect(capableHello("gpu-a"))
 	spec := f.lease(a)
-	progressed := make(chan api.JobProgressed, 8)
-	t.Cleanup(f.bus.Subscribe(func(ev bus.Event) {
-		if p, ok := ev.Payload.(api.JobProgressed); ok {
-			progressed <- p
-		}
-	}))
-
 	f.setPrefetch(spec.Job, true)
 	f.beat(a, spec.Job, agentproto.StageFetching, 0.5)
-	if p := nextProgress(t, progressed); !p.Prefetched {
+	if p := f.progress(1); !p.Prefetched {
 		t.Errorf("progress = %+v, want prefetched while it waits for a slot", p)
 	}
 
 	f.setPrefetch(spec.Job, false)
 	f.beat(a, spec.Job, agentproto.StageEncoding, 0.1)
-	if p := nextProgress(t, progressed); p.Prefetched {
+	if p := f.progress(2); p.Prefetched {
 		t.Errorf("progress = %+v, want not prefetched once started", p)
 	}
 }
@@ -199,7 +194,7 @@ func TestHeartbeatsKeepAnUploadsLeaseAlive(t *testing.T) {
 	spec := f.lease(a)
 
 	for beat := range 5 * time.Minute / DefaultTimings.HeartbeatEvery {
-		f.clock.Advance(DefaultTimings.HeartbeatEvery)
+		f.app.Advance(DefaultTimings.HeartbeatEvery)
 		f.beat(a, spec.Job, agentproto.StageUploading, float64(beat)/100)
 		f.schedule()
 	}
@@ -218,7 +213,7 @@ func TestAnAgentCheckingItsOutputKeepsTheJob(t *testing.T) {
 	f.beat(a, spec.Job, agentproto.StageEncoding, 1)
 
 	for beat := range 5 * time.Minute / DefaultTimings.HeartbeatEvery {
-		f.clock.Advance(DefaultTimings.HeartbeatEvery)
+		f.app.Advance(DefaultTimings.HeartbeatEvery)
 		f.beat(a, spec.Job, agentproto.StageChecking, float64(beat)/100)
 		f.schedule()
 	}
@@ -242,7 +237,7 @@ func TestRestartedAgentResumesItsJob(t *testing.T) {
 	f.beat(a, spec.Job, agentproto.StageFetching, float64(have)/float64(len(file.content)))
 
 	_ = a.conn.CloseNow()
-	f.clock.Advance(DefaultTimings.LeaseTTL + time.Second)
+	f.app.Advance(DefaultTimings.LeaseTTL + time.Second)
 	f.schedule()
 	f.inState(spec.Job, api.StateQueued)
 	hello.ResumableJobs = []agentproto.ResumableJob{{Job: spec.Job, SourceETag: spec.Source.ETag, BytesHave: have}}
@@ -294,17 +289,14 @@ func TestSourceChangedBeforeTheSwapFailsVerification(t *testing.T) {
 	f.cutoff(file, domain.OriginDownload)
 	a, _ := f.connect(capableHello("gpu-a"))
 	spec := f.lease(a)
-	output := []byte("hevc output")
-	f.uploadAndReport(a, spec, output)
-	f.prober.set(f.job(spec.Job).StagingPath, hevcOutput())
-
 	f.replaceSource(file)
-	f.runVerify()
+
+	f.uploadAndReport(a, spec, []byte("hevc output"))
 
 	if job := f.job(spec.Job); job.State != api.StateFailed || job.Error != ReasonSourceChanged {
 		t.Fatalf("job = %s %q, want FAILED SOURCE_CHANGED", job.State, job.Error)
 	}
-	if n := len(f.published(api.TypeTranscodeVerified)); n != 0 {
+	if n := len(f.published[api.TranscodeVerified]()); n != 0 {
 		t.Fatalf("TranscodeVerified published %d times, want none", n)
 	}
 }
@@ -319,11 +311,8 @@ func TestVerifiedUploadPublishesTranscodeVerified(t *testing.T) {
 	output := []byte("hevc output")
 	f.uploadAndReport(a, spec, output)
 	staged := f.job(spec.Job).StagingPath
-	f.prober.set(staged, hevcOutput())
 
-	f.runVerify()
-
-	verified := decodeEvents[api.TranscodeVerified](t, f.published(api.TypeTranscodeVerified))
+	verified := f.published[api.TranscodeVerified]()
 	if len(verified) != 1 {
 		t.Fatalf("TranscodeVerified = %+v, want one", verified)
 	}
@@ -346,11 +335,8 @@ func TestASourceFFprobeCantReadFailsTheAttempt(t *testing.T) {
 	f.cutoff(file, domain.OriginDownload)
 	a, _ := f.connect(capableHello("gpu-a"))
 	spec := f.lease(a)
-	f.uploadAndReport(a, spec, []byte("hevc output"))
-	f.prober.set(f.job(spec.Job).StagingPath, hevcOutput())
 	f.prober.forget(file.Path)
-
-	f.runVerify()
+	f.uploadAndReport(a, spec, []byte("hevc output"))
 
 	if job := f.job(spec.Job); job.State != api.StateQueued || !strings.HasPrefix(job.Error, "ffprobe can't read the source") {
 		t.Fatalf("job = %s %q, want QUEUED for a retry", job.State, job.Error)
@@ -362,16 +348,14 @@ func TestASourceFFprobeCantReadFailsTheAttempt(t *testing.T) {
 func TestVerifyComparesTheVideoEnds(t *testing.T) {
 	f := newFixture(t)
 	info := h264Movie(0)
-	info.Duration = movieLength + 6*time.Second
+	info.Duration = domain.Duration(movieLength + 6*time.Second)
 	file := f.addFile(info)
 	f.cutoff(file, domain.OriginDownload)
 	a, _ := f.connect(capableHello("gpu-a"))
 	spec := f.lease(a)
-	f.uploadAndReport(a, spec, []byte("hevc output"))
 	f.prober.set(f.job(spec.Job).StagingPath, hevcOutput())
 	f.prober.videoEnds[file.Path] = movieLength
-
-	f.runVerify()
+	f.uploadAndReport(a, spec, []byte("hevc output"))
 
 	if job := f.job(spec.Job); job.State != api.StateVerified {
 		t.Fatalf("job = %s %q, want VERIFIED", job.State, job.Error)
@@ -421,6 +405,19 @@ func TestOffsetMismatchAnswersTheCommittedOffset(t *testing.T) {
 	}
 }
 
+// An agent answers a 422 with a new upload from offset 0, which does not help here.
+func TestABodyPastTheUploadLengthIsABadRequest(t *testing.T) {
+	f := newFixture(t)
+	file := f.addFile(h264Movie(0))
+	f.cutoff(file, domain.OriginDownload)
+	a, _ := f.connect(capableHello("gpu-a"))
+	spec := f.lease(a)
+
+	if resp := f.put(a.id, spec.Job, 0, []byte("hevc output"), []byte("hevc"), false); resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("PUT = %d, want 400", resp.StatusCode)
+	}
+}
+
 // Seed 18.
 func TestAgentVerificationFailureFailsTheJobWithoutAnUpload(t *testing.T) {
 	f := newFixture(t)
@@ -436,7 +433,7 @@ func TestAgentVerificationFailureFailsTheJobWithoutAnUpload(t *testing.T) {
 	if job := f.inState(spec.Job, api.StateFailed); job.Error != ReasonCopiedStreams {
 		t.Fatalf("job error = %q, want %q", job.Error, ReasonCopiedStreams)
 	}
-	if exists(f.job(spec.Job).StagingPath) || len(f.published(api.TypeTranscodeVerified)) != 0 {
+	if exists(f.job(spec.Job).StagingPath) || len(f.published[api.TranscodeVerified]()) != 0 {
 		t.Fatal("an output was staged or verified")
 	}
 }
@@ -481,10 +478,10 @@ func TestThreeFailedAttemptsFailTheJobUntilARetry(t *testing.T) {
 		f.inState(job, api.StateLeased)
 		holder.send(agentproto.TypeJobResult, agentproto.JobResult{Job: job, Outcome: agentproto.OutcomeFailed, Error: "encoder crashed"})
 		f.eventually(job, "the attempt to end", func(r jobRow) bool { return r.State == api.StateFailed || r.Attempt == attempt+1 })
-		f.clock.Advance(retryBackoff[len(retryBackoff)-1])
+		f.app.Advance(retryBackoff[len(retryBackoff)-1])
 	}
 
-	failed := decodeEvents[api.JobFailed](t, f.published(api.TypeJobFailed))
+	failed := f.published[api.JobFailed]()
 	if len(failed) != MaxAttempts || !failed[MaxAttempts-1].Final || failed[0].Final {
 		t.Fatalf("JobFailed = %+v, want %d with only the last final", failed, MaxAttempts)
 	}
@@ -552,7 +549,7 @@ func TestDeletedFileCancelsItsJobOnTheAgent(t *testing.T) {
 			}
 			staged := f.job(spec.Job).StagingPath
 
-			f.handle(newFileDeletedHandler(f.jobs), libraryapi.FileDeleted{MediaFile: file.ID, Title: file.Title, Path: file.Path, Reason: reason})
+			f.deliver(libraryapi.FileDeleted{MediaFile: file.ID, Title: file.Title, Path: file.Path, Reason: reason})
 
 			if cancel := decodeBody[agentproto.Cancel](t, a.expect(agentproto.TypeCancel)); cancel.Job != spec.Job {
 				t.Fatalf("cancel = %+v, want job %s", cancel, spec.Job)
@@ -572,7 +569,7 @@ func TestRemovedTitleCancelsItsJobs(t *testing.T) {
 	file := f.addFile(h264Movie(0))
 	f.cutoff(file, domain.OriginDownload)
 
-	f.handle(newTitleRemovedHandler(f.jobs), catalogapi.TitleRemoved{Title: file.Title})
+	f.deliver(catalogapi.TitleRemoved{Title: file.Title})
 
 	if job := f.onlyJob(file); job.State != api.StateCancelled || job.Error != ReasonTitleRemoved {
 		t.Fatalf("job = %s %q, want CANCELLED", job.State, job.Error)
@@ -587,8 +584,6 @@ func (f *fixture) verified() (sourceFile, agentproto.JobSpec, *testAgent) {
 	a, _ := f.connect(capableHello("gpu-a"))
 	spec := f.lease(a)
 	f.uploadAndReport(a, spec, []byte("hevc output"))
-	f.prober.set(f.job(spec.Job).StagingPath, hevcOutput())
-	f.runVerify()
 	f.inState(spec.Job, api.StateVerified)
 	return file, spec, a
 }
@@ -599,9 +594,9 @@ func TestFileTranscodedTwiceSwapsOnce(t *testing.T) {
 	file, spec, _ := f.verified()
 	transcoded := libraryapi.FileTranscoded{MediaFile: file.ID, Path: file.Path, OldSize: file.Size, NewSize: 1}
 
-	f.handle(newFileTranscodedHandler(f.jobs), transcoded)
+	f.deliver(transcoded)
 	finished := f.job(spec.Job).FinishedAt
-	f.handle(newFileTranscodedHandler(f.jobs), transcoded)
+	f.deliver(transcoded)
 
 	if job := f.job(spec.Job); job.State != api.StateSwapped || !job.FinishedAt.Equal(*finished) {
 		t.Fatalf("job = %+v, want SWAPPED once", job)
@@ -615,7 +610,7 @@ func TestSwapRejectedFailsOrRetriesByReason(t *testing.T) {
 		file, spec, _ := f.verified()
 		staged := f.job(spec.Job).StagingPath
 
-		f.handle(newSwapRejectedHandler(f.jobs), libraryapi.TranscodeSwapRejected{Job: spec.Job, MediaFile: file.ID, Reason: libraryapi.SwapSourceChanged})
+		f.deliver(libraryapi.TranscodeSwapRejected{Job: spec.Job, MediaFile: file.ID, Reason: libraryapi.SwapSourceChanged})
 
 		if job := f.job(spec.Job); job.State != api.StateFailed {
 			t.Fatalf("job = %s, want FAILED", job.State)
@@ -628,7 +623,7 @@ func TestSwapRejectedFailsOrRetriesByReason(t *testing.T) {
 		f := newFixture(t)
 		file, spec, _ := f.verified()
 
-		f.handle(newSwapRejectedHandler(f.jobs), libraryapi.TranscodeSwapRejected{Job: spec.Job, MediaFile: file.ID, Reason: libraryapi.SwapHashMismatch})
+		f.deliver(libraryapi.TranscodeSwapRejected{Job: spec.Job, MediaFile: file.ID, Reason: libraryapi.SwapHashMismatch})
 
 		if job := f.job(spec.Job); job.State != api.StateQueued || job.Attempt != 2 || job.NotBefore == nil {
 			t.Fatalf("job = %+v, want QUEUED attempt 2 after a backoff", job)
@@ -678,7 +673,7 @@ func TestRetryGoesToAnotherAgent(t *testing.T) {
 	f.inState(spec.Job, api.StateQueued)
 	b, _ := f.connect(capableHello("gpu-b"))
 
-	f.clock.Advance(retryBackoff[0])
+	f.app.Advance(retryBackoff[0])
 	f.schedule()
 
 	if job := f.job(spec.Job); job.State != api.StateOffered || *job.AgentID != b.id {
@@ -717,7 +712,7 @@ func TestAnAgentFailingAJobTwiceIsExcludedFromIt(t *testing.T) {
 		spec := f.lease(a)
 		a.send(agentproto.TypeJobResult, agentproto.JobResult{Job: spec.Job, Outcome: agentproto.OutcomeFailed, Error: "encoder crashed"})
 		f.eventually(spec.Job, "requeued", func(r jobRow) bool { return r.State == api.StateQueued })
-		f.clock.Advance(retryBackoff[len(retryBackoff)-1])
+		f.app.Advance(retryBackoff[len(retryBackoff)-1])
 	}
 
 	excluded, err := f.onlyJob(file).excluded()
@@ -734,10 +729,10 @@ func TestLostLeasesDontExcludeTheAgent(t *testing.T) {
 
 	for range failuresBeforeExclusion {
 		spec := f.lease(a)
-		f.clock.Advance(DefaultTimings.LeaseTTL + time.Second)
+		f.app.Advance(DefaultTimings.LeaseTTL + time.Second)
 		f.schedule()
 		f.inState(spec.Job, api.StateQueued)
-		f.clock.Advance(DefaultTimings.AvoidAgent + time.Second)
+		f.app.Advance(DefaultTimings.AvoidAgent + time.Second)
 	}
 
 	if excluded, _ := f.onlyJob(file).excluded(); slices.Contains(excluded, a.id) {
@@ -752,7 +747,7 @@ func TestOfferTimeoutRequeuesWithoutAnAttempt(t *testing.T) {
 	a, _ := f.connect(capableHello("gpu-a"))
 	spec := f.offered(a).Spec
 
-	f.clock.Advance(DefaultTimings.OfferTimeout + time.Second)
+	f.app.Advance(DefaultTimings.OfferTimeout + time.Second)
 	if err := f.jobs.expireOffers(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -805,12 +800,12 @@ func TestNotWorthItRecordsASkip(t *testing.T) {
 	a.send(agentproto.TypeJobResult, agentproto.JobResult{Job: spec.Job, Outcome: agentproto.OutcomeNotWorthIt, Error: "9% smaller"})
 
 	f.inState(spec.Job, api.StateNotWorthIt)
-	skipped := decodeEvents[api.TranscodeSkipped](t, f.published(api.TypeTranscodeSkipped))
+	skipped := f.published[api.TranscodeSkipped]()
 	if len(skipped) != 1 || skipped[0].Reason != api.SkipNotWorthIt {
 		t.Fatalf("skips = %+v, want NOT_WORTH_IT", skipped)
 	}
 	f.cutoff(file, domain.OriginDownload)
-	if n := len(f.published(api.TypeJobQueued)); n != 1 {
+	if n := len(f.published[api.JobQueued]()); n != 1 {
 		t.Fatalf("JobQueued %d times, want no new job under the same policy", n)
 	}
 }

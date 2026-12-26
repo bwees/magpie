@@ -4,13 +4,14 @@ package api
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"magpie/internal/domain"
+
+	"github.com/bwees/gusset/apperr"
 )
 
-var ErrNotFound = errors.New("library: not found")
+var ErrNotFound = apperr.ErrNotFound
 
 // Reader is read-only and backed by Library's repository. It never touches the disk or Jellyfin.
 type Reader interface {
@@ -74,6 +75,10 @@ const (
 	StreamSubtitle StreamKind = "SUBTITLE"
 )
 
+func (StreamKind) Values() []StreamKind {
+	return []StreamKind{StreamVideo, StreamAudio, StreamSubtitle}
+}
+
 type HDRFormat string
 
 const (
@@ -84,15 +89,19 @@ const (
 	HDRHLG         HDRFormat = "HLG"
 )
 
+func (HDRFormat) Values() []HDRFormat {
+	return []HDRFormat{HDRNone, HDR10, HDR10Plus, HDRDolbyVision, HDRHLG}
+}
+
 // MediaInfo is what ffprobe reported for a file.
 type MediaInfo struct {
-	Container   string        `json:"container"`
-	Duration    time.Duration `json:"duration"`
-	BitrateKbps int           `json:"bitrateKbps"`
-	Width       int           `json:"width"`
-	Height      int           `json:"height"`
-	HDR         HDRFormat     `json:"hdr"`
-	Streams     []Stream      `json:"streams"`
+	Container   string          `json:"container"`
+	Duration    domain.Duration `json:"duration"`
+	BitrateKbps int             `json:"bitrateKbps"`
+	Width       int             `json:"width"`
+	Height      int             `json:"height"`
+	HDR         HDRFormat       `json:"hdr"`
+	Streams     []Stream        `json:"streams"`
 }
 
 type Stream struct {
@@ -107,5 +116,5 @@ type Stream struct {
 	BitDepth    int             `json:"bitDepth"`
 	BitrateKbps int             `json:"bitrateKbps"`
 	// StartTime is ffprobe's start_time. Audio that starts after the video shifts Whisper's cues.
-	StartTime time.Duration `json:"startTime"`
+	StartTime domain.Duration `json:"startTime"`
 }

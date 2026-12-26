@@ -1,4 +1,4 @@
-import { apiErrorMessage, apiProblemInstance, apiProblemType, type IssueResponse } from '$lib/sdk';
+import type { ImportResponse, IssueResponse } from '$lib/sdk';
 import { NEEDS_YOU_ANCHOR } from '$lib/activity/activity-links';
 import { Route } from '$lib/navigation/nav';
 
@@ -88,24 +88,23 @@ export function issuePath(id: string): string {
 	return `${Route.REQUESTS}?${ISSUE_QUERY}=${id}`;
 }
 
-/** Problem types of the issue routes. Mirrors the Go controller constants. */
+/** Problem codes of the issue routes. Mirrors the Go controller constants. */
 export enum IssueProblem {
-	IMPORT_WAITING = 'urn:magpie:problem:import-waiting'
+	IMPORT_WAITING = 'import_waiting'
 }
 
-/** A download whose import waits for its files to be mapped, blocking a REGRAB. */
-export interface WaitingImport {
-	downloadId: string;
-	/** The server's sentence naming the release. */
-	message: string;
-}
-
-/** The waiting download a REGRAB was refused for, or undefined for any other error. */
-export function waitingImportOf(error: unknown): WaitingImport | undefined {
-	if (apiProblemType(error) !== IssueProblem.IMPORT_WAITING) return undefined;
-	const downloadId = apiProblemInstance(error)?.split('/').pop();
-	if (!downloadId) return undefined;
-	return { downloadId, message: apiErrorMessage(error) };
+/** The import whose files must be mapped before a REGRAB of the issue can go on. */
+export function waitingImportFor(
+	issue: Pick<IssueResponse, 'titleId' | 'episode'>,
+	imports: ImportResponse[]
+): ImportResponse | undefined {
+	return imports.find(
+		({ title, episodes }) =>
+			title === issue.titleId &&
+			(!issue.episode ||
+				episodes.length === 0 ||
+				episodes.some((episode) => episode.id === issue.episode?.id))
+	);
 }
 
 const EPISODE_NUMBER_WIDTH = 2;

@@ -1,5 +1,5 @@
 import { SvelteSet } from 'svelte/reactivity';
-import { getHistory, type HistoryEntryResponse, type ProjectionUpdated } from '$lib/sdk';
+import { getHistory, type HistoryEntryResponse } from '$lib/sdk';
 import { LiveEventType, PAGE_SIZE, Projection, type LiveEvents } from './activity-source';
 import { HistoryCategory } from './event-kinds';
 import type { HistoryQuery } from './history-query';
@@ -7,7 +7,7 @@ import { PagedFeed } from './paged-feed.svelte';
 import { groupDays, groupRuns, type LogDay, type Run } from './run-log';
 
 export interface HistoryRequest {
-	category?: string;
+	category?: Exclude<HistoryCategory, HistoryCategory.ALL>;
 	q?: string;
 	before?: string;
 }
@@ -76,7 +76,7 @@ export class HistoryPage {
 	connect(live: LiveEvents): () => void {
 		const stops = [
 			live.on(LiveEventType.PROJECTION_UPDATED, (message) => {
-				if ((message.data as ProjectionUpdated).projection === Projection.HISTORY) {
+				if (message.data.projection === Projection.HISTORY) {
 					void this.feed.refresh();
 				}
 			}),

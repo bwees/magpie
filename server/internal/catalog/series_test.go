@@ -12,7 +12,6 @@ import (
 	"magpie/internal/catalog/api"
 	"magpie/internal/catalog/fakes"
 	"magpie/internal/domain"
-	"magpie/internal/platform/jobs"
 	requestsapi "magpie/internal/requests/api"
 )
 
@@ -90,7 +89,6 @@ func addSeries(t *testing.T, h *harness, req requestsapi.RequestApproved, season
 	t.Helper()
 	putSeries(h, severanceSeries(seasons...), seasons...)
 	h.deliver(req)
-	h.runJobs()
 	title, err := h.repo.TitleByTmdb(context.Background(), domain.MediaKindSeries, severanceTmdb)
 	if err != nil {
 		t.Fatal(err)
@@ -204,7 +202,6 @@ func TestSeasonRequestForATrackedSeriesMonitorsThoseSeasonsAndKeepsTheProfile(t 
 
 	second := seriesRequest(profileQ, requestsapi.ScopeSeasons, 2)
 	h.deliver(second)
-	h.runJobs()
 
 	got, _ := h.repo.Title(context.Background(), title.ID)
 	if got.Profile != profileP {
@@ -231,21 +228,20 @@ func TestSeasonRequestForATrackedSeriesMonitorsThoseSeasonsAndKeepsTheProfile(t 
 	}
 }
 
-func TestSeriesRequestDeliveredTwiceAddsOneSeries(t *testing.T) {
+func TestSeriesRequestHandledTwiceAddsOneSeries(t *testing.T) {
 	h := newHarness(t)
 	req := seriesRequest(profileP, requestsapi.ScopeAllSeasons)
 	putSeries(h, severanceSeries(airedSeasons()...), airedSeasons()...)
 
 	h.deliver(req)
-	h.deliver(req)
-	h.runJobs()
+	h.app.Enqueue(catalog.AddTitle{Request: req})
 	h.deliver(req)
 
 	if added := events[api.TitleAdded](h); len(added) != 1 {
 		t.Errorf("TitleAdded published %d times", len(added))
 	}
 	if changed := events[api.MonitoringChanged](h); len(changed) != 0 {
-		t.Errorf("MonitoringChanged = %+v for a redelivered request", changed)
+		t.Errorf("MonitoringChanged = %+v for a repeated request", changed)
 	}
 }
 
@@ -253,7 +249,6 @@ func TestSeriesTmdbDoesNotKnowPublishesTitleAddFailed(t *testing.T) {
 	h := newHarness(t)
 
 	h.deliver(seriesRequest(profileP, requestsapi.ScopeAllSeasons))
-	h.runJobs()
 
 	failed := events[api.TitleAddFailed](h)
 	if len(failed) != 1 || failed[0].Reason != api.TitleAddFailedTmdbNotFound || failed[0].Kind != domain.MediaKindSeries {
@@ -270,9 +265,9 @@ func TestRefreshMonitorsANewSeasonWhenFutureSeasonsAreMonitored(t *testing.T) {
 	third := tmdbSeason(3, episodesPerSeas, startOfTest.Add(week))
 	seasons = append(seasons, third)
 	putSeries(h, severanceSeries(seasons...), seasons...)
-	h.clock.Advance(day)
-	h.tmdb.MarkChanged(domain.MediaKindSeries, severanceTmdb, h.clock.Now())
-	h.runTask(catalog.SeriesRefreshTask{Status: api.SeriesStatusContinuing})
+	h.app.Advance(day)
+	h.tmdb.MarkChanged(domain.MediaKindSeries, severanceTmdb, h.app.Now())
+	h.run(continuingSeriesRefresh)
 
 	if got := seasonMonitoring(h.view(title.ID)); !got[3] {
 		t.Errorf("season 3 not monitored: %v", got)
@@ -333,29 +328,39 @@ func TestRefreshAddsEpisodesThatInheritTheirSeasonsMonitoring(t *testing.T) {
 	}
 }
 
-func TestSeriesRefreshRunsContinuingDailyAndEndedWeekly(t *testing.T) {
+func TestSeriesRefreshReadsOnlyTheSeriesWithItsStatus(t *testing.T) {
 	h := newHarness(t)
 	addSeries(t, h, seriesRequest(profileP, requestsapi.ScopeAllSeasons), airedSeasons()...)
 	before := h.tmdb.Called(fakes.TMDBSeries)
-	h.clock.Advance(day)
-	h.tmdb.MarkChanged(domain.MediaKindSeries, severanceTmdb, h.clock.Now())
+	h.app.Advance(day)
+	h.tmdb.MarkChanged(domain.MediaKindSeries, severanceTmdb, h.app.Now())
 
-	h.runTask(catalog.SeriesRefreshTask{Status: api.SeriesStatusEnded})
+	h.run(endedSeriesRefresh)
 	if got := h.tmdb.Called(fakes.TMDBSeries) - before; got != 0 {
 		t.Errorf("the ended-series run refreshed a continuing series: %d calls", got)
 	}
-	h.runTask(catalog.SeriesRefreshTask{Status: api.SeriesStatusContinuing})
+	h.run(continuingSeriesRefresh)
 	if got := h.tmdb.Called(fakes.TMDBSeries) - before; got != 1 {
 		t.Errorf("the continuing-series run made %d Series calls, want 1", got)
 	}
+}
 
-	for status, every := range map[string]time.Duration{api.SeriesStatusContinuing: day, api.SeriesStatusEnded: week} {
-		next, err := nextRun(catalog.NewSeriesRefreshPeriodic(h.service, status))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if want := startOfTest.Add(every); !next.Equal(want) {
-			t.Errorf("%s next run = %v, want %v", status, next, want)
+func TestSeriesRefreshSchedulesFollowTheirIntervals(t *testing.T) {
+	h := newHarness(t)
+
+	for _, step := range []struct {
+		advance time.Duration
+		runs    int
+	}{
+		{day - time.Second, 0},
+		{time.Second, 1},
+		{day, 2},
+		{5*day - time.Second, 3},
+		{time.Second, 5}, // the ended series and the movies
+	} {
+		h.app.Advance(step.advance)
+		if got := h.tmdb.Called(fakes.TMDBChanges); got != step.runs {
+			t.Errorf("%v after the start: %d refreshes, want %d", h.app.Now().Sub(startOfTest), got, step.runs)
 		}
 	}
 }
@@ -370,9 +375,9 @@ func TestReleaseClockReleasesAnEpisodeOnItsAirDateOnce(t *testing.T) {
 		t.Fatal("released before its air date")
 	}
 
-	h.clock.Advance(day)
-	h.runTask(catalog.ReleaseClockTask{})
-	h.runTask(catalog.ReleaseClockTask{})
+	h.app.Advance(day)
+	h.run(releaseClock)
+	h.run(releaseClock)
 
 	if got, _ := h.repo.Episode(context.Background(), second.ID); !got.Released {
 		t.Error("not released on its air date")
@@ -394,9 +399,9 @@ func TestRefreshUnreleasesAnEpisodeWhoseAirDateMovesIntoTheFuture(t *testing.T) 
 
 	seasons = []catalog.TmdbSeason{tmdbSeason(1, 1, startOfTest.Add(week))}
 	putSeries(h, severanceSeries(seasons...), seasons...)
-	h.clock.Advance(day)
-	h.tmdb.MarkChanged(domain.MediaKindSeries, severanceTmdb, h.clock.Now())
-	h.runTask(catalog.SeriesRefreshTask{Status: api.SeriesStatusContinuing})
+	h.app.Advance(day)
+	h.tmdb.MarkChanged(domain.MediaKindSeries, severanceTmdb, h.app.Now())
+	h.run(continuingSeriesRefresh)
 
 	if got, _ := h.repo.Episode(context.Background(), episode.ID); got.Released {
 		t.Error("still released after its air date moved a week out")
@@ -405,8 +410,8 @@ func TestRefreshUnreleasesAnEpisodeWhoseAirDateMovesIntoTheFuture(t *testing.T) 
 	if len(unreleased) != 1 || !slices.Equal(unreleased[0].Episodes, []domain.EpisodeID{episode.ID}) {
 		t.Errorf("EpisodesUnreleased = %+v, want one for %s", unreleased, episode.ID)
 	}
-	h.clock.Advance(week - day)
-	h.runTask(catalog.ReleaseClockTask{})
+	h.app.Advance(week - day)
+	h.run(releaseClock)
 	if got, _ := h.repo.Episode(context.Background(), episode.ID); !got.Released {
 		t.Error("not released on its new air date")
 	}
@@ -424,8 +429,8 @@ func TestReleaseClockLeavesUnmonitoredEpisodesOutOfWantedReleased(t *testing.T) 
 	}
 	title := addSeries(t, h, seriesRequest(profileP, requestsapi.ScopeSeasons, 2), seasons...)
 
-	h.clock.Advance(day)
-	h.runTask(catalog.ReleaseClockTask{})
+	h.app.Advance(day)
+	h.run(releaseClock)
 
 	episodes := h.episodes(title.ID)
 	released := events[api.WantedReleased](h)
@@ -451,8 +456,8 @@ func TestAnUnmonitoredSeriesWantsNothing(t *testing.T) {
 	if _, err := h.service.UpdateTitle(context.Background(), title.ID, catalog.TitleUpdate{Monitored: ptr(false)}); err != nil {
 		t.Fatal(err)
 	}
-	h.clock.Advance(day)
-	h.runTask(catalog.ReleaseClockTask{})
+	h.app.Advance(day)
+	h.run(releaseClock)
 
 	if wanted, ok, _ := h.repo.Wanted(context.Background(), title.ID); ok || len(wanted) != 0 {
 		t.Errorf("Wanted = %v, %v for an unmonitored series", wanted, ok)
@@ -735,9 +740,6 @@ func TestGlobalLanguagesDefaultToEnglishAndPublishChanges(t *testing.T) {
 	if len(changed) != 1 || changed[0].Title != nil || !slices.Equal(changed[0].Languages, langs) {
 		t.Errorf("LanguagesChanged = %+v", changed)
 	}
-	if changed[0].AggregateID() != api.GlobalLanguagesAggregate {
-		t.Errorf("aggregate = %q", changed[0].AggregateID())
-	}
 }
 
 func TestWantedLanguagesAreValidated(t *testing.T) {
@@ -756,14 +758,3 @@ func TestWantedLanguagesAreValidated(t *testing.T) {
 		t.Errorf("LanguagesChanged = %+v for invalid lists", changed)
 	}
 }
-
-// nextRun is when a periodic job that last ran at the start of the test runs again.
-func nextRun(p jobs.Periodic) (time.Time, error) {
-	schedule, err := p.Schedule(context.Background())
-	if err != nil || schedule == nil {
-		return time.Time{}, errors.Join(err, errPaused)
-	}
-	return schedule.Next(startOfTest), nil
-}
-
-var errPaused = errors.New("periodic job paused")

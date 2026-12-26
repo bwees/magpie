@@ -38,7 +38,7 @@ func embeddedRows(file domain.MediaFileID, info libraryapi.MediaInfo, now time.T
 
 // wantedList reads a title's effective wanted languages. A title Catalog no longer knows wants nothing.
 func (s *Service) wantedList(ctx context.Context, title domain.TitleID) ([]catalogapi.WantedLanguage, error) {
-	list, err := s.deps.Catalog.WantedLanguages(ctx, title)
+	list, err := s.catalog.WantedLanguages(ctx, title)
 	if errors.Is(err, catalogapi.ErrNotFound) {
 		return nil, nil
 	}
@@ -49,16 +49,13 @@ func (s *Service) wantedList(ctx context.Context, title domain.TitleID) ([]catal
 // wanted track. Replaces is ignored: the old file is cleaned up on its FileDeleted. The file starts unsettled,
 // so one the import already covers settles at once.
 func (s *Service) recordImport(ctx context.Context, e libraryapi.FileImported) error {
-	if _, known, err := loadState(s.deps.DB.Conn(ctx), e.MediaFile); err != nil || known {
-		return err
-	}
 	list, err := s.wantedList(ctx, e.Title)
 	if err != nil {
 		return err
 	}
-	now := s.now()
+	now := s.clock.Now()
 	file := fileRow{MediaFileID: e.MediaFile, TitleID: e.Title, EpisodeIDs: episodeIDs(e.Episodes), ImportedAt: now}
-	if err := insertFile(s.deps.DB.Conn(ctx), file); err != nil {
+	if err := insertFile(s.db.Conn(ctx), file); err != nil {
 		return err
 	}
 	subs := embeddedRows(e.MediaFile, e.MediaInfo, now)
@@ -69,7 +66,7 @@ func (s *Service) recordImport(ctx context.Context, e libraryapi.FileImported) e
 		})
 	}
 	for _, sub := range subs {
-		if err := saveSubtitle(s.deps.DB.Conn(ctx), sub); err != nil {
+		if err := saveSubtitle(s.db.Conn(ctx), sub); err != nil {
 			return err
 		}
 	}
@@ -78,15 +75,15 @@ func (s *Service) recordImport(ctx context.Context, e libraryapi.FileImported) e
 
 // applyWanted saves the reconciled wanted rows, books a search when a track is open, and settles the file.
 func (s *Service) applyWanted(ctx context.Context, file domain.MediaFileID, existing []wantedRow, list []catalogapi.WantedLanguage, subs []subtitleRow, priority Priority) error {
-	keep, drop := reconcile(file, existing, list, subs, priority, s.now())
-	if err := deleteWanted(s.deps.DB.Conn(ctx), drop); err != nil {
+	keep, drop := reconcile(file, existing, list, subs, priority, s.clock.Now())
+	if err := deleteWanted(s.db.Conn(ctx), drop); err != nil {
 		return err
 	}
-	if err := saveWanted(s.deps.DB.Conn(ctx), keep); err != nil {
+	if err := saveWanted(s.db.Conn(ctx), keep); err != nil {
 		return err
 	}
 	if hasOpenTrack(keep) {
-		if err := s.queueSearch(ctx, file, priority, time.Time{}); err != nil {
+		if err := s.jobs.Enqueue(ctx, SearchFile{MediaFile: file, Priority: priority}); err != nil {
 			return err
 		}
 	}
@@ -95,11 +92,11 @@ func (s *Service) applyWanted(ctx context.Context, file domain.MediaFileID, exis
 
 // recordTranscode re-reads the embedded tracks after a transcode, which may have dropped some.
 func (s *Service) recordTranscode(ctx context.Context, e libraryapi.FileTranscoded) error {
-	st, known, err := loadState(s.deps.DB.Conn(ctx), e.MediaFile)
+	st, known, err := loadState(s.db.Conn(ctx), e.MediaFile)
 	if err != nil || !known {
 		return err
 	}
-	file, err := s.deps.Library.File(ctx, e.MediaFile)
+	file, err := s.library.File(ctx, e.MediaFile)
 	if errors.Is(err, libraryapi.ErrNotFound) {
 		return nil
 	}
@@ -119,12 +116,12 @@ func (s *Service) recordTranscode(ctx context.Context, e libraryapi.FileTranscod
 			subs = append(subs, sub)
 		}
 	}
-	if err := deleteSubtitles(s.deps.DB.Conn(ctx), stale); err != nil {
+	if err := deleteSubtitles(s.db.Conn(ctx), stale); err != nil {
 		return err
 	}
-	embedded := embeddedRows(e.MediaFile, file.MediaInfo, s.now())
+	embedded := embeddedRows(e.MediaFile, file.MediaInfo, s.clock.Now())
 	for _, sub := range embedded {
-		if err := saveSubtitle(s.deps.DB.Conn(ctx), sub); err != nil {
+		if err := saveSubtitle(s.db.Conn(ctx), sub); err != nil {
 			return err
 		}
 	}
@@ -134,19 +131,19 @@ func (s *Service) recordTranscode(ctx context.Context, e libraryapi.FileTranscod
 // forgetFile drops a deleted file's rows and books the removal of its sidecars. A file that Library only
 // stopped tracking keeps its sidecars on disk.
 func (s *Service) forgetFile(ctx context.Context, e libraryapi.FileDeleted) error {
-	paths, err := deleteFile(s.deps.DB.Conn(ctx), e.MediaFile)
+	paths, err := deleteFile(s.db.Conn(ctx), e.MediaFile)
 	if err != nil || len(paths) == 0 || e.Reason == libraryapi.DeleteRootFolderRemoved {
 		return err
 	}
-	return s.deps.Jobs.EnqueueTx(ctx, removeSidecarsTask{Paths: paths})
+	return s.jobs.Enqueue(ctx, RemoveSidecars{Paths: paths})
 }
 
 // followRename points the file's stored sidecars at the paths Library moved them to.
 func (s *Service) followRename(ctx context.Context, e libraryapi.FileRenamed) error {
-	if err := setFileEpisodes(s.deps.DB.Conn(ctx), e.MediaFile, episodeIDs(e.Episodes)); err != nil {
+	if err := setFileEpisodes(s.db.Conn(ctx), e.MediaFile, episodeIDs(e.Episodes)); err != nil {
 		return err
 	}
-	return moveSidecars(s.deps.DB.Conn(ctx), e.MediaFile, e.Sidecars)
+	return moveSidecars(s.db.Conn(ctx), e.MediaFile, e.Sidecars)
 }
 
 func episodeIDs(refs []domain.EpisodeRef) []domain.EpisodeID {
@@ -162,10 +159,6 @@ func (s *Service) rerun(ctx context.Context, e requestsapi.IssueActionRequested)
 	if e.Action != requestsapi.IssueActionRerunSubtitles {
 		return nil
 	}
-	first, err := claimIssue(s.deps.DB.Conn(ctx), e.Issue, s.now())
-	if err != nil || !first {
-		return err
-	}
 	files, err := s.issueFiles(ctx, e)
 	if err != nil {
 		return err
@@ -180,13 +173,13 @@ func (s *Service) rerun(ctx context.Context, e requestsapi.IssueActionRequested)
 
 func (s *Service) issueFiles(ctx context.Context, e requestsapi.IssueActionRequested) ([]domain.MediaFileID, error) {
 	if e.Episode != nil {
-		file, err := s.deps.Library.FileForEpisode(ctx, *e.Episode)
+		file, err := s.library.FileForEpisode(ctx, *e.Episode)
 		if errors.Is(err, libraryapi.ErrNotFound) {
 			return nil, nil
 		}
 		return []domain.MediaFileID{file.ID}, err
 	}
-	files, err := s.deps.Library.FilesForTitle(ctx, e.Title)
+	files, err := s.library.FilesForTitle(ctx, e.Title)
 	ids := make([]domain.MediaFileID, 0, len(files))
 	for _, f := range files {
 		ids = append(ids, f.ID)
@@ -195,7 +188,7 @@ func (s *Service) issueFiles(ctx context.Context, e requestsapi.IssueActionReque
 }
 
 func (s *Service) rerunFile(ctx context.Context, file domain.MediaFileID) error {
-	st, known, err := loadState(s.deps.DB.Conn(ctx), file)
+	st, known, err := loadState(s.db.Conn(ctx), file)
 	if err != nil || !known {
 		return err
 	}
@@ -214,16 +207,16 @@ func (s *Service) rerunFile(ctx context.Context, file domain.MediaFileID) error 
 		dropped = append(dropped, sub.ID)
 		paths = append(paths, sub.Path)
 		if sub.ProviderFileID != nil {
-			if err := block(s.deps.DB.Conn(ctx), file, *sub.ProviderFileID); err != nil {
+			if err := block(s.db.Conn(ctx), file, *sub.ProviderFileID); err != nil {
 				return err
 			}
 		}
 	}
-	if err := deleteSubtitles(s.deps.DB.Conn(ctx), dropped); err != nil {
+	if err := deleteSubtitles(s.db.Conn(ctx), dropped); err != nil {
 		return err
 	}
 	if len(paths) > 0 {
-		if err := s.deps.Jobs.EnqueueTx(ctx, removeSidecarsTask{Paths: paths}); err != nil {
+		if err := s.jobs.Enqueue(ctx, RemoveSidecars{Paths: paths}); err != nil {
 			return err
 		}
 	}
@@ -231,8 +224,8 @@ func (s *Service) rerunFile(ctx context.Context, file domain.MediaFileID) error 
 }
 
 // recompute brings one batch of files in line with their current wanted languages and books the next batch.
-func (s *Service) recompute(ctx context.Context, task recomputeTask) error {
-	files, err := filesAfter(s.deps.DB.Conn(ctx), task.Title, task.After, recomputeBatch)
+func (s *Service) recompute(ctx context.Context, job RecomputeWanted) error {
+	files, err := filesAfter(s.db.Conn(ctx), job.Title, job.After, recomputeBatch)
 	if err != nil {
 		return err
 	}
@@ -252,15 +245,14 @@ func (s *Service) recompute(ctx context.Context, task recomputeTask) error {
 	if len(files) < recomputeBatch {
 		return nil
 	}
-	next := recomputeTask{Title: task.Title, After: files[len(files)-1].MediaFileID}
-	return s.deps.DB.Write(ctx, func(ctx context.Context) error { return s.deps.Jobs.EnqueueTx(ctx, next) })
+	return s.jobs.Enqueue(ctx, RecomputeWanted{Title: job.Title, After: files[len(files)-1].MediaFileID})
 }
 
 func (s *Service) recomputeFile(ctx context.Context, file domain.MediaFileID, list []catalogapi.WantedLanguage) error {
 	unlock := s.lockFile(file)
 	defer unlock()
-	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		st, known, err := loadState(s.deps.DB.Conn(ctx), file)
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		st, known, err := loadState(s.db.Conn(ctx), file)
 		if err != nil || !known {
 			return err
 		}
@@ -270,14 +262,14 @@ func (s *Service) recomputeFile(ctx context.Context, file domain.MediaFileID, li
 
 // removeSidecars deletes sidecar files no stored subtitle points at any more. The check and the removal
 // share a write transaction, so a subtitle written to the same path meanwhile keeps its file.
-func (s *Service) removeSidecars(ctx context.Context, paths []string) error {
-	for _, path := range paths {
-		err := s.deps.DB.Write(ctx, func(ctx context.Context) error {
-			used, err := pathInUse(s.deps.DB.Conn(ctx), path)
+func (s *Service) removeSidecars(ctx context.Context, job RemoveSidecars) error {
+	for _, path := range job.Paths {
+		err := s.db.Write(ctx, func(ctx context.Context) error {
+			used, err := pathInUse(s.db.Conn(ctx), path)
 			if err != nil || used {
 				return err
 			}
-			return s.deps.Sidecars.Remove(path)
+			return s.sidecars.Remove(path)
 		})
 		if err != nil {
 			return err

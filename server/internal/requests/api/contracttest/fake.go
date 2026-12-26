@@ -105,6 +105,18 @@ func (f *Fake) Requesters(ctx context.Context, title domain.TitleID) ([]domain.U
 	return users, nil
 }
 
+func (f *Fake) RequestedTitles(ctx context.Context, user domain.UserID, anybody bool) ([]domain.TitleID, error) {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	titles := []domain.TitleID{}
+	for _, r := range f.requests {
+		if r.Title != nil && (anybody || r.User == user) && r.Status != api.StatusDeclined && !slices.Contains(titles, *r.Title) {
+			titles = append(titles, *r.Title)
+		}
+	}
+	return titles, nil
+}
+
 // PutOwners replaces the Title's owners.
 func (f *Fake) PutOwners(title domain.TitleID, users []domain.UserID) {
 	f.mu.Lock()

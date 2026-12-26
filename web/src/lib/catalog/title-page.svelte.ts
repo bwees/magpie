@@ -12,7 +12,6 @@ import {
 	type UpdateTitleRequest
 } from '$lib/sdk';
 import type { LiveConnection } from '$lib/live/live-connection';
-import type { LiveMessage } from '$lib/live/protocol';
 import { ImageWidth, sizedImage } from './images';
 import { posterTint } from './poster-tint';
 
@@ -50,10 +49,6 @@ export enum TitleChangeEvent {
 
 const TITLE_CHANGE_EVENTS = Object.values(TitleChangeEvent);
 
-interface TitleEvent {
-	title?: string;
-}
-
 export interface TitleApi {
 	get(id: string): Promise<TitleResponse>;
 	update(id: string, change: UpdateTitleRequest): Promise<TitleResponse>;
@@ -65,7 +60,7 @@ export interface TitleApi {
 export const CATALOG_TITLE_API: TitleApi = {
 	get: (id) => getTitle(id),
 	update: (id, change) => updateTitle(id, change),
-	updateSeason: (id, season, monitored) => updateSeason(id, String(season), { monitored }),
+	updateSeason: (id, season, monitored) => updateSeason(id, season, { monitored }),
 	updateEpisode: (id, episodeId, monitored) => updateEpisode(id, episodeId, { monitored }),
 	tint: posterTint
 };
@@ -211,12 +206,11 @@ export class TitlePage {
 
 	/** Refetches when Catalog changes this Title or the live socket asks for a refetch. */
 	watch(live: LiveConnection): () => void {
-		const refetchIfMine = (message: LiveMessage) => {
-			if ((message.data as TitleEvent | undefined)?.title === this.id) {
-				void this.load();
-			}
-		};
-		const stops = TITLE_CHANGE_EVENTS.map((type) => live.on(type, refetchIfMine));
+		const stops = TITLE_CHANGE_EVENTS.map((type) =>
+			live.on(type, (message) => {
+				if (message.data.title === this.id) void this.load();
+			})
+		);
 		stops.push(live.onReset(() => void this.load()));
 		return () => stops.forEach((stop) => stop());
 	}

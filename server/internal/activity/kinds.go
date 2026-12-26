@@ -14,6 +14,8 @@ const (
 	ScopeAdmin     KindScope = "ADMIN"
 )
 
+func (KindScope) Values() []KindScope { return []KindScope{ScopeRequester, ScopeAdmin} }
+
 // KindSpec describes one notification kind. Opt-in kinds go only to URLs that subscribe to them, never in-app.
 type KindSpec struct {
 	Kind  string

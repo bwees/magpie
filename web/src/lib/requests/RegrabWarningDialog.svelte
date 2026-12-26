@@ -20,8 +20,8 @@
 				A download is waiting for you
 			</AlertDialog.Title>
 			<AlertDialog.Description>
-				{fix.held?.download.message}. Re-grabbing now would find it still queued. Map its files
-				instead, or remove it and continue.
+				{fix.held?.download.releaseName} is waiting for its files to be mapped. Re-grabbing now would
+				find it still queued. Map its files instead, or remove it and continue.
 			</AlertDialog.Description>
 		</AlertDialog.Header>
 		{#if fix.held}

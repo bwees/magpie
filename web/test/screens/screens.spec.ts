@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
-import { FakeApi, LIVE_PATH } from './fake-api';
+import { FakeApi } from './fake-api';
 import {
 	FAILED_CHECK_REASON,
 	LONG_REQUEST_REASON,
@@ -11,6 +11,7 @@ import {
 	W1_REQUEST_SEASONS
 } from './fake-data';
 import { SETUP_ME } from './fake-data-settings';
+import { LIVE_OPEN_PACKETS, LIVE_PATH } from './fake-socket';
 
 const PHONE_PROJECT = 'phone';
 const NARROWEST_PHONE_PX = 360;
@@ -531,7 +532,10 @@ test('the request status filters are pressed buttons, not tabs (SH13)', async ({
 const RECONNECTING = 'Reconnecting…';
 
 test('the reconnect status keeps its text for screen readers (SH14)', async ({ page }) => {
-	await page.routeWebSocket(LIVE_PATH, (socket) => socket.onMessage(() => socket.close()));
+	await page.routeWebSocket(new RegExp(LIVE_PATH), (socket) => {
+		LIVE_OPEN_PACKETS.forEach((packet) => socket.send(packet));
+		socket.onMessage(() => socket.close());
+	});
 	await visit(page, '/');
 	await expect(page.getByRole('status').getByText(RECONNECTING)).toBeVisible();
 });

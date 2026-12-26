@@ -1,10 +1,8 @@
 package activity
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"slices"
 	"testing"
@@ -12,35 +10,22 @@ import (
 	acquisitionapi "magpie/internal/acquisition/api"
 	"magpie/internal/activity/api"
 	"magpie/internal/domain"
-	"magpie/internal/platform/config"
-	"magpie/internal/platform/httpserver"
 	requestsapi "magpie/internal/requests/api"
+
+	"github.com/bwees/gusset/gussettest"
 )
 
-func (h *harness) serve(principal *domain.Principal) http.Handler {
-	mux := httpserver.Build(config.Env{}, httpserver.ModeServe, []httpserver.Controller{NewController(h.service)}).Mux
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if principal != nil {
-			r = r.WithContext(domain.WithPrincipal(r.Context(), *principal))
-		}
-		mux.ServeHTTP(w, r)
-	})
+// serve is a client of the principal, or of a visitor who is not signed in.
+func (h *harness) serve(principal *domain.Principal) *gussettest.Client {
+	if principal == nil {
+		return h.app.Visitor().Root()
+	}
+	return h.app.As(*principal)
 }
 
-func get[T any](t *testing.T, handler http.Handler, path string, wantStatus int) T {
+func get[T any](t *testing.T, client *gussettest.Client, path string, wantStatus int) T {
 	t.Helper()
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-	var body T
-	if rec.Code != wantStatus {
-		t.Fatalf("GET %s = %d %s, want %d", path, rec.Code, rec.Body, wantStatus)
-	}
-	if wantStatus == http.StatusOK {
-		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return body
+	return call[T](t, client, http.MethodGet, path, nil, wantStatus)
 }
 
 func requesterOf(h *harness, title domain.TitleID) *domain.Principal {
@@ -66,11 +51,11 @@ func TestRequestersSeeOnlyTitlesTheyRequested(t *testing.T) {
 	get[any](t, me, "/api/activity/timeline?title="+string(theirs), http.StatusNotFound)
 
 	stages := get[[]PipelineRowResponse](t, me, fmt.Sprintf("/api/activity/pipeline?titles=%s&titles=%s", mine, theirs), http.StatusOK)
-	if len(stages) != 1 || stages[0].TitleID != string(mine) {
+	if len(stages) != 1 || stages[0].TitleID != mine {
 		t.Errorf("stages = %+v, want only the requested title", stages)
 	}
 	active := get[[]PipelineRowResponse](t, me, "/api/activity/pipeline?active=true", http.StatusOK)
-	if len(active) != 1 || active[0].Stage != string(api.StageDownloading) {
+	if len(active) != 1 || active[0].Stage != api.StageDownloading {
 		t.Errorf("active = %+v, want the requested title downloading", active)
 	}
 
@@ -112,7 +97,7 @@ func TestPageLimitIsCapped(t *testing.T) {
 	}
 	admin := h.serve(&domain.Principal{Admin: true})
 
-	for limit, want := range map[string]int{"": api.DefaultPageLimit, "500": api.MaxPageLimit, "3": 3} {
+	for limit, want := range map[string]int{"0": api.DefaultPageLimit, "500": api.MaxPageLimit, "3": 3} {
 		path := "/api/activity/timeline?" + url.Values{"title": {string(title)}, "limit": {limit}}.Encode()
 		if got := get[[]TimelineEntryResponse](t, admin, path, http.StatusOK); len(got) != want {
 			t.Errorf("limit %q returned %d entries, want %d", limit, len(got), want)
@@ -128,8 +113,8 @@ func TestRecentPipelineListsTitlesByLatestChangeForWhoMaySeeThem(t *testing.T) {
 	}
 	h.deliver(acquisitionapi.ReleaseGrabbed{Download: domain.NewID[domain.DownloadID](), Title: first, Release: releaseName})
 
-	titlesOf := func(rows []PipelineRowResponse) []string {
-		out := make([]string, 0, len(rows))
+	titlesOf := func(rows []PipelineRowResponse) []domain.TitleID {
+		out := make([]domain.TitleID, 0, len(rows))
 		for _, row := range rows {
 			out = append(out, row.TitleID)
 		}
@@ -137,13 +122,13 @@ func TestRecentPipelineListsTitlesByLatestChangeForWhoMaySeeThem(t *testing.T) {
 	}
 	admin := h.serve(&domain.Principal{Admin: true})
 	got := titlesOf(get[[]PipelineRowResponse](t, admin, "/api/activity/pipeline?recent=true", http.StatusOK))
-	if want := []string{string(first), string(third), string(second)}; !slices.Equal(got, want) {
+	if want := []domain.TitleID{first, third, second}; !slices.Equal(got, want) {
 		t.Errorf("recent = %v, want %v", got, want)
 	}
 
 	requester := requesterOf(h, second)
 	got = titlesOf(get[[]PipelineRowResponse](t, h.serve(requester), "/api/activity/pipeline?recent=true", http.StatusOK))
-	if want := []string{string(second)}; !slices.Equal(got, want) {
+	if want := []domain.TitleID{second}; !slices.Equal(got, want) {
 		t.Errorf("requester's recent = %v, want %v", got, want)
 	}
 }
@@ -158,7 +143,8 @@ func TestBadQueriesAreRejected(t *testing.T) {
 		"/api/activity/timeline",
 		"/api/activity/timeline?title=a&before=yesterday",
 		"/api/activity/history?severity=LOUD",
+		"/api/activity/attention/resolved",
 	} {
-		get[any](t, admin, path, http.StatusBadRequest)
+		get[any](t, admin, path, http.StatusUnprocessableEntity)
 	}
 }

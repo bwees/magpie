@@ -14,6 +14,8 @@ import (
 	"magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
+
+	"github.com/bwees/gusset/apperr"
 )
 
 // ScanReviewState is where a library folder Catalog couldn't match with certainty stands.
@@ -24,6 +26,10 @@ const (
 	ScanReviewMatched ScanReviewState = "MATCHED"
 	ScanReviewIgnored ScanReviewState = "IGNORED"
 )
+
+func (ScanReviewState) Values() []ScanReviewState {
+	return []ScanReviewState{ScanReviewPending, ScanReviewMatched, ScanReviewIgnored}
+}
 
 const (
 	// MatchThreshold is the score a lone candidate needs to match a folder without the admin.
@@ -40,8 +46,8 @@ const (
 )
 
 var (
-	ErrScanReviewNotFound = errors.New("catalog: no such scan review")
-	ErrScanReviewResolved = errors.New("catalog: the folder was already matched or ignored")
+	ErrScanReviewNotFound = apperr.New(apperr.KindNotFound, "scan_review_not_found", "no such folder in the review queue")
+	ErrScanReviewResolved = apperr.New(apperr.KindConflict, "scan_review_resolved", "the folder was already matched or ignored")
 	errMatchedTitleGone   = errors.New("catalog: the matched title was removed meanwhile")
 )
 
@@ -76,7 +82,7 @@ type ScanReview struct {
 // MatchThreshold. A match creates the Title if it's new and publishes ScanFolderMatched; anything else waits in
 // the review queue. A folder Catalog has seen before is left alone.
 func (s *Service) MatchFolder(ctx context.Context, found libraryapi.FolderFound) error {
-	if _, err := s.repo.scanReviewByPath(ctx, found.Path); !errors.Is(err, errScanReviewMissing) {
+	if _, err := s.repo.scanReviewByPath(ctx, found.Path); !errors.Is(err, ErrScanReviewNotFound) {
 		return err
 	}
 	matched := func(ctx context.Context, title domain.TitleID) error {
@@ -106,7 +112,7 @@ func (s *Service) newScanReview(found libraryapi.FolderFound, state ScanReviewSt
 		candidates = []ScanCandidate{}
 	}
 	encoded, _ := json.Marshal(candidates)
-	now := s.now().UTC()
+	now := s.clock.Now().UTC()
 	return scanReviewRow{
 		ID: domain.NewID[string](), FolderPath: found.Path, Kind: found.Kind, ParsedTitle: found.ParsedTitle,
 		ParsedYear: found.Year, TmdbHint: found.TmdbHint, Candidates: string(encoded), State: state, TitleID: title,
@@ -207,37 +213,43 @@ func (s *Service) matchFolder(ctx context.Context, folder string, kind domain.Me
 	if err != nil {
 		return err
 	}
-	var added *domain.TitleID
+	var added *api.TitleAdded
 	err = s.db.Write(ctx, func(ctx context.Context) error {
 		row, err := s.repo.titleByTmdb(ctx, kind, tmdb)
+		title := domain.TitleID(row.ID)
 		switch {
 		case errors.Is(err, api.ErrNotFound) && create != nil:
-			if row, err = create(ctx); err != nil {
+			event, err := create(ctx)
+			if err != nil {
 				return err
 			}
-			added = ptr(domain.TitleID(row.ID))
+			added, title = &event, event.Title
 		case errors.Is(err, api.ErrNotFound):
 			return errMatchedTitleGone
 		case err != nil:
 			return err
 		}
-		title := domain.TitleID(row.ID)
 		if err := record(ctx, title); err != nil {
 			return err
+		}
+		if added != nil {
+			if err := s.publish(ctx, *added); err != nil {
+				return err
+			}
 		}
 		return s.publish(ctx, api.ScanFolderMatched{Folder: folder, Title: title})
 	})
 	if err != nil || added == nil {
 		return err
 	}
-	if err := s.cacheImages(ctx, *added, images); err != nil {
-		slog.WarnContext(ctx, "caching title images failed; the refresh job retries", "title", *added, "error", err)
+	if err := s.cacheImages(ctx, added.Title, images); err != nil {
+		slog.WarnContext(ctx, "caching title images failed; the refresh job retries", "title", added.Title, "error", err)
 	}
 	return nil
 }
 
 // scannedTitle fetches an untracked title from TMDB and returns how to store it; create is nil for a tracked one.
-func (s *Service) scannedTitle(ctx context.Context, folder string, kind domain.MediaKind, tmdb domain.TmdbID) (create func(ctx context.Context) (titleRow, error), images TmdbImages, err error) {
+func (s *Service) scannedTitle(ctx context.Context, folder string, kind domain.MediaKind, tmdb domain.TmdbID) (create func(ctx context.Context) (api.TitleAdded, error), images TmdbImages, err error) {
 	_, err = s.repo.titleByTmdb(ctx, kind, tmdb)
 	if !errors.Is(err, api.ErrNotFound) {
 		return nil, TmdbImages{}, err
@@ -251,29 +263,29 @@ func (s *Service) scannedTitle(ctx context.Context, folder string, kind domain.M
 		if err != nil {
 			return nil, TmdbImages{}, err
 		}
-		return func(ctx context.Context) (titleRow, error) { return s.createScannedSeries(ctx, snap, folder) }, snap.series.Images, nil
+		return func(ctx context.Context) (api.TitleAdded, error) { return s.createScannedSeries(ctx, snap, folder) }, snap.series.Images, nil
 	}
 	movie, err := s.tmdb.Movie(ctx, tmdb, meta.Language)
 	if err != nil {
 		return nil, TmdbImages{}, err
 	}
-	return func(ctx context.Context) (titleRow, error) {
+	return func(ctx context.Context) (api.TitleAdded, error) {
 		return s.createScannedMovie(ctx, movie, meta.ReleaseRegion, folder)
 	}, movie.Images, nil
 }
 
-// createScannedMovie stores a monitored movie on the default profile and publishes TitleAdded{LIBRARY_SCAN}.
-func (s *Service) createScannedMovie(ctx context.Context, movie TmdbMovie, region, folder string) (titleRow, error) {
+// createScannedMovie stores a monitored movie on the default profile and returns its TitleAdded{LIBRARY_SCAN}.
+func (s *Service) createScannedMovie(ctx context.Context, movie TmdbMovie, region, folder string) (api.TitleAdded, error) {
 	row, err := s.movieRow(movie, region)
 	if err != nil {
-		return titleRow{}, err
+		return api.TitleAdded{}, err
 	}
 	row.Monitored = true
 	row.Origin = string(domain.OriginLibraryScan)
 	if err := s.repo.createTitle(ctx, row); err != nil {
-		return titleRow{}, err
+		return api.TitleAdded{}, err
 	}
-	return row, s.publish(ctx, api.TitleAdded{
+	return api.TitleAdded{
 		Title:      domain.TitleID(row.ID),
 		Kind:       domain.MediaKindMovie,
 		External:   domain.ExternalIDs{Tmdb: movie.ID, Tvdb: row.TvdbID, Imdb: row.ImdbID},
@@ -281,21 +293,21 @@ func (s *Service) createScannedMovie(ctx context.Context, movie TmdbMovie, regio
 		Released:   row.Released,
 		Origin:     domain.OriginLibraryScan,
 		ScanFolder: folder,
-	})
+	}, nil
 }
 
 // createScannedSeries stores a series on the default profile with every regular season and future seasons
-// monitored, as a whole-series request would, and publishes TitleAdded{LIBRARY_SCAN}.
-func (s *Service) createScannedSeries(ctx context.Context, snap seriesSnapshot, folder string) (titleRow, error) {
+// monitored, as a whole-series request would, and returns its TitleAdded{LIBRARY_SCAN}.
+func (s *Service) createScannedSeries(ctx context.Context, snap seriesSnapshot, folder string) (api.TitleAdded, error) {
 	row := s.newSeriesRow(snap.series.ID)
 	row.Monitored = true
 	row.MonitorFutureSeasons = true
 	row.Origin = string(domain.OriginLibraryScan)
 	row, changes, err := s.createSeries(ctx, row, snap, regularSeason)
 	if err != nil {
-		return titleRow{}, err
+		return api.TitleAdded{}, err
 	}
-	return row, s.publish(ctx, api.TitleAdded{
+	return api.TitleAdded{
 		Title:      domain.TitleID(row.ID),
 		Kind:       domain.MediaKindSeries,
 		External:   domain.ExternalIDs{Tmdb: snap.series.ID, Tvdb: row.TvdbID, Imdb: row.ImdbID},
@@ -303,7 +315,7 @@ func (s *Service) createScannedSeries(ctx context.Context, snap seriesSnapshot, 
 		Released:   row.Released,
 		Origin:     domain.OriginLibraryScan,
 		ScanFolder: folder,
-	})
+	}, nil
 }
 
 // ScanReviews lists the folders waiting for the admin, oldest first.
@@ -375,7 +387,7 @@ func (s *Service) pendingReview(ctx context.Context, id string) (scanReviewRow, 
 }
 
 func (s *Service) resolveReview(ctx context.Context, id string, state ScanReviewState, title *domain.TitleID) error {
-	moved, err := s.repo.resolveScanReview(ctx, id, state, title, s.now().UTC())
+	moved, err := s.repo.resolveScanReview(ctx, id, state, title, s.clock.Now().UTC())
 	if err == nil && !moved {
 		return ErrScanReviewResolved
 	}

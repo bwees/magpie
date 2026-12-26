@@ -81,8 +81,4 @@ describe('hasFeature', () => {
 		expect(hasFeature(r, FeatureColumn.ATMOS)).toBe(true);
 		expect(hasFeature(r, FeatureColumn.FREELEECH)).toBe(true);
 	});
-
-	it('treats missing features as none', () => {
-		expect(hasFeature(release({ features: null }), FeatureColumn.HDR)).toBe(false);
-	});
 });

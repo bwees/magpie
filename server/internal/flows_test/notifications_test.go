@@ -1,11 +1,8 @@
 package flows_test
 
 import (
-	"context"
-	"encoding/json"
 	"net/http"
 	"testing"
-	"time"
 
 	acquisitionapi "magpie/internal/acquisition/api"
 	"magpie/internal/activity"
@@ -13,9 +10,8 @@ import (
 	activityfakes "magpie/internal/activity/fakes"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 
-	"go.uber.org/fx"
+	"github.com/bwees/gusset/patch"
 )
 
 const (
@@ -27,39 +23,20 @@ const (
 // An admin subscribed to import failures hears about one in-app and on their URL, through the send job.
 func TestImportFailureReachesTheBellAndTheAdminsURL(t *testing.T) {
 	sender := activityfakes.NewNotificationSender()
-	h := boot(t, fx.Decorate(func(activity.NotificationSender) activity.NotificationSender { return sender }))
+	h := boot(t, sender)
 	h.signInAsAdmin()
-
-	rec := h.do(http.MethodPost, notificationURLsPath, activity.NotificationURLRequest{URL: flowNtfyURL, Kinds: []string{activityapi.KindImportFailed}})
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("add URL = %d %s", rec.Code, rec.Body)
-	}
+	h.send[activity.NotificationURLResponse](h.admin, http.StatusCreated, http.MethodPost, notificationURLsPath,
+		activity.NotificationURLRequest{URL: flowNtfyURL, Kinds: patch.Set([]string{activityapi.KindImportFailed})})
 
 	download := domain.NewID[domain.DownloadID]()
-	err := h.DB.Write(context.Background(), func(ctx context.Context) error {
-		if err := h.Bus.Publish(ctx, bus.EventOf(acquisitionapi.ReleaseGrabbed{Download: download, Title: domain.NewID[domain.TitleID]()})); err != nil {
-			return err
-		}
-		return h.Bus.Publish(ctx, bus.EventOf(libraryapi.ImportFailed{Download: download, Reason: "no video file"}))
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	h.Deliver(t, acquisitionapi.ReleaseGrabbed{Download: download, Title: domain.NewID[domain.TitleID]()})
+	h.Deliver(t, libraryapi.ImportFailed{Download: download, Reason: "no video file"})
 
-	deadline := time.Now().Add(waitForHandler)
-	for time.Now().Before(deadline) {
-		var list activity.NotificationListResponse
-		rec := h.get(notificationsPath)
-		if err := json.NewDecoder(rec.Body).Decode(&list); err != nil {
-			t.Fatal(err)
-		}
-		if list.UnreadCount == 1 && len(sender.Sent()) == 1 {
-			if list.Notifications[0].Kind != activityapi.KindImportFailed || sender.Sent()[0].URL != flowNtfyURL {
-				t.Errorf("notification %+v, sent %+v", list.Notifications[0], sender.Sent())
-			}
-			return
-		}
-		time.Sleep(pollEvery)
+	list := h.admin.Get[activity.NotificationListResponse](notificationsPath, nil)
+	if list.UnreadCount != 1 || list.Notifications[0].Kind != activityapi.KindImportFailed {
+		t.Errorf("notifications = %+v, want one unread IMPORT_FAILED", list)
 	}
-	t.Fatalf("the import failure never reached the bell and the URL; sent %+v", sender.Sent())
+	if sent := sender.Sent(); len(sent) != 1 || sent[0].URL != flowNtfyURL {
+		t.Errorf("sent = %+v, want one to the admin's URL", sent)
+	}
 }

@@ -14,6 +14,7 @@ import (
 	"magpie/internal/library/api"
 	"magpie/internal/platform/db"
 
+	"github.com/bwees/gusset/apperr"
 	"gorm.io/gorm"
 )
 
@@ -205,7 +206,7 @@ func (r *Repository) file(ctx context.Context, id domain.MediaFileID) (storedFil
 		return storedFile{}, err
 	}
 	if len(files) == 0 {
-		return storedFile{}, api.ErrNotFound
+		return storedFile{}, ErrFileNotFound
 	}
 	return files[0], nil
 }
@@ -251,7 +252,7 @@ func (r *Repository) FileForEpisode(ctx context.Context, ep domain.EpisodeID) (a
 		return api.MediaFile{}, err
 	}
 	if len(files) == 0 {
-		return api.MediaFile{}, api.ErrNotFound
+		return api.MediaFile{}, ErrFileNotFound
 	}
 	return files[0].MediaFile, nil
 }
@@ -351,8 +352,10 @@ type RootFolder struct {
 }
 
 var (
-	ErrRootFolderNotFound = errors.New("library: root folder not found")
-	ErrNoRootFolder       = errors.New("library: no root folder for this kind of title")
+	ErrFileNotFound       = apperr.New(apperr.KindNotFound, "file_not_found", "no such media file")
+	ErrRootFolderNotFound = apperr.New(apperr.KindNotFound, "root_folder_not_found", "no such root folder")
+	// errNoRootFolder stops an import, which then tells the user what to add.
+	errNoRootFolder = errors.New("library: no root folder for this kind of title")
 )
 
 func (row rootFolderRow) folder() RootFolder {
@@ -370,6 +373,12 @@ func (r *Repository) RootFolders(ctx context.Context) ([]RootFolder, error) {
 		folders = append(folders, row.folder())
 	}
 	return folders, nil
+}
+
+// HasRootFolder says if imports have a place to go to. The setup wizard asks for it.
+func (r *Repository) HasRootFolder(ctx context.Context) (bool, error) {
+	folders, err := r.RootFolders(ctx)
+	return len(folders) > 0, err
 }
 
 // FolderUse is what a root folder holds: titles with tracked files, and folders in scan review.
@@ -415,7 +424,7 @@ func (r *Repository) rootFolderFor(ctx context.Context, kind domain.MediaKind) (
 		return RootFolder{}, err
 	}
 	if len(rows) == 0 {
-		return RootFolder{}, ErrNoRootFolder
+		return RootFolder{}, errNoRootFolder
 	}
 	return rows[0].folder(), nil
 }

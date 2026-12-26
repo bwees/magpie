@@ -15,9 +15,6 @@ const (
 	ProjectionPipeline = "PIPELINE"
 )
 
-// historyAggregate orders ProjectionUpdated events that name no title.
-const historyAggregate = "HISTORY"
-
 // Notification kinds: Notification.Kind and NotificationCreated.Kind values.
 const (
 	KindRequestPending      = "REQUEST_PENDING"
@@ -38,8 +35,7 @@ const (
 	KindBlockedFileRejected = "BLOCKED_FILE_REJECTED"
 )
 
-// NotificationCreated is durable. One per recipient per notification, so the live gateway can push it
-// to that user only.
+// NotificationCreated is one for each recipient of a notification, so that only this user gets it live.
 type NotificationCreated struct {
 	Notification string        `json:"notification"` // ID
 	User         domain.UserID `json:"user"`
@@ -48,7 +44,7 @@ type NotificationCreated struct {
 	Link         string        `json:"link"`
 }
 
-// AttentionChanged is durable. An attention item opened or cleared. Admin-only on the live gateway.
+// AttentionChanged says that an attention item opened or cleared. Only admins get it live.
 type AttentionChanged struct {
 	Item  string `json:"item"` // attention item ID
 	Kind  string `json:"kind"`
@@ -57,34 +53,25 @@ type AttentionChanged struct {
 	Count int    `json:"count"` // open items after this change (Home badge)
 }
 
-// ProjectionUpdated is ephemeral. A handler committed a change to the timeline, history or pipeline,
-// so views showing it refetch. Views can't refetch on the source event: the projection may not have it yet.
+// ProjectionUpdated says that the timeline, the history or the pipeline changed, so that the views of it refetch.
 type ProjectionUpdated struct {
 	Projection string          `json:"projection"` // ProjectionTimeline | ProjectionHistory | ProjectionPipeline
 	Title      *domain.TitleID `json:"title"`      // nil for history entries about no title
 }
 
-func (ProjectionUpdated) Type() string { return TypeProjectionUpdated }
-func (e ProjectionUpdated) AggregateID() string {
-	if e.Title == nil {
-		return historyAggregate
-	}
-	return string(*e.Title)
-}
-func (ProjectionUpdated) Durable() bool { return false }
+func (ProjectionUpdated) Type() string   { return TypeProjectionUpdated }
+func (ProjectionUpdated) Recorded() bool { return false }
 
-func (NotificationCreated) Type() string          { return TypeNotificationCreated }
-func (e NotificationCreated) AggregateID() string { return string(e.User) }
-func (NotificationCreated) Durable() bool         { return true }
+func (NotificationCreated) Type() string   { return TypeNotificationCreated }
+func (NotificationCreated) Recorded() bool { return false }
 
-// Recipient makes NotificationCreated personal: the live gateway pushes it to User only.
+// Recipient makes NotificationCreated personal: only User gets it live.
 func (e NotificationCreated) Recipient() domain.UserID { return e.User }
 
-func (AttentionChanged) Type() string          { return TypeAttentionChanged }
-func (e AttentionChanged) AggregateID() string { return e.Item }
-func (AttentionChanged) Durable() bool         { return true }
+func (AttentionChanged) Type() string   { return TypeAttentionChanged }
+func (AttentionChanged) Recorded() bool { return false }
 
-// Messages lists every event and command this package declares, for the bus registry and the live schemas.
+// Messages lists every event that this package declares.
 func Messages() []domain.Message {
 	return []domain.Message{NotificationCreated{}, AttentionChanged{}, ProjectionUpdated{}}
 }

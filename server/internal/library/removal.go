@@ -2,22 +2,9 @@ package library
 
 import (
 	"context"
-	"time"
 
-	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	"magpie/internal/library/api"
-	"magpie/internal/platform/bus"
-
-	"github.com/mikestefanello/backlite"
-)
-
-const (
-	handlerTitleRemoved = "library.remove-on-title-removed"
-
-	removeTitleQueue    = "library.remove-title"
-	removeTitleAttempts = 3
-	removeTitleBackoff  = time.Minute
 )
 
 // DeleteFile removes a file from disk, then its record, and publishes FileDeleted{REMOVED}. A file
@@ -26,42 +13,10 @@ func (s *Service) DeleteFile(ctx context.Context, id domain.MediaFileID) error {
 	return s.DeleteFiles(ctx, []domain.MediaFileID{id})
 }
 
-// removeTitleTask drops a removed title's files, deleting them from disk when DeleteFiles is set.
-type removeTitleTask struct {
-	Title       domain.TitleID `json:"title"`
-	DeleteFiles bool           `json:"deleteFiles"`
-}
-
-func (removeTitleTask) Config() backlite.QueueConfig {
-	return backlite.QueueConfig{Name: removeTitleQueue, MaxAttempts: removeTitleAttempts, Backoff: removeTitleBackoff}
-}
-
-// newTitleRemovedHandler queues dropping the title's files. Handlers can't touch the disk inside their
-// transaction, so the removal runs as a job.
-func newTitleRemovedHandler(s *Service) bus.Handler {
-	return bus.Handler{
-		Name:       handlerTitleRemoved,
-		EventTypes: []string{catalogapi.TypeTitleRemoved},
-		Handle: func(ctx context.Context, ev bus.Event) error {
-			removed, err := bus.Decode[catalogapi.TitleRemoved](ev)
-			if err != nil {
-				return err
-			}
-			return s.deps.Jobs.EnqueueTx(ctx, removeTitleTask{Title: removed.Title, DeleteFiles: removed.DeleteFiles})
-		},
-	}
-}
-
-func newRemoveTitleQueue(s *Service) backlite.Queue {
-	return backlite.NewQueue(func(ctx context.Context, t removeTitleTask) error {
-		return s.RemoveTitle(ctx, t.Title, t.DeleteFiles)
-	})
-}
-
-// RemoveTitle forgets every file of a removed title, publishing FileDeleted{TITLE_REMOVED} for each, and
-// deletes them from disk first when deleteFiles is set. A rerun picks up the files still recorded.
-func (s *Service) RemoveTitle(ctx context.Context, title domain.TitleID, deleteFiles bool) error {
-	files, err := s.deps.Repo.FilesForTitle(ctx, title)
+// removeTitle forgets every file of a removed title, publishing FileDeleted{TITLE_REMOVED} for each, and
+// deletes them from disk first when DeleteFiles is set. A rerun picks up the files still recorded.
+func (s *Service) removeTitle(ctx context.Context, job RemoveTitleFiles) error {
+	files, err := s.repo.FilesForTitle(ctx, job.Title)
 	if err != nil {
 		return err
 	}
@@ -70,18 +25,17 @@ func (s *Service) RemoveTitle(ctx context.Context, title domain.TitleID, deleteF
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if deleteFiles {
+		if job.DeleteFiles {
 			if err := s.removeFiles([]string{f.Path}); err != nil {
 				return err
 			}
 		}
-		err := s.deps.DB.Write(ctx, func(ctx context.Context) error { return s.forgetFile(ctx, f, api.DeleteTitleRemoved) })
-		if err != nil {
+		if err := s.forgetFile(ctx, f, api.DeleteTitleRemoved); err != nil {
 			return err
 		}
 		paths = append(paths, f.Path)
 	}
-	if deleteFiles {
+	if job.DeleteFiles {
 		s.refreshFolders(ctx, paths)
 	}
 	return nil

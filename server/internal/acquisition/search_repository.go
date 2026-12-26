@@ -3,12 +3,12 @@ package acquisition
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"time"
 
 	"magpie/internal/acquisition/api"
 	"magpie/internal/domain"
 
+	"github.com/bwees/gusset/apperr"
 	"gorm.io/gorm"
 )
 
@@ -71,7 +71,7 @@ func (r *Repository) SearchCompletedAt(ctx context.Context, id domain.SearchID) 
 }
 
 // ErrBlocklistEntryNotFound is an unknown blocklist entry ID.
-var ErrBlocklistEntryNotFound = errors.New("acquisition: blocklist entry not found")
+var ErrBlocklistEntryNotFound = apperr.New(apperr.KindNotFound, "blocklist_entry_not_found", "No such blocklist entry")
 
 // Blocklist lists a title's entries, or every entry for an empty title, newest first, expired
 // temporary entries included.

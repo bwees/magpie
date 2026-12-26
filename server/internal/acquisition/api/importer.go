@@ -38,6 +38,13 @@ const (
 	SpecYear            FormatSpecKind = "YEAR"
 )
 
+func (FormatSpecKind) Values() []FormatSpecKind {
+	return []FormatSpecKind{
+		SpecReleaseTitle, SpecReleaseGroup, SpecEdition, SpecSource, SpecResolution, SpecQualityModifier,
+		SpecLanguage, SpecIndexerFlag, SpecReleaseType, SpecSize, SpecYear,
+	}
+}
+
 // FormatSpec is one custom-format condition, in the Sonarr/Radarr shape TRaSH also uses.
 type FormatSpec struct {
 	Kind     FormatSpecKind

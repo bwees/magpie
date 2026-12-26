@@ -3,7 +3,6 @@ package requests
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"time"
 
@@ -12,31 +11,24 @@ import (
 	"magpie/internal/domain"
 	identityapi "magpie/internal/identity/api"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 	"magpie/internal/platform/db"
-	"magpie/internal/platform/jobs"
 	"magpie/internal/requests/api"
 
-	"go.uber.org/fx"
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/apperr"
 )
 
 var (
-	ErrInvalidRequest   = errors.New("requests: invalid request")
-	ErrAlreadyMonitored = errors.New("requests: already monitored")
-	ErrWrongStatus      = errors.New("requests: not allowed in this status")
-	ErrNotYours         = errors.New("requests: not your request")
-	ErrHiddenUser       = errors.New("requests: other users' requests are hidden")
-	ErrUnknownProfile   = errors.New("requests: unknown profile")
+	ErrInvalidRequest   = apperr.New(apperr.KindInvalid, "", "the request is not valid")
+	ErrAlreadyRequested = apperr.New(apperr.KindConflict, "already_requested", "already requested")
+	ErrAlreadyMonitored = apperr.New(apperr.KindConflict, "already_monitored", "already in the library and monitored")
+	ErrRequestNotFound  = apperr.New(apperr.KindNotFound, "request_not_found", "no such request")
+	ErrWrongStatus      = apperr.New(apperr.KindConflict, "request_status", "not allowed in this status")
+	ErrNotYours         = apperr.Forbidden("you can only cancel your own requests")
+	ErrHiddenUser       = apperr.Forbidden("you can only see your own requests")
+	ErrUnknownProfile   = apperr.New(apperr.KindInvalid, "unknown_profile", "no such quality profile")
+	ErrTitleNotFound    = apperr.New(apperr.KindNotFound, "title_not_found", "no such title")
 )
-
-// DuplicateError rejects a request another open request already covers.
-type DuplicateError struct {
-	Existing domain.RequestID
-}
-
-func (e DuplicateError) Error() string {
-	return fmt.Sprintf("requests: already requested in %s", e.Existing)
-}
 
 // specialsSeason is season 0, which a whole-series request leaves unmonitored.
 const specialsSeason = 0
@@ -46,9 +38,6 @@ var openStatuses = []api.Status{api.StatusPending, api.StatusApproved, api.Statu
 
 // trackingStatuses are the approved statuses whose items follow the Title.
 var trackingStatuses = []api.Status{api.StatusApproved, api.StatusProcessing, api.StatusPartiallyAvailable, api.StatusAvailable}
-
-// AllStatuses lists every status in the order the UI counts them.
-var AllStatuses = []api.Status{api.StatusPending, api.StatusApproved, api.StatusProcessing, api.StatusPartiallyAvailable, api.StatusAvailable, api.StatusDeclined, api.StatusFailed}
 
 // NewRequest is what a user asks for.
 type NewRequest struct {
@@ -84,46 +73,28 @@ type ListResult struct {
 	Counts map[api.Status]int
 }
 
-type ServiceParams struct {
-	fx.In
-
-	Repository  *Repository
-	DB          *db.DB
-	Bus         *bus.Bus
-	Identity    identityapi.Reader
-	Catalog     catalogapi.Reader
-	Acquisition acquisitionapi.Reader
-	Library     libraryapi.Reader
-	Jobs        jobs.Enqueuer
-	Jellyfin    JellyfinTags
-}
-
 // Service owns every change to requests and the events that go with them.
 type Service struct {
 	repo        *Repository
 	db          *db.DB
-	bus         *bus.Bus
+	events      *gusset.Events
+	jobs        *gusset.Jobs
+	clock       *gusset.Clock
 	identity    identityapi.Reader
 	catalog     catalogapi.Reader
 	acquisition acquisitionapi.Reader
 	library     libraryapi.Reader
-	jobs        jobs.Enqueuer
 	jellyfin    JellyfinTags
-	now         func() time.Time
 }
 
-func NewService(p ServiceParams) *Service {
+func NewService(
+	repo *Repository, d *db.DB, events *gusset.Events, jobs *gusset.Jobs, clock *gusset.Clock,
+	identity identityapi.Reader, catalog catalogapi.Reader, acquisition acquisitionapi.Reader, library libraryapi.Reader,
+	jellyfin JellyfinTags,
+) *Service {
 	return &Service{
-		repo:        p.Repository,
-		db:          p.DB,
-		bus:         p.Bus,
-		identity:    p.Identity,
-		catalog:     p.Catalog,
-		acquisition: p.Acquisition,
-		library:     p.Library,
-		jobs:        p.Jobs,
-		jellyfin:    p.Jellyfin,
-		now:         time.Now,
+		repo: repo, db: d, events: events, jobs: jobs, clock: clock,
+		identity: identity, catalog: catalog, acquisition: acquisition, library: library, jellyfin: jellyfin,
 	}
 }
 
@@ -147,7 +118,7 @@ func (s *Service) Create(ctx context.Context, user domain.UserID, in NewRequest)
 		return RequestView{}, err
 	}
 
-	now := s.now().UTC()
+	now := s.clock.Now().UTC()
 	row := requestRow{
 		ID:        domain.NewID[domain.RequestID](),
 		UserID:    user,
@@ -193,19 +164,19 @@ func autoApproves(p identityapi.Permissions, kind domain.MediaKind) bool {
 
 func (in NewRequest) normalized() (NewRequest, error) {
 	if in.Tmdb <= 0 {
-		return in, fmt.Errorf("%w: tmdbId must be positive", ErrInvalidRequest)
+		return in, ErrInvalidRequest.With("tmdbId must be positive")
 	}
 	switch {
 	case in.Kind == domain.MediaKindMovie && in.Scope == api.ScopeMovie && len(in.Seasons) == 0:
 	case in.Kind == domain.MediaKindSeries && in.Scope == api.ScopeAllSeasons && len(in.Seasons) == 0:
 	case in.Kind == domain.MediaKindSeries && in.Scope == api.ScopeSeasons && len(in.Seasons) > 0:
 		if slices.ContainsFunc(in.Seasons, func(season int) bool { return season < 0 }) {
-			return in, fmt.Errorf("%w: season numbers can't be negative", ErrInvalidRequest)
+			return in, ErrInvalidRequest.With("season numbers can't be negative")
 		}
 		in.Seasons = slices.Compact(slices.Sorted(slices.Values(in.Seasons)))
 		return in, nil
 	default:
-		return in, fmt.Errorf("%w: a movie needs scope MOVIE; a series needs ALL_SEASONS, or SEASONS with seasons", ErrInvalidRequest)
+		return in, ErrInvalidRequest.With("a movie needs scope MOVIE; a series needs ALL_SEASONS, or SEASONS with seasons")
 	}
 	in.Seasons = []int{}
 	return in, nil
@@ -278,7 +249,7 @@ func (s *Service) checkNotRequested(ctx context.Context, user domain.UserID, in 
 			return err
 		}
 		if !gone {
-			return DuplicateError{Existing: c.ID}
+			return ErrAlreadyRequested
 		}
 	}
 	return nil
@@ -313,7 +284,7 @@ func (s *Service) Approve(ctx context.Context, admin domain.UserID, id domain.Re
 		return RequestView{}, err
 	}
 	return s.decide(ctx, id, api.StatusPending, func(ctx context.Context, row *requestRow) error {
-		now := s.now().UTC()
+		now := s.clock.Now().UTC()
 		row.Status, row.ProfileID, row.DecidedBy, row.DecidedAt = api.StatusApproved, chosen, &admin, &now
 		return s.publish(ctx, approved(*row, admin, false))
 	})
@@ -325,7 +296,7 @@ func (s *Service) profileFor(ctx context.Context, profile *domain.ProfileID) (do
 	}
 	_, err := s.acquisition.Profile(ctx, *profile)
 	if errors.Is(err, acquisitionapi.ErrNotFound) {
-		return "", fmt.Errorf("%w: %s", ErrUnknownProfile, *profile)
+		return "", ErrUnknownProfile.With("no quality profile %s", *profile)
 	}
 	return *profile, err
 }
@@ -333,7 +304,7 @@ func (s *Service) profileFor(ctx context.Context, profile *domain.ProfileID) (do
 // Decline declines a pending request.
 func (s *Service) Decline(ctx context.Context, admin domain.UserID, id domain.RequestID, reason string) (RequestView, error) {
 	return s.decide(ctx, id, api.StatusPending, func(ctx context.Context, row *requestRow) error {
-		now := s.now().UTC()
+		now := s.clock.Now().UTC()
 		row.Status, row.DecidedBy, row.DecidedAt = api.StatusDeclined, &admin, &now
 		if reason != "" {
 			row.DeclineReason = &reason
@@ -345,7 +316,7 @@ func (s *Service) Decline(ctx context.Context, admin domain.UserID, id domain.Re
 // Retry approves a failed request again, so Catalog tries to add its Title once more.
 func (s *Service) Retry(ctx context.Context, admin domain.UserID, id domain.RequestID) (RequestView, error) {
 	return s.decide(ctx, id, api.StatusFailed, func(ctx context.Context, row *requestRow) error {
-		now := s.now().UTC()
+		now := s.clock.Now().UTC()
 		row.Status, row.DecidedBy, row.DecidedAt, row.FailureReason = api.StatusApproved, &admin, &now, nil
 		return s.publish(ctx, approved(*row, admin, false))
 	})
@@ -359,7 +330,7 @@ func (s *Service) decide(ctx context.Context, id domain.RequestID, from api.Stat
 			return err
 		}
 		if row.Status != from {
-			return fmt.Errorf("%w: request is %s", ErrWrongStatus, row.Status)
+			return ErrWrongStatus.With("request is %s", row.Status)
 		}
 		if err := change(ctx, &row); err != nil {
 			return err
@@ -383,7 +354,7 @@ func (s *Service) Cancel(ctx context.Context, user domain.UserID, id domain.Requ
 			return ErrNotYours
 		}
 		if current.Status != api.StatusPending {
-			return fmt.Errorf("%w: request is %s", ErrWrongStatus, current.Status)
+			return ErrWrongStatus.With("request is %s", current.Status)
 		}
 		if err := s.repo.delete(ctx, id); err != nil {
 			return err
@@ -413,7 +384,7 @@ func (s *Service) Get(ctx context.Context, viewer domain.Principal, id domain.Re
 		return RequestView{}, err
 	}
 	if !seesEveryone(viewer) && view.User != viewer.User {
-		return RequestView{}, api.ErrNotFound
+		return RequestView{}, ErrRequestNotFound
 	}
 	return view, nil
 }
@@ -449,7 +420,7 @@ func (s *Service) List(ctx context.Context, viewer domain.Principal, q ListQuery
 
 func statusesOrAll(statuses []api.Status) []api.Status {
 	if len(statuses) == 0 {
-		return AllStatuses
+		return api.Status("").Values()
 	}
 	return slices.Compact(slices.Sorted(slices.Values(statuses)))
 }
@@ -511,7 +482,10 @@ func (s *Service) LinkTitle(ctx context.Context, id domain.RequestID, title doma
 	if err := s.own(ctx, title, []domain.UserID{row.UserID}); err != nil {
 		return err
 	}
-	return s.track(ctx, row)
+	if err := s.track(ctx, row); err != nil {
+		return err
+	}
+	return s.publish(ctx, api.RequestLinked{Request: id, User: row.UserID, Title: title})
 }
 
 // ExtendItems adds newly wanted episodes to the approved requests on a Title.
@@ -560,7 +534,7 @@ func (s *Service) markInLibrary(ctx context.Context, row requestRow) error {
 	} else if files, err := s.library.FilesForTitle(ctx, *row.TitleID); err != nil || len(files) == 0 {
 		return err
 	}
-	return s.markItems(ctx, row.ID, episodes, s.now().UTC())
+	return s.markItems(ctx, row.ID, episodes, s.clock.Now().UTC())
 }
 
 // markItems sets availableAt on the request's movie item when episodes is nil, else on those episodes'
@@ -584,7 +558,7 @@ func (s *Service) MarkAvailable(ctx context.Context, title domain.TitleID, episo
 	if err != nil {
 		return err
 	}
-	now := s.now().UTC()
+	now := s.clock.Now().UTC()
 	for _, row := range rows {
 		var confirmed []domain.EpisodeID
 		if row.Kind == domain.MediaKindSeries {
@@ -661,7 +635,7 @@ func (s *Service) Fail(ctx context.Context, id domain.RequestID, reason string) 
 }
 
 func (s *Service) publish(ctx context.Context, m domain.Message) error {
-	return s.bus.Publish(ctx, bus.EventOf(m))
+	return s.events.Publish(ctx, m)
 }
 
 func deref(s *string) string {

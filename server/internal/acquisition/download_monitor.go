@@ -9,8 +9,8 @@ import (
 
 	"magpie/internal/acquisition/api"
 	"magpie/internal/domain"
-	"magpie/internal/platform/bus"
-	"magpie/internal/platform/jobs"
+
+	"github.com/bwees/gusset"
 )
 
 const (
@@ -54,22 +54,19 @@ type progressMark struct {
 	at       time.Time
 }
 
-// PollInterval is the qBittorrent poll's pace: quick while anything downloads, slow when idle.
-func (s *DownloadService) PollInterval(ctx context.Context) (time.Duration, error) {
-	active, err := s.deps.Repo.hasActiveDownloads(ctx)
-	if err != nil {
-		return 0, err
-	}
+// PollTimes is the qBittorrent poll's pace: quick while anything downloads, slow when idle.
+func (s *DownloadService) PollTimes(ctx context.Context) (string, error) {
+	active, err := s.repo.hasActiveDownloads(ctx)
 	if active {
-		return ActivePollInterval, nil
+		return every(ActivePollInterval), err
 	}
-	return IdlePollInterval, nil
+	return every(IdlePollInterval), err
 }
 
 // Poll syncs with qBittorrent, emits DownloadProgressed for each download that changed, and queues a
 // check job for each one that needs action. Torrents Magpie didn't grab are ignored.
-func (s *DownloadService) Poll(ctx context.Context, q jobs.Enqueuer) error {
-	downloads, err := s.deps.Repo.activeDownloads(ctx)
+func (s *DownloadService) Poll(ctx context.Context) error {
+	downloads, err := s.repo.activeDownloads(ctx)
 	if err != nil || len(downloads) == 0 {
 		return err
 	}
@@ -77,24 +74,23 @@ func (s *DownloadService) Poll(ctx context.Context, q jobs.Enqueuer) error {
 	if err != nil {
 		return err
 	}
-	options, err := DownloadOptionsKey.Get(ctx, s.deps.Store)
+	options, err := DownloadOptionsKey.Get(ctx, s.store)
 	if err != nil {
 		return err
 	}
 	if err := s.loadMarks(ctx, downloads); err != nil {
 		return err
 	}
-	now := s.now()
+	now := s.clock.Now()
 	for _, d := range downloads {
 		t, found := state.Torrents[d.QbitHash]
 		if found {
-			s.observe(d, t, now)
+			s.observe(ctx, d, t, now)
 		}
-		if s.nextStep(d, t, found, now, options) == stepNone || !s.claim(d.ID) {
+		if s.nextStep(d, t, found, now, options) == stepNone {
 			continue
 		}
-		if err := q.Enqueue(ctx, downloadCheckTask{Download: d.ID}); err != nil {
-			s.unclaim(d.ID)
+		if err := s.jobs.Enqueue(ctx, CheckDownload{Download: d.ID}, gusset.EnqueueOptions{Unique: true}); err != nil {
 			return err
 		}
 	}
@@ -114,7 +110,7 @@ func (s *DownloadService) loadMarks(ctx context.Context, downloads []download) e
 	if len(unseen) == 0 {
 		return nil
 	}
-	stored, err := s.deps.Repo.downloadMarks(ctx, unseen)
+	stored, err := s.repo.downloadMarks(ctx, unseen)
 	if err != nil {
 		return err
 	}
@@ -140,7 +136,7 @@ func (s *DownloadService) saveMarks(ctx context.Context) error {
 	if len(moved) == 0 {
 		return nil
 	}
-	if err := s.deps.Repo.saveDownloadMarks(ctx, moved); err != nil {
+	if err := s.repo.saveDownloadMarks(ctx, moved); err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -156,7 +152,7 @@ func (s *DownloadService) saveMarks(ctx context.Context) error {
 func (s *DownloadService) sync(ctx context.Context) (SyncState, error) {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
-	state, err := s.deps.QBittorrent.Sync(ctx, s.rid)
+	state, err := s.qbittorrent.Sync(ctx, s.rid)
 	if err != nil {
 		return SyncState{}, err
 	}
@@ -164,10 +160,10 @@ func (s *DownloadService) sync(ctx context.Context) (SyncState, error) {
 	return state, nil
 }
 
-func (s *DownloadService) observe(d download, t Torrent, now time.Time) {
+func (s *DownloadService) observe(ctx context.Context, d download, t Torrent, now time.Time) {
 	progress := api.DownloadProgressed{
 		Download: d.ID, State: displayState(d, t), Progress: t.Progress, SpeedBps: t.DownloadBps, UploadBps: t.UploadBps,
-		ETA: t.ETA, Ratio: t.Ratio,
+		ETA: domain.Duration(t.ETA), Ratio: t.Ratio,
 	}
 	s.mu.Lock()
 	if mark, seen := s.marks[d.ID]; slices.Contains(fetchingStates, d.State) && restartsClock(mark, seen, t) {
@@ -177,7 +173,7 @@ func (s *DownloadService) observe(d download, t Torrent, now time.Time) {
 	s.live[d.ID] = progress
 	s.mu.Unlock()
 	if !seen || last != progress {
-		s.deps.Bus.Emit(bus.EventOf(progress))
+		emit(ctx, s.events, progress)
 	}
 }
 
@@ -240,22 +236,6 @@ func (s *DownloadService) idleFor(id domain.DownloadID, now time.Time) time.Dura
 	return now.Sub(mark.at)
 }
 
-func (s *DownloadService) claim(id domain.DownloadID) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.checking[id] {
-		return false
-	}
-	s.checking[id] = true
-	return true
-}
-
-func (s *DownloadService) unclaim(id domain.DownloadID) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.checking, id)
-}
-
 // forget drops what the poll tracked for a download that left qBittorrent.
 func (s *DownloadService) forget(id domain.DownloadID) {
 	s.mu.Lock()
@@ -267,9 +247,8 @@ func (s *DownloadService) forget(id domain.DownloadID) {
 
 // Check acts on one download: the metadata check, completion with its backstop, a failure, a timeout
 // or a stall. It reads the state afresh, so a repeated check changes nothing.
-func (s *DownloadService) Check(ctx context.Context, id domain.DownloadID) error {
-	defer s.unclaim(id)
-	d, err := s.deps.Repo.Download(ctx, id)
+func (s *DownloadService) Check(ctx context.Context, job CheckDownload) error {
+	d, err := s.repo.Download(ctx, job.Download)
 	if errors.Is(err, ErrDownloadNotFound) {
 		return nil
 	}
@@ -285,7 +264,7 @@ func (s *DownloadService) Check(ctx context.Context, id domain.DownloadID) error
 		return err
 	}
 	t, found := state.Torrents[d.QbitHash]
-	switch s.nextStep(d, t, found, s.now(), cfg.options) {
+	switch s.nextStep(d, t, found, s.clock.Now(), cfg.options) {
 	case stepGone:
 		return s.markRemoved(ctx, d)
 	case stepMetadata:
@@ -306,25 +285,25 @@ func (s *DownloadService) Check(ctx context.Context, id domain.DownloadID) error
 
 // checkMetadata runs the blocked-file check on a magnet whose file list just arrived, then starts it.
 func (s *DownloadService) checkMetadata(ctx context.Context, d download, cfg grabSettings) error {
-	files, err := s.deps.QBittorrent.Files(ctx, d.QbitHash)
+	files, err := s.qbittorrent.Files(ctx, d.QbitHash)
 	if err != nil || len(files) == 0 {
 		return ignoreGone(err)
 	}
 	if file, blocked := cfg.blocked.firstMatch(filePaths(files)); blocked {
 		return s.drop(ctx, d, rejection{Reason: api.RejectBlockedFile, BlockedFile: &file}, cfg)
 	}
-	if err := s.deps.QBittorrent.Start(ctx, d.QbitHash); err != nil {
+	if err := s.qbittorrent.Start(ctx, d.QbitHash); err != nil {
 		return err
 	}
-	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		_, err := moveDownload(s.deps.DB.Conn(ctx), d.ID, []api.DownloadState{api.StateAwaitingMetadata}, map[string]any{"state": api.StateDownloading})
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		_, err := moveDownload(s.db.Conn(ctx), d.ID, []api.DownloadState{api.StateAwaitingMetadata}, map[string]any{"state": api.StateDownloading})
 		return err
 	})
 }
 
 // complete re-checks the final file list and publishes DownloadCompleted once it passes.
 func (s *DownloadService) complete(ctx context.Context, d download, t Torrent, cfg grabSettings) error {
-	files, err := s.deps.QBittorrent.Files(ctx, d.QbitHash)
+	files, err := s.qbittorrent.Files(ctx, d.QbitHash)
 	if err != nil {
 		return ignoreGone(err)
 	}
@@ -340,27 +319,27 @@ func (s *DownloadService) complete(ctx context.Context, d download, t Torrent, c
 	for _, f := range wanted {
 		completed.Files = append(completed.Files, api.DownloadFile{Path: f.Path, Size: f.Size})
 	}
-	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		moved, err := moveDownload(s.deps.DB.Conn(ctx), d.ID, []api.DownloadState{api.StateDownloading}, map[string]any{
-			"state": api.StateCompleted, "progress": t.Progress, "completed_at": s.now().UTC(),
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		moved, err := moveDownload(s.db.Conn(ctx), d.ID, []api.DownloadState{api.StateDownloading}, map[string]any{
+			"state": api.StateCompleted, "progress": t.Progress, "completed_at": s.clock.Now().UTC(),
 		})
 		if err != nil || !moved {
 			return err
 		}
-		return s.deps.Bus.Publish(ctx, bus.EventOf(completed))
+		return s.events.Publish(ctx, completed)
 	})
 }
 
 // drop deletes a rejected download with its data, blocklists it and grabs the next cached release.
 func (s *DownloadService) drop(ctx context.Context, d download, r rejection, cfg grabSettings) error {
-	if err := s.deps.QBittorrent.Delete(ctx, true, d.QbitHash); ignoreGone(err) != nil {
+	if err := s.qbittorrent.Delete(ctx, true, d.QbitHash); ignoreGone(err) != nil {
 		return err
 	}
 	r.Title, r.Episodes, r.Release, r.InfoHash, r.Indexer, r.Download = d.Title, d.Episodes, d.ReleaseName, d.InfoHash, d.Indexer, &d
 	defer s.lockTitle(d.Title)()
 	out := grabOutcome{rejections: []rejection{r}}
 	if d.Search != nil {
-		out.search, _ = s.deps.Searches.find(*d.Search)
+		out.search, _ = s.searches.find(*d.Search)
 	}
 	s.fallback(ctx, &out, cfg)
 	return s.commit(ctx, out)
@@ -368,13 +347,13 @@ func (s *DownloadService) drop(ctx context.Context, d download, r rejection, cfg
 
 // markRemoved records a download that left qBittorrent, removed by the user here or in qBittorrent.
 func (s *DownloadService) markRemoved(ctx context.Context, d download) error {
-	err := s.deps.DB.Write(ctx, func(ctx context.Context) error {
-		result := s.deps.DB.Conn(ctx).Model(&downloadRow{}).Where("id = ? AND removed_at IS NULL", d.ID).
-			Updates(map[string]any{"state": api.StateRemoved, "removed_at": s.now().UTC()})
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		result := s.db.Conn(ctx).Model(&downloadRow{}).Where("id = ? AND removed_at IS NULL", d.ID).
+			Updates(map[string]any{"state": api.StateRemoved, "removed_at": s.clock.Now().UTC()})
 		if result.Error != nil || result.RowsAffected == 0 {
 			return result.Error
 		}
-		return s.deps.Bus.Publish(ctx, bus.EventOf(api.DownloadRemoved{Download: d.ID, Title: d.Title}))
+		return s.events.Publish(ctx, api.DownloadRemoved{Download: d.ID, Title: d.Title})
 	})
 	s.forget(d.ID)
 	return err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"testing"
+	"time"
 
 	acquisitionapi "magpie/internal/acquisition/api"
 	"magpie/internal/activity/api"
@@ -11,7 +12,6 @@ import (
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
 	platformapi "magpie/internal/platform/api"
-	"magpie/internal/platform/bus"
 	requestsapi "magpie/internal/requests/api"
 	subtitlesapi "magpie/internal/subtitles/api"
 	transcodeapi "magpie/internal/transcode/api"
@@ -66,26 +66,6 @@ func TestTitleAddedCreatesARequestedRowAndATimelineEntry(t *testing.T) {
 	assertStage(t, h.row(title), api.StageRequested, false, "")
 	if got := h.timeline(title); len(got) != 1 {
 		t.Errorf("timeline has %d entries, want 1", len(got))
-	}
-}
-
-// Seed 2.
-func TestRedeliveredEventChangesNothing(t *testing.T) {
-	h := newHarness(t)
-	title := h.movie()
-	ev := h.deliver(titleAdded(title, domain.MediaKindMovie))
-	before := h.row(title)
-
-	h.deliverEvent(ev)
-
-	if got := h.timeline(title); len(got) != 1 {
-		t.Errorf("timeline has %d entries, want 1", len(got))
-	}
-	if got := h.history(); len(got) != 1 {
-		t.Errorf("history has %d entries, want 1", len(got))
-	}
-	if after := h.row(title); !after.Updated.Equal(before.Updated) {
-		t.Errorf("pipeline row updated again: %v → %v", before.Updated, after.Updated)
 	}
 }
 
@@ -237,21 +217,6 @@ func TestUnreleasedEpisodeIsNoLongerSearching(t *testing.T) {
 	}
 }
 
-// Seed 8.
-func TestOlderEventArrivingLateIsIgnored(t *testing.T) {
-	h := newHarness(t)
-	title, episodes := h.series([2]int{1, 1})
-	h.deliver(titleAdded(title, domain.MediaKindSeries, episodes...))
-	older := bus.EventOf(acquisitionapi.SearchStarted{Search: domain.NewID[domain.SearchID](), Title: title, Episodes: episodes})
-	newer := bus.EventOf(acquisitionapi.ReleaseGrabbed{Download: domain.NewID[domain.DownloadID](), Title: title, Episodes: episodes})
-
-	h.deliverEvent(newer)
-	h.deliverEvent(older)
-
-	row := h.row(title)
-	assertStage(t, row, api.StageDownloading, false, "")
-}
-
 // Seed 9.
 func TestTitleRemovedDropsTimelineAndPipelineButKeepsHistory(t *testing.T) {
 	h := newHarness(t)
@@ -278,6 +243,7 @@ func TestUpgradedFileDeletionChangesNothing(t *testing.T) {
 	title := h.movie()
 	file := availableMovie(h, title)
 	before := h.row(title)
+	h.app.Advance(time.Minute)
 
 	h.deliver(libraryapi.FileDeleted{MediaFile: file, Title: title, Reason: libraryapi.DeleteUpgraded})
 
@@ -386,7 +352,7 @@ func TestADiscardedTranscodeShowsWhyLibraryRefusedIt(t *testing.T) {
 		{libraryapi.TranscodeSwapRejected{MediaFile: file, Reason: libraryapi.SwapProbeFailed, Detail: why}, why},
 		{libraryapi.TranscodeSwapRejected{MediaFile: file, Reason: libraryapi.SwapProbeFailed}, "probe failed"},
 	} {
-		if got := describe(bus.EventOf(tc.event)).Detail; got != tc.want {
+		if got := describe(tc.event).Detail; got != tc.want {
 			t.Errorf("detail = %q, want %q", got, tc.want)
 		}
 	}
@@ -397,7 +363,7 @@ func TestSeverity(t *testing.T) {
 	title := domain.NewID[domain.TitleID]()
 	for _, tc := range []struct {
 		event domain.Message
-		want  string
+		want  api.Severity
 	}{
 		{acquisitionapi.DownloadFailed{Title: title}, api.SeverityWarn},
 		{libraryapi.ImportFailed{}, api.SeverityError},
@@ -412,7 +378,7 @@ func TestSeverity(t *testing.T) {
 		{acquisitionapi.ReleaseGrabbed{Title: title}, api.SeverityInfo},
 		{requestsapi.RequestDeclined{}, api.SeverityInfo},
 	} {
-		if got := describe(bus.EventOf(tc.event)).Severity; got != tc.want {
+		if got := describe(tc.event).Severity; got != tc.want {
 			t.Errorf("%s severity = %s, want %s", tc.event.Type(), got, tc.want)
 		}
 	}
@@ -425,8 +391,8 @@ func TestPruneDropsHistoryOlderThanTheRetention(t *testing.T) {
 	fresh := domain.NewID[domain.TitleID]()
 	err := h.db.Write(context.Background(), func(ctx context.Context) error {
 		for _, row := range []historyRow{
-			{ID: string(stale), EventID: string(stale), Type: catalogapi.TypeTitleAdded, Severity: api.SeverityInfo, Summary: "stale", EpisodeIDs: "[]", At: ago(staleDays * day)},
-			{ID: string(fresh), EventID: string(fresh), Type: catalogapi.TypeTitleAdded, Severity: api.SeverityInfo, Summary: "fresh", EpisodeIDs: "[]", At: ago(freshDays * day)},
+			{ID: string(stale), EventID: string(stale), Type: catalogapi.TypeTitleAdded, Severity: api.SeverityInfo, Summary: "stale", EpisodeIDs: "[]", At: h.ago(staleDays * day)},
+			{ID: string(fresh), EventID: string(fresh), Type: catalogapi.TypeTitleAdded, Severity: api.SeverityInfo, Summary: "fresh", EpisodeIDs: "[]", At: h.ago(freshDays * day)},
 		} {
 			if err := h.db.Conn(ctx).Create(&row).Error; err != nil {
 				return err
@@ -455,23 +421,18 @@ func TestRequestAttentionOpensAndClearsOnce(t *testing.T) {
 	h.deliver(transcodeapi.AgentOffline{Agent: domain.NewID[domain.AgentID]()})
 	h.attentionChanges()
 
-	created := h.deliver(requestsapi.RequestCreated{Request: request, Kind: domain.MediaKindMovie})
+	h.deliver(requestsapi.RequestCreated{Request: request, Kind: domain.MediaKindMovie})
 	opened := h.attentionChanges()
 	if len(opened) != 1 || !opened[0].Open || opened[0].Kind != api.AttentionRequestPending || opened[0].Ref != string(request) || opened[0].Count != 2 {
 		t.Fatalf("changes = %+v, want one open REQUEST_PENDING with count 2", opened)
 	}
 
-	approved := h.deliver(requestsapi.RequestApproved{Request: request})
+	h.deliver(requestsapi.RequestApproved{Request: request})
 	cleared := h.attentionChanges()
 	if len(cleared) != 1 || cleared[0].Open || cleared[0].Item != opened[0].Item || cleared[0].Count != 1 {
 		t.Fatalf("changes = %+v, want the item cleared with count 1", cleared)
 	}
 
-	h.deliverEvent(created)
-	h.deliverEvent(approved)
-	if changes := h.attentionChanges(); len(changes) != 0 {
-		t.Errorf("redelivery published %+v", changes)
-	}
 	if items := h.attention(); len(items) != 1 {
 		t.Errorf("open items = %+v, want only the agent", items)
 	}

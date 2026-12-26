@@ -9,7 +9,6 @@ import (
 	acquisitionapi "magpie/internal/acquisition/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/bus"
 	"magpie/internal/transcode/api"
 
 	"gorm.io/gorm"
@@ -21,7 +20,7 @@ func (s *JobService) QueueOnCutoff(ctx context.Context, met acquisitionapi.Cutof
 	if err := s.deps.DB.Conn(ctx).Save(&eligible).Error; err != nil {
 		return err
 	}
-	policy, err := policyKey.GetTx(s.deps.DB.Conn(ctx))
+	policy, err := policyKey.Get(ctx, s.deps.Store)
 	if err != nil {
 		return err
 	}
@@ -97,7 +96,7 @@ func (s *JobService) skip(ctx context.Context, file domain.MediaFileID, reason a
 	if err := saveSkip(s.deps.DB.Conn(ctx), row); err != nil {
 		return err
 	}
-	return s.deps.Bus.Publish(ctx, bus.EventOf(api.TranscodeSkipped{MediaFile: file, Reason: reason, Detail: detail}))
+	return s.deps.Events.Publish(ctx, api.TranscodeSkipped{MediaFile: file, Reason: reason, Detail: detail})
 }
 
 func (s *JobService) queueTranscode(ctx context.Context, eligible eligibleFileRow, file libraryapi.MediaFile, plan jobPlan) error {
@@ -124,10 +123,11 @@ func (s *JobService) queueTranscode(ctx context.Context, eligible eligibleFileRo
 		return err
 	}
 	queued := api.JobQueued{Job: row.ID, Kind: row.Kind, MediaFile: row.MediaFileID, Title: row.TitleID, Origin: row.Origin}
-	if err := s.deps.Bus.Publish(ctx, bus.EventOf(queued)); err != nil {
+	if err := s.deps.Events.Publish(ctx, queued); err != nil {
 		return err
 	}
-	return s.kickAfterCommit(ctx)
+	s.kickAfterCommit(ctx)
+	return nil
 }
 
 // replan moves a queued job onto the current policy's target and cap.

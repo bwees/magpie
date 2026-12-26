@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"magpie/internal/activity/api"
+	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	"magpie/internal/platform/db"
 
@@ -30,15 +31,13 @@ const (
 	refSearch    refKind = "SEARCH"
 )
 
-var severities = []string{api.SeverityInfo, api.SeverityWarn, api.SeverityError}
-
 type timelineRow struct {
 	ID         string `gorm:"primaryKey"`
 	EventID    string `gorm:"column:event_id"`
 	TitleID    string `gorm:"column:title_id"`
 	EpisodeIDs string `gorm:"column:episode_ids"`
 	Type       string
-	Severity   string
+	Severity   api.Severity
 	Text       string
 	Detail     string
 	At         time.Time
@@ -47,12 +46,12 @@ type timelineRow struct {
 func (timelineRow) TableName() string { return "activity_timeline" }
 
 type historyRow struct {
-	ID         string  `gorm:"primaryKey"`
-	EventID    string  `gorm:"column:event_id"`
-	Type       string  `gorm:"column:type"`
-	Severity   string  `gorm:"column:severity"`
-	TitleID    *string `gorm:"column:title_id"`
-	TitleName  string  `gorm:"column:title_name"`
+	ID         string       `gorm:"primaryKey"`
+	EventID    string       `gorm:"column:event_id"`
+	Type       string       `gorm:"column:type"`
+	Severity   api.Severity `gorm:"column:severity"`
+	TitleID    *string      `gorm:"column:title_id"`
+	TitleName  string       `gorm:"column:title_name"`
 	Topic      string
 	TopicName  string `gorm:"column:topic_name"`
 	EpisodeIDs string `gorm:"column:episode_ids"`
@@ -82,7 +81,8 @@ type pipelineRow struct {
 	SubsChip    *string `gorm:"column:subs_chip"`
 	Steps       string  `gorm:"column:steps"`
 	LastEventID string  `gorm:"column:last_event_id"`
-	UpdatedAt   time.Time
+	// UpdatedAt is the time of the last event. Without the tag, GORM replaces it with the time of the write.
+	UpdatedAt time.Time `gorm:"autoUpdateTime:false"`
 }
 
 func (pipelineRow) TableName() string { return "activity_pipeline" }
@@ -413,15 +413,24 @@ func (r *Repository) UnreadCount(ctx context.Context, user domain.UserID) (int, 
 	return int(count), err
 }
 
+// insertOnce leaves a row that exists as it is, because an import can bring the same history again.
 func insertOnce(tx *gorm.DB, row any) error {
 	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(row).Error
 }
 
-func (r *Repository) addTimeline(ctx context.Context, row timelineRow) error {
+func (r *Repository) addTimeline(ctx context.Context, title domain.TitleID, e api.TimelineEntry) error {
+	row, err := newTimelineRow(title, e)
+	if err != nil {
+		return err
+	}
 	return insertOnce(r.db.Conn(ctx), &row)
 }
 
-func (r *Repository) addHistory(ctx context.Context, row historyRow) error {
+func (r *Repository) addHistory(ctx context.Context, e api.TimelineEntry) error {
+	row, err := newHistoryRow(e)
+	if err != nil {
+		return err
+	}
 	return insertOnce(r.db.Conn(ctx), &row)
 }
 
@@ -450,6 +459,11 @@ func (r *Repository) pipelineRowsOfFile(ctx context.Context, file domain.MediaFi
 func (r *Repository) pipelineRowsDownloading(ctx context.Context, download domain.DownloadID) ([]pipelineRow, error) {
 	var rows []pipelineRow
 	return rows, r.db.Conn(ctx).Where("download_id = ?", download).Order("season, number, episode_id").Find(&rows).Error
+}
+
+func (r *Repository) renumber(ctx context.Context, title domain.TitleID, move catalogapi.EpisodeMove) error {
+	return r.db.Conn(ctx).Model(&pipelineRow{}).Where("title_id = ? AND episode_id = ?", title, move.Episode).
+		Updates(map[string]any{"season": move.ToSeason, "number": move.ToNo}).Error
 }
 
 // unsettledRows are the rows waiting on a download or on a running transcode job.

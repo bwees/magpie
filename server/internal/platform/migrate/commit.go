@@ -29,6 +29,8 @@ const (
 
 var CommitSteps = []CommitStep{StepFormats, StepProfiles, StepDelays, StepTitles, StepRoots, StepFiles, StepBlocklist, StepHistory}
 
+func (CommitStep) Values() []CommitStep { return CommitSteps }
+
 // Records per Importer call; each call is one transaction in its context.
 const (
 	titleBatch   = 20

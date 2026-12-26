@@ -12,9 +12,12 @@ import (
 	"time"
 
 	"magpie/internal/domain"
-	"magpie/internal/platform/problem"
+	"magpie/internal/platform/config"
 	"magpie/internal/transcode/api/agentproto"
 
+	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/apperr"
+	"github.com/bwees/gusset/web"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 )
@@ -26,15 +29,13 @@ const (
 	closeReasonReplaced  = "replaced by a newer connection"
 	closeReasonServerErr = "server error"
 	closeReasonStopping  = "server stopping"
-
-	TypeServerStopping problem.Type = "urn:magpie:problem:server-stopping"
 )
 
 var (
-	errSecretNotConfigured = problem.New(problem.TypeUnauthorized, http.StatusUnauthorized, "agents are refused until MAGPIE_AGENT_SECRET is set on the server")
-	errWrongSecret         = problem.New(problem.TypeUnauthorized, http.StatusUnauthorized, "wrong agent secret")
-	errBadAgentID          = problem.New(problem.TypeBadRequest, http.StatusBadRequest, agentproto.HeaderAgentID+" must be a ULID")
-	errServerStopping      = problem.New(TypeServerStopping, http.StatusServiceUnavailable, "the server is stopping; reconnect later")
+	errSecretNotConfigured = apperr.Unauthorized("agents are refused until MAGPIE_AGENT_SECRET is set on the server")
+	errWrongSecret         = apperr.Unauthorized("wrong agent secret")
+	errBadAgentID          = &web.Problem{Status: http.StatusBadRequest, Code: "bad_request", Detail: agentproto.HeaderAgentID + " must be a ULID"}
+	errServerStopping      = apperr.New(apperr.KindUnavailable, "server_stopping", "the server is stopping; reconnect later")
 )
 
 // AgentSocket serves the control WebSocket agents dial.
@@ -44,21 +45,26 @@ type AgentSocket struct {
 	hub      *AgentHub
 	wake     *Wake
 	lifetime *Lifetime
-	secret   AgentSecret
+	secret   gusset.Secret
 	timings  Timings
 }
 
-func NewAgentSocket(service *AgentService, jobs *JobService, hub *AgentHub, wake *Wake, lifetime *Lifetime, secret AgentSecret, timings Timings) *AgentSocket {
-	return &AgentSocket{service: service, jobs: jobs, hub: hub, wake: wake, lifetime: lifetime, secret: secret, timings: timings}
+func NewAgentSocket(service *AgentService, jobs *JobService, hub *AgentHub, wake *Wake, lifetime *Lifetime, c config.Config, timings Timings) *AgentSocket {
+	return &AgentSocket{service: service, jobs: jobs, hub: hub, wake: wake, lifetime: lifetime, secret: c.AgentSecret, timings: timings}
+}
+
+// RegisterRoutes makes the route public, because an agent presents the shared secret and not a session.
+func (s *AgentSocket) RegisterRoutes(r *web.Router) {
+	r.Handle("GET "+agentproto.ControlPath, s, web.Route{Access: web.Public()})
 }
 
 // authenticateAgent checks the shared secret and agent ID headers every agent request carries.
-func authenticateAgent(r *http.Request, secret AgentSecret) (domain.AgentID, error) {
+func authenticateAgent(r *http.Request, secret gusset.Secret) (domain.AgentID, error) {
 	if secret == "" {
 		return "", errSecretNotConfigured
 	}
 	token, ok := strings.CutPrefix(r.Header.Get(agentproto.HeaderAuthorization), agentproto.BearerPrefix)
-	if !ok || subtle.ConstantTimeCompare([]byte(token), []byte(secret)) != 1 {
+	if !ok || subtle.ConstantTimeCompare([]byte(token), []byte(secret.Reveal())) != 1 {
 		return "", errWrongSecret
 	}
 	id := domain.AgentID(r.Header.Get(agentproto.HeaderAgentID))
@@ -71,11 +77,11 @@ func authenticateAgent(r *http.Request, secret AgentSecret) (domain.AgentID, err
 func (s *AgentSocket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	id, err := authenticateAgent(r, s.secret)
 	if err != nil {
-		problem.Write(w, r, err)
+		web.WriteError(w, r, err)
 		return
 	}
 	if !s.lifetime.Serve(r.Context(), func(ctx context.Context) { s.serve(ctx, w, r, id) }) {
-		problem.Write(w, r, errServerStopping)
+		web.WriteError(w, r, errServerStopping)
 	}
 }
 

@@ -10,8 +10,9 @@ import (
 // Lifetime is the context of Transcode's background work and agent transfers. It ends when the server
 // stops, before the HTTP server waits for open requests, so a long upload can't hold up shutdown.
 type Lifetime struct {
-	ctx    context.Context
-	cancel context.CancelFunc
+	ctx      context.Context
+	cancel   context.CancelFunc
+	followed sync.Once
 
 	mu      sync.Mutex
 	running tracked // work started with Go
@@ -24,6 +25,14 @@ type tracked map[chan struct{}]struct{}
 func NewLifetime() *Lifetime {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Lifetime{ctx: ctx, cancel: cancel, running: tracked{}, serving: tracked{}}
+}
+
+// follow ends the lifetime as soon as the HTTP server of the request begins to stop. gusset calls OnStop
+// only after the last request, and a WebSocket is not a request that the server ends.
+func (l *Lifetime) follow(request context.Context) {
+	if server, ok := request.Value(http.ServerContextKey).(*http.Server); ok {
+		l.followed.Do(func() { server.RegisterOnShutdown(l.cancel) })
+	}
 }
 
 // Go runs fn in the background with the lifetime's context. Once the lifetime has ended, fn doesn't run.
@@ -42,6 +51,7 @@ func (l *Lifetime) Go(fn func(ctx context.Context)) {
 // for a connection that stays open until its peer leaves: Stop waits for serve to return, but Wait
 // doesn't. Once the lifetime has ended, serve doesn't run and Serve returns false.
 func (l *Lifetime) Serve(parent context.Context, serve func(ctx context.Context)) bool {
+	l.follow(parent)
 	done, ok := l.track(l.serving)
 	if !ok {
 		return false
@@ -77,6 +87,7 @@ func (l *Lifetime) finish(set tracked, done chan struct{}) {
 // that stops moving for TransferIdleTimeout instead. Ending the lifetime breaks off
 // a read or write the request is stuck in, since a stalled agent never lets it check the context again.
 func (l *Lifetime) Bind(w http.ResponseWriter, r *http.Request) (context.Context, context.CancelFunc) {
+	l.follow(r.Context())
 	bound, cancel := context.WithCancel(r.Context())
 	control := http.NewResponseController(w)
 	_ = control.SetReadDeadline(time.Time{})
@@ -104,6 +115,11 @@ func (l *Lifetime) Stop() {
 	l.mu.Unlock()
 	l.waitFor(l.serving)
 	l.waitFor(l.running)
+}
+
+func (l *Lifetime) OnStop(context.Context) error {
+	l.Stop()
+	return nil
 }
 
 // Wait waits until no work started with Go is running, without ending the lifetime. Tests use it to
