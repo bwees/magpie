@@ -98,6 +98,7 @@ Tools come from [mise](https://mise.jdx.dev): `mise install`, then `mise run ins
 | `mise run dev` | Server with live reload plus the web dev server |
 | `mise run lint`, `check`, `test`, `build` | The CI checks |
 | `mise run openapi` | Regenerate `server/openapi.json` and the web client |
+| `mise run schema <name>` | Write a migration after a change of the database models |
 | `mise run release:snapshot` | Build binaries and load both images locally |
 | `mise run smoke` | Run the snapshot images with a CPU agent and check it comes online |
 

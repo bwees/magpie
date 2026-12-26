@@ -272,7 +272,7 @@ func TestTitleAddedLinksTheRequestAndBuildsItemsInScope(t *testing.T) {
 	if request.TotalItems != 3 || request.AvailableItems != 0 {
 		t.Errorf("items = %d/%d, want the 3 released season-2 episodes", request.AvailableItems, request.TotalItems)
 	}
-	if items := h.items(got.ID); slices.ContainsFunc(items, func(i models.ItemRow) bool { return *i.EpisodeID == episodes[0] }) {
+	if items := h.items(got.ID); slices.ContainsFunc(items, func(i *models.ItemRow) bool { return *i.EpisodeID == episodes[0] }) {
 		t.Errorf("items %+v include season 1", items)
 	}
 }

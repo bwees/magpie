@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"context"
 	"slices"
 	"testing"
 )
@@ -27,20 +26,5 @@ func TestValidIDRejectsGarbage(t *testing.T) {
 		if ValidID(id) {
 			t.Errorf("ValidID(%q) = true", id)
 		}
-	}
-}
-
-func TestPrincipalRoundTrip(t *testing.T) {
-	want := Principal{User: NewID[UserID](), Admin: true}
-
-	got, ok := PrincipalFrom(WithPrincipal(context.Background(), want))
-	if !ok || got != want {
-		t.Fatalf("PrincipalFrom = %+v, %v; want %+v", got, ok, want)
-	}
-}
-
-func TestPrincipalMissing(t *testing.T) {
-	if _, ok := PrincipalFrom(context.Background()); ok {
-		t.Fatal("PrincipalFrom found a principal on an empty context")
 	}
 }

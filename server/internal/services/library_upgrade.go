@@ -9,40 +9,9 @@ import (
 	"path/filepath"
 	"slices"
 
-	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/events"
-	"magpie/internal/repositories"
-
-	"gorm.io/gorm"
 )
-
-// titleFiles lists a title's files with their episodes, newest first, inside a transaction.
-func titleFiles(tx *gorm.DB, title domain.TitleID) ([]domain.MediaFile, error) {
-	var rows []models.MediaFileRow
-	if err := tx.Where("title_id = ?", title).Order(repositories.NewestFirst).Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	ids := make([]domain.MediaFileID, 0, len(rows))
-	for _, row := range rows {
-		ids = append(ids, row.ID)
-	}
-	var episodes []models.MediaFileEpisodeRow
-	if err := tx.Where("media_file_id IN ?", ids).Order(repositories.EpisodeOrder).Find(&episodes).Error; err != nil {
-		return nil, err
-	}
-	files := make([]domain.MediaFile, 0, len(rows))
-	for _, row := range rows {
-		refs := []domain.EpisodeRef{}
-		for _, e := range episodes {
-			if e.MediaFileID == row.ID {
-				refs = append(refs, domain.EpisodeRef{Episode: e.EpisodeID, Season: e.Season, Number: e.Number})
-			}
-		}
-		files = append(files, domain.MediaFile{ID: row.ID, Title: row.TitleID, Path: row.Path, Episodes: refs})
-	}
-	return files, nil
-}
 
 // episodeSet holds the episodes an import's videos cover together.
 type episodeSet map[domain.EpisodeID]bool
@@ -98,21 +67,12 @@ func (s *LibraryService) refuseSplits(ctx context.Context, plan importPlan) erro
 	return nil
 }
 
-// deleteMediaFile reports false when the record was already gone.
-func deleteMediaFile(tx *gorm.DB, id domain.MediaFileID) (bool, error) {
-	if err := tx.Where("media_file_id = ?", id).Delete(&models.MediaFileEpisodeRow{}).Error; err != nil {
-		return false, err
-	}
-	deleted := tx.Where("id = ?", id).Delete(&models.MediaFileRow{})
-	return deleted.RowsAffected > 0, deleted.Error
-}
-
 // forget deletes the records of files and returns a FileDeleted for each, the one signal other contexts clean up
 // on. A record already gone has none.
 func (s *LibraryService) forget(ctx context.Context, files []domain.MediaFile, reason events.DeleteReason) ([]domain.Message, error) {
 	var messages []domain.Message
 	for _, f := range files {
-		deleted, err := deleteMediaFile(s.db.Conn(ctx), f.ID)
+		deleted, err := s.library.DeleteMediaFile(ctx, f.ID)
 		if err != nil {
 			return nil, err
 		}

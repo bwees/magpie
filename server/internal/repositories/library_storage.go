@@ -4,18 +4,11 @@ import (
 	"context"
 	"time"
 
+	"magpie/internal/database"
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
 
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
-)
-
-const (
-	AllRows         = "1 = 1"
-	watchBatchSize  = 500
-	keepTitleSeason = "title_id = ? AND season = ?"
-	KeepTitle       = "title_id = ?"
+	"github.com/skudra-go/ant"
 )
 
 // KeepKey is a kept movie or season; season is wholeTitle for a movie or a whole series.
@@ -25,8 +18,8 @@ type KeepKey struct {
 }
 
 func (r *LibraryRepository) WatchHistory(ctx context.Context) (map[domain.MediaFileID][]models.WatchRow, error) {
-	var rows []models.WatchRow
-	if err := r.db.Conn(ctx).Find(&rows).Error; err != nil {
+	rows, err := all(database.Tables(ctx, r.db).WatchHistory.All(ctx))
+	if err != nil {
 		return nil, err
 	}
 	byFile := map[domain.MediaFileID][]models.WatchRow{}
@@ -37,8 +30,8 @@ func (r *LibraryRepository) WatchHistory(ctx context.Context) (map[domain.MediaF
 }
 
 func (r *LibraryRepository) Keeps(ctx context.Context) (map[KeepKey]bool, error) {
-	var rows []models.KeepRow
-	if err := r.db.Conn(ctx).Find(&rows).Error; err != nil {
+	rows, err := database.Tables(ctx, r.db).StorageKeeps.All(ctx)
+	if err != nil {
 		return nil, err
 	}
 	kept := make(map[KeepKey]bool, len(rows))
@@ -50,8 +43,17 @@ func (r *LibraryRepository) Keeps(ctx context.Context) (map[KeepKey]bool, error)
 
 // FilePaths maps every media file's path to its ID.
 func (r *LibraryRepository) FilePaths(ctx context.Context) (map[string]domain.MediaFileID, error) {
-	var rows []models.MediaFileRow
-	if err := r.db.Conn(ctx).Select("id", "path").Find(&rows).Error; err != nil {
+	return filePaths(ctx, database.Tables(ctx, r.db).MediaFiles.Query())
+}
+
+// FilesAt is FilePaths for the files at the paths.
+func (r *LibraryRepository) FilesAt(ctx context.Context, paths []string) (map[string]domain.MediaFileID, error) {
+	return filePaths(ctx, database.Tables(ctx, r.db).MediaFiles.Where(ant.In(&models.MediaFiles.Path, paths...)))
+}
+
+func filePaths(ctx context.Context, files *ant.Query[models.MediaFileRow]) (map[string]domain.MediaFileID, error) {
+	rows, err := files.Column(&models.MediaFiles.ID).Column(&models.MediaFiles.Path).All(ctx)
+	if err != nil {
 		return nil, err
 	}
 	paths := make(map[string]domain.MediaFileID, len(rows))
@@ -61,31 +63,32 @@ func (r *LibraryRepository) FilePaths(ctx context.Context) (map[string]domain.Me
 	return paths, nil
 }
 
-func ReplaceWatchHistory(tx *gorm.DB, rows []models.WatchRow) error {
-	if err := tx.Where(AllRows).Delete(&models.WatchRow{}).Error; err != nil {
+func (r *LibraryRepository) ReplaceWatchHistory(ctx context.Context, rows []models.WatchRow) error {
+	history := &database.Tables(ctx, r.db).WatchHistory
+	if _, err := history.AllRows().Delete(ctx); err != nil {
 		return err
 	}
-	if len(rows) == 0 {
-		return nil
-	}
-	return tx.CreateInBatches(rows, watchBatchSize).Error
+	return only(history.InsertMany(ctx, ant.Pointers(rows)))
 }
 
-func IsKept(tx *gorm.DB, key KeepKey) (bool, error) {
-	var count int64
-	err := tx.Model(&models.KeepRow{}).Where(keepTitleSeason, key.Title, key.Season).Count(&count).Error
-	return count > 0, err
+func (r *LibraryRepository) IsKept(ctx context.Context, key KeepKey) (bool, error) {
+	return database.Tables(ctx, r.db).StorageKeeps.Where(key.row()).Exists(ctx)
 }
 
 // ClearKeeps shows every season of a title in the suggestions again.
-func ClearKeeps(tx *gorm.DB, title domain.TitleID) error {
-	return tx.Where(KeepTitle, title).Delete(&models.KeepRow{}).Error
+func (r *LibraryRepository) ClearKeeps(ctx context.Context, title domain.TitleID) error {
+	return only(database.Tables(ctx, r.db).StorageKeeps.Where(ant.Eq(&models.StorageKeeps.TitleID, title)).Delete(ctx))
 }
 
-func SetKeep(tx *gorm.DB, key KeepKey, kept bool, at time.Time) error {
+func (r *LibraryRepository) SetKeep(ctx context.Context, key KeepKey, kept bool, at time.Time) error {
+	keeps := &database.Tables(ctx, r.db).StorageKeeps
 	if !kept {
-		return tx.Where(keepTitleSeason, key.Title, key.Season).Delete(&models.KeepRow{}).Error
+		return only(keeps.Where(key.row()).Delete(ctx))
 	}
-	return tx.Clauses(clause.OnConflict{DoNothing: true}).
-		Create(&models.KeepRow{TitleID: key.Title, Season: key.Season, KeptAt: at}).Error
+	return only(keeps.Upsert(ctx, &models.KeepRow{TitleID: key.Title, Season: key.Season, KeptAt: at},
+		ant.OnConflict(&models.StorageKeeps.TitleID).And(ant.F(&models.StorageKeeps.Season)).DoNothing()))
+}
+
+func (k KeepKey) row() ant.Cond {
+	return ant.And(ant.Eq(&models.StorageKeeps.TitleID, k.Title), ant.Eq(&models.StorageKeeps.Season, k.Season))
 }

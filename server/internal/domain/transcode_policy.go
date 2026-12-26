@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 
@@ -90,15 +89,6 @@ func (p TranscodePolicy) Hash() string {
 	}
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:policyHashBytes])
-}
-
-func (p TranscodePolicy) Target() TranscodeTarget {
-	return TranscodeTarget{Codec: p.TargetCodec, Preset: p.Preset, CapsMbps: maps.Clone(p.CapsMbps)}
-}
-
-// MaxRateKbps is the bitrate cap for a source of the given size.
-func (p TranscodePolicy) MaxRateKbps(width, height int) int {
-	return p.CapsMbps[ResolutionClassOf(width, height)] * KbpsPerMbps
 }
 
 // The smallest frame each class holds. Width or height may reach it, so letterboxed and 4:3 sources land

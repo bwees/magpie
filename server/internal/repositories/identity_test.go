@@ -56,6 +56,4 @@ func TestUserRepository(t *testing.T) {
 	assertUsers("Users without the unknown one, in the order of the input", got, err, bob, carol)
 	got, err = repo.Admins(t.Context())
 	assertUsers("enabled admins by username", got, err, alice, carol)
-	got, err = repo.All(t.Context())
-	assertUsers("all users by username", got, err, alice, bob, carol, dave)
 }

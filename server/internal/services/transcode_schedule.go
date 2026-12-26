@@ -53,13 +53,12 @@ func (s *TranscodeService) Schedule(ctx context.Context) error {
 
 func (s *TranscodeService) ExpireOffers(ctx context.Context) error {
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		var rows []models.JobRow
-		cutoff := s.now().Add(-s.timings.OfferTimeout)
-		if err := s.db.Conn(ctx).Where("state = ? AND offered_at < ?", domain.JobStateOffered, cutoff).Find(&rows).Error; err != nil {
+		rows, err := s.transcodes.OffersBefore(ctx, s.now().Add(-s.timings.OfferTimeout))
+		if err != nil {
 			return err
 		}
 		for _, row := range rows {
-			if err := s.requeueOffer(ctx, row, nil); err != nil {
+			if err := s.requeueOffer(ctx, row.ID); err != nil {
 				return err
 			}
 		}
@@ -69,8 +68,8 @@ func (s *TranscodeService) ExpireOffers(ctx context.Context) error {
 
 func (s *TranscodeService) expireLeases(ctx context.Context) error {
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		var rows []models.JobRow
-		if err := s.db.Conn(ctx).Where("state IN ? AND lease_expires_at < ?", repositories.AgentHeld, s.now()).Find(&rows).Error; err != nil {
+		rows, err := s.transcodes.ExpiredLeases(ctx, s.now())
+		if err != nil {
 			return err
 		}
 		for _, row := range rows {
@@ -93,8 +92,8 @@ func (s *TranscodeService) fleet(ctx context.Context) (Fleet, []models.JobRow, e
 	if err != nil {
 		return Fleet{}, nil, err
 	}
-	var held []models.JobRow
-	if err := s.db.Conn(ctx).Where("state IN ? AND agent_id IS NOT NULL", repositories.SlotStates).Find(&held).Error; err != nil {
+	held, err := s.transcodes.JobsInSlots(ctx)
+	if err != nil {
 		return Fleet{}, nil, err
 	}
 	fleet := Fleet{
@@ -136,10 +135,7 @@ func (s *TranscodeService) startPrefetched(ctx context.Context, fleet *Fleet, pr
 			slog.WarnContext(ctx, "transcode: starting a prefetched job", "job", row.ID, "agent", key.Agent, "error", err)
 			continue
 		}
-		err = s.db.Write(ctx, func(ctx context.Context) error {
-			_, err := repositories.MoveJob(s.db.Conn(ctx), row.ID, repositories.AgentHeld, map[string]any{"prefetch": false, "updated_at": s.now()})
-			return err
-		})
+		err = s.db.Write(ctx, func(ctx context.Context) error { return s.transcodes.EndPrefetch(ctx, row.ID, s.now()) })
 		if err != nil {
 			slog.ErrorContext(ctx, "transcode: recording a started prefetch", "job", row.ID, "error", err)
 			continue
@@ -154,12 +150,7 @@ func (s *TranscodeService) startPrefetched(ctx context.Context, fleet *Fleet, pr
 // turned off.
 func (s *TranscodeService) queued(ctx context.Context, transcoding bool) ([]QueuedJob, map[domain.JobID]models.JobRow, error) {
 	now := s.now()
-	var rows []models.JobRow
-	q := s.db.Conn(ctx).Where("state = ? AND (not_before IS NULL OR not_before <= ?)", domain.JobStateQueued, now)
-	if !transcoding {
-		q = q.Where("kind <> ?", domain.JobKindTranscode)
-	}
-	err := q.Order(models.OfferOrder).Find(&rows).Error
+	rows, err := s.transcodes.OfferableJobs(ctx, now, transcoding)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -240,20 +231,18 @@ func (s *TranscodeService) offer(ctx context.Context, row models.JobRow, offer O
 		}
 		spec.Kind, spec.Transcode = agentproto.KindTranscode, &params
 	}
-	encoded, err := repositories.EncodeJSON(spec)
+	encoded, err := models.EncodeJSON(spec)
 	if err != nil {
 		return err
 	}
 	now := s.now()
 	lease := now.Add(s.timings.LeaseTTL)
+	row.AgentID, row.DeviceID, row.LeaseExpiresAt, row.Prefetch, row.Spec = &offer.Slot.Agent, &device.ID, &lease, offer.Prefetch, &encoded
+	row.SourceETag, row.TransferETag, row.SourceSize = source.ETag, spec.Source.ETag, info.Size
+	row.StagingPath = StagedPath(source.StagingDir, row.ID, row.Kind)
 	var offered bool
 	err = s.db.Write(ctx, func(ctx context.Context) error {
-		offered, err = repositories.MoveJob(s.db.Conn(ctx), row.ID, []domain.JobState{domain.JobStateQueued}, map[string]any{
-			"state": domain.JobStateOffered, "agent_id": offer.Slot.Agent, "device_id": device.ID, "offered_at": now,
-			"lease_expires_at": lease, "prefetch": offer.Prefetch, "spec": encoded, "source_etag": source.ETag,
-			"transfer_etag": spec.Source.ETag, "source_size": info.Size, "staging_path": StagedPath(source.StagingDir, row.ID, row.Kind),
-			"updated_at": now,
-		})
+		offered, err = s.transcodes.OfferJob(ctx, row, now)
 		return err
 	})
 	if err != nil || !offered {
@@ -261,10 +250,7 @@ func (s *TranscodeService) offer(ctx context.Context, row models.JobRow, offer O
 	}
 	jobOffer := agentproto.JobOffer{Spec: spec, LeaseExpires: lease, Prefetch: offer.Prefetch}
 	if err := s.hub.Send(ctx, offer.Slot.Agent, agentproto.TypeJobOffer, jobOffer); err != nil {
-		return errors.Join(err, s.db.Write(ctx, func(ctx context.Context) error {
-			row.State = domain.JobStateOffered
-			return s.requeueOffer(ctx, row, nil)
-		}))
+		return errors.Join(err, s.db.Write(ctx, func(ctx context.Context) error { return s.requeueOffer(ctx, row.ID) }))
 	}
 	return nil
 }

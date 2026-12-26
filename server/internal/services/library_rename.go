@@ -14,7 +14,6 @@ import (
 	"magpie/internal/clients"
 	"magpie/internal/domain"
 	"magpie/internal/events"
-	"magpie/internal/repositories"
 
 	"github.com/bwees/gusset/apperr"
 )
@@ -220,7 +219,7 @@ func (s *LibraryService) renameEpisodes(ctx context.Context, job RenameEpisodes)
 	if err != nil {
 		return err
 	}
-	files, err := s.library.Files(ctx, "title_id = ?", changed.Title)
+	files, err := s.library.StoredFilesForTitle(ctx, changed.Title)
 	if err != nil {
 		return err
 	}
@@ -293,7 +292,7 @@ func (s *LibraryService) commitRenames(ctx context.Context, plans []renumbered, 
 		for i, p := range plans {
 			if err := results[i].err; err != nil {
 				slog.WarnContext(ctx, "library: a file kept its name after an episode-group change", "path", p.file.Path, "want", p.target, "error", err)
-				if err := repositories.FlagRenameProblem(s.db.Conn(ctx), p.file.ID, renameProblem(p.target, err)); err != nil {
+				if err := s.library.FlagRenameProblem(ctx, p.file.ID, renameProblem(p.target, err)); err != nil {
 					return err
 				}
 				continue
@@ -302,7 +301,7 @@ func (s *LibraryService) commitRenames(ctx context.Context, plans []renumbered, 
 			if info, err := s.files.Stat(p.target); err == nil {
 				etag = etagOf(info)
 			}
-			if err := repositories.MoveMediaFile(s.db.Conn(ctx), p.file.ID, p.target, etag, p.episodes); err != nil {
+			if err := s.library.MoveMediaFile(ctx, p.file.ID, p.target, etag, p.episodes); err != nil {
 				return err
 			}
 			touched = append(touched, p.file.Path, p.target)

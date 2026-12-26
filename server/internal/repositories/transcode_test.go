@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"magpie/internal/database"
 	"magpie/internal/database/databasetest"
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/repositories"
-	"magpie/internal/settings"
 
 	"github.com/bwees/gusset/apperr"
 )
@@ -20,16 +20,17 @@ import (
 func TestTranscodeJobs(t *testing.T) {
 	ctx, d, base := t.Context(), databasetest.Open(t), time.Now().UTC().Truncate(time.Second)
 	agents := repositories.NewAgentRepository(d)
-	repo := repositories.NewTranscodeRepository(d, agents, settings.NewStore(d))
-	put := func(row any) {
+	repo := repositories.NewTranscodeRepository(d, agents)
+	write := func(fn func(ctx context.Context) error) {
 		t.Helper()
-		if err := d.Write(ctx, func(ctx context.Context) error { return d.Conn(ctx).Create(row).Error }); err != nil {
+		if err := d.Write(ctx, fn); err != nil {
 			t.Fatal(err)
 		}
 	}
 	agent := func(hostname string) domain.AgentID {
 		id := domain.NewID[domain.AgentID]()
-		put(&models.AgentRow{ID: string(id), Hostname: hostname, ReportedMode: string(domain.TransferDirectRead), LastSeenAt: base, CreatedAt: base})
+		row := models.AgentRow{ID: string(id), Hostname: hostname, ReportedMode: string(domain.TransferDirectRead), LastSeenAt: base, CreatedAt: base}
+		write(func(ctx context.Context) error { return database.Tables(ctx, d).Agents.Insert(ctx, &row) })
 		return id
 	}
 	zeta, alpha := agent("zeta"), agent("alpha")
@@ -44,7 +45,7 @@ func TestTranscodeJobs(t *testing.T) {
 		if priority == whisper {
 			row.Kind = domain.JobKindWhisper
 		}
-		put(&row)
+		write(func(ctx context.Context) error { return repo.InsertJob(ctx, row) })
 		return row.ID
 	}
 	file, other := domain.NewID[domain.MediaFileID](), domain.NewID[domain.MediaFileID]()
@@ -54,8 +55,7 @@ func TestTranscodeJobs(t *testing.T) {
 	downloadNew := job(other, domain.JobStateUploading, download, 4, nil)
 	downloadOld := job(other, domain.JobStateOffered, download, 3, nil)
 	urgent := job(other, domain.JobStateVerifying, whisper, 5, nil)
-	job(other, domain.JobStateFailed, whisper, 6, nil)
-	is := func(j domain.Job, id domain.JobID) bool { return j.ID == id }
+	failed := job(other, domain.JobStateFailed, whisper, 6, nil)
 
 	if _, err := repo.Job(ctx, domain.NewID[domain.JobID]()); !errors.Is(err, apperr.ErrNotFound) {
 		t.Errorf("unknown job: err = %v, want ErrNotFound", err)
@@ -63,21 +63,17 @@ func TestTranscodeJobs(t *testing.T) {
 	if got, err := repo.Job(ctx, urgent); err != nil || got.ID != urgent || got.Kind != domain.JobKindWhisper || got.State != domain.JobStateVerifying || got.MediaFile != other {
 		t.Errorf("Job = %+v, %v", got, err)
 	}
-	if got, err := repo.JobsForMediaFile(ctx, file); err != nil || !slices.EqualFunc(got, []domain.JobID{newer, older}, is) {
-		t.Errorf("JobsForMediaFile = %+v, %v, want newest first", got, err)
-	}
-	if got, err := repo.JobsForMediaFile(ctx, domain.NewID[domain.MediaFileID]()); err != nil || got == nil || len(got) != 0 {
-		t.Errorf("JobsForMediaFile of an unknown file = %v, %v, want an empty slice", got, err)
-	}
-	if got, err := repo.ActiveJobs(ctx); err != nil || !slices.EqualFunc(got, []domain.JobID{urgent, downloadOld, downloadNew, backlogOld}, is) {
-		t.Errorf("ActiveJobs = %+v, %v, want them by priority, then age", got, err)
+	wantOrder := []domain.JobID{urgent, downloadOld, downloadNew, backlogOld, newer, failed, older}
+	list, err := repo.List(ctx, repositories.JobFilter{Limit: len(wantOrder)})
+	if err != nil || !slices.EqualFunc(list, wantOrder, func(row models.JobRow, id domain.JobID) bool { return row.ID == id }) {
+		t.Errorf("List = %+v, %v, want the active jobs by priority, then age, then the queued one, then the newest first", list, err)
 	}
 	wantCounts := map[domain.JobState]int{
 		domain.JobStateSwapped: 1, domain.JobStateQueued: 1, domain.JobStateEncoding: 1, domain.JobStateUploading: 1,
 		domain.JobStateOffered: 1, domain.JobStateVerifying: 1, domain.JobStateFailed: 1,
 	}
-	if got, err := repo.QueueSummary(ctx); err != nil || !maps.Equal(got.Counts, wantCounts) {
-		t.Errorf("QueueSummary = %+v, %v, want %v", got, err, wantCounts)
+	if got, err := repo.Counts(ctx); err != nil || !maps.Equal(got, wantCounts) {
+		t.Errorf("Counts = %+v, %v, want %v", got, err, wantCounts)
 	}
 	got, err := repo.Agents(ctx)
 	if err != nil || len(got) != 2 || got[0].ID != alpha || got[1].ID != zeta || !slices.Equal(got[1].Jobs, []domain.JobID{backlogOld}) {
@@ -85,33 +81,28 @@ func TestTranscodeJobs(t *testing.T) {
 	}
 }
 
-func TestTranscodeExclusionsAndTarget(t *testing.T) {
+func TestTranscodeExclusions(t *testing.T) {
 	ctx, d := t.Context(), databasetest.Open(t)
-	store := settings.NewStore(d)
-	repo := repositories.NewTranscodeRepository(d, repositories.NewAgentRepository(d), store)
-	excluded := domain.NewID[domain.TitleID]()
-	policy := repositories.PolicyKey.Default
-	policy.TargetCodec, policy.Preset, policy.CapsMbps = domain.TargetAV110, domain.PresetBalanced, map[domain.ResolutionClass]int{
-		domain.Resolution2160: 25, domain.Resolution1080: 10, domain.Resolution720: 5, domain.ResolutionSD: 2,
-	}
+	repo := repositories.NewTranscodeRepository(d, repositories.NewAgentRepository(d))
+	const folder, otherFolder = "/movies", "/series"
+	title, otherTitle := domain.NewID[domain.TitleID](), domain.NewID[domain.TitleID]()
 	err := d.Write(ctx, func(ctx context.Context) error {
-		if err := repositories.PolicyKey.Set(ctx, store, policy); err != nil {
+		if err := repo.SaveExclusion(ctx, models.ExclusionRow{Scope: domain.ExcludeTitle, Ref: string(title)}); err != nil {
 			return err
 		}
-		return d.Conn(ctx).Create(&models.ExclusionRow{Scope: domain.ExcludeTitle, Ref: string(excluded)}).Error
+		return repo.SaveExclusion(ctx, models.ExclusionRow{Scope: domain.ExcludeRootFolder, Ref: folder})
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if ok, err := repo.IsExcluded(ctx, excluded); err != nil || !ok {
-		t.Errorf("excluded title = %v, %v", ok, err)
-	}
-	if ok, err := repo.IsExcluded(ctx, domain.NewID[domain.TitleID]()); err != nil || ok {
-		t.Errorf("unknown title = %v, %v", ok, err)
-	}
-	got, err := repo.Target(ctx)
-	if err != nil || got.Codec != policy.TargetCodec || got.Preset != policy.Preset || !maps.Equal(got.CapsMbps, policy.CapsMbps) {
-		t.Errorf("Target = %+v, %v, want %+v", got, err, policy)
+	for _, c := range []struct {
+		title  domain.TitleID
+		folder string
+		want   bool
+	}{{title, otherFolder, true}, {otherTitle, folder + "/", true}, {otherTitle, otherFolder, false}} {
+		if got, err := repo.IsExcluded(ctx, c.title, c.folder); err != nil || got != c.want {
+			t.Errorf("IsExcluded(%s, %s) = %v, %v, want %v", c.title, c.folder, got, err, c.want)
+		}
 	}
 }

@@ -7,7 +7,6 @@ import (
 
 	"magpie/internal/domain"
 	"magpie/internal/events"
-	"magpie/internal/repositories"
 
 	"github.com/bwees/gusset/apperr"
 )
@@ -16,9 +15,6 @@ var (
 	ErrImportNotStopped = apperr.New(apperr.KindConflict, "import_not_stopped", "only a failed or manual import can be retried or removed")
 	ErrInvalidMapping   = apperr.New(apperr.KindInvalid, "invalid_file_mapping", "the file mapping is not valid")
 )
-
-// stoppedImports are the statuses of the imports queue in Activity.
-var stoppedImports = []domain.ImportStatus{domain.ImportFailed, domain.ImportManual}
 
 // ImportView is an import with what the imports queue shows about its title.
 type ImportView struct {
@@ -116,17 +112,11 @@ func (s *LibraryService) checkMapping(ctx context.Context, imp events.Import, ma
 }
 
 func (s *LibraryService) restart(ctx context.Context, id domain.DownloadID, mapping []domain.FileMapping) (ImportView, error) {
-	encoded, err := repositories.EncodeMapping(mapping)
-	if err != nil {
-		return ImportView{}, err
-	}
-	err = s.db.Write(ctx, func(ctx context.Context) error {
-		if _, err := repositories.ImportIn(s.db.Conn(ctx), id); err != nil {
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		if _, err := s.library.Import(ctx, id); err != nil {
 			return err
 		}
-		moved, err := repositories.MoveImport(s.db.Conn(ctx), id, stoppedImports, map[string]any{
-			"status": domain.ImportPending, "mapping": encoded, "last_error": "", "updated_at": s.clock.Now().UTC(),
-		})
+		moved, err := s.library.RestartImport(ctx, id, mapping, s.clock.Now().UTC())
 		if err != nil {
 			return err
 		}
@@ -149,11 +139,11 @@ func (s *LibraryService) restart(ctx context.Context, id domain.DownloadID, mapp
 // release, delete the download with its data and grab another.
 func (s *LibraryService) RemoveImport(ctx context.Context, id domain.DownloadID) error {
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		imp, err := repositories.ImportIn(s.db.Conn(ctx), id)
+		imp, err := s.library.Import(ctx, id)
 		if err != nil {
 			return err
 		}
-		moved, err := repositories.MoveImport(s.db.Conn(ctx), id, stoppedImports, map[string]any{"status": domain.ImportRemoved, "updated_at": s.clock.Now().UTC()})
+		moved, err := s.library.RemoveImport(ctx, id, s.clock.Now().UTC())
 		if err != nil {
 			return err
 		}

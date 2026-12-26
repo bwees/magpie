@@ -157,7 +157,7 @@ func (h *harness) imported(f domain.MediaFile, sidecars ...events.Sidecar) {
 func (h *harness) seedQuota(remaining int, resetAt time.Time) {
 	h.t.Helper()
 	err := h.app.DB().Write(h.ctx, func(ctx context.Context) error {
-		return repositories.SubtitleSaveSession(h.app.DB().Conn(ctx), models.SubtitleSessionRow{DownloadsRemaining: &remaining, ResetAt: &resetAt})
+		return h.app.Get[*repositories.SubtitleRepository]().SaveSession(ctx, models.SubtitleSessionRow{DownloadsRemaining: &remaining, ResetAt: &resetAt})
 	})
 	if err != nil {
 		h.t.Fatal(err)
@@ -184,17 +184,13 @@ func (h *harness) view(file domain.MediaFileID) services.FileView {
 // coverage returns the status of each wanted track, keyed by language (forced tracks get a "+forced" suffix).
 func (h *harness) coverage(file domain.MediaFileID) map[string]domain.CoverageStatus {
 	h.t.Helper()
-	got, err := h.app.Get[*repositories.SubtitleRepository]().Coverage(h.ctx, file)
-	if err != nil {
-		h.t.Fatal(err)
-	}
 	out := map[string]domain.CoverageStatus{}
-	for _, c := range got {
+	for _, c := range h.view(file).Wanted {
 		key := string(c.Language)
 		if c.Forced {
 			key += "+forced"
 		}
-		out[key] = c.Status
+		out[key] = c.Status.Coverage()
 	}
 	return out
 }

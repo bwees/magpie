@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"magpie/internal/clients"
-	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/events"
 	"magpie/internal/repositories"
@@ -280,7 +279,7 @@ func (s *DownloadService) checkMetadata(ctx context.Context, d domain.TrackedDow
 		return err
 	}
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		_, err := repositories.MoveDownload(s.db.Conn(ctx), d.ID, []domain.DownloadState{domain.DownloadStateAwaitingMetadata}, map[string]any{"state": domain.DownloadStateDownloading})
+		_, err := s.acquisition.MoveDownload(ctx, d.ID, []domain.DownloadState{domain.DownloadStateAwaitingMetadata}, domain.DownloadStateDownloading)
 		return err
 	})
 }
@@ -304,9 +303,7 @@ func (s *DownloadService) complete(ctx context.Context, d domain.TrackedDownload
 		completed.Files = append(completed.Files, events.DownloadFile{Path: f.Path, Size: f.Size})
 	}
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		moved, err := repositories.MoveDownload(s.db.Conn(ctx), d.ID, []domain.DownloadState{domain.DownloadStateDownloading}, map[string]any{
-			"state": domain.DownloadStateCompleted, "progress": t.Progress, "completed_at": s.clock.Now().UTC(),
-		})
+		moved, err := s.acquisition.CompleteDownload(ctx, d.ID, t.Progress, s.clock.Now().UTC())
 		if err != nil || !moved {
 			return err
 		}
@@ -332,10 +329,9 @@ func (s *DownloadService) drop(ctx context.Context, d domain.TrackedDownload, r 
 // markRemoved records a download that left qBittorrent, removed by the user here or in qBittorrent.
 func (s *DownloadService) markRemoved(ctx context.Context, d domain.TrackedDownload) error {
 	err := s.db.Write(ctx, func(ctx context.Context) error {
-		result := s.db.Conn(ctx).Model(&models.DownloadRow{}).Where("id = ? AND removed_at IS NULL", d.ID).
-			Updates(map[string]any{"state": domain.DownloadStateRemoved, "removed_at": s.clock.Now().UTC()})
-		if result.Error != nil || result.RowsAffected == 0 {
-			return result.Error
+		removed, err := s.acquisition.MarkDownloadRemoved(ctx, d.ID, s.clock.Now().UTC())
+		if err != nil || !removed {
+			return err
 		}
 		return s.events.Publish(ctx, events.DownloadRemoved{Download: d.ID, Title: d.Title})
 	})

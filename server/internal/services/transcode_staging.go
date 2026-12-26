@@ -16,15 +16,13 @@ import (
 // skipped when the server stops, so this runs at startup, before the scheduler offers anything. It only
 // looks in staging dirs jobs were given and only touches files named like a job's output.
 func (s *TranscodeService) SweepStaging(ctx context.Context) error {
-	files, err := s.transcodes.StagedFiles(ctx)
+	needed, err := s.transcodes.StagedFiles(ctx)
 	if err != nil {
 		return err
 	}
-	needed := map[string]bool{}
 	dirs := map[string]bool{}
-	for _, file := range files {
-		needed[file.Path] = needed[file.Path] || file.Needed
-		dirs[filepath.Dir(file.Path)] = true
+	for path := range needed {
+		dirs[filepath.Dir(path)] = true
 	}
 	for dir := range dirs {
 		if err := ctx.Err(); err != nil {

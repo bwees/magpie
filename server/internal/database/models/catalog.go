@@ -8,22 +8,28 @@ import (
 	"time"
 
 	"magpie/internal/domain"
+
+	"github.com/skudra-go/ant"
 )
 
 type ImportSourceRow struct {
-	SourceKey domain.SourceKey `gorm:"primaryKey"`
+	SourceKey domain.SourceKey
 	Kind      domain.ImportSourceKind
 	TargetID  string
 }
 
-func (ImportSourceRow) TableName() string { return "catalog_import_sources" }
+func (ImportSourceRow) Configure(b *ant.ModelBuilder[ImportSourceRow]) {
+	b.Table("catalog_import_sources")
+	b.Key(&ImportSources.SourceKey)
+	b.Check("catalog_import_sources_kind_check", "kind IN ('TITLE', 'EPISODE')")
+}
 
 func (row EpisodeRow) Number() domain.EpisodeNumber {
 	return domain.EpisodeNumber{Season: row.SeasonNumber, Number: row.EpisodeNumber}
 }
 
 type TitleRow struct {
-	ID               string `gorm:"primaryKey"`
+	ID               string
 	Kind             string
 	TmdbID           int64
 	TvdbID           *string
@@ -57,19 +63,31 @@ type TitleRow struct {
 	ReleasedAt           *time.Time
 }
 
-func (TitleRow) TableName() string { return "catalog_titles" }
+func (TitleRow) Configure(b *ant.ModelBuilder[TitleRow]) {
+	b.Table("catalog_titles")
+	b.IndexExpr("name COLLATE NOCASE").And(&Titles.Year).Name("catalog_titles_name_year")
+	b.Index(&Titles.Kind).And(&Titles.TmdbID).Unique().Name("catalog_titles_kind_tmdb_id_key")
+	b.Check("catalog_titles_kind_check", "kind IN ('MOVIE', 'SERIES')")
+	b.Check("catalog_titles_external_id_source_check", "external_id_source IN ('TMDB', 'IMPORT')")
+	b.Check("catalog_titles_aliases_check", "json_valid(aliases)")
+	b.Check("catalog_titles_languages_override_check", "languages_override IS NULL OR json_valid(languages_override)")
+}
 
 type SeasonRow struct {
-	ID        string `gorm:"primaryKey"`
+	ID        string
 	TitleID   string
 	Number    int
 	Monitored bool
 }
 
-func (SeasonRow) TableName() string { return "catalog_seasons" }
+func (SeasonRow) Configure(b *ant.ModelBuilder[SeasonRow]) {
+	b.Table("catalog_seasons")
+	b.Index(&Seasons.TitleID).And(&Seasons.Number).Unique().Name("catalog_seasons_title_id_number_key")
+	b.ForeignKey(ant.F(&Seasons.TitleID)).References(ant.F(&Titles.ID)).OnDelete(ant.Cascade).NoIndex()
+}
 
 type EpisodeRow struct {
-	ID             string `gorm:"primaryKey"`
+	ID             string
 	TitleID        string
 	TmdbEpisodeID  int64
 	SeasonNumber   int
@@ -84,26 +102,40 @@ type EpisodeRow struct {
 	ReleasedAt     *time.Time
 }
 
-func (EpisodeRow) TableName() string { return "catalog_episodes" }
+func (EpisodeRow) Configure(b *ant.ModelBuilder[EpisodeRow]) {
+	b.Table("catalog_episodes")
+	b.Index(&Episodes.TitleID).And(&Episodes.SeasonNumber).And(&Episodes.EpisodeNumber).Name("catalog_episodes_title_numbering")
+	b.Column(&Episodes.TmdbEpisodeID).Unique()
+	b.ForeignKey(ant.F(&Episodes.TitleID)).References(ant.F(&Titles.ID)).OnDelete(ant.Cascade).NoIndex()
+}
 
 type ImageRow struct {
-	TitleID   string `gorm:"primaryKey"`
-	Kind      string `gorm:"primaryKey"`
+	TitleID   string
+	Kind      string
 	TmdbPath  string
 	LocalPath string
 	FetchedAt time.Time
 }
 
-func (ImageRow) TableName() string { return "catalog_images" }
+func (ImageRow) Configure(b *ant.ModelBuilder[ImageRow]) {
+	b.Table("catalog_images")
+	b.CompositeKey(ant.F(&Images.TitleID), ant.F(&Images.Kind))
+	b.ForeignKey(ant.F(&Images.TitleID)).References(ant.F(&Titles.ID)).OnDelete(ant.Cascade).NoIndex()
+	b.Check("catalog_images_kind_check", "kind IN ('POSTER', 'BACKDROP', 'LOGO')")
+}
 
 type LanguageRow struct {
-	Position        int `gorm:"primaryKey;autoIncrement:false"`
+	Position        int
 	Language        string
 	Forced          bool
 	HearingImpaired bool
 }
 
-func (LanguageRow) TableName() string { return "catalog_languages" }
+func (LanguageRow) Configure(b *ant.ModelBuilder[LanguageRow]) {
+	b.Table("catalog_languages")
+	b.Key(&Languages.Position).NotGenerated()
+	b.Column(&Languages.Language).Unique()
+}
 
 // OverrideLanguages is nil when the Title uses the global list.
 func (row TitleRow) OverrideLanguages() ([]domain.WantedLanguage, error) {
@@ -186,7 +218,7 @@ func (row EpisodeRow) ToAPI() domain.Episode {
 }
 
 type ScanReviewRow struct {
-	ID          string `gorm:"primaryKey"`
+	ID          string
 	FolderPath  string
 	Kind        domain.MediaKind
 	ParsedTitle string
@@ -199,7 +231,15 @@ type ScanReviewRow struct {
 	UpdatedAt   time.Time
 }
 
-func (ScanReviewRow) TableName() string { return "catalog_scan_review" }
+func (ScanReviewRow) Configure(b *ant.ModelBuilder[ScanReviewRow]) {
+	b.Table("catalog_scan_review")
+	b.NoTimestamps()
+	b.Index(&ScanReviews.State).And(&ScanReviews.CreatedAt).Name("catalog_scan_review_state")
+	b.Index(&ScanReviews.TitleID).Name("catalog_scan_review_title")
+	b.Column(&ScanReviews.FolderPath).Unique()
+	b.Check("catalog_scan_review_kind_check", "kind IN ('MOVIE', 'SERIES')")
+	b.Check("catalog_scan_review_state_check", "state IN ('PENDING', 'MATCHED', 'IGNORED')")
+}
 
 func (row ScanReviewRow) Review() (domain.ScanReview, error) {
 	var candidates []domain.ScanCandidate

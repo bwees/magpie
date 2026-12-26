@@ -13,6 +13,7 @@ import (
 	"magpie/internal/repositories"
 
 	"github.com/bwees/gusset/apperr"
+	"github.com/skudra-go/ant"
 )
 
 // SpecialsSeason is season 0, which a whole-series request leaves unmonitored.
@@ -94,7 +95,7 @@ func (s *RequestService) Create(ctx context.Context, user domain.UserID, in NewR
 		Kind:      in.Kind,
 		TmdbID:    in.Tmdb,
 		Scope:     in.Scope,
-		Seasons:   in.Seasons,
+		Seasons:   ant.JSON[[]int]{V: in.Seasons},
 		ProfileID: profile,
 		Status:    domain.StatusPending,
 		CreatedAt: now,
@@ -188,7 +189,7 @@ func (s *RequestService) checkNotOwned(ctx context.Context, monitored *domain.Ti
 	if monitored == nil {
 		return nil
 	}
-	owners, err := s.requests.OwnersRow(ctx, *monitored)
+	owners, err := s.requests.Owners(ctx, *monitored)
 	if err != nil {
 		return err
 	}
@@ -228,7 +229,7 @@ func covers(existing models.RequestRow, in NewRequest) bool {
 	switch existing.Scope {
 	case domain.ScopeSeasons:
 		return in.Scope == domain.ScopeSeasons && !slices.ContainsFunc(in.Seasons, func(season int) bool {
-			return !slices.Contains(existing.Seasons, season)
+			return !slices.Contains(existing.Seasons.V, season)
 		})
 	default:
 		return true
@@ -341,7 +342,7 @@ func approved(row models.RequestRow, by domain.UserID, auto bool) events.Request
 		Kind:       row.Kind,
 		Tmdb:       row.TmdbID,
 		Scope:      row.Scope,
-		Seasons:    row.Seasons,
+		Seasons:    row.Seasons.V,
 		Profile:    row.ProfileID,
 		Auto:       auto,
 		ApprovedBy: by,
@@ -577,10 +578,10 @@ func (s *RequestService) itemsInScope(ctx context.Context, row models.RequestRow
 	}
 	scope := domain.WantedScope{Title: *row.TitleID}
 	if row.Scope != domain.ScopeAllSeasons {
-		if len(row.Seasons) == 0 {
+		if len(row.Seasons.V) == 0 {
 			return []models.ItemRow{}, nil
 		}
-		scope.Seasons = row.Seasons
+		scope.Seasons = row.Seasons.V
 	}
 	wanted, err := s.catalog.WantedEpisodeIDs(ctx, []domain.WantedScope{scope})
 	if err != nil {

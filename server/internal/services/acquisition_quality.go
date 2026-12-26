@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 
-	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/events"
 	"magpie/internal/repositories"
@@ -50,11 +49,6 @@ func (s *QualityService) Profile(ctx context.Context, id domain.ProfileID) (doma
 	return s.quality.Profile(ctx, id)
 }
 
-// ScoringProfile loads a profile with every custom format compiled, ready for Evaluate.
-func (s *QualityService) ScoringProfile(ctx context.Context, id domain.ProfileID) (decision.ScoringProfile, error) {
-	return s.quality.ScoringProfile(ctx, id)
-}
-
 func (s *QualityService) CreateProfile(ctx context.Context, p domain.Profile) (domain.Profile, error) {
 	p.ID = domain.NewID[domain.ProfileID]()
 	return s.writeProfile(ctx, p)
@@ -65,7 +59,7 @@ func (s *QualityService) CreateProfile(ctx context.Context, p domain.Profile) (d
 // it back to TRaSH's value clears that.
 func (s *QualityService) UpdateProfile(ctx context.Context, p domain.Profile) (domain.Profile, error) {
 	err := s.db.Write(ctx, func(ctx context.Context) error {
-		stored, err := repositories.LoadProfile(s.db.Conn(ctx), p.ID)
+		stored, err := s.quality.Profile(ctx, p.ID)
 		if err != nil {
 			return err
 		}
@@ -93,21 +87,21 @@ func (s *QualityService) saveValidProfile(ctx context.Context, p *domain.Profile
 	if err := validateProfile(*p); err != nil {
 		return err
 	}
-	taken, err := repositories.ProfileNameTaken(s.db.Conn(ctx), p.Name, p.ID)
+	named, err := s.quality.ProfileNamed(ctx, p.Name)
 	if err != nil {
 		return err
 	}
-	if taken {
+	if named != "" && named != p.ID {
 		return domain.ErrNameTaken.With("a profile has the name %q already", p.Name)
 	}
-	formats, err := repositories.LoadFormats(s.db.Conn(ctx))
+	formats, err := s.quality.Formats(ctx)
 	if err != nil {
 		return err
 	}
 	if err := applyOverrides(p, formatsByID(formats)); err != nil {
 		return err
 	}
-	return repositories.SaveProfile(s.db.Conn(ctx), *p, s.clock.Now())
+	return s.quality.SaveProfile(ctx, *p, s.clock.Now())
 }
 
 func validateProfile(p domain.Profile) error {
@@ -195,7 +189,7 @@ func (s *QualityService) DeleteProfile(ctx context.Context, id domain.ProfileID)
 		if id == defaultProfile {
 			return domain.ErrDefaultProfile
 		}
-		if err := repositories.DeleteProfile(s.db.Conn(ctx), id); err != nil {
+		if err := s.quality.DeleteProfile(ctx, id); err != nil {
 			return err
 		}
 		if err := queueRescore(ctx, s.jobs, RescoreFiles{Profile: id}); err != nil {
@@ -226,7 +220,7 @@ func (s *QualityService) createPreset(ctx context.Context, preset domain.Quality
 	}
 	p := PresetProfile(preset)
 	p.ID = domain.NewID[domain.ProfileID]()
-	formats, err := repositories.LoadFormats(s.db.Conn(ctx))
+	formats, err := s.quality.Formats(ctx)
 	if err != nil {
 		return domain.Profile{}, err
 	}
@@ -308,14 +302,14 @@ func (s *QualityService) writeFormat(ctx context.Context, f decision.CustomForma
 		return decision.CustomFormat{}, err
 	}
 	err := s.db.Write(ctx, func(ctx context.Context) error {
-		taken, err := repositories.FormatNameTaken(s.db.Conn(ctx), f.Name, f.ID)
+		taken, err := s.quality.FormatNameTaken(ctx, f.Name, f.ID)
 		if err != nil {
 			return err
 		}
 		if taken {
 			return domain.ErrNameTaken.With("a custom format has the name %q already", f.Name)
 		}
-		if err := repositories.SaveFormat(s.db.Conn(ctx), f, s.clock.Now()); err != nil || !rescore {
+		if err := s.quality.SaveFormat(ctx, f, s.clock.Now()); err != nil || !rescore {
 			return err
 		}
 		return queueRescore(ctx, s.jobs, rescoreEveryFile)
@@ -328,7 +322,7 @@ func (s *QualityService) writeFormat(ctx context.Context, f decision.CustomForma
 
 func (s *QualityService) DeleteFormat(ctx context.Context, id domain.CustomFormatID) error {
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		if err := repositories.DeleteFormat(s.db.Conn(ctx), id); err != nil {
+		if err := s.quality.DeleteFormat(ctx, id); err != nil {
 			return err
 		}
 		return queueRescore(ctx, s.jobs, rescoreEveryFile)
@@ -348,24 +342,18 @@ func (s *QualityService) BlockTerm(ctx context.Context, term string) (decision.C
 		Specs: []domain.FormatSpec{{Kind: domain.SpecReleaseTitle, Name: term, Value: regexp2.Escape(term)}},
 	}
 	err := s.db.Write(ctx, func(ctx context.Context) error {
-		taken, err := repositories.FormatNameTaken(s.db.Conn(ctx), f.Name, f.ID)
+		taken, err := s.quality.FormatNameTaken(ctx, f.Name, f.ID)
 		if err != nil {
 			return err
 		}
 		if taken {
 			return domain.ErrNameTaken.With("%q is already blocked", term)
 		}
-		if err := repositories.SaveFormat(s.db.Conn(ctx), f, s.clock.Now()); err != nil {
+		if err := s.quality.SaveFormat(ctx, f, s.clock.Now()); err != nil {
 			return err
 		}
-		ids, err := repositories.ProfileIDs(s.db.Conn(ctx))
-		if err != nil {
+		if err := s.quality.ScoreInEveryProfile(ctx, f.ID, BlockTermScore); err != nil {
 			return err
-		}
-		for _, id := range ids {
-			if err := repositories.UpsertFormatScore(s.db.Conn(ctx), models.FormatScoreRow{ProfileID: id, FormatID: f.ID, Score: BlockTermScore}); err != nil {
-				return err
-			}
 		}
 		return queueRescore(ctx, s.jobs, rescoreEveryFile)
 	})
@@ -406,7 +394,7 @@ func (s *QualityService) UpdateSettings(ctx context.Context, cfg QualitySettings
 		return QualitySettings{}, domain.ErrInvalidSettings.With("the settle window must be %v-%v", domain.MinSettleWindow, domain.MaxSettleWindow)
 	}
 	err := s.db.Write(ctx, func(ctx context.Context) error {
-		found, err := repositories.ProfileExists(s.db.Conn(ctx), cfg.DefaultProfile)
+		found, err := s.quality.ProfileExists(ctx, cfg.DefaultProfile)
 		if err != nil {
 			return err
 		}

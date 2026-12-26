@@ -7,11 +7,9 @@ import (
 
 	"magpie/internal/domain"
 	"magpie/internal/events"
-	"magpie/internal/repositories"
 	"magpie/internal/settings"
 
 	"github.com/bwees/gusset"
-	"gorm.io/gorm"
 )
 
 const (
@@ -96,10 +94,7 @@ func (s *LibraryService) runImport(ctx context.Context, job ImportDownload) erro
 // retryLater records a failed attempt and books the next one.
 func (s *LibraryService) retryLater(ctx context.Context, job ImportDownload, cause error) error {
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		_, err := repositories.MoveImport(s.db.Conn(ctx), job.Download, []domain.ImportStatus{domain.ImportPending}, map[string]any{
-			"last_error": cause.Error(), "attempts": gorm.Expr("attempts + 1"), "updated_at": s.clock.Now().UTC(),
-		})
-		if err != nil {
+		if err := s.library.RecordImportAttempt(ctx, job.Download, cause.Error(), s.clock.Now().UTC()); err != nil {
 			return err
 		}
 		next := ImportDownload{Download: job.Download, Retries: job.Retries[1:]}

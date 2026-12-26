@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"magpie/internal/database"
 	"magpie/internal/domain"
 	"magpie/internal/repositories"
 
@@ -13,13 +14,14 @@ import (
 // SearchQueue queues the searches that run in the background: on title add, on release, from a sweep, or the
 // fresh AUTO search after a rejection left nothing cached to fall back to.
 type SearchQueue struct {
+	db    *database.DB
 	repo  *repositories.AcquisitionRepository
 	jobs  *gusset.Jobs
 	clock *gusset.Clock
 }
 
-func NewSearchQueue(repo *repositories.AcquisitionRepository, jobs *gusset.Jobs, clock *gusset.Clock) *SearchQueue {
-	return &SearchQueue{repo: repo, jobs: jobs, clock: clock}
+func NewSearchQueue(d *database.DB, repo *repositories.AcquisitionRepository, jobs *gusset.Jobs, clock *gusset.Clock) *SearchQueue {
+	return &SearchQueue{db: d, repo: repo, jobs: jobs, clock: clock}
 }
 
 // Add queues a search in the transaction of ctx, unless one with its key is still queued.
@@ -33,7 +35,7 @@ func (q *SearchQueue) Add(ctx context.Context, r domain.SearchRequest, delay tim
 
 // Spread queues searches MinSweepGap apart, so no indexer gets more than one query per IndexerQueryGap.
 func (q *SearchQueue) Spread(ctx context.Context, requests []domain.SearchRequest) error {
-	return q.repo.DB.Write(ctx, func(ctx context.Context) error {
+	return q.db.Write(ctx, func(ctx context.Context) error {
 		for i, r := range requests {
 			if err := q.Add(ctx, r, time.Duration(i)*domain.MinSweepGap); err != nil {
 				return err

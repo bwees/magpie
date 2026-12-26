@@ -12,8 +12,6 @@ import (
 	"magpie/internal/domain"
 	"magpie/internal/repositories"
 	"magpie/internal/utils/decision"
-
-	"gorm.io/gorm"
 )
 
 // trashApps are synced in this order. When both guides have a format of the same name, the first
@@ -61,7 +59,7 @@ func (s *TrashSyncService) Sync(ctx context.Context) error {
 	guides, err := s.fetch(ctx)
 	if err == nil {
 		err = s.db.Write(ctx, func(ctx context.Context) error {
-			if err := applyTrashGuides(s.db.Conn(ctx), guides, attempt); err != nil {
+			if err := s.applyGuides(ctx, guides, attempt); err != nil {
 				return err
 			}
 			return queueRescore(ctx, s.jobs, rescoreEveryFile)
@@ -129,8 +127,8 @@ func (p *formatPool) add(f decision.CustomFormat) {
 	}
 }
 
-func applyTrashGuides(tx *gorm.DB, guides []trashGuide, now time.Time) error {
-	formats, err := repositories.LoadFormats(tx)
+func (s *TrashSyncService) applyGuides(ctx context.Context, guides []trashGuide, now time.Time) error {
+	formats, err := s.quality.Formats(ctx)
 	if err != nil {
 		return err
 	}
@@ -138,7 +136,7 @@ func applyTrashGuides(tx *gorm.DB, guides []trashGuide, now time.Time) error {
 	var guideProfiles []repositories.TrashGuideProfile
 	for _, guide := range guides {
 		for _, tf := range guide.formats {
-			if err := syncFormat(tx, pool, tf, now); err != nil {
+			if err := s.syncFormat(ctx, pool, tf, now); err != nil {
 				return err
 			}
 		}
@@ -146,23 +144,23 @@ func applyTrashGuides(tx *gorm.DB, guides []trashGuide, now time.Time) error {
 			guideProfiles = append(guideProfiles, repositories.TrashGuideProfile{App: guide.app, Profile: p, SyncedAt: now})
 		}
 	}
-	if err := repositories.ReplaceTrashProfiles(tx, guideProfiles); err != nil {
+	if err := s.quality.ReplaceTrashProfiles(ctx, guideProfiles); err != nil {
 		return err
 	}
 
-	ids, err := repositories.ProfileIDs(tx)
+	ids, err := s.quality.ProfileIDs(ctx)
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
-		if err := syncProfileScores(tx, id, pool, guideProfiles, now); err != nil {
+		if err := s.syncProfileScores(ctx, id, pool, guideProfiles, now); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func syncFormat(tx *gorm.DB, pool *formatPool, tf clients.TrashCustomFormat, now time.Time) error {
+func (s *TrashSyncService) syncFormat(ctx context.Context, pool *formatPool, tf clients.TrashCustomFormat, now time.Time) error {
 	f, linked := pool.byTrashID[tf.TrashID]
 	if !linked {
 		named, found := pool.byName[trashNameKey(tf.Name)]
@@ -184,7 +182,7 @@ func syncFormat(tx *gorm.DB, pool *formatPool, tf clients.TrashCustomFormat, now
 		slog.Warn("skipping TRaSH custom format", "trash_id", tf.TrashID, "name", tf.Name, "error", err)
 		return nil
 	}
-	if err := repositories.SaveFormat(tx, f, now); err != nil {
+	if err := s.quality.SaveFormat(ctx, f, now); err != nil {
 		return err
 	}
 	pool.add(f)
@@ -193,8 +191,8 @@ func syncFormat(tx *gorm.DB, pool *formatPool, tf clients.TrashCustomFormat, now
 
 // syncProfileScores links a profile to its guide profile (by trash_id, else by name), attaches the
 // formats its guide profile or preset names, and refreshes every score the user hasn't changed.
-func syncProfileScores(tx *gorm.DB, id domain.ProfileID, pool *formatPool, guideProfiles []repositories.TrashGuideProfile, now time.Time) error {
-	p, err := repositories.LoadProfile(tx, id)
+func (s *TrashSyncService) syncProfileScores(ctx context.Context, id domain.ProfileID, pool *formatPool, guideProfiles []repositories.TrashGuideProfile, now time.Time) error {
+	p, err := s.quality.Profile(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -235,7 +233,7 @@ func syncProfileScores(tx *gorm.DB, id domain.ProfileID, pool *formatPool, guide
 			scored[formatID] = true
 		}
 	}
-	return repositories.SaveProfile(tx, p, now)
+	return s.quality.SaveProfile(ctx, p, now)
 }
 
 func matchGuideProfile(p domain.Profile, guideProfiles []repositories.TrashGuideProfile) (domain.TrashQualityProfile, bool) {

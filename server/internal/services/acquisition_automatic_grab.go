@@ -66,7 +66,7 @@ func (s *DownloadService) searchEpisodesInstead(ctx context.Context, st *provide
 
 func (s *DownloadService) finishSettle(ctx context.Context, st *providers.ActiveSearch, held bool) error {
 	if step := st.FinishSettle(held); step.Completed {
-		return recordCompletion(context.WithoutCancel(ctx), s.db, s.events, st, step.Done, s.clock.Now().UTC())
+		return s.recordCompletion(context.WithoutCancel(ctx), st, step.Done)
 	}
 	return nil
 }
@@ -110,11 +110,11 @@ func (s *DownloadService) hold(ctx context.Context, st *providers.ActiveSearch, 
 	}
 	err := s.db.Write(context.WithoutCancel(ctx), func(ctx context.Context) error {
 		if len(covered) > 0 {
-			if err := repositories.DropPending(s.db.Conn(ctx), st.Input.Title.ID, covered); err != nil {
+			if err := s.acquisition.DropPending(ctx, st.Input.Title.ID, covered); err != nil {
 				return err
 			}
 		}
-		return repositories.HoldReleases(s.db.Conn(ctx), held)
+		return s.acquisition.HoldReleases(ctx, held)
 	})
 	return len(held) > 0, err
 }

@@ -2,7 +2,7 @@ package repositories_test
 
 import (
 	"context"
-	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,84 +12,44 @@ import (
 	"magpie/internal/repositories"
 )
 
-func TestSubtitlesAndCoverageOfAFile(t *testing.T) {
+func TestSubtitleState(t *testing.T) {
 	const english, spanish, japanese domain.Language = "en", "es", "ja"
 	ctx, d, file, now := t.Context(), databasetest.Open(t), domain.NewID[domain.MediaFileID](), time.Now()
 	repo := repositories.NewSubtitleRepository(d)
-	points, best, percent := 166, 180, 92
-	provider, embedded := domain.SourceProvider, domain.SourceEmbedded
-	subtitles := []models.SubtitleRow{
-		{ID: "1", Language: spanish, Source: provider, Score: &points, MaxScore: &best, Synced: true, Path: "/m/Film.es.srt"},
-		{ID: "2", Language: english, Forced: true, Source: domain.SourceRelease, Path: "/m/Film.en.forced.srt"},
-		{ID: "3", Language: english, SDH: true, Source: provider, Path: "/m/Film.en.sdh.srt"},
-		{ID: "4", Language: english, Source: embedded},
-	}
-	wanted := []models.WantedRow{
-		{Language: spanish, Position: 0, Status: domain.WantedStatusSatisfied, Source: &provider},
-		{Language: english, Position: 1, Status: domain.WantedStatusSatisfied, Source: &embedded},
-		{Language: japanese, Position: 2, Status: domain.WantedStatusMissing},
-	}
 	err := d.Write(ctx, func(ctx context.Context) error {
-		tx := d.Conn(ctx)
-		if err := repositories.InsertFile(tx, models.FileRow{MediaFileID: file, TitleID: domain.NewID[domain.TitleID](), ImportedAt: now}); err != nil {
+		if err := repo.InsertFile(ctx, models.FileRow{MediaFileID: file, TitleID: domain.NewID[domain.TitleID](), ImportedAt: now}); err != nil {
 			return err
 		}
-		for _, row := range subtitles {
-			row.MediaFileID, row.AddedAt = file, now
-			if err := repositories.SaveSubtitle(tx, row); err != nil {
-				return err
-			}
+		err := repo.InsertSubtitles(ctx,
+			models.SubtitleRow{ID: "1", MediaFileID: file, Language: spanish, AddedAt: now},
+			models.SubtitleRow{ID: "2", MediaFileID: file, Language: english, Forced: true, AddedAt: now},
+			models.SubtitleRow{ID: "3", MediaFileID: file, Language: english, SDH: true, AddedAt: now},
+			models.SubtitleRow{ID: "4", MediaFileID: file, Language: english, AddedAt: now},
+		)
+		if err != nil {
+			return err
 		}
-		for i := range wanted {
-			wanted[i].MediaFileID, wanted[i].Priority, wanted[i].CreatedAt = file, domain.PriorityImport, now
-		}
-		return repositories.SaveWanted(tx, wanted)
+		return repo.SaveWanted(ctx,
+			models.WantedRow{MediaFileID: file, Language: japanese, Position: 2, CreatedAt: now},
+			models.WantedRow{MediaFileID: file, Language: spanish, Position: 0, CreatedAt: now},
+			models.WantedRow{MediaFileID: file, Language: english, Position: 1, CreatedAt: now},
+		)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := repo.ForFile(ctx, file)
-	want := []domain.Subtitle{
-		{Language: english, Source: embedded},
-		{Language: english, SDH: true, Source: provider, Path: "/m/Film.en.sdh.srt"},
-		{Language: english, Forced: true, Source: domain.SourceRelease, Path: "/m/Film.en.forced.srt"},
-		{Language: spanish, Source: provider, Score: &percent, Synced: true, Path: "/m/Film.es.srt"},
+	st, known, err := repo.State(ctx, file)
+	if err != nil || !known {
+		t.Fatalf("State = %v, %v, want a known file", known, err)
 	}
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Errorf("ForFile = %+v, %v, want them by language, then forced, then SDH: %+v", got, err, want)
+	if !slices.EqualFunc(st.Subtitles, []domain.SubtitleID{"4", "3", "2", "1"}, func(s models.SubtitleRow, id domain.SubtitleID) bool { return s.ID == id }) {
+		t.Errorf("subtitles = %+v, want them by language, then forced, then SDH", st.Subtitles)
 	}
-	coverage, err := repo.Coverage(ctx, file)
-	wantCoverage := []domain.LanguageCoverage{
-		{Language: spanish, Status: domain.CoverageSatisfied, Source: &provider},
-		{Language: english, Status: domain.CoverageSatisfied, Source: &embedded},
-		{Language: japanese, Status: domain.CoverageMissing},
+	if !slices.EqualFunc(st.Wanted, []domain.Language{spanish, english, japanese}, func(w models.WantedRow, l domain.Language) bool { return w.Language == l }) {
+		t.Errorf("wanted = %+v, want them by position", st.Wanted)
 	}
-	if err != nil || !reflect.DeepEqual(coverage, wantCoverage) {
-		t.Errorf("Coverage = %+v, %v, want the wanted order %+v", coverage, err, wantCoverage)
-	}
-
-	unknown := domain.NewID[domain.MediaFileID]()
-	if subs, err := repo.ForFile(ctx, unknown); err != nil || subs == nil || len(subs) != 0 {
-		t.Errorf("ForFile of an unknown file = %v, %v, want an empty slice", subs, err)
-	}
-	if cov, err := repo.Coverage(ctx, unknown); err != nil || cov == nil || len(cov) != 0 {
-		t.Errorf("Coverage of an unknown file = %v, %v, want an empty slice", cov, err)
-	}
-}
-
-func TestSubtitleQuota(t *testing.T) {
-	ctx, d := t.Context(), databasetest.Open(t)
-	remaining, resetAt := 17, time.Now().Add(3*time.Hour).UTC().Truncate(time.Second)
-	err := d.Write(ctx, func(ctx context.Context) error {
-		return repositories.SubtitleSaveSession(d.Conn(ctx), models.SubtitleSessionRow{DownloadsRemaining: &remaining, ResetAt: &resetAt})
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	quota, err := repositories.NewSubtitleRepository(d).Quota(ctx)
-	if err != nil || quota.Remaining != remaining || !quota.ResetAt.Equal(resetAt) {
-		t.Errorf("Quota = %+v, %v, want %d until %v", quota, err, remaining, resetAt)
+	if _, known, err := repo.State(ctx, domain.NewID[domain.MediaFileID]()); err != nil || known {
+		t.Errorf("State of an unknown file = %v, %v", known, err)
 	}
 }

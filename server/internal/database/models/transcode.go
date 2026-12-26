@@ -7,22 +7,12 @@ import (
 
 	"magpie/internal/agentproto"
 	"magpie/internal/domain"
-)
 
-const (
-	jobsTable               = "transcode_jobs"
-	attemptsTable           = "transcode_job_attempts"
-	eligibleFilesTable      = "transcode_eligible_files"
-	exclusionsTable         = "transcode_exclusions"
-	skipsTable              = "transcode_skips"
-	passedCapabilitiesTable = "transcode_passed_capabilities"
-
-	NewestJobsFirst = "queued_at DESC, id DESC"
-	OfferOrder      = "priority DESC, queued_at, id"
+	"github.com/skudra-go/ant"
 )
 
 type JobRow struct {
-	ID             domain.JobID `gorm:"primaryKey"`
+	ID             domain.JobID
 	Kind           domain.JobKind
 	MediaFileID    domain.MediaFileID
 	TitleID        domain.TitleID
@@ -33,7 +23,7 @@ type JobRow struct {
 	NotBefore      *time.Time
 	TargetCodec    domain.TargetCodec
 	MaxRateKbps    int
-	HDR10          bool            `gorm:"column:hdr10"`
+	HDR10          bool
 	PolicyHash     string          // TRANSCODE jobs: the policy they were queued under
 	Language       domain.Language // WHISPER jobs only, like WhisperModel
 	WhisperModel   string
@@ -46,22 +36,33 @@ type JobRow struct {
 	AvoidAgentID   *domain.AgentID
 	AvoidUntil     *time.Time
 	ExcludedAgents string
-	SourceETag     string `gorm:"column:source_etag"`
-	TransferETag   string `gorm:"column:transfer_etag"`
+	SourceETag     string `ant:"column=source_etag"`
+	TransferETag   string `ant:"column=transfer_etag"`
 	SourceSize     int64
 	StagingPath    string
 	Spec           *string
 	Result         *string
-	OutputSHA256   string `gorm:"column:output_sha256"`
+	OutputSHA256   string
 	OutputSize     int64
 	Progress       float64
 	Error          string
 	QueuedAt       time.Time
-	UpdatedAt      time.Time `gorm:"autoUpdateTime:false"`
+	UpdatedAt      time.Time
 	FinishedAt     *time.Time
 }
 
-func (JobRow) TableName() string { return jobsTable }
+func (JobRow) Configure(b *ant.ModelBuilder[JobRow]) {
+	b.Table("transcode_jobs")
+	b.NoTimestamps()
+	b.Index(&Jobs.AgentID).Name("transcode_jobs_agent")
+	b.Index(&Jobs.MediaFileID).And(&Jobs.QueuedAt).Name("transcode_jobs_media_file")
+	b.Index(&Jobs.State).And(&Jobs.Priority).And(&Jobs.QueuedAt).Name("transcode_jobs_state")
+	b.Index(&Jobs.TitleID).Name("transcode_jobs_title")
+	b.Index(&Jobs.MediaFileID).And(&Jobs.Kind).And(&Jobs.Language).And(&Jobs.State).Name("transcode_jobs_whisper")
+	b.Check("transcode_jobs_excluded_agents_check", "json_valid(excluded_agents)")
+	b.Check("transcode_jobs_spec_check", "spec IS NULL OR json_valid(spec)")
+	b.Check("transcode_jobs_result_check", "result IS NULL OR json_valid(result)")
+}
 
 func (r JobRow) Job() domain.Job {
 	return domain.Job{
@@ -113,8 +114,8 @@ func (r JobRow) Backlog() bool {
 }
 
 type AttemptRow struct {
-	JobID     domain.JobID `gorm:"primaryKey"`
-	Attempt   int          `gorm:"primaryKey"`
+	JobID     domain.JobID
+	Attempt   int
 	AgentID   domain.AgentID
 	Outcome   string
 	Error     string
@@ -122,53 +123,65 @@ type AttemptRow struct {
 	EndedAt   *time.Time
 }
 
-func (AttemptRow) TableName() string { return attemptsTable }
+func (AttemptRow) Configure(b *ant.ModelBuilder[AttemptRow]) {
+	b.Table("transcode_job_attempts")
+	b.CompositeKey(ant.F(&JobAttempts.JobID), ant.F(&JobAttempts.Attempt))
+	b.ForeignKey(ant.F(&JobAttempts.JobID)).References(ant.F(&Jobs.ID)).OnDelete(ant.Cascade).NoIndex()
+}
 
 type EligibleFileRow struct {
-	MediaFileID domain.MediaFileID `gorm:"primaryKey"`
+	MediaFileID domain.MediaFileID
 	TitleID     domain.TitleID
 	Origin      domain.Origin
 	CutoffMetAt time.Time
 }
 
-func (EligibleFileRow) TableName() string { return eligibleFilesTable }
-
-type ExclusionRow struct {
-	Scope domain.ExclusionScope `gorm:"primaryKey"`
-	Ref   string                `gorm:"primaryKey"`
+func (EligibleFileRow) Configure(b *ant.ModelBuilder[EligibleFileRow]) {
+	b.Table("transcode_eligible_files")
+	b.Key(&EligibleFiles.MediaFileID)
+	b.Index(&EligibleFiles.TitleID).Name("transcode_eligible_files_title")
 }
 
-func (ExclusionRow) TableName() string { return exclusionsTable }
+type ExclusionRow struct {
+	Scope domain.ExclusionScope
+	Ref   string
+}
+
+func (ExclusionRow) Configure(b *ant.ModelBuilder[ExclusionRow]) {
+	b.Table("transcode_exclusions")
+	b.CompositeKey(ant.F(&TranscodeExclusions.Scope), ant.F(&TranscodeExclusions.Ref))
+}
 
 type SkipRow struct {
-	MediaFileID domain.MediaFileID `gorm:"primaryKey"`
+	MediaFileID domain.MediaFileID
 	Reason      domain.SkipReason
 	Detail      string
 	PolicyHash  string
 	SkippedAt   time.Time
 }
 
-func (SkipRow) TableName() string { return skipsTable }
+func (SkipRow) Configure(b *ant.ModelBuilder[SkipRow]) {
+	b.Table("transcode_skips")
+	b.Key(&TranscodeSkips.MediaFileID)
+	b.Index(&TranscodeSkips.Reason).Name("transcode_skips_reason")
+}
 
 type PassedCapabilityRow struct {
-	Capability domain.Capability `gorm:"primaryKey"`
+	Capability domain.Capability
 	AgentID    domain.AgentID
 	PassedAt   time.Time
 }
 
-func (PassedCapabilityRow) TableName() string { return passedCapabilitiesTable }
-
-const (
-	AgentsTable       = "transcode_agents"
-	DevicesTable      = "transcode_agent_devices"
-	capabilitiesTable = "transcode_device_capabilities"
-)
+func (PassedCapabilityRow) Configure(b *ant.ModelBuilder[PassedCapabilityRow]) {
+	b.Table("transcode_passed_capabilities")
+	b.Key(&PassedCapabilities.Capability)
+}
 
 type AgentRow struct {
-	ID               string `gorm:"primaryKey"`
+	ID               string
 	Hostname         string
 	Version          string
-	FFmpegVersion    string `gorm:"column:ffmpeg_version"`
+	FFmpegVersion    string `ant:"column=ffmpeg_version"`
 	ReportedMode     string
 	ModeOverride     *string
 	SlotsOverride    *int
@@ -180,11 +193,15 @@ type AgentRow struct {
 	CreatedAt        time.Time
 }
 
-func (AgentRow) TableName() string { return AgentsTable }
+func (AgentRow) Configure(b *ant.ModelBuilder[AgentRow]) {
+	b.Table("transcode_agents")
+	b.NoTimestamps()
+	b.Index(&Agents.Online).And(&Agents.LastSeenAt).Name("transcode_agents_online_last_seen")
+}
 
 type DeviceRow struct {
-	AgentID     string `gorm:"primaryKey"`
-	DeviceID    string `gorm:"primaryKey"`
+	AgentID     string
+	DeviceID    string
 	Vendor      string
 	Name        string
 	Driver      string
@@ -194,18 +211,26 @@ type DeviceRow struct {
 	TestedAt    time.Time
 }
 
-func (DeviceRow) TableName() string { return DevicesTable }
+func (DeviceRow) Configure(b *ant.ModelBuilder[DeviceRow]) {
+	b.Table("transcode_agent_devices")
+	b.CompositeKey(ant.F(&AgentDevices.AgentID), ant.F(&AgentDevices.DeviceID))
+	b.ForeignKey(ant.F(&AgentDevices.AgentID)).References(ant.F(&Agents.ID)).OnDelete(ant.Cascade).NoIndex()
+}
 
 type CapabilityRow struct {
-	AgentID    string `gorm:"primaryKey"`
-	DeviceID   string `gorm:"primaryKey"`
-	Capability string `gorm:"primaryKey"`
-	OK         bool   `gorm:"column:ok"`
+	AgentID    string
+	DeviceID   string
+	Capability string
+	OK         bool
 	Error      string
 	TestedAt   time.Time
 }
 
-func (CapabilityRow) TableName() string { return capabilitiesTable }
+func (CapabilityRow) Configure(b *ant.ModelBuilder[CapabilityRow]) {
+	b.Table("transcode_device_capabilities")
+	b.CompositeKey(ant.F(&DeviceCapabilities.AgentID), ant.F(&DeviceCapabilities.DeviceID), ant.F(&DeviceCapabilities.Capability))
+	b.ForeignKey(ant.F(&DeviceCapabilities.AgentID), ant.F(&DeviceCapabilities.DeviceID)).References(ant.F(&AgentDevices.AgentID), ant.F(&AgentDevices.DeviceID)).OnDelete(ant.Cascade).NoIndex()
+}
 
 // Needs is the capability a device must have passed to run the job.
 func (r JobRow) Needs() domain.Capability {

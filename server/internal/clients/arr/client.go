@@ -54,10 +54,6 @@ func New() *Client {
 	return &Client{http: &http.Client{Timeout: requestTimeout}}
 }
 
-func NewWithHTTP(h *http.Client) *Client {
-	return &Client{http: h}
-}
-
 // get reads one endpoint into out. A 401 is ErrArrUnauthorized; a 404, found=false; anything else that
 // isn't 200 is ErrArrUnreachable.
 func (c *Client) get(ctx context.Context, conn arrimport.Connection, path string, query url.Values, out any) (found bool, err error) {

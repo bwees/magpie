@@ -6,26 +6,33 @@ import (
 
 	"magpie/internal/domain"
 	"magpie/internal/events"
+
+	"github.com/skudra-go/ant"
 )
 
 type FileRow struct {
-	MediaFileID domain.MediaFileID `gorm:"primaryKey"`
+	MediaFileID domain.MediaFileID
 	TitleID     domain.TitleID
 	// EpisodeIDs are the episodes the file holds; empty for a movie.
-	EpisodeIDs []domain.EpisodeID `gorm:"serializer:json"`
+	EpisodeIDs ant.JSON[[]domain.EpisodeID]
 	// Settled is false while any wanted track is in progress; CoverageSettled flips it back.
 	Settled    bool
 	ImportedAt time.Time
 }
 
-func (FileRow) TableName() string { return "subtitles_files" }
+func (FileRow) Configure(b *ant.ModelBuilder[FileRow]) {
+	b.Table("subtitles_files")
+	b.Key(&SubtitleFiles.MediaFileID)
+	b.Index(&SubtitleFiles.TitleID).And(&SubtitleFiles.MediaFileID).Name("subtitles_files_title")
+	b.Check("subtitles_files_episode_ids_check", "json_valid(episode_ids)")
+}
 
 type SubtitleRow struct {
-	ID             domain.SubtitleID `gorm:"primaryKey"`
+	ID             domain.SubtitleID
 	MediaFileID    domain.MediaFileID
 	Language       domain.Language
 	Forced         bool
-	SDH            bool `gorm:"column:sdh"`
+	SDH            bool
 	Source         domain.SubtitleSource
 	StreamIndex    *int
 	ProviderFileID *int64
@@ -41,7 +48,13 @@ type SubtitleRow struct {
 	JobID *domain.JobID
 }
 
-func (SubtitleRow) TableName() string { return "subtitles_subtitles" }
+func (SubtitleRow) Configure(b *ant.ModelBuilder[SubtitleRow]) {
+	b.Table("subtitles_subtitles")
+	b.Index(&Subtitles.MediaFileID).Name("subtitles_subtitles_file")
+	b.Index(&Subtitles.JobID).Name("subtitles_subtitles_job")
+	b.Index(&Subtitles.Path).Name("subtitles_subtitles_path")
+	b.Index(&Subtitles.UpgradeUntil).Name("subtitles_subtitles_upgrade")
+}
 
 func (r SubtitleRow) StoredScore() (domain.SubtitleScore, bool) {
 	if r.Score == nil || r.MaxScore == nil {
@@ -50,19 +63,10 @@ func (r SubtitleRow) StoredScore() (domain.SubtitleScore, bool) {
 	return domain.SubtitleScore{Points: *r.Score, Max: *r.MaxScore}, true
 }
 
-func (r SubtitleRow) Api() domain.Subtitle {
-	sub := domain.Subtitle{Language: r.Language, Forced: r.Forced, SDH: r.SDH, Source: r.Source, Synced: r.Synced, Path: r.Path}
-	if s, ok := r.StoredScore(); ok {
-		pct := s.Percent()
-		sub.Score = &pct
-	}
-	return sub
-}
-
 type WantedRow struct {
-	MediaFileID     domain.MediaFileID `gorm:"primaryKey"`
-	Language        domain.Language    `gorm:"primaryKey"`
-	Forced          bool               `gorm:"primaryKey"`
+	MediaFileID     domain.MediaFileID
+	Language        domain.Language
+	Forced          bool
 	HearingImpaired bool
 	Position        int
 	Status          domain.WantedStatus
@@ -77,7 +81,12 @@ type WantedRow struct {
 	WhisperAttempts int
 }
 
-func (WantedRow) TableName() string { return "subtitles_wanted" }
+func (WantedRow) Configure(b *ant.ModelBuilder[WantedRow]) {
+	b.Table("subtitles_wanted")
+	b.CompositeKey(ant.F(&WantedTracks.MediaFileID), ant.F(&WantedTracks.Language), ant.F(&WantedTracks.Forced))
+	b.NoTimestamps()
+	b.Index(&WantedTracks.Status).And(&WantedTracks.NextAttemptAt).Name("subtitles_wanted_due")
+}
 
 func (r *WantedRow) SetCandidate(p domain.PendingDownload) error {
 	encoded, err := json.Marshal(p)
@@ -99,24 +108,31 @@ func (r WantedRow) PendingDownload() (domain.PendingDownload, bool, error) {
 }
 
 type BlockRow struct {
-	MediaFileID    domain.MediaFileID `gorm:"primaryKey"`
-	ProviderFileID int64              `gorm:"primaryKey"`
+	MediaFileID    domain.MediaFileID
+	ProviderFileID int64
 }
 
-func (BlockRow) TableName() string { return "subtitles_blocklist" }
+func (BlockRow) Configure(b *ant.ModelBuilder[BlockRow]) {
+	b.Table("subtitles_blocklist")
+	b.CompositeKey(ant.F(&SubtitleBlocks.MediaFileID), ant.F(&SubtitleBlocks.ProviderFileID))
+}
 
 type SubtitleSessionRow struct {
-	ID                 int `gorm:"primaryKey"`
+	ID                 int
 	DownloadsRemaining *int
 	ResetAt            *time.Time
-	VIP                bool `gorm:"column:vip"`
+	VIP                bool
 	TokenExpiresAt     *time.Time
 	// PausedUntil stops OpenSubtitles calls after a rejected login.
 	PausedUntil *time.Time
 	Problem     string
 }
 
-func (SubtitleSessionRow) TableName() string { return "subtitles_opensubtitles_session" }
+func (SubtitleSessionRow) Configure(b *ant.ModelBuilder[SubtitleSessionRow]) {
+	b.Table("subtitles_opensubtitles_session")
+	b.Key(&SubtitleSessions.ID).NotGenerated()
+	b.Check("subtitles_opensubtitles_session_id_check", "id = 1")
+}
 
 // QuotaLeft reports whether a download may be tried now, and if not, when it may.
 func (s SubtitleSessionRow) QuotaLeft(now time.Time) (bool, time.Time) {

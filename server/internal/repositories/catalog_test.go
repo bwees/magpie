@@ -132,13 +132,6 @@ func TestCatalogFindsEpisodesInTheCurrentNumbering(t *testing.T) {
 	if _, err := w.repo.Episode(ctx, domain.NewID[domain.EpisodeID]()); !errors.Is(err, apperr.ErrNotFound) {
 		t.Errorf("unknown episode: %v, want ErrNotFound", err)
 	}
-	got, err = w.repo.EpisodeByNumber(ctx, w.severance.ID, w.s2e1.Season, w.s2e1.Number)
-	if err != nil || got.ID != w.s2e1.ID {
-		t.Errorf("EpisodeByNumber = %s, %v; want %s", got.ID, err, w.s2e1.ID)
-	}
-	if _, err := w.repo.EpisodeByNumber(ctx, w.severance.ID, w.s2e1.AiredSeason, w.s2e1.AiredNumber); !errors.Is(err, apperr.ErrNotFound) {
-		t.Errorf("EpisodeByNumber with the aired number: %v, want ErrNotFound", err)
-	}
 }
 
 func TestCatalogWantsWhatIsMonitoredAndReleased(t *testing.T) {

@@ -3,25 +3,27 @@ package repositories
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"time"
 
+	"magpie/internal/database"
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/utils"
 
 	"github.com/bwees/gusset/apperr"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
+	"github.com/skudra-go/ant"
 )
 
 // ErrDownloadNotFound is an unknown download ID.
 var ErrDownloadNotFound = apperr.New(apperr.KindNotFound, "download_not_found", "No such download")
 
-func InsertDownload(tx *gorm.DB, d domain.TrackedDownload) error {
+func (r *AcquisitionRepository) InsertDownload(ctx context.Context, d domain.TrackedDownload) error {
 	row, err := toDownloadRow(d)
 	if err != nil {
 		return err
 	}
-	return tx.Create(&row).Error
+	return database.Tables(ctx, r.db).Downloads.Insert(ctx, &row)
 }
 
 func toDownloadRow(d domain.TrackedDownload) (models.DownloadRow, error) {
@@ -42,7 +44,11 @@ func toDownloadRow(d domain.TrackedDownload) (models.DownloadRow, error) {
 	}, nil
 }
 
-func downloadsFrom(rows []models.DownloadRow) ([]domain.TrackedDownload, error) {
+func (r *AcquisitionRepository) downloads(ctx context.Context, which ant.Cond) ([]domain.TrackedDownload, error) {
+	rows, err := database.Tables(ctx, r.db).Downloads.Where(which).OrderByDesc(&models.Downloads.GrabbedAt).ThenByDesc(&models.Downloads.ID).All(ctx)
+	if err != nil {
+		return nil, err
+	}
 	list := make([]domain.TrackedDownload, 0, len(rows))
 	for _, row := range rows {
 		d, err := row.Download()
@@ -56,44 +62,34 @@ func downloadsFrom(rows []models.DownloadRow) ([]domain.TrackedDownload, error) 
 
 // Download returns one download. ErrDownloadNotFound for an unknown ID.
 func (r *AcquisitionRepository) Download(ctx context.Context, id domain.DownloadID) (domain.TrackedDownload, error) {
-	var rows []models.DownloadRow
-	if err := r.DB.Conn(ctx).Where("id = ?", id).Limit(1).Find(&rows).Error; err != nil {
-		return domain.TrackedDownload{}, err
-	}
-	if len(rows) == 0 {
+	row, err := one(database.Tables(ctx, r.db).Downloads.Find(ctx, id))
+	if errors.Is(err, apperr.ErrNotFound) {
 		return domain.TrackedDownload{}, ErrDownloadNotFound
 	}
-	return rows[0].Download()
+	if err != nil {
+		return domain.TrackedDownload{}, err
+	}
+	return row.Download()
 }
 
 // ActiveDownloadsRow lists downloads still in qBittorrent, newest first.
 func (r *AcquisitionRepository) ActiveDownloadsRow(ctx context.Context) ([]domain.TrackedDownload, error) {
-	var rows []models.DownloadRow
-	if err := r.DB.Conn(ctx).Where("removed_at IS NULL").Order("grabbed_at DESC, id DESC").Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	return downloadsFrom(rows)
+	return r.downloads(ctx, ant.IsNull(&models.Downloads.RemovedAt))
 }
 
 // TitleDownloads lists every download of a title, removed ones included, newest first.
 func (r *AcquisitionRepository) TitleDownloads(ctx context.Context, title domain.TitleID) ([]domain.TrackedDownload, error) {
-	var rows []models.DownloadRow
-	if err := r.DB.Conn(ctx).Where("title_id = ?", title).Order("grabbed_at DESC, id DESC").Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	return downloadsFrom(rows)
+	return r.downloads(ctx, ant.Eq(&models.Downloads.TitleID, title))
 }
 
 func (r *AcquisitionRepository) HasActiveDownloads(ctx context.Context) (bool, error) {
-	var found int64
-	err := r.DB.Conn(ctx).Model(&models.DownloadRow{}).Where("removed_at IS NULL AND state NOT IN ?", domain.FinishedStates).Limit(1).Count(&found).Error
-	return found > 0, err
+	return database.Tables(ctx, r.db).Downloads.Where(ant.IsNull(&models.Downloads.RemovedAt), ant.NotIn(&models.Downloads.State, domain.FinishedStates...)).Exists(ctx)
 }
 
 // DownloadMarks reads the stored progress marks of some downloads.
 func (r *AcquisitionRepository) DownloadMarks(ctx context.Context, ids []domain.DownloadID) (map[domain.DownloadID]domain.ProgressMark, error) {
-	var rows []models.DownloadMarkRow
-	if err := r.DB.Conn(ctx).Where("download_id IN ?", ids).Find(&rows).Error; err != nil {
+	rows, err := database.Tables(ctx, r.db).DownloadMarks.Where(ant.In(&models.DownloadMarks.DownloadID, ids...)).All(ctx)
+	if err != nil {
 		return nil, err
 	}
 	marks := make(map[domain.DownloadID]domain.ProgressMark, len(rows))
@@ -105,24 +101,59 @@ func (r *AcquisitionRepository) DownloadMarks(ctx context.Context, ids []domain.
 
 // SaveDownloadMarks stores marks and drops those of downloads no longer fetching.
 func (r *AcquisitionRepository) SaveDownloadMarks(ctx context.Context, marks map[domain.DownloadID]domain.ProgressMark) error {
-	rows := make([]models.DownloadMarkRow, 0, len(marks))
+	rows := make([]*models.DownloadMarkRow, 0, len(marks))
 	for id, mark := range marks {
-		rows = append(rows, models.DownloadMarkRow{DownloadID: id, Progress: mark.Progress, At: mark.At.UTC()})
+		rows = append(rows, &models.DownloadMarkRow{DownloadID: id, Progress: mark.Progress, At: mark.At.UTC()})
 	}
-	return r.DB.Write(ctx, func(ctx context.Context) error {
-		if err := r.DB.Conn(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&rows).Error; err != nil {
+	return r.db.Write(ctx, func(ctx context.Context) error {
+		tables := database.Tables(ctx, r.db)
+		if _, err := tables.DownloadMarks.InsertMany(ctx, rows, ant.WithConflict(ant.OnConflict(&models.DownloadMarks.DownloadID))); err != nil {
 			return err
 		}
-		fetching := r.DB.Conn(ctx).Model(&models.DownloadRow{}).Select("id").Where("removed_at IS NULL AND state IN ?", domain.FetchingStates)
-		return r.DB.Conn(ctx).Where("download_id NOT IN (?)", fetching).Delete(&models.DownloadMarkRow{}).Error
+		fetching := tables.Downloads.Where(ant.IsNull(&models.Downloads.RemovedAt), ant.In(&models.Downloads.State, domain.FetchingStates...))
+		return only(tables.DownloadMarks.Where(ant.NotInSub(&models.DownloadMarks.DownloadID, ant.SubOf(fetching, &models.Downloads.ID))).Delete(ctx))
 	})
 }
 
 // MoveDownload changes a download's state only while it is still in one of from, so a repeated
 // check can't apply the same change twice. It reports whether the row changed.
-func MoveDownload(tx *gorm.DB, id domain.DownloadID, from []domain.DownloadState, changes map[string]any) (bool, error) {
-	result := tx.Model(&models.DownloadRow{}).Where("id = ? AND removed_at IS NULL AND state IN ?", id, from).Updates(changes)
-	return result.RowsAffected > 0, result.Error
+func (r *AcquisitionRepository) MoveDownload(ctx context.Context, id domain.DownloadID, from []domain.DownloadState, to domain.DownloadState) (bool, error) {
+	return r.changeDownload(ctx, id, from, ant.Set(&models.Downloads.State, to))
+}
+
+// CompleteDownload moves a download from DOWNLOADING to COMPLETED, as MoveDownload does.
+func (r *AcquisitionRepository) CompleteDownload(ctx context.Context, id domain.DownloadID, progress float64, at time.Time) (bool, error) {
+	return r.changeDownload(ctx, id, []domain.DownloadState{domain.DownloadStateDownloading},
+		ant.Set(&models.Downloads.State, domain.DownloadStateCompleted),
+		ant.Set(&models.Downloads.Progress, progress),
+		ant.Set(&models.Downloads.CompletedAt, &at),
+	)
+}
+
+// DropDownload records why a download left qBittorrent before its import, as MoveDownload does.
+func (r *AcquisitionRepository) DropDownload(ctx context.Context, id domain.DownloadID, from []domain.DownloadState, to domain.DownloadState, failure string, at time.Time) (bool, error) {
+	return r.changeDownload(ctx, id, from,
+		ant.Set(&models.Downloads.State, to),
+		ant.Set(&models.Downloads.Failure, failure),
+		ant.Set(&models.Downloads.RemovedAt, &at),
+	)
+}
+
+// RetireDownload records that an IMPORTED download left qBittorrent. It stays IMPORTED.
+func (r *AcquisitionRepository) RetireDownload(ctx context.Context, id domain.DownloadID, at time.Time) (bool, error) {
+	return r.changeDownload(ctx, id, []domain.DownloadState{domain.DownloadStateImported}, ant.Set(&models.Downloads.RemovedAt, &at))
+}
+
+// MarkDownloadRemoved records that the user removed a download, whatever its state is.
+func (r *AcquisitionRepository) MarkDownloadRemoved(ctx context.Context, id domain.DownloadID, at time.Time) (bool, error) {
+	return r.changeDownload(ctx, id, domain.DownloadState("").Values(), ant.Set(&models.Downloads.State, domain.DownloadStateRemoved), ant.Set(&models.Downloads.RemovedAt, &at))
+}
+
+func (r *AcquisitionRepository) changeDownload(ctx context.Context, id domain.DownloadID, from []domain.DownloadState, changes ...ant.Assignment) (bool, error) {
+	changed, err := database.Tables(ctx, r.db).Downloads.
+		Where(ant.Eq(&models.Downloads.ID, id), ant.IsNull(&models.Downloads.RemovedAt), ant.In(&models.Downloads.State, from...)).
+		Update(ctx, changes...)
+	return changed > 0, err
 }
 
 // ActiveDownloads lists downloads not yet removed from qBittorrent, newest first.

@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"time"
 
@@ -19,6 +20,8 @@ func NewSiteController(c config.Config) *SiteController { return &SiteController
 
 func (c *SiteController) RegisterRoutes(r *web.Router) {
 	r.Get("/platform/about", c.about, web.Route{Access: web.SignedIn(), ID: "getAbout", Summary: "The Magpie version and build date"})
+	// The probes of version 0.13 use this path, and an image can start before its probes change. The next version removes it.
+	r.Handle("GET /api/health", http.RedirectHandler("/readyz", http.StatusPermanentRedirect), web.Route{Access: web.Public()})
 	if c.webDir != "" {
 		r.WebApp(os.DirFS(c.webDir))
 	}

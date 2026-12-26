@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -16,6 +17,7 @@ import (
 	"magpie/internal/clients/fakes"
 	"magpie/internal/controllers"
 	"magpie/internal/database"
+	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/dtos"
 	"magpie/internal/repositories"
@@ -23,6 +25,7 @@ import (
 	"magpie/internal/settings"
 
 	"github.com/bwees/gusset"
+	"github.com/bwees/gusset/apperr"
 )
 
 const (
@@ -90,27 +93,20 @@ func (h *harness) run(schedule string) {
 	h.app.Settle()
 }
 
-type cachedImage struct {
-	LocalPath string
-	FetchedAt time.Time
-}
-
-func (h *harness) image(title domain.TitleID, kind string) cachedImage {
+func (h *harness) image(title domain.TitleID, kind string) models.ImageRow {
 	h.t.Helper()
-	var img cachedImage
-	err := h.db.Conn(context.Background()).Table("catalog_images").Select("local_path, fetched_at").
-		Where("title_id = ? AND kind = ?", title, kind).Take(&img).Error
+	img, err := database.Tables(context.Background(), h.db).Images.FindKey(context.Background(), string(title), kind)
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	return img
+	return *img
 }
 
 func (h *harness) ageImage(title domain.TitleID, kind string, fetchedAt time.Time) {
 	h.t.Helper()
-	err := h.db.Write(context.Background(), func(ctx context.Context) error {
-		return h.db.Conn(ctx).Table("catalog_images").Where("title_id = ? AND kind = ?", title, kind).Update("fetched_at", fetchedAt).Error
-	})
+	img := h.image(title, kind)
+	img.FetchedAt = fetchedAt
+	err := h.db.Write(context.Background(), func(ctx context.Context) error { return h.repo.SaveImage(ctx, img) })
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -163,12 +159,11 @@ func ptr[T any](v T) *T {
 // idSource is where a title's TVDB and IMDb IDs came from.
 func (h *harness) idSource(title domain.TitleID) string {
 	h.t.Helper()
-	var source string
-	err := h.db.Conn(context.Background()).Table("catalog_titles").Select("external_id_source").Where("id = ?", title).Take(&source).Error
+	row, err := h.repo.TitleRow(context.Background(), title)
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	return source
+	return row.ExternalIDSource
 }
 
 func (h *harness) titleProfile(id domain.TitleID) domain.ProfileID {
@@ -202,4 +197,14 @@ func (h *harness) view(title domain.TitleID) services.TitleView {
 		h.t.Fatal(err)
 	}
 	return view
+}
+
+func (h *harness) episodeByNumber(ctx context.Context, title domain.TitleID, season, number int) (domain.Episode, error) {
+	episodes, err := h.repo.Episodes(ctx, title)
+	for _, e := range episodes {
+		if e.Season == season && e.Number == number {
+			return e, err
+		}
+	}
+	return domain.Episode{}, errors.Join(err, apperr.ErrNotFound)
 }

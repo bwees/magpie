@@ -1,6 +1,6 @@
 # Settings catalogue
 
-Every setting: owner, default, validation, and where it appears. Owners follow [00-context-map.md](00-context-map.md): a setting is stored and validated only by its owner, and others read it through the owner's `api.Reader`. The UI sections come from the [winning prototype](../../.scratch/v1-spec/issues/17-pipeline-ia.md) (Settings sub-nav). "Platform" means `internal/platform` or adapter configuration, not a context.
+Every setting: owner, default, validation, and where it appears. Owners follow [00-context-map.md](00-context-map.md): only the owner stores and validates a setting. The values are in `platform_settings`. The UI sections come from the [winning prototype](../../.scratch/v1-spec/issues/17-pipeline-ia.md) (Settings sub-nav). "Platform" means the connections, the backups and the environment, not an area of the product.
 
 All defaults below are confirmed (decided in the wayfinding tickets or confirmed by the user during spec assembly, [ticket 29](../../.scratch/v1-spec/issues/29-assemble-spec.md)).
 
@@ -12,7 +12,9 @@ Set on the container. Everything else lives in SQLite and is edited in the UI ([
 |---|---|---|---|---|
 | `MAGPIE_PORT` | server | `3000` | 1–65535 | HTTP listen port |
 | `MAGPIE_DATA_DIR` | server | `/data` | writable dir | SQLite DB, backups, image cache |
-| `MAGPIE_BASE_URL` | server | none | absolute URL | Links in notifications, agent docs |
+| `MAGPIE_BASE_URL` | server | none | absolute http(s) URL | Links in notifications |
+| `MAGPIE_TRUSTED_PROXIES` | server | none | address ranges, such as `172.18.0.0/16` | The reverse proxies whose `X-Forwarded-*` headers count |
+| `MAGPIE_SESSION_IDLE`, `MAGPIE_SESSION_LONGEST` | server | `2160h` (90 days), `9600h` (400 days) | ≥ 1 min | The end of a session without use, and of each session |
 | `MAGPIE_AGENT_SECRET` | server | none (required; the server refuses to start without it) | ≥ 32 chars | Shared secret agents present ([ticket 14](../../.scratch/v1-spec/issues/14-agent-protocol.md)). Env-only; rotate by changing it and restarting. |
 | `MAGPIE_URL` | agent | none (required) | absolute URL | Server to dial |
 | `MAGPIE_AGENT_SECRET` | agent | none (required) | must equal the server secret | Agent auth |
@@ -31,7 +33,7 @@ Set on the container. Everything else lives in SQLite and is edited in the UI ([
 
 ### Schedules (advanced, collapsed)
 
-All from [ticket 24](../../.scratch/v1-spec/issues/24-scheduling.md). Each row is owned by the context that runs the loop. Acquisition's RSS, pending and sweep rows are `GET · PUT /api/acquisition/schedules`; the sweeps' searches are queued 4 s apart.
+All from [ticket 24](../../.scratch/v1-spec/issues/24-scheduling.md). Each row is owned by the area that runs the loop. Acquisition's RSS, pending and sweep rows are `GET · PUT /api/acquisition/schedules`; the sweeps' searches are queued 4 s apart.
 
 | Loop | Owner | Default | Bounds |
 |---|---|---|---|
@@ -48,18 +50,18 @@ All from [ticket 24](../../.scratch/v1-spec/issues/24-scheduling.md). Each row i
 
 ## Connections
 
-Owner: **Platform** (`platform.connections.*`). Each adapter is configured once and serves every context port it implements: the Jellyfin adapter serves both Identity's auth port and Library's library port. Contexts never store credentials. Each card has a status badge (live from `platform.ServiceHealthChanged`) and **Test**.
+Owner: **Platform** (`platform.connections.*`). Each service has one connection, which all areas use. No area stores credentials. Each card has a status badge (live from `platform.ServiceHealthChanged`) and **Test**.
 
 | Setting | Default | Validation / Test result |
 |---|---|---|
 | TMDB API key | none (required) | Test: key valid. The user supplies the key; none is bundled ([ticket 09](../../.scratch/v1-spec/issues/09-choose-metadata-source.md)). |
 | qBittorrent URL, API key | none (required) | Test: version ≥ 5.2 ([ticket 18](../../.scratch/v1-spec/issues/18-import-and-library.md)), category `magpie` created |
 | qBittorrent category | `magpie` | `[a-z0-9-]` |
-| qBittorrent download path / same path in Magpie | none (paths match) | both or neither. The adapter rewrites qBittorrent's `content_path` from the first prefix to the second, whole folders only. |
+| qBittorrent download path / same path in Magpie | none (paths match) | both or neither. The import rewrites qBittorrent's `content_path` from the first prefix to the second, whole folders only. |
 | Prowlarr URL, API key | none (required) | Test: lists indexers |
 | Jellyfin URL, API key | none (required) | Test: version ≥ 12, libraries listed. Auth header `Authorization: MediaBrowser Token=…` only. |
 | OpenSubtitles app key | bundled with Magpie | not user-editable ([ticket 16](../../.scratch/v1-spec/issues/16-subtitle-design.md)) |
-| OpenSubtitles username / password | none | Test login. Shown under Settings → Subtitles; stored as platform connection config. |
+| OpenSubtitles username / password | none | Test login. Shown under Settings → Subtitles; stored as a connection setting. |
 
 ## Library
 
@@ -128,8 +130,8 @@ Owner: **Subtitles**, except where noted. Decided in [ticket 16](../../.scratch/
 
 | Setting | Default | Validation |
 |---|---|---|
-| Wanted languages (ordered, with Forced / HI-ok flags) | English | Owner: **Catalog** (`catalog.Reader.WantedLanguages`). ≥ 1 language, ISO 639-1. Subtitles and Transcode both read it; Acquisition reads it for release languages. |
-| OpenSubtitles login | none | Platform connection config (see Connections). Shows today's quota (20 free / 1000 VIP). |
+| Wanted languages (ordered, with Forced / HI-ok flags) | English | Owner: **Catalog**. ≥ 1 language, ISO 639-1. Subtitles and Transcode both read it; Acquisition reads it for release languages. |
+| OpenSubtitles login | none | Connection setting (see Connections). Shows today's quota (20 free / 1000 VIP). |
 | Generate with Whisper when nothing is found | off | original language only; the admin turns it on once an agent passes `WHISPER_VULKAN` |
 | Whisper model | `large-v3-turbo` | `large-v3-turbo` \| `large-v3` \| `medium` \| `small` |
 | Auto-sync downloaded subtitles | on | never applied to Whisper output |

@@ -23,8 +23,8 @@ func (e Exclusion) Row() models.ExclusionRow {
 
 // Exclusions lists every exclusion, titles first.
 func (s *TranscodeService) Exclusions(ctx context.Context) ([]Exclusion, error) {
-	var rows []models.ExclusionRow
-	if err := s.db.Conn(ctx).Order("scope DESC, ref").Find(&rows).Error; err != nil {
+	rows, err := s.transcodes.Exclusions(ctx)
+	if err != nil {
 		return nil, err
 	}
 	exclusions := make([]Exclusion, 0, len(rows))
@@ -39,7 +39,7 @@ func (s *TranscodeService) Exclusions(ctx context.Context) ([]Exclusion, error) 
 func (s *TranscodeService) Exclude(ctx context.Context, e Exclusion) error {
 	row := e.Row()
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		if err := s.db.Conn(ctx).Save(&row).Error; err != nil {
+		if err := s.transcodes.SaveExclusion(ctx, row); err != nil {
 			return err
 		}
 		return s.reevaluate(ctx, row)
@@ -50,7 +50,7 @@ func (s *TranscodeService) Exclude(ctx context.Context, e Exclusion) error {
 func (s *TranscodeService) Include(ctx context.Context, e Exclusion) error {
 	row := e.Row()
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		if err := s.db.Conn(ctx).Where("scope = ? AND ref = ?", row.Scope, row.Ref).Delete(&models.ExclusionRow{}).Error; err != nil {
+		if err := s.transcodes.DeleteExclusion(ctx, row); err != nil {
 			return err
 		}
 		return s.reevaluate(ctx, row)
@@ -67,8 +67,8 @@ func (s *TranscodeService) reevaluate(ctx context.Context, row models.ExclusionR
 	if err != nil {
 		return err
 	}
-	var files []models.EligibleFileRow
-	if err := s.db.Conn(ctx).Where("title_id = ?", domain.TitleID(row.Ref)).Order("media_file_id").Find(&files).Error; err != nil {
+	files, err := s.transcodes.EligibleOfTitle(ctx, domain.TitleID(row.Ref))
+	if err != nil {
 		return err
 	}
 	for _, file := range files {

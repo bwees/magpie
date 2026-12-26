@@ -358,7 +358,7 @@ func (s *ActivityService) Timeline(ctx context.Context, viewer domain.Principal,
 	if !allowed {
 		return nil, ErrTitleHidden
 	}
-	entries, err := s.activity.TimelineRow(ctx, title, !viewer.Admin, p)
+	entries, err := s.activity.Timeline(ctx, title, !viewer.Admin, p)
 	if err != nil || viewer.Admin {
 		return entries, err
 	}

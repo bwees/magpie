@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -53,16 +52,6 @@ func NewTranscodeService(
 
 func (s *TranscodeService) now() time.Time { return s.clock.Now().UTC() }
 
-// clearAssignment frees a job from its agent and device.
-func clearAssignment(changes map[string]any) map[string]any {
-	for column, value := range map[string]any{
-		"agent_id": nil, "device_id": nil, "offered_at": nil, "lease_expires_at": nil, "prefetch": false,
-	} {
-		changes[column] = value
-	}
-	return changes
-}
-
 // afterCommit runs fn in the background once the transaction of ctx commits, so a handler never waits on an agent or the disk.
 func (s *TranscodeService) afterCommit(ctx context.Context, fn func(ctx context.Context)) {
 	gusset.AfterCommit(ctx, func() { s.lifetime.Go(fn) })
@@ -72,8 +61,6 @@ func (s *TranscodeService) kickAfterCommit(ctx context.Context) {
 	gusset.AfterCommit(ctx, s.wake.Kick)
 }
 
-const emptyAgents = "[]"
-
 // QueueWhisper queues a Whisper job for the file and language unless one is already open. It runs
 // ahead of every transcode.
 func (s *TranscodeService) QueueWhisper(ctx context.Context, run events.RunAgentJob) error {
@@ -81,7 +68,7 @@ func (s *TranscodeService) QueueWhisper(ctx context.Context, run events.RunAgent
 		slog.WarnContext(ctx, "transcode: ignoring an agent job of an unknown kind", "kind", run.Kind, "file", run.MediaFile)
 		return nil
 	}
-	if open, err := repositories.OpenWhisperJob(s.db.Conn(ctx), run.MediaFile, run.Language); err != nil || open {
+	if open, err := s.transcodes.HasOpenWhisper(ctx, run.MediaFile, run.Language); err != nil || open {
 		return err
 	}
 	file, err := s.library.File(ctx, run.MediaFile)
@@ -103,12 +90,12 @@ func (s *TranscodeService) QueueWhisper(ctx context.Context, run events.RunAgent
 		Attempt:        1,
 		Language:       run.Language,
 		WhisperModel:   run.Model,
-		ExcludedAgents: emptyAgents,
+		ExcludedAgents: repositories.NoAgents,
 		SourceSize:     file.Size,
 		QueuedAt:       now,
 		UpdatedAt:      now,
 	}
-	if err := s.db.Conn(ctx).Create(&row).Error; err != nil {
+	if err := s.transcodes.InsertJob(ctx, row); err != nil {
 		return err
 	}
 	queued := events.JobQueued{Job: row.ID, Kind: row.Kind, MediaFile: row.MediaFileID, Title: row.TitleID, Origin: row.Origin}
@@ -124,7 +111,7 @@ func (s *TranscodeService) QueueWhisper(ctx context.Context, run events.RunAgent
 func (s *TranscodeService) Accept(ctx context.Context, agent domain.AgentID, accept agentproto.JobAccept) error {
 	var leased bool
 	err := s.db.Write(ctx, func(ctx context.Context) error {
-		row, err := repositories.JobIn(s.db.Conn(ctx), accept.Job)
+		row, err := s.transcodes.JobRow(ctx, accept.Job)
 		if errors.Is(err, repositories.ErrJobNotFound) || (err == nil && !offeredTo(row, agent)) {
 			return nil
 		}
@@ -132,15 +119,12 @@ func (s *TranscodeService) Accept(ctx context.Context, agent domain.AgentID, acc
 			return err
 		}
 		now := s.now()
-		leased, err = repositories.MoveJob(s.db.Conn(ctx), row.ID, []domain.JobState{domain.JobStateOffered}, map[string]any{
-			"state": domain.JobStateLeased, "lease_expires_at": now.Add(s.timings.LeaseTTL), "offered_at": nil,
-			"progress": 0, "updated_at": now,
-		})
+		leased, err = s.transcodes.LeaseJob(ctx, row.ID, now.Add(s.timings.LeaseTTL), now)
 		if err != nil || !leased {
 			return err
 		}
 		attempt := models.AttemptRow{JobID: row.ID, Attempt: row.Attempt, AgentID: agent, StartedAt: now}
-		if err := s.db.Conn(ctx).Save(&attempt).Error; err != nil {
+		if err := s.transcodes.StartAttempt(ctx, attempt); err != nil {
 			return err
 		}
 		started := events.JobStarted{Job: row.ID, Kind: row.Kind, MediaFile: row.MediaFileID, Agent: agent, Attempt: row.Attempt}
@@ -166,7 +150,7 @@ func heldBy(row models.JobRow, agent domain.AgentID) bool {
 func (s *TranscodeService) Reject(ctx context.Context, agent domain.AgentID, reject agentproto.JobReject) error {
 	slog.InfoContext(ctx, "transcode: agent rejected a job", "agent", agent, "job", reject.Job, "reason", reject.Reason)
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		row, err := repositories.JobIn(s.db.Conn(ctx), reject.Job)
+		row, err := s.transcodes.JobRow(ctx, reject.Job)
 		if errors.Is(err, repositories.ErrJobNotFound) || (err == nil && !offeredTo(row, agent)) {
 			return nil
 		}
@@ -175,25 +159,18 @@ func (s *TranscodeService) Reject(ctx context.Context, agent domain.AgentID, rej
 		}
 		if reject.Reason == agentproto.RejectDeviceBusy {
 			s.hub.MarkBusy(slotOf(row))
-			return s.requeueOffer(ctx, row, nil)
+			return s.requeueOffer(ctx, row.ID)
 		}
-		return s.requeueOffer(ctx, row, &agent)
+		now := s.now()
+		s.kickAfterCommit(ctx)
+		return s.transcodes.RequeueOfferAwayFrom(ctx, row.ID, agent, now.Add(s.timings.AvoidAgent), now)
 	})
 }
 
-// requeueOffer puts an offered job back in the queue. avoid, when set, isn't offered the job for a while.
-func (s *TranscodeService) requeueOffer(ctx context.Context, row models.JobRow, avoid *domain.AgentID) error {
-	now := s.now()
-	changes := clearAssignment(map[string]any{"state": domain.JobStateQueued, "updated_at": now})
-	if avoid != nil {
-		changes["avoid_agent_id"] = *avoid
-		changes["avoid_until"] = now.Add(s.timings.AvoidAgent)
-	}
-	if _, err := repositories.MoveJob(s.db.Conn(ctx), row.ID, []domain.JobState{domain.JobStateOffered}, changes); err != nil {
-		return err
-	}
+// requeueOffer puts an offered job back in the queue.
+func (s *TranscodeService) requeueOffer(ctx context.Context, job domain.JobID) error {
 	s.kickAfterCommit(ctx)
-	return nil
+	return s.transcodes.RequeueOffer(ctx, job, s.now())
 }
 
 // Heartbeat extends the lease of every job the agent reports and records its stage and progress. A job
@@ -205,7 +182,7 @@ func (s *TranscodeService) Heartbeat(ctx context.Context, agent domain.AgentID, 
 		progressed, strays = nil, nil
 		now := s.now()
 		for _, held := range heartbeat.Jobs {
-			row, err := repositories.JobIn(s.db.Conn(ctx), held.Job)
+			row, err := s.transcodes.JobRow(ctx, held.Job)
 			if errors.Is(err, repositories.ErrJobNotFound) {
 				strays = append(strays, held.Job)
 				continue
@@ -220,10 +197,7 @@ func (s *TranscodeService) Heartbeat(ctx context.Context, agent domain.AgentID, 
 				}
 				continue
 			}
-			_, err = repositories.MoveJob(s.db.Conn(ctx), row.ID, repositories.AgentHeld, map[string]any{
-				"state": state, "progress": held.Progress, "lease_expires_at": now.Add(s.timings.LeaseTTL), "updated_at": now,
-			})
-			if err != nil {
+			if err := s.transcodes.RecordProgress(ctx, row.ID, state, held.Progress, now.Add(s.timings.LeaseTTL), now); err != nil {
 				return err
 			}
 			progressed = append(progressed, events.JobProgressed{
@@ -261,7 +235,7 @@ func finishing(row models.JobRow, agent domain.AgentID) bool {
 // failed attempt is retried or ends the job.
 func (s *TranscodeService) Result(ctx context.Context, agent domain.AgentID, result agentproto.JobResult) error {
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		row, err := repositories.JobIn(s.db.Conn(ctx), result.Job)
+		row, err := s.transcodes.JobRow(ctx, result.Job)
 		if errors.Is(err, repositories.ErrJobNotFound) || (err == nil && !heldBy(row, agent)) {
 			slog.WarnContext(ctx, "transcode: ignoring a result for a job the agent doesn't hold", "agent", agent, "job", result.Job)
 			return nil
@@ -289,18 +263,16 @@ func (s *TranscodeService) uploaded(ctx context.Context, row models.JobRow, resu
 	if row.OutputSHA256 == "" {
 		return s.failAttempt(ctx, row, retryable(ReasonUploadMissing))
 	}
-	encoded, err := repositories.EncodeJSON(result)
+	encoded, err := models.EncodeJSON(result)
 	if err != nil {
 		return err
 	}
 	now := s.now()
-	moved, err := repositories.MoveJob(s.db.Conn(ctx), row.ID, repositories.AgentHeld, map[string]any{
-		"state": domain.JobStateVerifying, "result": encoded, "progress": 0, "lease_expires_at": nil, "prefetch": false, "updated_at": now,
-	})
+	moved, err := s.transcodes.VerifyJob(ctx, row.ID, encoded, now)
 	if err != nil || !moved {
 		return err
 	}
-	if err := repositories.EndAttempt(s.db.Conn(ctx), row, domain.OutcomeUploaded, "", now); err != nil {
+	if err := s.transcodes.EndAttempt(ctx, row, domain.OutcomeUploaded, "", now); err != nil {
 		return err
 	}
 	if err := s.jobs.Enqueue(ctx, VerifyUpload{Job: row.ID}); err != nil {
@@ -312,19 +284,16 @@ func (s *TranscodeService) uploaded(ctx context.Context, row models.JobRow, resu
 }
 
 func (s *TranscodeService) notWorthIt(ctx context.Context, row models.JobRow, result agentproto.JobResult) error {
-	encoded, err := repositories.EncodeJSON(result)
+	encoded, err := models.EncodeJSON(result)
 	if err != nil {
 		return err
 	}
 	now := s.now()
-	moved, err := repositories.MoveJob(s.db.Conn(ctx), row.ID, repositories.AgentHeld, map[string]any{
-		"state": domain.JobStateNotWorthIt, "result": encoded, "finished_at": now, "updated_at": now, "lease_expires_at": nil,
-		"prefetch": false, "last_agent_id": row.AgentID,
-	})
+	moved, err := s.transcodes.EndNotWorthIt(ctx, row, encoded, now)
 	if err != nil || !moved {
 		return err
 	}
-	if err := repositories.EndAttempt(s.db.Conn(ctx), row, domain.OutcomeNotWorthIt, result.Error, now); err != nil {
+	if err := s.transcodes.EndAttempt(ctx, row, domain.OutcomeNotWorthIt, result.Error, now); err != nil {
 		return err
 	}
 	policy, err := repositories.PolicyKey.Get(ctx, s.settings)
@@ -346,41 +315,36 @@ func (s *TranscodeService) notWorthIt(ctx context.Context, row models.JobRow, re
 // or away from the agent after a lost lease; the last attempt or a final failure fails the job.
 func (s *TranscodeService) failAttempt(ctx context.Context, row models.JobRow, f failure) error {
 	now := s.now()
-	if err := repositories.EndAttempt(s.db.Conn(ctx), row, f.outcome, f.reason, now); err != nil {
+	if err := s.transcodes.EndAttempt(ctx, row, f.outcome, f.reason, now); err != nil {
 		return err
 	}
 	last := row.Attempt >= MaxAttempts || !f.retryable
-	changes := clearAssignment(map[string]any{
-		"error": f.reason, "progress": 0, "updated_at": now, "result": nil, "output_sha256": "", "output_size": 0,
-	})
+	next := row
+	next.State, next.Error = domain.JobStateQueued, f.reason
 	if row.AgentID != nil {
-		changes["last_agent_id"] = *row.AgentID
+		next.LastAgentID = row.AgentID
 	}
 	switch {
 	case last:
-		changes["state"] = domain.JobStateFailed
-		changes["finished_at"] = now
+		next.State, next.FinishedAt = domain.JobStateFailed, &now
 	case f.leaseLost:
-		changes["state"] = domain.JobStateQueued
-		changes["attempt"] = row.Attempt + 1
-		changes["avoid_agent_id"] = row.AgentID
-		changes["avoid_until"] = now.Add(s.timings.AvoidAgent)
-	case f.crashed:
-		changes["state"] = domain.JobStateQueued
-		changes["attempt"] = row.Attempt + 1
-	default:
-		changes["state"] = domain.JobStateQueued
-		changes["attempt"] = row.Attempt + 1
-		changes["not_before"] = now.Add(backoffAfter(row.Attempt))
+		until := now.Add(s.timings.AvoidAgent)
+		next.AvoidAgentID, next.AvoidUntil = row.AgentID, &until
+	case !f.crashed:
+		notBefore := now.Add(backoffAfter(row.Attempt))
+		next.NotBefore = &notBefore
 	}
-	if row.AgentID != nil && !last {
-		excluded, err := s.excludeRepeatOffender(ctx, row, f.crashed)
-		if err != nil {
-			return err
+	if !last {
+		next.Attempt++
+		if row.AgentID != nil {
+			excluded, err := s.excludeRepeatOffender(ctx, row, f.crashed)
+			if err != nil {
+				return err
+			}
+			next.ExcludedAgents = excluded
 		}
-		changes["excluded_agents"] = excluded
 	}
-	moved, err := repositories.MoveJob(s.db.Conn(ctx), row.ID, []domain.JobState{row.State}, changes)
+	moved, err := s.transcodes.FailAttempt(ctx, row.State, next, now)
 	if err != nil || !moved {
 		return err
 	}
@@ -399,15 +363,14 @@ func (s *TranscodeService) excludeRepeatOffender(ctx context.Context, row models
 	if err != nil {
 		return "", err
 	}
-	failures, err := repositories.FailuresOn(s.db.Conn(ctx), row.ID, *row.AgentID)
+	failures, err := s.transcodes.FailuresOn(ctx, row.ID, *row.AgentID)
 	if err != nil {
 		return "", err
 	}
 	if (crashed || failures >= FailuresBeforeExclusion) && !slices.Contains(excluded, *row.AgentID) {
 		excluded = append(excluded, *row.AgentID)
 	}
-	encoded, err := json.Marshal(excluded)
-	return string(encoded), err
+	return models.EncodeJSON(excluded)
 }
 
 // cleanUpAfterCommit frees what a job that left an agent held: its transfer slots, its staged output and,
@@ -443,7 +406,7 @@ func (s *TranscodeService) sendCancel(ctx context.Context, agent domain.AgentID,
 // for a reply to every Whisper job it asked for, so a cancelled one ends as a final JobFailed.
 func (s *TranscodeService) Cancel(ctx context.Context, id domain.JobID, reason string) error {
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		row, err := repositories.JobIn(s.db.Conn(ctx), id)
+		row, err := s.transcodes.JobRow(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -460,14 +423,12 @@ func (s *TranscodeService) Cancel(ctx context.Context, id domain.JobID, reason s
 
 func (s *TranscodeService) cancelTx(ctx context.Context, row models.JobRow, reason string) error {
 	now := s.now()
-	moved, err := repositories.MoveJob(s.db.Conn(ctx), row.ID, domain.OpenStates, clearAssignment(map[string]any{
-		"state": domain.JobStateCancelled, "error": reason, "finished_at": now, "updated_at": now,
-	}))
+	moved, err := s.transcodes.CancelJob(ctx, row.ID, reason, now)
 	if err != nil || !moved {
 		return err
 	}
 	if slices.Contains(repositories.AgentHeld, row.State) {
-		if err := repositories.EndAttempt(s.db.Conn(ctx), row, domain.OutcomeCancelled, reason, now); err != nil {
+		if err := s.transcodes.EndAttempt(ctx, row, domain.OutcomeCancelled, reason, now); err != nil {
 			return err
 		}
 	}
@@ -487,13 +448,13 @@ func (s *TranscodeService) cancelTx(ctx context.Context, row models.JobRow, reas
 
 // CancelForFile cancels every unfinished job of a file that left the library.
 func (s *TranscodeService) CancelForFile(ctx context.Context, file domain.MediaFileID, reason string) error {
-	if err := s.db.Conn(ctx).Where("media_file_id = ?", file).Delete(&models.EligibleFileRow{}).Error; err != nil {
+	if err := s.transcodes.DeleteEligible(ctx, file); err != nil {
 		return err
 	}
-	if err := repositories.DeleteSkip(s.db.Conn(ctx), file); err != nil {
+	if err := s.transcodes.DeleteSkip(ctx, file); err != nil {
 		return err
 	}
-	rows, err := repositories.OpenJobsWhere(s.db.Conn(ctx), "media_file_id = ?", file)
+	rows, err := s.transcodes.OpenJobsOfFile(ctx, file)
 	if err != nil {
 		return err
 	}
@@ -507,17 +468,10 @@ func (s *TranscodeService) CancelForFile(ctx context.Context, file domain.MediaF
 
 // CancelForTitle cancels the jobs of every file of a removed title and drops its exclusion.
 func (s *TranscodeService) CancelForTitle(ctx context.Context, title domain.TitleID) error {
-	files := s.db.Conn(ctx).Model(&models.EligibleFileRow{}).Select("media_file_id").Where("title_id = ?", title)
-	if err := s.db.Conn(ctx).Where("media_file_id IN (?)", files).Delete(&models.SkipRow{}).Error; err != nil {
+	if err := s.transcodes.ForgetTitle(ctx, title); err != nil {
 		return err
 	}
-	if err := s.db.Conn(ctx).Where("title_id = ?", title).Delete(&models.EligibleFileRow{}).Error; err != nil {
-		return err
-	}
-	if err := s.db.Conn(ctx).Where("scope = ? AND ref = ?", domain.ExcludeTitle, title).Delete(&models.ExclusionRow{}).Error; err != nil {
-		return err
-	}
-	rows, err := repositories.OpenJobsWhere(s.db.Conn(ctx), "title_id = ?", title)
+	rows, err := s.transcodes.OpenJobsOfTitle(ctx, title)
 	if err != nil {
 		return err
 	}
@@ -529,74 +483,61 @@ func (s *TranscodeService) CancelForTitle(ctx context.Context, title domain.Titl
 	return nil
 }
 
-var retryableStates = []domain.JobState{domain.JobStateFailed, domain.JobStateNotWorthIt}
-
 // Dismiss deletes a failed or not-worth-it job. A not-worth-it file keeps its skip.
 func (s *TranscodeService) Dismiss(ctx context.Context, id domain.JobID) error {
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		row, err := repositories.JobIn(s.db.Conn(ctx), id)
+		row, err := s.transcodes.JobRow(ctx, id)
 		if err != nil {
 			return err
 		}
-		if !slices.Contains(retryableStates, row.State) {
+		if !slices.Contains(repositories.RetryableStates, row.State) {
 			return ErrJobNotFailed
 		}
-		if err := s.db.Conn(ctx).Where("job_id = ?", id).Delete(&models.AttemptRow{}).Error; err != nil {
+		if err := s.transcodes.DeleteAttempts(ctx, id); err != nil {
 			return err
 		}
-		return s.db.Conn(ctx).Where("id = ? AND state IN ?", id, retryableStates).Delete(&models.JobRow{}).Error
+		return s.transcodes.DeleteJob(ctx, id)
 	})
 }
 
 // Retry queues a failed or not-worth-it job again from its first attempt and forgets its skip.
 func (s *TranscodeService) Retry(ctx context.Context, id domain.JobID) error {
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		row, err := repositories.JobIn(s.db.Conn(ctx), id)
+		row, err := s.transcodes.JobRow(ctx, id)
 		if err != nil {
 			return err
 		}
-		if !slices.Contains(retryableStates, row.State) {
+		if !slices.Contains(repositories.RetryableStates, row.State) {
 			return ErrJobNotFailed
 		}
-		if err := s.db.Conn(ctx).Where("job_id = ?", id).Delete(&models.AttemptRow{}).Error; err != nil {
+		if err := s.transcodes.DeleteAttempts(ctx, id); err != nil {
 			return err
 		}
 		if row.Kind == domain.JobKindTranscode {
-			if err := s.db.Conn(ctx).Where("media_file_id = ?", row.MediaFileID).Delete(&models.SkipRow{}).Error; err != nil {
+			if err := s.transcodes.DeleteSkip(ctx, row.MediaFileID); err != nil {
 				return err
 			}
 		}
-		_, err = repositories.MoveJob(s.db.Conn(ctx), id, retryableStates, clearAssignment(map[string]any{
-			"state": domain.JobStateQueued, "attempt": 1, "excluded_agents": emptyAgents, "not_before": nil,
-			"avoid_agent_id": nil, "avoid_until": nil, "last_agent_id": nil, "error": "", "finished_at": nil,
-			"progress": 0, "result": nil, "output_sha256": "", "output_size": 0, "updated_at": s.now(),
-		}))
-		if err != nil {
-			return err
-		}
 		s.kickAfterCommit(ctx)
-		return nil
+		return s.transcodes.RestartJob(ctx, id, s.now())
 	})
 }
 
 // Swapped marks the file's verified job SWAPPED once Library swapped the output in.
 func (s *TranscodeService) Swapped(ctx context.Context, transcoded events.FileTranscoded) error {
-	if err := s.db.Conn(ctx).Where("media_file_id = ?", transcoded.MediaFile).Delete(&models.EligibleFileRow{}).Error; err != nil {
+	if err := s.transcodes.DeleteEligible(ctx, transcoded.MediaFile); err != nil {
 		return err
 	}
-	var rows []models.JobRow
-	err := s.db.Conn(ctx).Where("media_file_id = ? AND kind = ? AND state = ?", transcoded.MediaFile, domain.JobKindTranscode, domain.JobStateVerified).Find(&rows).Error
+	rows, err := s.transcodes.VerifiedTranscodes(ctx, transcoded.MediaFile)
 	if err != nil {
 		return err
 	}
 	now := s.now()
 	for _, row := range rows {
-		if _, err := repositories.MoveJob(s.db.Conn(ctx), row.ID, []domain.JobState{domain.JobStateVerified}, map[string]any{
-			"state": domain.JobStateSwapped, "progress": 1, "finished_at": now, "updated_at": now,
-		}); err != nil {
+		if err := s.transcodes.EndSwapped(ctx, row.ID, now); err != nil {
 			return err
 		}
-		if err := repositories.EndAttempt(s.db.Conn(ctx), row, domain.OutcomeSwapped, "", now); err != nil {
+		if err := s.transcodes.EndAttempt(ctx, row, domain.OutcomeSwapped, "", now); err != nil {
 			return err
 		}
 		s.afterCommit(ctx, func(ctx context.Context) { removeStaged(ctx, row.StagingPath) })
@@ -610,7 +551,7 @@ var swapRetryable = []events.SwapRejectReason{events.SwapHashMismatch, events.Sw
 // SwapRejected fails the attempt Library refused to swap in. A changed or missing source ends the job;
 // a new CutoffMet queues the file again.
 func (s *TranscodeService) SwapRejected(ctx context.Context, rejected events.TranscodeSwapRejected) error {
-	row, err := repositories.JobIn(s.db.Conn(ctx), rejected.Job)
+	row, err := s.transcodes.JobRow(ctx, rejected.Job)
 	if errors.Is(err, repositories.ErrJobNotFound) || (err == nil && row.State != domain.JobStateVerified) {
 		return nil
 	}
@@ -628,7 +569,7 @@ func (s *TranscodeService) SwapRejected(ctx context.Context, rejected events.Tra
 // LeasedJob returns a job leased to the agent, for its byte endpoints. A job still offered to it counts:
 // the agent starts fetching as it sends its accept, which may not have been handled yet.
 func (s *TranscodeService) LeasedJob(ctx context.Context, agent domain.AgentID, id domain.JobID) (models.JobRow, error) {
-	row, err := repositories.JobIn(s.db.Conn(ctx), id)
+	row, err := s.transcodes.JobRow(ctx, id)
 	if errors.Is(err, repositories.ErrJobNotFound) || (err == nil && !heldBy(row, agent) && !offeredTo(row, agent)) {
 		return models.JobRow{}, ErrNotLeased
 	}
@@ -638,12 +579,11 @@ func (s *TranscodeService) LeasedJob(ctx context.Context, agent domain.AgentID, 
 // RecordUpload stores the digest of a completed upload, which the agent's result must name.
 func (s *TranscodeService) RecordUpload(ctx context.Context, agent domain.AgentID, id domain.JobID, sha256 string, size int64) error {
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		result := s.db.Conn(ctx).Model(&models.JobRow{}).Where("id = ? AND agent_id = ? AND state IN ?", id, agent, repositories.AgentHeld).
-			Updates(map[string]any{"output_sha256": sha256, "output_size": size, "updated_at": s.now()})
-		if result.Error == nil && result.RowsAffected == 0 {
+		recorded, err := s.transcodes.RecordUpload(ctx, id, agent, sha256, size, s.now())
+		if err == nil && !recorded {
 			return ErrNotLeased
 		}
-		return result.Error
+		return err
 	})
 }
 
@@ -665,23 +605,13 @@ func (s *TranscodeService) ObserveTransfer(ctx context.Context, agent domain.Age
 		if row.ThroughputBps > 0 {
 			next = throughputWeight*sample + (1-throughputWeight)*float64(row.ThroughputBps)
 		}
-		return s.db.Conn(ctx).Model(&models.AgentRow{}).Where("id = ?", agent).Update("throughput_bps", int64(next)).Error
+		return s.agents.SetThroughput(ctx, agent, int64(next))
 	})
 }
 
 // SavedBytes is what each agent's swapped transcodes saved.
 func (s *TranscodeService) SavedBytes(ctx context.Context) (map[domain.AgentID]int64, error) {
-	var rows []struct {
-		AgentID domain.AgentID
-		Saved   int64
-	}
-	err := s.db.Conn(ctx).Model(&models.JobRow{}).Select("agent_id, SUM(source_size - output_size) AS saved").
-		Where("state = ? AND agent_id IS NOT NULL", domain.JobStateSwapped).Group("agent_id").Scan(&rows).Error
-	saved := map[domain.AgentID]int64{}
-	for _, row := range rows {
-		saved[row.AgentID] = row.Saved
-	}
-	return saved, err
+	return s.transcodes.SavedBytes(ctx)
 }
 
 // TransferMode is the agent's effective transfer mode.

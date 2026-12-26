@@ -52,6 +52,13 @@ func TestAboutReportsTheVersionAndBuildDate(t *testing.T) {
 	}
 }
 
+func TestTheOldHealthPathStillAnswersAProbe(t *testing.T) {
+	answer := newSite(t, "").Visitor().Root().Do(http.MethodGet, "/api/health", nil)
+	if answer.Code != http.StatusPermanentRedirect || answer.Header().Get("Location") != "/readyz" {
+		t.Errorf("health = %d to %q, want a redirect to /readyz", answer.Code, answer.Header().Get("Location"))
+	}
+}
+
 func TestTheWebApplicationIsServed(t *testing.T) {
 	root := t.TempDir()
 	for name, body := range map[string]string{"index.html": indexPage, chunkPath: "export {}", versionPath: `{"version":"1"}`} {

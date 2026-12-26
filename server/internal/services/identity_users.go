@@ -9,7 +9,6 @@ import (
 	"magpie/internal/events"
 
 	"github.com/bwees/gusset/apperr"
-	"gorm.io/gorm"
 )
 
 var (
@@ -36,7 +35,7 @@ func (s *IdentityService) UpdateUser(ctx context.Context, principal domain.Princ
 	var updated models.UserRow
 	err := s.db.Write(ctx, func(ctx context.Context) error {
 		current, err := s.users.UserRow(ctx, id)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if errors.Is(err, apperr.ErrNotFound) {
 			return ErrNoSuchUser
 		}
 		if err != nil {

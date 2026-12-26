@@ -15,25 +15,25 @@ import (
 // any pause after a rejected login.
 func (s *SubtitleService) SearchNow(ctx context.Context, file domain.MediaFileID) (FileView, error) {
 	err := s.db.Write(ctx, func(ctx context.Context) error {
-		st, known, err := repositories.LoadState(s.db.Conn(ctx), file)
+		st, known, err := s.subtitles.State(ctx, file)
 		if err != nil {
 			return err
 		}
 		if !known {
 			return domain.ErrNotFound
 		}
-		sess, err := repositories.Session(s.db.Conn(ctx))
+		sess, err := s.subtitles.Session(ctx)
 		if err != nil {
 			return err
 		}
 		sess.PausedUntil, sess.Problem = nil, ""
-		if err := repositories.SubtitleSaveSession(s.db.Conn(ctx), sess); err != nil {
+		if err := s.subtitles.SaveSession(ctx, sess); err != nil {
 			return err
 		}
 		for _, row := range st.Wanted {
 			if row.Status != domain.WantedStatusSatisfied && row.Candidate == nil {
 				row.Reopen(domain.PriorityManual)
-				if err := repositories.SaveWanted(s.db.Conn(ctx), []models.WantedRow{row}); err != nil {
+				if err := s.subtitles.SaveWanted(ctx, row); err != nil {
 					return err
 				}
 			}
@@ -163,22 +163,22 @@ const (
 // for this media file. A wanted track left without a subtitle is searched again.
 func (s *SubtitleService) DeleteSubtitle(ctx context.Context, id domain.SubtitleID, provider ProviderFileChoice) error {
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		sub, err := repositories.Subtitle(s.db.Conn(ctx), id)
+		sub, err := s.subtitles.Subtitle(ctx, id)
 		if err != nil {
 			return err
 		}
 		if sub.Source == domain.SourceEmbedded {
 			return domain.ErrEmbedded
 		}
-		if err := repositories.DeleteSubtitles(s.db.Conn(ctx), []domain.SubtitleID{id}); err != nil {
+		if err := s.subtitles.DeleteSubtitles(ctx, id); err != nil {
 			return err
 		}
 		if provider == BlockProviderFile && sub.ProviderFileID != nil {
-			if err := repositories.Block(s.db.Conn(ctx), sub.MediaFileID, *sub.ProviderFileID); err != nil {
+			if err := s.subtitles.Block(ctx, sub.MediaFileID, *sub.ProviderFileID); err != nil {
 				return err
 			}
 		}
-		used, err := repositories.PathInUse(s.db.Conn(ctx), sub.Path)
+		used, err := s.subtitles.PathInUse(ctx, sub.Path)
 		if err != nil {
 			return err
 		}
@@ -187,7 +187,7 @@ func (s *SubtitleService) DeleteSubtitle(ctx context.Context, id domain.Subtitle
 				return err
 			}
 		}
-		st, _, err := repositories.LoadState(s.db.Conn(ctx), sub.MediaFileID)
+		st, _, err := s.subtitles.State(ctx, sub.MediaFileID)
 		if err != nil {
 			return err
 		}
@@ -201,7 +201,7 @@ func (s *SubtitleService) DeleteSubtitle(ctx context.Context, id domain.Subtitle
 		if len(list) == 0 {
 			return nil
 		}
-		if err := repositories.SaveWanted(s.db.Conn(ctx), list); err != nil {
+		if err := s.subtitles.SaveWanted(ctx, list...); err != nil {
 			return err
 		}
 		if err := s.jobs.Enqueue(ctx, SearchFile{MediaFile: sub.MediaFileID, Priority: domain.PriorityManual}); err != nil {

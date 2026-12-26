@@ -61,7 +61,7 @@ func TestAResumedImportKeepsItsIDsAndAddsOnlyTheNewSources(t *testing.T) {
 	}
 	wantEpisodes := map[domain.SourceKey]domain.EpisodeID{}
 	for _, e := range series.Episodes[:3] {
-		stored, err := h.repo.EpisodeByNumber(context.Background(), seriesID, e.Season, e.Number)
+		stored, err := h.episodeByNumber(t.Context(), seriesID, e.Season, e.Number)
 		if err != nil {
 			t.Fatal(err)
 		}

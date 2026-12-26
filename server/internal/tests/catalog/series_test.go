@@ -305,8 +305,8 @@ func TestRefreshAddsEpisodesThatInheritTheirSeasonsMonitoring(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	s1, _ := h.repo.EpisodeByNumber(context.Background(), title.ID, 1, episodesPerSeas+1)
-	s2, _ := h.repo.EpisodeByNumber(context.Background(), title.ID, 2, episodesPerSeas+1)
+	s1, _ := h.episodeByNumber(context.Background(), title.ID, 1, episodesPerSeas+1)
+	s2, _ := h.episodeByNumber(context.Background(), title.ID, 2, episodesPerSeas+1)
 	if s1.Monitored || !s2.Monitored {
 		t.Errorf("new S1 episode monitored = %v, new S2 episode monitored = %v", s1.Monitored, s2.Monitored)
 	}
@@ -354,7 +354,7 @@ func TestReleaseClockReleasesAnEpisodeOnItsAirDateOnce(t *testing.T) {
 	h := newHarness(t)
 	seasons := []clients.TmdbSeason{tmdbSeason(1, 2, startOfTest.Add(-week+day))}
 	title := addSeries(t, h, seriesRequest(profileP, domain.ScopeAllSeasons), seasons...)
-	second, _ := h.repo.EpisodeByNumber(context.Background(), title.ID, 1, 2)
+	second, _ := h.episodeByNumber(context.Background(), title.ID, 1, 2)
 	if second.Released {
 		t.Fatal("released before its air date")
 	}
@@ -376,7 +376,7 @@ func TestRefreshUnreleasesAnEpisodeWhoseAirDateMovesIntoTheFuture(t *testing.T) 
 	h := newHarness(t)
 	seasons := []clients.TmdbSeason{tmdbSeason(1, 1, startOfTest)}
 	title := addSeries(t, h, seriesRequest(profileP, domain.ScopeAllSeasons), seasons...)
-	episode, _ := h.repo.EpisodeByNumber(context.Background(), title.ID, 1, 1)
+	episode, _ := h.episodeByNumber(context.Background(), title.ID, 1, 1)
 	if !episode.Released {
 		t.Fatal("not released on its air date")
 	}
@@ -508,7 +508,7 @@ func TestScopeMonitoringTurnsTheWholeSeriesOff(t *testing.T) {
 func TestEpisodeMonitoringPublishesMonitoringChanged(t *testing.T) {
 	h := newHarness(t)
 	title := addSeries(t, h, seriesRequest(profileP, domain.ScopeAllSeasons), airedSeasons()...)
-	special, _ := h.repo.EpisodeByNumber(context.Background(), title.ID, specials, 1)
+	special, _ := h.episodeByNumber(context.Background(), title.ID, specials, 1)
 
 	if _, err := h.service.SetEpisodeMonitored(context.Background(), title.ID, special.ID, true); err != nil {
 		t.Fatal(err)
@@ -566,7 +566,7 @@ func TestEpisodeGroupRenumbersEpisodesAndKeepsTheirIDs(t *testing.T) {
 	if !slices.Equal(sortedIDs(episodeIDs(after, monitored)), sortedIDs(episodeIDs(before, monitored))) {
 		t.Error("episode IDs or monitoring changed")
 	}
-	got, err := h.repo.EpisodeByNumber(context.Background(), title.ID, 2, 1)
+	got, err := h.episodeByNumber(context.Background(), title.ID, 2, 1)
 	if err != nil || got.ID != oldSixth.ID || got.AiredSeason != 1 || got.AiredNumber != 6 {
 		t.Errorf("EpisodeByNumber(2, 1) = %+v, %v; want the old S01E06", got, err)
 	}
@@ -618,7 +618,7 @@ func TestEpisodesTheGroupDoesNotPlaceGoToSeasonZero(t *testing.T) {
 	}
 
 	for number, aired := range map[int][2]int{1: {specials, 1}, 2: {specials, 2}, 3: {1, 9}, 4: {1, 10}} {
-		got, err := h.repo.EpisodeByNumber(context.Background(), title.ID, specials, number)
+		got, err := h.episodeByNumber(context.Background(), title.ID, specials, number)
 		if err != nil || got.AiredSeason != aired[0] || got.AiredNumber != aired[1] {
 			t.Errorf("S00E%02d = %+v, %v; want aired %v", number, got, err, aired)
 		}
@@ -657,7 +657,7 @@ func TestRefreshKeepsTheEpisodeGroupForNewEpisodes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := h.repo.EpisodeByNumber(context.Background(), title.ID, 2, 6)
+	got, err := h.episodeByNumber(context.Background(), title.ID, 2, 6)
 	if err != nil || got.AiredNumber != count+2 {
 		t.Errorf("S02E06 = %+v, %v; want aired E12", got, err)
 	}

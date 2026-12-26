@@ -8,14 +8,13 @@ require (
 	github.com/dlclark/regexp2/v2 v2.8.4
 	github.com/moby/moby/api v1.56.1
 	github.com/ncruces/go-sqlite3 v0.39.0
-	github.com/ncruces/go-sqlite3/gormlite v0.34.0
 	github.com/nicholas-fedor/shoutrrr v0.21.2
 	github.com/oklog/ulid/v2 v2.1.2
 	github.com/pressly/goose/v3 v3.29.0
+	github.com/skudra-go/ant v0.11.1
 	github.com/testcontainers/testcontainers-go v0.45.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/text v0.45.0
-	gorm.io/gorm v1.31.2
 )
 
 require (
@@ -48,8 +47,6 @@ require (
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/pgx/v5 v5.13.0 // indirect
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
-	github.com/jinzhu/inflection v1.0.0 // indirect
-	github.com/jinzhu/now v1.1.5 // indirect
 	github.com/jub0bs/cors v1.4.0 // indirect
 	github.com/klauspost/compress v1.20.4 // indirect
 	github.com/lib/pq v1.12.3 // indirect

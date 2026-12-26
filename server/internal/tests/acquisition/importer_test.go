@@ -73,7 +73,7 @@ func TestImportedFormatNamedLikeASyncedOneKeepsTheSyncedOne(t *testing.T) {
 		Specs: []domain.FormatSpec{{Kind: domain.SpecReleaseTitle, Name: "x265", Value: "x265"}},
 	}
 	repo := a.Get[*repositories.QualityRepository]()
-	if err := a.DB().Write(ctx, func(ctx context.Context) error { return repositories.SaveFormat(a.DB().Conn(ctx), synced, a.Now()) }); err != nil {
+	if err := a.DB().Write(ctx, func(ctx context.Context) error { return repo.SaveFormat(ctx, synced, a.Now()) }); err != nil {
 		t.Fatal(err)
 	}
 

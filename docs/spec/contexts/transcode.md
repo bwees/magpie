@@ -2,9 +2,9 @@
 
 Runs GPU work (transcodes and Whisper subtitle generation) on remote Agents and hands verified results back for the Library to swap in.
 
-- **Depends on (Readers):** `catalog.Reader` (original language, wanted languages), `library.Reader` (file, media info, `SourceForProcessing`). Never Subtitles or Acquisition.
+- **Reads:** Catalog (original language, wanted languages), Library (file, media info, source for processing). Never Subtitles or Acquisition.
 - **Publishes:**
-  - `transcode.JobProgressed` (ephemeral).
+  - `transcode.JobProgressed` (not recorded).
   - `JobQueued`, `JobStarted`, `TranscodeVerified`, `TranscodeSkipped`, `JobFailed`, `JobCancelled`, `WhisperCompleted`.
   - `AgentOnline`, `AgentOffline`.
 - **Consumes:**
@@ -28,7 +28,7 @@ Decisions:
 | Jobs (transcode, Whisper), attempts, leases | Write subtitle sidecars (Subtitles does) |
 | Transcode target, quality preset, bitrate caps, skip thresholds | Decide cutoff or upgrades (Acquisition does) |
 | Per-title and per-library transcode exclusions | Run work on the server host itself |
-| Staging files under `.magpie-staging/` until Library swaps them | Read Acquisition or Subtitles tables, or depend on their Readers |
+| Staging files under `.magpie-staging/` until Library swaps them | Read the tables of Acquisition or Subtitles |
 | Transfer cap, default slots per GPU | Store or rotate the agent shared secret (env-only: `MAGPIE_AGENT_SECRET`) |
 | The set of media files eligible for transcode (fed by `CutoffMet`) | |
 
@@ -36,77 +36,30 @@ Decisions:
 
 | Table | Key fields |
 |---|---|
-| `agents` | `id` (stable, agent-chosen ULID persisted on the agent volume), `hostname`, `version`, `ffmpeg_version`, `reported_mode` (the agent's local default from `Hello`), `mode_override` (`DOWNLOAD_FIRST` \| `DIRECT_READ`; wins when set), `slots_override`, `online`, `last_seen_at`, `scratch_free_bytes`, `throughput_bps` (EWMA), `draining` |
-| `agent_devices` | `agent_id`, `device_id` (e.g. `cuda:0`, `/dev/dri/renderD128`), `vendor`, `name`, `driver`, `max_sessions` (NVIDIA GeForce 12, others unset), `healthy`, `retest_at` (set while unhealthy), `tested_at` |
-| `device_capabilities` | `agent_id`, `device_id`, `capability` (`ENC_HEVC_10`, `ENC_AV1_10`, `DEC_H264_8`, … `WHISPER_VULKAN`), `ok`, `error`, `tested_at` |
-| `eligible_files` | `media_file_id`, `title_id`, `origin` (`DOWNLOAD` \| `LIBRARY_SCAN` \| `MIGRATION`, from `CutoffMet.Origin`), `cutoff_met_at` |
-| `jobs` | `id`, `kind` (`TRANSCODE` \| `WHISPER`), `media_file_id`, `title_id`, `origin`, `state`, `priority`, `attempt`, `not_before`, `target_codec`, `max_rate_kbps`, `hdr10`, `language` and `whisper_model` (`WHISPER` only), `agent_id`, `device_id`, `offered_at`, `lease_expires_at`, `prefetch`, `last_agent_id`, `avoid_agent_id`, `avoid_until`, `source_etag`, `transfer_etag`, `source_size`, `staging_path`, `spec` (JSON `JobSpec`), `result` (JSON `JobResult`), `output_sha256`, `output_size`, `progress`, `error`, `excluded_agents` |
-| `job_attempts` | `job_id`, `attempt`, `agent_id`, `outcome`, `error`, `started_at`, `ended_at` |
-| `exclusions` | `scope` (`TITLE` \| `ROOT_FOLDER`), `ref` (title ID, or the root folder path as `library.MediaFile.RootFolder` gives it, cleaned) |
-| `skips` | `media_file_id`, `reason`, `detail`, `policy_hash`. One row per file: its latest skip. |
-| `passed_capabilities` | `capability`, `agent_id`, `passed_at`: every capability any agent has ever passed (rule 6). Rows are never removed. |
+| `transcode_agents` | `id` (stable, agent-chosen ULID persisted on the agent volume), `hostname`, `version`, `ffmpeg_version`, `reported_mode` (the agent's local default from `Hello`), `mode_override` (`DOWNLOAD_FIRST` \| `DIRECT_READ`; wins when set), `slots_override`, `online`, `last_seen_at`, `scratch_free_bytes`, `throughput_bps` (EWMA), `draining` |
+| `transcode_agent_devices` | `agent_id`, `device_id` (e.g. `cuda:0`, `/dev/dri/renderD128`), `vendor`, `name`, `driver`, `max_sessions` (NVIDIA GeForce 12, others unset), `healthy`, `retest_at` (set while unhealthy), `tested_at` |
+| `transcode_device_capabilities` | `agent_id`, `device_id`, `capability` (`ENC_HEVC_10`, `ENC_AV1_10`, `DEC_H264_8`, … `WHISPER_VULKAN`), `ok`, `error`, `tested_at` |
+| `transcode_eligible_files` | `media_file_id`, `title_id`, `origin` (`DOWNLOAD` \| `LIBRARY_SCAN` \| `MIGRATION`, from `CutoffMet.Origin`), `cutoff_met_at` |
+| `transcode_jobs` | `id`, `kind` (`TRANSCODE` \| `WHISPER`), `media_file_id`, `title_id`, `origin`, `state`, `priority`, `attempt`, `not_before`, `target_codec`, `max_rate_kbps`, `hdr10`, `language` and `whisper_model` (`WHISPER` only), `agent_id`, `device_id`, `offered_at`, `lease_expires_at`, `prefetch`, `last_agent_id`, `avoid_agent_id`, `avoid_until`, `source_etag`, `transfer_etag`, `source_size`, `staging_path`, `spec` (JSON `JobSpec`), `result` (JSON `JobResult`), `output_sha256`, `output_size`, `progress`, `error`, `excluded_agents` |
+| `transcode_job_attempts` | `job_id`, `attempt`, `agent_id`, `outcome`, `error`, `started_at`, `ended_at` |
+| `transcode_exclusions` | `scope` (`TITLE` \| `ROOT_FOLDER`), `ref` (title ID, or the root folder path as Library gives it, cleaned) |
+| `transcode_skips` | `media_file_id`, `reason`, `detail`, `policy_hash`. One row per file: its latest skip. |
+| `transcode_passed_capabilities` | `capability`, `agent_id`, `passed_at`: every capability any agent has ever passed (rule 6). Rows are never removed. |
 
-- Tables carry the `transcode_` prefix like every context's (`transcode_agents`, `transcode_agent_devices`, `transcode_device_capabilities`, …).
-- `jobs.policy_hash` is the policy hash a `TRANSCODE` job was queued (or last re-planned) under.
-- The policy (see [Behaviour › Policy](#policy)) lives in the platform settings store under the key `transcode.policy`; the agent settings (`transfer_cap`, `default_slots_per_gpu`) under `transcode.agents`. `Target()` reads the policy.
-- A job keeps two ETags: `source_etag` is Library's `ProcessingSource.ETag` at offer time, which `TranscodeVerified.SourceETag` carries for Library's own re-check; `transfer_etag` is the strong HTTP ETag from `FileStat` (`"<inode>-<size>-<mtime_ns>"`) that `SourceRef.ETag`, `ResumableJob.SourceETag` and the server's verification compare.
-- `staging_path` (`<StagingDir>/<job>.mkv`, or `<job>.srt` for Whisper) is fixed at offer time, so a cancel can remove the staged file after Library forgot the media file.
-- **Staging sweep:** the cleanup after a job ends can be skipped when the server stops, so at startup, before the scheduler's first pass, the server sweeps every staging dir a job was given. It removes files named like a job's output (`<job>.mkv`, `<job>.srt`) unless their job may still need them (any open state, or `COMPLETED` for a Whisper subtitle Subtitles hasn't moved), logging each removal at INFO with the path. Other files and a missing dir are left alone. Uploads write straight into `staging_path`; the server has no other upload scratch.
+- `transcode_jobs.policy_hash` is the policy hash a `TRANSCODE` job was queued (or last re-planned) under.
+- The policy (see [Behaviour › Policy](#policy)) lives in `platform_settings` under the key `transcode.policy`; the agent settings (`transfer_cap`, `default_slots_per_gpu`) under `transcode.agents`.
+- A job keeps two ETags: `source_etag` is the file's ETag in Library at offer time, which `TranscodeVerified.SourceETag` carries for Library's own re-check; `transfer_etag` is the strong HTTP ETag from `FileStat` (`"<inode>-<size>-<mtime_ns>"`) that `SourceRef.ETag`, `ResumableJob.SourceETag` and the server's verification compare.
+- `staging_path` (`<staging folder>/<job>.mkv`, or `<job>.srt` for Whisper) is fixed at offer time, so a cancel can remove the staged file after Library forgot the media file.
+- **Staging sweep:** the cleanup after a job ends can be skipped when the server stops, so at startup, before the first pass of the scheduler, the server sweeps every staging dir a job was given. It removes files named like a job's output (`<job>.mkv`, `<job>.srt`) unless their job may still need them (any open state, or `COMPLETED` for a Whisper subtitle Subtitles hasn't moved), logging each removal at INFO with the path. Other files and a missing dir are left alone. Uploads write straight into `staging_path`; the server has no other upload scratch.
 - `excluded_agents` gains an agent once it has two `FAILED` attempts at the job, or at once when its ffmpeg crashed; lost leases don't count, since they are usually restarts the agent may resume from.
 
-The calibration table (`preset × encoder → params`) ships as a versioned file in the server binary (`internal/transcode/calibration.json`) and isn't user data. See [Encoder choice](#policy).
+The calibration table (`preset × encoder → params`) ships as a versioned file in the server binary (`internal/domain/calibration.json`) and isn't user data. See [Encoder choice](#policy).
 
-## Query port
-
-```go
-package api // internal/transcode/api
-
-type Reader interface {
-	// Job returns one job or ErrNotFound.
-	Job(ctx context.Context, id domain.JobID) (Job, error)
-	// JobsForMediaFile returns every job for the file, newest first. An unknown file returns an empty slice.
-	JobsForMediaFile(ctx context.Context, id domain.MediaFileID) ([]Job, error)
-	// ActiveJobs returns jobs in OFFERED..VERIFYING, ordered by priority (highest first) then age (oldest first).
-	ActiveJobs(ctx context.Context) ([]Job, error)
-	// QueueSummary returns counts per state and the estimated bytes saved for queued transcodes.
-	QueueSummary(ctx context.Context) (QueueSummary, error)
-	// Agents returns all known agents with devices, capabilities and current jobs, ordered by hostname.
-	Agents(ctx context.Context) ([]Agent, error)
-	// IsExcluded reports whether a title is excluded from transcoding. Unknown titles are not excluded.
-	IsExcluded(ctx context.Context, title domain.TitleID) (bool, error)
-	// Target returns the active transcode target (codec, preset, caps).
-	Target(ctx context.Context) (Target, error)
-}
-
-type JobState string // QUEUED OFFERED LEASED FETCHING ENCODING CHECKING UPLOADING VERIFYING VERIFIED SWAPPED COMPLETED FAILED NOT_WORTH_IT CANCELLED
-type JobKind string  // TRANSCODE | WHISPER
-type Job struct {
-	ID         domain.JobID
-	Kind       JobKind
-	MediaFile  domain.MediaFileID
-	State      JobState
-	Priority   int // higher is offered first
-	Agent      *domain.AgentID
-	Attempt    int
-	Progress   float64 // 0..1, last durable value
-	Error      string
-	QueuedAt   time.Time
-	FinishedAt *time.Time
-}
-
-type QueueSummary struct { Counts map[JobState]int; EstimatedSavedBytes int64 }
-type Target struct { Codec TargetCodec; Preset Preset; CapsMbps map[ResolutionClass]int } // HEVC_10 | AV1_10; 2160P | 1080P | 720P | SD
-// Agent: ID, hostname, versions, Mode (DOWNLOAD_FIRST | DIRECT_READ), slots override, online, draining,
-// last seen, scratch free, throughput, Devices (each with Capabilities) and the job IDs it holds.
-```
-
-- Job state constants are `StateQueued … StateCancelled` (`JobQueued`/`JobFailed` name events); `JobState.Active()` is the OFFERED..VERIFYING set.
+The job states are in [Job state machine](#job-state-machine). Active jobs are the ones from `OFFERED` to `VERIFYING`.
 
 ## Events published
 
 ```go
-// Durable (outbox).
-
 // JobQueued: a job entered QUEUED for the first time (not on retries).
 type JobQueued struct {
 	Job       domain.JobID
@@ -170,7 +123,7 @@ type WhisperCompleted struct {
 type AgentOnline  struct{ Agent domain.AgentID; Hostname string }
 type AgentOffline struct{ Agent domain.AgentID; Since time.Time }
 
-// Ephemeral (bus only).
+// Not recorded.
 type JobProgressed struct {
 	Job       domain.JobID
 	MediaFile domain.MediaFileID
@@ -178,15 +131,16 @@ type JobProgressed struct {
 	Progress  float64 // 0..1
 	Speed     float64 // encode speed × realtime, or bytes/s while transferring
 	ETA       time.Duration
+	Prefetched bool // true until the scheduler starts the job; it takes no device slot
 }
 ```
 
-Every event is published in the same transaction as the job state change that causes it. `JobFailed` is published on every failed attempt; `Final` marks the last one. Aggregate ID: the media file for job, skip and Whisper events; the agent for `AgentOnline`/`AgentOffline`.
+Every event is published in the same transaction as the job state change that causes it. `JobFailed` is published on every failed attempt; `Final` marks the last one.
 
 ## Command accepted
 
 ```go
-// RunAgentJob: the only command in v1 (api/commands.go). Durable, aggregate = media file.
+// RunAgentJob: the only command in v1. Subtitles publishes it as an event.
 type RunAgentJob struct {
 	Kind      JobKind // WHISPER
 	MediaFile domain.MediaFileID
@@ -197,22 +151,22 @@ type RunAgentJob struct {
 
 ## Events and commands consumed
 
-| Message | Reaction | Idempotency |
+| Message | Reaction | When there is nothing to do |
 |---|---|---|
-| `acquisition.CutoffMet` | Upsert `eligible_files`. Run [policy](#policy). Either queue a `TRANSCODE` job or record a skip and publish `TranscodeSkipped`. | Upsert on `media_file_id`. A non-terminal job already exists → no-op. |
-| `library.FileTranscoded` | Job `VERIFIED → SWAPPED`. Delete the staging file if Library left it. Remove from `eligible_files`. | Already `SWAPPED` → no-op. |
+| `acquisition.CutoffMet` | Upsert `transcode_eligible_files`. Run [policy](#policy). Either queue a `TRANSCODE` job or record a skip and publish `TranscodeSkipped`. | Upsert on `media_file_id`. A non-terminal job already exists → no-op. |
+| `library.FileTranscoded` | Job `VERIFIED → SWAPPED`. Delete the staging file if Library left it. Remove from `transcode_eligible_files`. | Already `SWAPPED` → no-op. |
 | `library.TranscodeSwapRejected` | Job `VERIFIED → FAILED` with the reason; delete staging. `SOURCE_CHANGED` / `FILE_GONE`: no retry (a new `CutoffMet` re-queues). `HASH_MISMATCH` / `PROBE_FAILED`: retryable, attempt + 1 with backoff. Publish `JobFailed`. | Job not `VERIFIED` → no-op. |
-| `library.FileDeleted` (any `Reason`, incl. `UPGRADED`) | Cancel non-terminal jobs for the file (send `Cancel` to the agent). Delete staging. Remove from `eligible_files`. | Cancelling a terminal job is a no-op. |
+| `library.FileDeleted` (any `Reason`, incl. `UPGRADED`) | Cancel non-terminal jobs for the file (send `Cancel` to the agent). Delete staging. Remove from `transcode_eligible_files`. | Cancelling a terminal job is a no-op. |
 | `catalog.TitleRemoved` | Same as `FileDeleted` for every file of the title. Remove the exclusion. | Same. |
-| Agent `Hello` / `CapabilitiesChanged` (protocol, not the bus) | Record each passed capability in `passed_capabilities`. When a target's encode capability is passed for the first time, queue a sweep of the `NO_CAPABLE_AGENT` skips. | The first pass only; later passes change nothing. |
-| `transcode.RunAgentJob{Kind: WHISPER, MediaFile, Language, Model}` | Queue a `WHISPER` job at Whisper priority, with the file's origin and title. Every Whisper job ends in `WhisperCompleted` or a final `JobFailed`; an admin cancel counts as a final `JobFailed`. | Dedupe on (`media_file_id`, `language`, non-terminal). |
+| Agent `Hello` / `CapabilitiesChanged` (protocol, not an event) | Record each passed capability in `transcode_passed_capabilities`. When a target's encode capability is passed for the first time, queue a sweep of the `NO_CAPABLE_AGENT` skips. | The first pass only; later passes change nothing. |
+| `transcode.RunAgentJob{Kind: WHISPER, MediaFile, Language, Model}` | Queue a `WHISPER` job at Whisper priority, with the file's origin and title. Every Whisper job ends in `WhisperCompleted` or a final `JobFailed`; an admin cancel counts as a final `JobFailed`. | A non-terminal job for the same file and language exists. |
 
-## External ports
+## Clients
 
-Transcode has no third-party adapters. Its only external party is the Agent, through the [Agent protocol](#agent-protocol).
+The only external party of Transcode is the Agent, through the [Agent protocol](#agent-protocol). Below are the interfaces to the disks and to ffprobe.
 
 ```go
-// ports.go: used for staging and source checks
+// used for staging and source checks
 type FileStat interface {
 	// Stat returns size, mtime and inode for an absolute path; ETag is derived from them.
 	// A missing path returns an error matching fs.ErrNotExist.
@@ -220,14 +174,13 @@ type FileStat interface {
 }
 type FileInfo struct { Size int64; ModTime time.Time; Inode, Device uint64 }
 
-// MediaProber reads a staged output with ffprobe for the server's own check. The ffprobe adapter
-// implements it next to Library's port of the same shape.
+// MediaProber reads a staged output with ffprobe for the server's own check.
 type MediaProber interface {
-	Probe(ctx context.Context, path string) (libraryapi.MediaInfo, error)
+	Probe(ctx context.Context, path string) (domain.MediaInfo, error)
 }
 ```
 
-- `adapters/disk.FileStat` implements `FileStat` on the server's disks.
+- `internal/clients/disk` implements `FileStat` on the server's disks.
 
 ## HTTP surface
 
@@ -235,16 +188,17 @@ Admin UI (session auth, Admin role):
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/transcode/jobs?state=&kind=&limit=` | `{jobs, counts, backlog, skipped}`: jobs agents hold, then queued ones in offer order, then finished ones newest first (default limit 200); `counts` per state over every job; `backlog` the queued jobs of `LIBRARY_SCAN`/`MIGRATION` files; `skipped` the eligible files per skip reason. Each job carries its title name, episode label, file name, origin, target (empty for Whisper), language (Whisper only), agent name, attempt of `maxAttempts`, progress, `prefetched` and error. `400` on an unknown state or kind |
+| GET | `/api/transcode/jobs?state=&kind=&limit=&offset=` | `{jobs, counts, backlog, skipped}`: jobs agents hold, then queued ones in offer order, then finished ones newest first (default limit 200); `counts` per state over every job; `backlog` the queued jobs of `LIBRARY_SCAN`/`MIGRATION` files; `skipped` the eligible files per skip reason. Each job carries its title name, episode label, file name, origin, target (empty for Whisper), language (Whisper only), agent name, attempt of `maxAttempts`, progress, `prefetched` and error. `offset` gives the next page. `422` on an unknown state or kind |
 | POST | `/api/transcode/jobs/{id}/cancel` | Cancel an unfinished job; `409` once finished, `404` unknown |
 | POST | `/api/transcode/jobs/{id}/retry` | Re-queue a `FAILED` / `NOT_WORTH_IT` job at attempt 1, forgetting its attempts, exclusions and skip; `409` in any other state |
+| DELETE | `/api/transcode/jobs/{id}` | Delete a `FAILED` / `NOT_WORTH_IT` job; `409` in any other state |
 | GET | `/api/transcode/agents` | Agents, devices, capabilities |
-| PATCH | `/api/transcode/agents/{id}` | `slots_override` (0–8, null = default), `mode`, `draining`. All three are sent together. `400` out of range, `404` unknown agent. |
+| PATCH | `/api/transcode/agents/{id}` | `slots_override` (0–8, null = default), `mode`, `draining`. All three are sent together. `422` out of range, `404` unknown agent. |
 | POST | `/api/transcode/agents/{id}/retest` | Ask the agent to re-run capability tests. `202`; `409` when the agent isn't connected. |
-| GET, PUT | `/api/transcode/settings` | The policy (enabled, target, preset, caps, skip switches and thresholds, per-encoder overrides), transfer cap and default slots. `GET` also returns the calibration table (`encoders`: knob, range, value per preset). `PUT` replaces everything and `400`s anything outside the [12-settings](../12-settings.md#transcode) bounds before storing any of it; a change of the policy hash, or turning transcoding back on, queues a backlog sweep. |
+| GET, PUT | `/api/transcode/settings` | The policy (enabled, target, preset, caps, skip switches and thresholds, per-encoder overrides), transfer cap and default slots. `GET` also returns the calibration table (`encoders`: knob, range, value per preset). `PUT` replaces everything and answers `422` for anything outside the [12-settings](../12-settings.md#transcode) bounds before storing any of it; a change of the policy hash, or turning transcoding back on, queues a backlog sweep. |
 | GET | `/api/transcode/secret` | `{configured, masked, secret}`: the shared secret from `MAGPIE_AGENT_SECRET`, masked for display and in full for the copy button. No rotate endpoint; rotating = change the env and restart. |
 | GET | `/api/transcode/exclusions` | Every exclusion, `{scope, ref}` |
-| PUT, DELETE | `/api/transcode/exclusions/{scope}/{ref}` | Exclude (`200` with the exclusion) or include (`204`) a title or root folder; `400` on an unknown scope. A title's files are evaluated at once (queued jobs cancelled, `EXCLUDED` skips); a root folder queues a sweep. A root folder `ref` is the URL-encoded path. |
+| PUT, DELETE | `/api/transcode/exclusions/{scope}/{ref}` | Exclude (`200` with the exclusion) or include (`204`) a title or root folder; `422` on an unknown scope. A title's files are evaluated at once (queued jobs cancelled, `EXCLUDED` skips); a root folder queues a sweep. A root folder `ref` is the URL-encoded path. |
 | GET | `/api/transcode/backlog` | `{backlog, eligible, skipped}`: queued `LIBRARY_SCAN`/`MIGRATION` jobs, eligible files, skips per reason |
 | POST | `/api/transcode/backlog/sweep` | `202` with the backlog counts. Queues a background re-evaluation of every eligible and skipped file against the current policy |
 
@@ -257,14 +211,14 @@ Agent endpoints (agent auth, see [Auth](#auth)):
 | HEAD | `/api/transcode/agents/jobs/{id}/output` | Committed upload offset |
 | PUT | `/api/transcode/agents/jobs/{id}/output` | Upload bytes at an offset |
 
-All agent HTTP endpoints return `409 Conflict` unless the job is currently leased to the calling agent. A job still `OFFERED` to the caller counts, since an agent starts fetching as it sends `JobAccept`. The byte endpoints are hidden from the OpenAPI spec like the socket: only agents call them, and `HEAD` has no fuego route. Paths and headers are constants in `agentproto` (`JobsPath`, `SourcePath`, `OutputPath`, `HeaderUploadOffset`, …).
+All agent HTTP endpoints return `409 Conflict` unless the job is currently leased to the calling agent. A job still `OFFERED` to the caller counts, since an agent starts fetching as it sends `JobAccept`. The byte endpoints and the socket are not in the OpenAPI document, because only agents call them. Paths and headers are constants in `agentproto` (`JobsPath`, `SourcePath`, `OutputPath`, `HeaderUploadOffset`, …).
 
 ## Agent protocol
 
 ### Auth
 
 - Every request and the WebSocket upgrade send `Authorization: Bearer <shared secret>` and `X-Magpie-Agent: <agent id>`.
-- Agent endpoints bypass Identity's session and setup gate (`httpserver.AsSelfAuthenticated`); the secret is their only check.
+- Agent endpoints need no session and no setup; the secret is their only check.
 - A wrong secret returns `401`. The server doesn't start without `MAGPIE_AGENT_SECRET`; a test that builds the service with an empty secret gets `401` for every agent. An `X-Magpie-Agent` that isn't a ULID returns `400`. An unknown agent ID is registered on its first `Hello`.
 - The first frame must be a `Hello` naming the same agent ID, within 10 s; otherwise the socket closes with a policy-violation status and nothing is stored.
 - Agents are LAN/tailnet only; TLS is up to the operator's reverse proxy.
@@ -282,7 +236,7 @@ type Envelope struct {
 ```
 
 - The socket path is `agentproto.ControlPath` (`/api/transcode/agents/ws`).
-- The types live in `internal/transcode/api/agentproto`, shared by the server and `agent/`. Bodies use camelCase JSON fields.
+- The types live in `internal/agentproto`, shared by the server and `agent/`. Bodies use camelCase JSON fields.
 - The server answers `CapabilitiesChanged` and `DeviceUnhealthy` with `Ack`. `Hello` is answered by `Welcome`. `CapabilitiesChanged` also gets a fresh `Welcome` before its `Ack`, so `Slots` covers devices tested after the `Hello`.
 - The server registers the agent (and its `ResumableJobs`) before it sends `Welcome`, so a scheduling pass right after can offer it a job. No other frame goes out before `Welcome`.
 - Enumerated string fields below are typed there (`Mode`, `Vendor`, `Capability`, `Stage`, `RejectReason`, `Outcome`, `JobKind`). Codec, encoder, container and Whisper model names stay ffmpeg/whisper.cpp spellings.
@@ -450,22 +404,22 @@ The agent runs these on start and on `Retest` (`agent/probe`). It never trusts `
 ### Byte transfer
 
 - **Source:** `GET /api/transcode/agents/jobs/{id}/source`.
-  - Served with `http.ServeContent` from `library.Reader.SourceForProcessing(id).Path` (read-only).
+  - Served with `http.ServeContent` from the file's path in Library (read-only).
   - Strong ETag `"<inode>-<size>-<mtime_ns>"`. Range and If-Range are supported.
   - If the source changed since the lease, If-Range falls back to `200` with the full new file. The agent must compare the ETag, abort, and report `FAILED` with reason `SOURCE_CHANGED`.
 - **Output:**
   - `HEAD .../output` returns `Upload-Offset: <committed bytes>`.
   - `PUT .../output` sends headers `Upload-Offset: <n>`, `Upload-Length: <total>`, and, on the last chunk, `Upload-Complete: ?1` plus `Content-Digest: sha-256=:<b64>:`.
-  - The server writes at the offset into `<StagingDir>/<job>.<ext>`, with `StagingDir` from `library.Reader.SourceForProcessing` (`<root>/.magpie-staging/`), so the later rename stays on one filesystem.
+  - The server writes at the offset into `<root>/.magpie-staging/<job>.<ext>`, so the later rename stays on one filesystem.
   - Responses:
-    - Offset mismatch: `409` with the current `Upload-Offset`.
-    - Digest mismatch on completion: `422`; the staging file is truncated to 0. The agent uploads again from offset 0 (at most twice).
+    - Offset mismatch: `409 upload_offset_mismatch` with the current `Upload-Offset`.
+    - Digest mismatch on completion: `422 upload_digest_mismatch`; the staging file is truncated to 0. The agent uploads again from offset 0 (at most twice).
     - Success: `204` with the new `Upload-Offset`. `HEAD` also answers `204`.
-    - A body that breaks off keeps what arrived; the agent asks `HEAD` and resumes. A body past `Upload-Length` is `400`.
+    - A body that breaks off keeps what arrived; the agent asks `HEAD` and resumes. A body past `Upload-Length` is `400 upload_malformed`.
   - The server hashes the staged file on the last chunk and records the digest; `JobResult{UPLOADED}` must name the same SHA-256 or the attempt fails.
 - **Transfer cap:**
   - A server-wide semaphore (default 2) covers concurrent source downloads plus output uploads.
-  - When full, the server returns `503` with `Retry-After: 5`. Uploads skip the queue ahead of downloads, and prefetch downloads go last.
+  - When full, the server returns `503 transfer_cap_full` with `Retry-After: 5`. Uploads skip the queue ahead of downloads, and prefetch downloads go last.
   - Direct-read encodes hold a slot for the whole encode.
 - **Direct read** (per-agent mode): FFmpeg reads `SourceRef.URL` itself with `-reconnect 1 -reconnect_on_network_error 1 -reconnect_delay_max 30` and the auth headers. Scratch only needs room for the output.
 - **Prefetch:** in download-first mode, a busy slot may receive one `JobOffer{Prefetch: true}`. The agent downloads the source but keeps it at `FETCHING` until `Start`. A prefetched job holds a lease, so the agent heartbeats it.
@@ -501,7 +455,7 @@ The agent runs these on start and on `Retest` (`agent/probe`). It never trusts `
 
 ### Policy
 
-Settings (settings-store key `transcode.policy`):
+Settings (key `transcode.policy`):
 
 | Setting | Default |
 |---|---|
@@ -524,14 +478,14 @@ Settings (settings-store key `transcode.policy`):
 
 Evaluation of one media file (on `CutoffMet`, a sweep, a settings change, an exclusion change, or the first agent to pass the target's encode test). The first matching rule wins:
 
-| # | Condition (from `library.Reader` media info, own exclusions) | Result |
+| # | Condition (from Library's media info, own exclusions) | Result |
 |---|---|---|
 | 1 | Title or root folder excluded | Skip `EXCLUDED` |
 | 2 | Source is Dolby Vision or HDR10+ | Skip `HDR_DYNAMIC` |
 | 3 | Already transcoded by Magpie (a `SWAPPED` job), or found `NOT_WORTH_IT`, under the same policy hash | No-op |
 | 4 | `skipAlreadyTarget`, video codec = target and bitrate ≤ cap for its resolution | Skip `ALREADY_TARGET` |
 | 5 | `skipLowBitrate`, video codec ≠ target and bitrate < `lowBitratePct` % of the cap for its resolution | Skip `LOW_BITRATE` |
-| 6 | No online or offline agent has ever passed the target capability (`passed_capabilities`) | Skip `NO_CAPABLE_AGENT`; re-evaluated when one first passes it (`Hello` or `CapabilitiesChanged`) |
+| 6 | No online or offline agent has ever passed the target capability (`transcode_passed_capabilities`) | Skip `NO_CAPABLE_AGENT`; re-evaluated when one first passes it (`Hello` or `CapabilitiesChanged`) |
 | 7 | Otherwise | Queue a `TRANSCODE` job with `MaxRateKbps = cap(resolution)`, `HDR10` for HDR10 sources, and the policy hash |
 
 - Rule 4 also means a target-codec file over its cap is re-encoded.
@@ -540,10 +494,10 @@ Evaluation of one media file (on `CutoffMet`, a sweep, a settings change, an exc
 - A skip is recorded with the policy hash and publishes `TranscodeSkipped` once: evaluating the file again to the same reason under the same hash publishes nothing. Exclusion and capability changes don't change the hash, so `EXCLUDED` and `NO_CAPABLE_AGENT` skips are re-derived on every evaluation.
 - A file that leaves the library (`FileDeleted`, `TitleRemoved`) loses its eligible row and its skip.
 
-**Backlog sweep:** a backlite task (`transcode.backlog-sweep`) evaluates the eligible files in media file order, 50 per task, and queues the next batch 2 s later (`EnqueueTxAt`). A sweep can be limited to one skip reason (the `NO_CAPABLE_AGENT` sweep). Each file is its own transaction; a shutdown stops between files and the task runs again later.
+**Backlog sweep:** the job `SweepBacklog` evaluates the eligible files in media file order, 50 per job, and queues the next batch 2 s later. A sweep can be limited to one skip reason (the `NO_CAPABLE_AGENT` sweep). Each file is its own transaction; a shutdown stops between files and the job runs again later.
 
 **Tracks to keep:**
-- Keep audio and subtitle streams whose language is in the Title's wanted languages or is its original language (both from `catalog.Reader`). Computed when the job is offered, so a `catalog.LanguagesChanged` reaches queued jobs without a handler; running and finished jobs are not redone. A title Catalog no longer knows keeps every stream.
+- Keep audio and subtitle streams whose language is in the Title's wanted languages or is its original language (both from Catalog). Computed when the job is offered, so a changed list reaches queued jobs; running and finished jobs are not redone. A title Catalog no longer knows keeps every stream.
 - Streams tagged `und` are kept.
 - If no audio stream would remain, keep all audio.
 - Image subtitles (PGS/VobSub) follow the same rule.
@@ -634,11 +588,11 @@ CHECKING → NOT_WORTH_IT    (agent outcome; recorded as skip, TranscodeSkipped{
 
 ### Server-side verification (`UPLOADED` → `VERIFIED`)
 
-These checks run as the backlite job `transcode.verify-upload`, queued in the transaction that moves the job to `VERIFYING`.
+These checks run in the job `VerifyUpload`, queued in the transaction that moves the job to `VERIFYING`.
 
 1. The upload digest matches `VerifyReport.SHA256`.
 2. ffprobe on the staged file and the source: codec and bit depth as specified, and the last video packet ends within ±1 s of the source's.
-3. The source ETag now (from `FileStat` on the `library.Reader` path) equals the leased `source_etag`. A mismatch fails with `SOURCE_CHANGED`: no retry, the job is re-evaluated later if `CutoffMet` arrives again.
+3. The source ETag now (from `FileStat` on the file's path) equals the leased `source_etag`. A mismatch fails with `SOURCE_CHANGED`: no retry, the job is re-evaluated later if `CutoffMet` arrives again.
 4. Publish `TranscodeVerified`. Library re-checks the ETag, swaps atomically, and publishes `FileTranscoded` (job → `SWAPPED`) or `TranscodeSwapRejected` (job → `FAILED`, see consumed events).
 5. Whisper: the upload digest matches, and the staged SRT parses and has ≥ 1 cue. Then publish `WhisperCompleted` and mark the job `COMPLETED`; the staged file stays for Subtitles to move. An invalid or empty SRT fails the job without a retry (Whisper would hear the same audio again). A file without audio fails at offer time.
 
@@ -658,7 +612,7 @@ These checks run as the backlite job `transcode.verify-upload`, queued in the tr
 4. **Low-bitrate source:** given cap 1080p = 10 Mbps and `low_bitrate_pct = 50`, when `CutoffMet` arrives for a 1080p H.264 file at 4 Mbps, then `TranscodeSkipped{LOW_BITRATE}`; at 6 Mbps a job is queued.
 5. **Dynamic HDR:** given a Dolby Vision source, when `CutoffMet` arrives, then `TranscodeSkipped{HDR_DYNAMIC}`, and an HDR10 source is queued with `HDR10=true`.
 6. **Excluded title:** given an excluded title, when `CutoffMet` arrives, then `TranscodeSkipped{EXCLUDED}`.
-7. **Redelivered CutoffMet:** given `CutoffMet` delivered twice, then exactly one job exists.
+7. **Second CutoffMet:** given two `CutoffMet` for one file, then exactly one job exists.
 8. **Capability mismatch:** given target AV1, agent A with only `ENC_HEVC_10` ok and agent B with `ENC_AV1_10` ok, when the scheduler runs, then the job is offered to B only.
 9. **No capable agent:** given target AV1 and no agent ever passed `ENC_AV1_10`, when `CutoffMet` arrives, then `TranscodeSkipped{NO_CAPABLE_AGENT}`. When an agent later reports `ENC_AV1_10` ok, then the file is queued.
 10. **Session limit:** given an NVIDIA device with `MaxSessions=12` running 12 jobs, when a job is queued, then it isn't offered to that device.

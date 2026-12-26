@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"magpie/internal/database/databasetest"
+	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/repositories"
 	"magpie/internal/seeds"
@@ -44,12 +45,12 @@ func TestRequestsOfATitle(t *testing.T) {
 		t.Errorf("Request = %+v, %v", got, err)
 	}
 
-	list, err := repo.RequestsForTitle(ctx, dune)
-	if want := []domain.RequestID{newest, again, declined, oldest}; err != nil || !slices.EqualFunc(list, want, func(r domain.Request, id domain.RequestID) bool { return r.ID == id }) {
-		t.Errorf("RequestsForTitle = %+v, %v, want newest first %v", list, err, want)
+	list, err := repo.Requests(ctx, repositories.RequestFilter{Title: &dune})
+	if want := []domain.RequestID{newest, again, declined, oldest}; err != nil || !slices.EqualFunc(list, want, func(r models.RequestRow, id domain.RequestID) bool { return r.ID == id }) {
+		t.Errorf("Requests = %+v, %v, want newest first %v", list, err, want)
 	}
-	if none, err := repo.RequestsForTitle(ctx, other); err != nil || none == nil || len(none) != 0 {
-		t.Errorf("RequestsForTitle of a title without requests = %#v, %v, want an empty slice", none, err)
+	if none, err := repo.Requests(ctx, repositories.RequestFilter{Title: &other}); err != nil || none == nil || len(none) != 0 {
+		t.Errorf("Requests of a title without requests = %#v, %v, want an empty slice", none, err)
 	}
 
 	if users, err := repo.Requesters(ctx, dune); err != nil || !sameIDs(users, alice, carol) {
@@ -98,9 +99,9 @@ func TestIssuesOfATitle(t *testing.T) {
 		"every title": {nil, []domain.Issue{last, pending, first}},
 		"one title":   {&dune, []domain.Issue{last, first}},
 	} {
-		got, err := repo.OpenIssues(ctx, c.title)
-		if err != nil || !slices.EqualFunc(got, c.want, func(a, b domain.Issue) bool { return a.ID == b.ID }) {
-			t.Errorf("OpenIssues of %s = %+v, %v, want newest first %+v", name, got, err, c.want)
+		got, err := repo.Issues(ctx, repositories.IssueFilter{Statuses: repositories.OpenIssueStatuses, Title: c.title})
+		if err != nil || !slices.EqualFunc(got, c.want, func(a models.IssueRow, b domain.Issue) bool { return a.ID == b.ID }) {
+			t.Errorf("open issues of %s = %+v, %v, want newest first %+v", name, got, err, c.want)
 		}
 	}
 

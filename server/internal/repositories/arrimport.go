@@ -1,44 +1,56 @@
 package repositories
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
 	"magpie/internal/arrimport"
+	"magpie/internal/database"
 	"magpie/internal/database/models"
 
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
+	"github.com/skudra-go/ant"
 )
 
 // sessionID is the one row: Magpie runs one migration.
 const sessionID = 1
 
-func LoadSession(conn *gorm.DB) (arrimport.Session, error) {
-	var rows []models.ArrImportSessionRow
-	if err := conn.Where("id = ?", sessionID).Limit(1).Find(&rows).Error; err != nil {
-		return arrimport.Session{}, err
-	}
-	if len(rows) == 0 {
+// ArrImportRepository stores the session of the migration from Sonarr and Radarr.
+type ArrImportRepository struct {
+	db *database.DB
+}
+
+func NewArrImportRepository(d *database.DB) *ArrImportRepository {
+	return &ArrImportRepository{db: d}
+}
+
+// Session is the stored session, or a new one.
+func (r *ArrImportRepository) Session(ctx context.Context) (arrimport.Session, error) {
+	row, err := database.Tables(ctx, r.db).ArrImportSessions.Find(ctx, sessionID)
+	if errors.Is(err, ant.ErrNotFound) {
 		return arrimport.NewSession(), nil
 	}
+	if err != nil {
+		return arrimport.Session{}, err
+	}
 	var s arrimport.Session
-	if err := json.Unmarshal([]byte(rows[0].Session), &s); err != nil {
+	if err := json.Unmarshal([]byte(row.Session), &s); err != nil {
 		return arrimport.Session{}, fmt.Errorf("decoding the migration: %w", err)
 	}
 	return s, nil
 }
 
-func ArrImportSaveSession(tx *gorm.DB, s arrimport.Session, now time.Time) error {
+func (r *ArrImportRepository) SaveSession(ctx context.Context, s arrimport.Session, now time.Time) error {
 	encoded, err := json.Marshal(s)
 	if err != nil {
 		return fmt.Errorf("encoding the migration: %w", err)
 	}
-	row := models.ArrImportSessionRow{ID: sessionID, Session: string(encoded), UpdatedAt: now}
-	return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
+	row := &models.ArrImportSessionRow{ID: sessionID, Session: string(encoded), UpdatedAt: now}
+	return only(database.Tables(ctx, r.db).ArrImportSessions.Upsert(ctx, row, ant.OnConflict(&models.ArrImportSessions.ID)))
 }
 
-func DeleteSession(tx *gorm.DB) error {
-	return tx.Where("id = ?", sessionID).Delete(&models.ArrImportSessionRow{}).Error
+func (r *ArrImportRepository) DeleteSession(ctx context.Context) error {
+	return only(database.Tables(ctx, r.db).ArrImportSessions.Where(ant.Eq(&models.ArrImportSessions.ID, sessionID)).Delete(ctx))
 }

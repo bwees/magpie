@@ -4,6 +4,8 @@ package seeds
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -13,6 +15,9 @@ import (
 	"magpie/internal/repositories"
 	"magpie/internal/settings"
 	"magpie/internal/utils/decision"
+
+	"github.com/bwees/gusset/apperr"
+	"github.com/skudra-go/ant"
 )
 
 type store struct {
@@ -27,11 +32,6 @@ func (s store) write(change func(ctx context.Context) error) {
 	}
 }
 
-func (s store) save(row any) {
-	s.t.Helper()
-	s.write(func(ctx context.Context) error { return s.db.Conn(ctx).Save(row).Error })
-}
-
 type Users struct{ store }
 
 func NewUsers(t testing.TB, d *database.DB) *Users { return &Users{store{t, d}} }
@@ -40,12 +40,21 @@ func NewUsers(t testing.TB, d *database.DB) *Users { return &Users{store{t, d}} 
 func (s *Users) Put(u domain.User) {
 	s.t.Helper()
 	row := repositories.RowFromUser(u)
-	s.save(&row)
+	row.CreatedAt = time.Now()
+	s.write(func(ctx context.Context) error {
+		_, err := database.Tables(ctx, s.db).Users.Upsert(ctx, &row, ant.OnConflict(&models.Users.ID))
+		return err
+	})
 }
 
-type Catalog struct{ store }
+type Catalog struct {
+	store
+	repo *repositories.CatalogRepository
+}
 
-func NewCatalog(t testing.TB, d *database.DB) *Catalog { return &Catalog{store{t, d}} }
+func NewCatalog(t testing.TB, d *database.DB) *Catalog {
+	return &Catalog{store{t, d}, repositories.NewCatalogRepository(d)}
+}
 
 // PutTitle adds or replaces a title, and keeps its language override.
 func (s *Catalog) PutTitle(title domain.Title) {
@@ -70,28 +79,19 @@ func (s *Catalog) PutTitle(title domain.Title) {
 		row.RequestedBy = &user
 	}
 	s.write(func(ctx context.Context) error {
-		var old []models.TitleRow
-		if err := s.db.Conn(ctx).Where("id = ?", row.ID).Find(&old).Error; err != nil {
+		old, err := s.repo.TitleRow(ctx, title.ID)
+		if err != nil && !errors.Is(err, apperr.ErrNotFound) {
 			return err
 		}
-		if len(old) > 0 {
-			row.LanguagesOverride = old[0].LanguagesOverride
-		}
-		return s.db.Conn(ctx).Save(&row).Error
+		row.LanguagesOverride = old.LanguagesOverride
+		return s.repo.SaveTitle(ctx, row)
 	})
 }
 
-// RemoveTitle deletes a title with its episodes and images.
+// RemoveTitle deletes a title. Its episodes and images go with it.
 func (s *Catalog) RemoveTitle(id domain.TitleID) {
 	s.t.Helper()
-	s.write(func(ctx context.Context) error {
-		for _, row := range []any{&models.EpisodeRow{}, &models.ImageRow{}} {
-			if err := s.db.Conn(ctx).Where("title_id = ?", id).Delete(row).Error; err != nil {
-				return err
-			}
-		}
-		return s.db.Conn(ctx).Where("id = ?", id).Delete(&models.TitleRow{}).Error
-	})
+	s.write(func(ctx context.Context) error { return s.repo.DeleteTitle(ctx, id) })
 }
 
 // PutEpisode adds or replaces an episode.
@@ -103,43 +103,29 @@ func (s *Catalog) PutEpisode(e domain.Episode) {
 			SeasonNumber: e.Season, EpisodeNumber: e.Number, AiredSeason: e.AiredSeason, AiredNumber: e.AiredNumber,
 			Name: e.Name, AirDate: e.AirDate, RuntimeMinutes: e.RuntimeMinutes, Monitored: e.Monitored, Released: e.Released,
 		}
-		var old []models.EpisodeRow
-		if err := s.db.Conn(ctx).Where("id = ?", row.ID).Find(&old).Error; err != nil {
+		old, err := s.repo.EpisodeRow(ctx, e.Title, e.ID)
+		if errors.Is(err, apperr.ErrNotFound) {
+			old.TmdbEpisodeID, err = database.Tables(ctx, s.db).Episodes.Count(ctx)
+			old.TmdbEpisodeID++
+		}
+		if err != nil {
 			return err
 		}
-		if len(old) > 0 {
-			row.TmdbEpisodeID = old[0].TmdbEpisodeID
-			return s.db.Conn(ctx).Save(&row).Error
-		}
-		var episodes int64
-		if err := s.db.Conn(ctx).Model(&models.EpisodeRow{}).Count(&episodes).Error; err != nil {
-			return err
-		}
-		row.TmdbEpisodeID = episodes + 1
-		return s.db.Conn(ctx).Create(&row).Error
+		row.TmdbEpisodeID = old.TmdbEpisodeID
+		return s.repo.SaveEpisodes(ctx, []models.EpisodeRow{row})
 	})
 }
 
 // PutImage adds or replaces a cached image.
 func (s *Catalog) PutImage(title domain.TitleID, kind, path string) {
 	s.t.Helper()
-	s.save(&models.ImageRow{TitleID: string(title), Kind: kind, TmdbPath: path, LocalPath: path, FetchedAt: time.Now()})
+	row := models.ImageRow{TitleID: string(title), Kind: kind, TmdbPath: path, LocalPath: path, FetchedAt: time.Now()}
+	s.write(func(ctx context.Context) error { return s.repo.SaveImage(ctx, row) })
 }
 
 func (s *Catalog) SetGlobalLanguages(languages []domain.WantedLanguage) {
 	s.t.Helper()
-	s.write(func(ctx context.Context) error {
-		if err := s.db.Conn(ctx).Where("1 = 1").Delete(&models.LanguageRow{}).Error; err != nil {
-			return err
-		}
-		for position, l := range languages {
-			row := models.LanguageRow{Position: position, Language: string(l.Language), Forced: l.Forced, HearingImpaired: l.HearingImpaired}
-			if err := s.db.Conn(ctx).Create(&row).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	s.write(func(ctx context.Context) error { return s.repo.ReplaceGlobalLanguages(ctx, languages) })
 }
 
 // SetLanguageOverride sets the languages of a title. A nil list removes them.
@@ -155,45 +141,47 @@ func (s *Catalog) SetLanguageOverride(title domain.TitleID, languages []domain.W
 		override = &text
 	}
 	s.write(func(ctx context.Context) error {
-		return s.db.Conn(ctx).Model(&models.TitleRow{}).Where("id = ?", title).Update("languages_override", override).Error
+		_, err := database.Tables(ctx, s.db).Titles.Where(ant.Eq(&models.Titles.ID, string(title))).Update(ctx, ant.Set(&models.Titles.LanguagesOverride, override))
+		return err
 	})
 }
 
-type Library struct{ store }
+type Library struct {
+	store
+	repo *repositories.LibraryRepository
+}
 
-func NewLibrary(t testing.TB, d *database.DB) *Library { return &Library{store{t, d}} }
+func NewLibrary(t testing.TB, d *database.DB) *Library {
+	return &Library{store{t, d}, repositories.NewLibraryRepository(d)}
+}
 
 // Put adds or replaces a file, and adds its root folder if there is none.
 func (s *Library) Put(file domain.MediaFile, etag string) {
 	s.t.Helper()
 	s.write(func(ctx context.Context) error {
-		var roots []models.RootFolderRow
-		if err := s.db.Conn(ctx).Where("path = ?", file.RootFolder).Find(&roots).Error; err != nil {
+		roots, err := s.repo.RootFolders(ctx)
+		if err != nil {
 			return err
 		}
 		root := file.RootFolder
-		if len(roots) > 0 {
-			root = roots[0].ID
-		} else if err := repositories.InsertRootFolder(s.db.Conn(ctx), domain.RootFolder{ID: root, Path: root}, file.ImportedAt); err != nil {
+		if i := slices.IndexFunc(roots, func(r domain.RootFolder) bool { return r.Path == root }); i >= 0 {
+			root = roots[i].ID
+		} else if err := s.repo.InsertRootFolder(ctx, domain.RootFolder{ID: root, Path: root}, file.ImportedAt); err != nil {
 			return err
 		}
-		if err := s.remove(ctx, file.ID); err != nil {
+		if _, err := s.repo.DeleteMediaFile(ctx, file.ID); err != nil {
 			return err
 		}
-		return repositories.InsertMediaFile(s.db.Conn(ctx), domain.StoredFile{MediaFile: file, RootFolderID: root, ETag: etag})
+		return s.repo.InsertMediaFile(ctx, domain.StoredFile{MediaFile: file, RootFolderID: root, ETag: etag})
 	})
 }
 
 func (s *Library) Remove(id domain.MediaFileID) {
 	s.t.Helper()
-	s.write(func(ctx context.Context) error { return s.remove(ctx, id) })
-}
-
-func (s *Library) remove(ctx context.Context, id domain.MediaFileID) error {
-	if err := s.db.Conn(ctx).Where("media_file_id = ?", id).Delete(&models.MediaFileEpisodeRow{}).Error; err != nil {
+	s.write(func(ctx context.Context) error {
+		_, err := s.repo.DeleteMediaFile(ctx, id)
 		return err
-	}
-	return s.db.Conn(ctx).Where("id = ?", id).Delete(&models.MediaFileRow{}).Error
+	})
 }
 
 type Requests struct {
@@ -219,7 +207,7 @@ func (s *Requests) PutRequest(r domain.Request) {
 	}
 	s.write(func(ctx context.Context) error {
 		err := s.repo.Create(ctx, models.RequestRow{
-			ID: r.ID, UserID: r.User, Kind: r.Kind, TmdbID: r.Tmdb, TitleID: r.Title, Scope: r.Scope, Seasons: r.Seasons,
+			ID: r.ID, UserID: r.User, Kind: r.Kind, TmdbID: r.Tmdb, TitleID: r.Title, Scope: r.Scope, Seasons: ant.JSON[[]int]{V: r.Seasons},
 			ProfileID: r.Profile, Status: r.Status, CreatedAt: r.CreatedAt,
 		})
 		if err != nil {
@@ -249,7 +237,7 @@ func (s *Requests) PutIssue(i domain.Issue) {
 func (s *Requests) PutOwners(title domain.TitleID, users []domain.UserID) {
 	s.t.Helper()
 	s.write(func(ctx context.Context) error {
-		if err := s.db.Conn(ctx).Where("title_id = ?", title).Delete(&models.OwnerRow{}).Error; err != nil {
+		if err := s.repo.ForgetOwners(ctx, title); err != nil {
 			return err
 		}
 		_, err := s.repo.AddOwners(ctx, title, users)
@@ -260,10 +248,13 @@ func (s *Requests) PutOwners(title domain.TitleID, users []domain.UserID) {
 type Acquisition struct {
 	store
 	settings *settings.Store
+	quality  *repositories.QualityRepository
+	repo     *repositories.AcquisitionRepository
 }
 
 func NewAcquisition(t testing.TB, d *database.DB) *Acquisition {
-	return &Acquisition{store{t, d}, settings.NewStore(d)}
+	keys := settings.NewStore(d)
+	return &Acquisition{store{t, d}, keys, repositories.NewQualityRepository(d, keys), repositories.NewAcquisitionRepository(d)}
 }
 
 // PutProfile adds or replaces a profile and the formats that it scores.
@@ -271,11 +262,11 @@ func (s *Acquisition) PutProfile(p domain.Profile) {
 	s.t.Helper()
 	s.write(func(ctx context.Context) error {
 		for _, score := range p.FormatScores {
-			if err := repositories.SaveFormat(s.db.Conn(ctx), decision.CustomFormat{ID: score.Format, Name: score.Name}, time.Now()); err != nil {
+			if err := s.quality.SaveFormat(ctx, decision.CustomFormat{ID: score.Format, Name: score.Name}, time.Now()); err != nil {
 				return err
 			}
 		}
-		return repositories.SaveProfile(s.db.Conn(ctx), p, time.Now())
+		return s.quality.SaveProfile(ctx, p, time.Now())
 	})
 }
 
@@ -287,14 +278,14 @@ func (s *Acquisition) SetDefaultProfile(id domain.ProfileID) {
 func (s *Acquisition) PutDownload(d domain.Download) {
 	s.t.Helper()
 	s.write(func(ctx context.Context) error {
-		return repositories.InsertDownload(s.db.Conn(ctx), domain.TrackedDownload{Download: d})
+		return s.repo.InsertDownload(ctx, domain.TrackedDownload{Download: d})
 	})
 }
 
 func (s *Acquisition) PutBlocklistEntry(e domain.BlocklistEntry) {
 	s.t.Helper()
 	s.write(func(ctx context.Context) error {
-		_, err := repositories.InsertBlocklistEntry(s.db.Conn(ctx), e)
+		_, err := s.repo.AddToBlocklist(ctx, e)
 		return err
 	})
 }

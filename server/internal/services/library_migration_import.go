@@ -11,13 +11,10 @@ import (
 	"strings"
 
 	"magpie/internal/clients"
-	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/events"
-	"magpie/internal/repositories"
 
 	"github.com/bwees/gusset/apperr"
-	"gorm.io/gorm/clause"
 )
 
 // ImportRootFolders: each folder must exist and be writable; one that is already a
@@ -116,36 +113,13 @@ func (s *LibraryService) knownImports(ctx context.Context, in []domain.ImportMed
 		sources = append(sources, file.Source)
 		paths = append(paths, filepath.Clean(file.Path))
 	}
-	var imported []models.LibraryImportSourceRow
-	if err := s.db.Conn(ctx).Where("source_key IN ?", sources).Find(&imported).Error; err != nil {
+	known, err := s.library.MigratedFiles(ctx, sources)
+	if err != nil {
 		return nil, err
 	}
-	var held []models.MediaFileRow
-	if err := s.db.Conn(ctx).Select("id", "path").Where("path IN ?", paths).Find(&held).Error; err != nil {
+	byPath, err := s.library.FilesAt(ctx, paths)
+	if err != nil {
 		return nil, err
-	}
-	existing := map[domain.MediaFileID]bool{}
-	byPath := map[string]domain.MediaFileID{}
-	for _, row := range held {
-		existing[row.ID] = true
-		byPath[row.Path] = row.ID
-	}
-	var stillThere []domain.MediaFileID
-	ids := make([]domain.MediaFileID, 0, len(imported))
-	for _, row := range imported {
-		ids = append(ids, row.MediaFile)
-	}
-	if err := s.db.Conn(ctx).Model(&models.MediaFileRow{}).Where("id IN ?", ids).Pluck("id", &stillThere).Error; err != nil {
-		return nil, err
-	}
-	for _, id := range stillThere {
-		existing[id] = true
-	}
-	known := map[domain.SourceKey]domain.MediaFileID{}
-	for _, row := range imported {
-		if existing[row.MediaFile] {
-			known[row.SourceKey] = row.MediaFile
-		}
 	}
 	for _, file := range in {
 		if id, ok := byPath[filepath.Clean(file.Path)]; ok {
@@ -268,10 +242,8 @@ func (s *LibraryService) linkMigrated(ctx context.Context, v migratedVideo) (eve
 		RootFolderID: v.root.ID,
 		ETag:         v.placed.etag,
 	}
-	if err := repositories.InsertMediaFile(s.db.Conn(ctx), file); err != nil {
+	if err := s.library.InsertMediaFile(ctx, file); err != nil {
 		return events.FileImported{}, err
 	}
-	source := models.LibraryImportSourceRow{SourceKey: v.in.Source, MediaFile: file.ID}
-	err := s.db.Conn(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&source).Error
-	return importedEvent(file, v.placed.sidecars), err
+	return importedEvent(file, v.placed.sidecars), s.library.SaveMigratedFile(ctx, v.in.Source, file.ID)
 }

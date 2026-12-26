@@ -198,7 +198,7 @@ func (s *LibraryService) reportFolders(ctx context.Context, folders []models.Sca
 			matched := row.Status == repositories.ScanFolderIgnored && row.TitleID != nil
 			row.Status, row.UpdatedAt = repositories.ScanFolderFound, now
 			row.FoundAt = cmp.Or(row.FoundAt, now)
-			if err := repositories.SaveScanFolder(s.db.Conn(ctx), row); err != nil {
+			if err := s.library.SaveScanFolder(ctx, row); err != nil {
 				return err
 			}
 			if matched {
@@ -239,12 +239,12 @@ func (s *LibraryService) topFolders(root string) ([]string, error) {
 
 // foldersHoldingFiles are the top-level folders that already hold a media file.
 func (s *LibraryService) foldersHoldingFiles(ctx context.Context, roots []domain.RootFolder) (map[string]bool, error) {
-	paths, err := s.library.MediaFilePaths(ctx)
+	paths, err := s.library.FilePaths(ctx)
 	if err != nil {
 		return nil, err
 	}
 	held := map[string]bool{}
-	for _, path := range paths {
+	for path := range paths {
 		for _, root := range roots {
 			if top, ok := topFolderOf(root.Path, path); ok {
 				held[top] = true
@@ -270,7 +270,7 @@ func topFolderOf(root, path string) (string, bool) {
 // QueueLink records the title Catalog matched a scan folder to and queues linking its files, unless they
 // are linked already.
 func (s *LibraryService) QueueLink(ctx context.Context, matched events.ScanFolderMatched) error {
-	row, err := repositories.ScanFolderIn(s.db.Conn(ctx), matched.Folder)
+	row, err := s.library.ScanFolder(ctx, matched.Folder)
 	switch {
 	case errors.Is(err, repositories.ErrScanFolderMissing):
 		if row, err = s.unreportedFolder(ctx, matched.Folder); err != nil {
@@ -282,7 +282,7 @@ func (s *LibraryService) QueueLink(ctx context.Context, matched events.ScanFolde
 		return nil
 	}
 	row.TitleID, row.Status, row.UpdatedAt = &matched.Title, repositories.ScanFolderFound, s.clock.Now().UTC()
-	if err := repositories.SaveScanFolder(s.db.Conn(ctx), row); err != nil {
+	if err := s.library.SaveScanFolder(ctx, row); err != nil {
 		return err
 	}
 	return s.queueLink(ctx, matched.Folder)
@@ -315,7 +315,7 @@ type linkPlan struct {
 // when the admin opted in, and publishes FileImported{LIBRARY_SCAN} for each. A folder with none is IGNORED.
 func (s *LibraryService) linkFolder(ctx context.Context, job LinkScanFolder) error {
 	folder := job.Folder
-	row, err := repositories.ScanFolderIn(s.db.Conn(ctx), folder)
+	row, err := s.library.ScanFolder(ctx, folder)
 	if errors.Is(err, repositories.ErrScanFolderMissing) {
 		return nil
 	}
@@ -344,7 +344,7 @@ func (s *LibraryService) linkFolder(ctx context.Context, job LinkScanFolder) err
 	}
 	if len(plan.videos) == 0 {
 		return s.db.Write(ctx, func(ctx context.Context) error {
-			return repositories.SetScanFolderStatus(s.db.Conn(ctx), folder, repositories.ScanFolderIgnored, s.clock.Now().UTC())
+			return s.library.SetScanFolderStatus(ctx, folder, repositories.ScanFolderIgnored, s.clock.Now().UTC())
 		})
 	}
 	options, err := scanOptionsKey.Get(ctx, s.settings)
@@ -377,7 +377,7 @@ func (s *LibraryService) planLink(ctx context.Context, plan *linkPlan) error {
 	if err != nil {
 		return err
 	}
-	stored, err := s.library.MediaFilePaths(ctx)
+	stored, err := s.library.FilePaths(ctx)
 	if err != nil {
 		return err
 	}
@@ -389,7 +389,7 @@ func (s *LibraryService) planLink(ctx context.Context, plan *linkPlan) error {
 	}
 	covered := map[domain.EpisodeID]bool{}
 	for _, source := range sources {
-		if source.kind != domain.FileVideo || slices.Contains(stored, source.abs) {
+		if _, linked := stored[source.abs]; linked || source.kind != domain.FileVideo {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -503,7 +503,7 @@ func (s *LibraryService) inspect(ctx context.Context, videos []plannedVideo) ([]
 func (s *LibraryService) commitLink(ctx context.Context, plan linkPlan, placed []placedVideo) error {
 	now := s.clock.Now().UTC()
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		row, err := repositories.ScanFolderIn(s.db.Conn(ctx), plan.folder.Path)
+		row, err := s.library.ScanFolder(ctx, plan.folder.Path)
 		if err != nil || row.Status == repositories.ScanFolderLinked {
 			return err
 		}
@@ -519,12 +519,12 @@ func (s *LibraryService) commitLink(ctx context.Context, plan linkPlan, placed [
 				RootFolderID: plan.root.ID,
 				ETag:         v.etag,
 			}
-			if err := repositories.InsertMediaFile(s.db.Conn(ctx), file); err != nil {
+			if err := s.library.InsertMediaFile(ctx, file); err != nil {
 				return err
 			}
 			events = append(events, importedEvents(importedEvent(file, v.sidecars))...)
 		}
-		if err := repositories.SetScanFolderStatus(s.db.Conn(ctx), plan.folder.Path, repositories.ScanFolderLinked, now); err != nil {
+		if err := s.library.SetScanFolderStatus(ctx, plan.folder.Path, repositories.ScanFolderLinked, now); err != nil {
 			return err
 		}
 		return s.publish(ctx, events...)

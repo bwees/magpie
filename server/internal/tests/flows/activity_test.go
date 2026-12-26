@@ -24,7 +24,7 @@ func TestActivityProjectsPublishedEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	timeline, err := reader.Timeline(context.Background(), title, domain.Page{})
+	timeline, err := reader.Timeline(context.Background(), title, false, domain.Page{})
 	if err != nil {
 		t.Fatal(err)
 	}

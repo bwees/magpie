@@ -13,7 +13,6 @@ import (
 	"magpie/internal/domain"
 	"magpie/internal/events"
 	"magpie/internal/providers"
-	"magpie/internal/repositories"
 	"magpie/internal/utils"
 	"magpie/internal/utils/decision"
 
@@ -405,7 +404,7 @@ func (s *DownloadService) commit(ctx context.Context, out grabOutcome) error {
 			}
 		}
 		if out.added != nil {
-			if err := repositories.InsertDownload(s.db.Conn(ctx), *out.added); err != nil {
+			if err := s.acquisition.InsertDownload(ctx, *out.added); err != nil {
 				return err
 			}
 			if err := s.events.Publish(ctx, grabbedEvent(*out.added)); err != nil {
@@ -441,9 +440,7 @@ func (s *DownloadService) commit(ctx context.Context, out grabOutcome) error {
 // storeRejection reports false for a download that something else dropped first.
 func (s *DownloadService) storeRejection(ctx context.Context, r rejection, now time.Time) (bool, error) {
 	if r.Download != nil {
-		moved, err := repositories.MoveDownload(s.db.Conn(ctx), r.Download.ID, droppable, map[string]any{
-			"state": cmp.Or(r.State, domain.DownloadStateFailed), "removed_at": now, "failure": cmp.Or(r.Failure, string(r.Reason)),
-		})
+		moved, err := s.acquisition.DropDownload(ctx, r.Download.ID, droppable, cmp.Or(r.State, domain.DownloadStateFailed), cmp.Or(r.Failure, string(r.Reason)), now)
 		if err != nil || !moved {
 			return false, err
 		}
@@ -453,7 +450,7 @@ func (s *DownloadService) storeRejection(ctx context.Context, r rejection, now t
 		expires := now.Add(domain.TemporaryBlockFor)
 		entry.ExpiresAt = &expires
 	}
-	_, err := repositories.InsertBlocklistEntry(s.db.Conn(ctx), entry)
+	_, err := s.acquisition.AddToBlocklist(ctx, entry)
 	return err == nil, err
 }
 

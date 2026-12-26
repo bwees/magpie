@@ -5,11 +5,11 @@ import (
 	"errors"
 	"time"
 
+	"magpie/internal/database"
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
 
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
+	"github.com/skudra-go/ant"
 )
 
 const (
@@ -23,31 +23,26 @@ const (
 
 var ErrScanFolderMissing = errors.New("library: no scan folder at that path")
 
-func ScanFolderIn(conn *gorm.DB, path string) (models.ScanFolderRow, error) {
-	var row models.ScanFolderRow
-	err := conn.Where("path = ?", path).Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return models.ScanFolderRow{}, ErrScanFolderMissing
-	}
-	return row, err
+func (r *LibraryRepository) ScanFolder(ctx context.Context, path string) (models.ScanFolderRow, error) {
+	row, err := one(database.Tables(ctx, r.db).ScanFolders.Find(ctx, path))
+	return row, named(err, ErrScanFolderMissing)
 }
 
 func (r *LibraryRepository) ScanFolders(ctx context.Context) ([]models.ScanFolderRow, error) {
-	var rows []models.ScanFolderRow
-	err := r.db.Conn(ctx).Order("path").Find(&rows).Error
-	return rows, err
+	return all(database.Tables(ctx, r.db).ScanFolders.OrderBy(&models.ScanFolders.Path).All(ctx))
 }
 
 // SaveScanFolder inserts the row, or updates its status and title while keeping when it was first found.
-func SaveScanFolder(tx *gorm.DB, row models.ScanFolderRow) error {
-	return tx.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "path"}},
-		DoUpdates: clause.AssignmentColumns([]string{"root_folder_id", "kind", "status", "title_id", "updated_at"}),
-	}).Create(&row).Error
+func (r *LibraryRepository) SaveScanFolder(ctx context.Context, row models.ScanFolderRow) error {
+	return only(database.Tables(ctx, r.db).ScanFolders.Upsert(ctx, &row, ant.OnConflict(&models.ScanFolders.Path).DoUpdate(
+		ant.F(&models.ScanFolders.RootFolderID), ant.F(&models.ScanFolders.Kind), ant.F(&models.ScanFolders.Status),
+		ant.F(&models.ScanFolders.TitleID), ant.F(&models.ScanFolders.UpdatedAt),
+	)))
 }
 
-func SetScanFolderStatus(tx *gorm.DB, path string, status domain.ScanFolderStatus, at time.Time) error {
-	return tx.Model(&models.ScanFolderRow{}).Where("path = ?", path).Updates(map[string]any{"status": status, "updated_at": at}).Error
+func (r *LibraryRepository) SetScanFolderStatus(ctx context.Context, path string, status domain.ScanFolderStatus, at time.Time) error {
+	return only(database.Tables(ctx, r.db).ScanFolders.Where(ant.Eq(&models.ScanFolders.Path, path)).
+		Update(ctx, ant.Set(&models.ScanFolders.Status, status), ant.Set(&models.ScanFolders.UpdatedAt, at)))
 }
 
 // ScanCounts are the scan folders by status.
@@ -55,40 +50,34 @@ type ScanCounts struct {
 	Found, Linked, Ignored int
 }
 
+type scanCount struct {
+	Status domain.ScanFolderStatus
+	Count  int64
+}
+
+var scanCounts = ant.Fields[scanCount]()
+
 func (r *LibraryRepository) ScanCounts(ctx context.Context) (ScanCounts, error) {
-	var rows []struct {
-		Status domain.ScanFolderStatus
-		Count  int
-	}
-	err := r.db.Conn(ctx).Model(&models.ScanFolderRow{}).Select("status, COUNT(*) AS count").Group("status").Scan(&rows).Error
+	rows, err := ant.Project[scanCount](database.Tables(ctx, r.db).ScanFolders.GroupBy(&models.ScanFolders.Status),
+		ant.Into(&scanCounts.Status, &models.ScanFolders.Status),
+		ant.IntoExpr(&scanCounts.Count, ant.Count()),
+	).All(ctx)
 	var counts ScanCounts
 	for _, row := range rows {
-		counts.Found += row.Count
+		counts.Found += int(row.Count)
 		switch row.Status {
 		case ScanFolderLinked:
-			counts.Linked = row.Count
+			counts.Linked = int(row.Count)
 		case ScanFolderIgnored:
-			counts.Ignored = row.Count
+			counts.Ignored = int(row.Count)
 		}
 	}
 	return counts, err
 }
 
-// MediaFilePaths are the paths of every media file, for telling which folders already hold the library's files.
-func (r *LibraryRepository) MediaFilePaths(ctx context.Context) ([]string, error) {
-	var paths []string
-	err := r.db.Conn(ctx).Model(&models.MediaFileRow{}).Pluck("path", &paths).Error
-	return paths, err
-}
-
 // RenameProblems are the reasons a title's files kept their old names after a renumbering, by file.
 func (r *LibraryRepository) RenameProblems(ctx context.Context, title domain.TitleID) (map[domain.MediaFileID]string, error) {
-	var rows []struct {
-		ID            domain.MediaFileID
-		RenameProblem string
-	}
-	err := r.db.Conn(ctx).Model(&models.MediaFileRow{}).Select("id, rename_problem").
-		Where("title_id = ? AND rename_problem <> ''", title).Scan(&rows).Error
+	rows, err := database.Tables(ctx, r.db).MediaFiles.Where(ant.Eq(&models.MediaFiles.TitleID, title), ant.Ne(&models.MediaFiles.RenameProblem, "")).All(ctx)
 	problems := make(map[domain.MediaFileID]string, len(rows))
 	for _, row := range rows {
 		problems[row.ID] = row.RenameProblem
@@ -96,25 +85,19 @@ func (r *LibraryRepository) RenameProblems(ctx context.Context, title domain.Tit
 	return problems, err
 }
 
-func FlagRenameProblem(tx *gorm.DB, id domain.MediaFileID, problem string) error {
-	return tx.Model(&models.MediaFileRow{}).Where("id = ?", id).Update("rename_problem", problem).Error
+func (r *LibraryRepository) FlagRenameProblem(ctx context.Context, id domain.MediaFileID, problem string) error {
+	return only(database.Tables(ctx, r.db).MediaFiles.Where(ant.Eq(&models.MediaFiles.ID, id)).Update(ctx, ant.Set(&models.MediaFiles.RenameProblem, problem)))
 }
 
 // MoveMediaFile records a renamed file's new path and episode numbers and clears any earlier rename problem.
-func MoveMediaFile(tx *gorm.DB, id domain.MediaFileID, path, etag string, episodes []domain.EpisodeRef) error {
-	err := tx.Model(&models.MediaFileRow{}).Where("id = ?", id).
-		Updates(map[string]any{"path": path, "etag": etag, "rename_problem": ""}).Error
+func (r *LibraryRepository) MoveMediaFile(ctx context.Context, id domain.MediaFileID, path, etag string, episodes []domain.EpisodeRef) error {
+	_, err := database.Tables(ctx, r.db).MediaFiles.Where(ant.Eq(&models.MediaFiles.ID, id)).Update(ctx,
+		ant.Set(&models.MediaFiles.Path, path), ant.Set(&models.MediaFiles.ETag, etag), ant.Set(&models.MediaFiles.RenameProblem, ""))
 	if err != nil {
 		return err
 	}
-	if err := tx.Where("media_file_id = ?", id).Delete(&models.MediaFileEpisodeRow{}).Error; err != nil {
+	if _, err := database.Tables(ctx, r.db).MediaFileEpisodes.Where(ant.Eq(&models.MediaFileEpisodes.MediaFileID, id)).Delete(ctx); err != nil {
 		return err
 	}
-	for _, ref := range episodes {
-		row := models.MediaFileEpisodeRow{MediaFileID: id, EpisodeID: ref.Episode, Season: ref.Season, Number: ref.Number}
-		if err := tx.Create(&row).Error; err != nil {
-			return err
-		}
-	}
-	return nil
+	return r.insertFileEpisodes(ctx, id, episodes)
 }

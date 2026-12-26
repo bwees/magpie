@@ -10,8 +10,7 @@ import (
 	"magpie/internal/domain"
 	"magpie/internal/events"
 
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
+	"github.com/skudra-go/ant"
 )
 
 const (
@@ -20,7 +19,7 @@ const (
 	RefSearch    domain.RefKind = "SEARCH"
 )
 
-const transcodeStateSQL = "json_extract(steps, '$.transcode.state')"
+var transcodeRuns = ant.JSONText(&models.PipelineRows.Steps, "transcode", "state").Eq(string(domain.StepRunning))
 
 // ActivityRepository stores Activity's projections.
 type ActivityRepository struct {
@@ -87,29 +86,22 @@ func Convert[R any, T any](rows []R, fn func(R) (T, error)) ([]T, error) {
 	return out, nil
 }
 
-// paged applies a Page to a query ordered newest first on column.
-func paged(q *gorm.DB, column string, p domain.Page) *gorm.DB {
+// paged applies a Page to a query, newest first by at.
+func paged[T any](q *ant.Query[T], at *time.Time, id *string, p domain.Page) *ant.Query[T] {
 	if p.Before != nil {
-		q = q.Where(column+" < ?", p.Before.UTC())
+		q = q.Where(ant.Lt(at, p.Before.UTC()))
 	}
-	return q.Order(clause.OrderBy{Columns: []clause.OrderByColumn{
-		{Column: clause.Column{Name: column}, Desc: true},
-		{Column: clause.Column{Name: "id"}, Desc: true},
-	}}).Limit(p.EffectiveLimit())
+	return q.OrderByDesc(at).ThenByDesc(id).Limit(p.EffectiveLimit())
 }
 
-func (r *ActivityRepository) Timeline(ctx context.Context, title domain.TitleID, p domain.Page) ([]domain.TimelineEntry, error) {
-	return r.TimelineRow(ctx, title, false, p)
-}
-
-// TimelineRow returns a title's entries, newest first; milestonesOnly leaves out the steps between milestones.
-func (r *ActivityRepository) TimelineRow(ctx context.Context, title domain.TitleID, milestonesOnly bool, p domain.Page) ([]domain.TimelineEntry, error) {
-	q := r.db.Conn(ctx).Where("title_id = ?", title)
+// Timeline returns a title's entries, newest first; milestonesOnly leaves out the steps between milestones.
+func (r *ActivityRepository) Timeline(ctx context.Context, title domain.TitleID, milestonesOnly bool, p domain.Page) ([]domain.TimelineEntry, error) {
+	q := database.Tables(ctx, r.db).TimelineEntries.Where(ant.Eq(&models.TimelineEntries.TitleID, string(title)))
 	if milestonesOnly {
-		q = q.Where("(type IN ? OR severity = ?)", MilestoneTypes, domain.SeverityError)
+		q = q.Where(ant.Or(ant.In(&models.TimelineEntries.Type, MilestoneTypes...), ant.Eq(&models.TimelineEntries.Severity, domain.SeverityError)))
 	}
-	var rows []models.TimelineRow
-	if err := paged(q, "at", p).Find(&rows).Error; err != nil {
+	rows, err := all(paged(q, &models.TimelineEntries.At, &models.TimelineEntries.ID, p).All(ctx))
+	if err != nil {
 		return nil, err
 	}
 	return Convert(rows, models.TimelineRow.Entry)
@@ -117,31 +109,36 @@ func (r *ActivityRepository) TimelineRow(ctx context.Context, title domain.Title
 
 // History returns the history rows that match f, newest first, without hidden event types.
 func (r *ActivityRepository) History(ctx context.Context, f events.HistoryFilter, p domain.Page) ([]domain.TimelineEntry, error) {
-	q := r.db.Conn(ctx).Where("type NOT IN ?", hiddenHistoryTypes)
+	q := database.Tables(ctx, r.db).HistoryEntries.Where(ant.NotIn(&models.HistoryEntries.Type, hiddenHistoryTypes...))
 	if least := domain.SeverityAtLeast(f.MinSeverity); least != nil {
-		q = q.Where("severity IN ?", least)
+		q = q.Where(ant.In(&models.HistoryEntries.Severity, least...))
 	}
 	switch f.Category {
 	case "":
 	case events.CategoryNeedsYou:
-		q = q.Where("severity IN ?", domain.SeverityAtLeast(domain.NeedsYouSeverity))
+		q = q.Where(ant.In(&models.HistoryEntries.Severity, domain.SeverityAtLeast(domain.NeedsYouSeverity)...))
 	default:
-		q = q.Where("type IN ?", events.CategoryTypes[f.Category])
+		q = q.Where(ant.In(&models.HistoryEntries.Type, events.CategoryTypes[f.Category]...))
 	}
 	if f.Search != "" {
-		pattern := domain.LikePattern(f.Search)
-		q = q.Where(`(LOWER(title_name) LIKE ? ESCAPE '\' OR LOWER(topic_name) LIKE ? ESCAPE '\')`, pattern, pattern)
+		q = q.Where(ant.Or(ant.IContains(&models.HistoryEntries.TitleName, f.Search), ant.IContains(&models.HistoryEntries.TopicName, f.Search)))
 	}
-	var rows []models.HistoryRow
-	if err := paged(q, "at", p).Find(&rows).Error; err != nil {
+	rows, err := all(paged(q, &models.HistoryEntries.At, &models.HistoryEntries.ID, p).All(ctx))
+	if err != nil {
 		return nil, err
 	}
 	return Convert(rows, models.HistoryRow.Entry)
 }
 
+// pipelineRows returns rows in the order of the seasons and the episodes.
+func (r *ActivityRepository) pipelineRows(ctx context.Context, conditions ...ant.Cond) ([]models.PipelineRow, error) {
+	return all(database.Tables(ctx, r.db).PipelineRows.Where(conditions...).
+		OrderBy(&models.PipelineRows.Season).ThenBy(&models.PipelineRows.Number).ThenBy(&models.PipelineRows.EpisodeID).All(ctx))
+}
+
 func (r *ActivityRepository) Pipeline(ctx context.Context, title domain.TitleID) ([]domain.PipelineRow, error) {
-	var rows []models.PipelineRow
-	if err := r.db.Conn(ctx).Where("title_id = ?", title).Order("season, number, episode_id").Find(&rows).Error; err != nil {
+	rows, err := r.PipelineRows(ctx, title, nil)
+	if err != nil {
 		return nil, err
 	}
 	return Convert(rows, models.PipelineRow.Row)
@@ -153,8 +150,12 @@ func (r *ActivityRepository) PipelineOf(ctx context.Context, titles []domain.Tit
 	if len(titles) == 0 {
 		return byTitle, nil
 	}
-	var rows []models.PipelineRow
-	if err := r.db.Conn(ctx).Where("title_id IN ?", titles).Order("title_id, season, number, episode_id").Find(&rows).Error; err != nil {
+	ids := make([]string, 0, len(titles))
+	for _, title := range titles {
+		ids = append(ids, string(title))
+	}
+	rows, err := r.pipelineRows(ctx, ant.In(&models.PipelineRows.TitleID, ids...))
+	if err != nil {
 		return nil, err
 	}
 	for _, stored := range rows {
@@ -169,11 +170,11 @@ func (r *ActivityRepository) PipelineOf(ctx context.Context, titles []domain.Tit
 
 // ActivePipeline returns rows moving through the main stages or transcoding, most recently changed first.
 func (r *ActivityRepository) ActivePipeline(ctx context.Context, limit int) ([]domain.PipelineRow, error) {
-	var rows []models.PipelineRow
-	err := r.db.Conn(ctx).
-		Where("(failed = ? AND stage IN ?) OR "+transcodeStateSQL+" = ?",
-			false, []domain.PipelineStage{domain.StageSearching, domain.StageDownloading, domain.StageImporting}, domain.StepRunning).
-		Order("updated_at DESC").Limit(limit).Find(&rows).Error
+	moves := ant.And(
+		ant.Eq(&models.PipelineRows.Failed, false),
+		ant.In(&models.PipelineRows.Stage, domain.StageSearching, domain.StageDownloading, domain.StageImporting),
+	)
+	rows, err := all(database.Tables(ctx, r.db).PipelineRows.Where(ant.Or(moves, transcodeRuns)).OrderByDesc(&models.PipelineRows.UpdatedAt).Limit(limit).All(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -182,95 +183,72 @@ func (r *ActivityRepository) ActivePipeline(ctx context.Context, limit int) ([]d
 
 // RecentTitles lists titles by their most recent pipeline change, newest first.
 func (r *ActivityRepository) RecentTitles(ctx context.Context, limit int) ([]domain.TitleID, error) {
-	var titles []domain.TitleID
-	err := r.db.Conn(ctx).Model(&models.PipelineRow{}).Select("title_id").Group("title_id").
-		Order("MAX(updated_at) DESC, MAX(last_event_id) DESC").Limit(limit).Pluck("title_id", &titles).Error
+	newest := database.Tables(ctx, r.db).PipelineRows.GroupBy(&models.PipelineRows.TitleID).
+		Order(ant.Max(&models.PipelineRows.UpdatedAt).Desc(), ant.Max(&models.PipelineRows.LastEventID).Desc()).Limit(limit)
+	rows, err := ant.Project[models.PipelineRow](newest, ant.Into(&models.PipelineRows.TitleID, &models.PipelineRows.TitleID)).All(ctx)
+	titles := make([]domain.TitleID, 0, len(rows))
+	for _, row := range rows {
+		titles = append(titles, domain.TitleID(row.TitleID))
+	}
 	return titles, err
 }
 
-func (r *ActivityRepository) Notifications(ctx context.Context, user domain.UserID, unreadOnly bool, p domain.Page) ([]domain.Notification, error) {
-	q := r.db.Conn(ctx).Where("user_id = ?", user)
-	if unreadOnly {
-		q = q.Where(domain.UnreadCondition)
-	}
-	var rows []models.NotificationRow
-	if err := paged(q, "created_at", p).Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	return Convert(rows, func(n models.NotificationRow) (domain.Notification, error) { return n.Notification(), nil })
-}
-
-func (r *ActivityRepository) UnreadCount(ctx context.Context, user domain.UserID) (int, error) {
-	var count int64
-	err := r.db.Conn(ctx).Model(&models.NotificationRow{}).Where("user_id = ? AND "+domain.UnreadCondition, user).Count(&count).Error
-	return int(count), err
-}
-
-// insertOnce leaves a row that exists as it is, because an import can bring the same history again.
-func insertOnce(tx *gorm.DB, row any) error {
-	return tx.Clauses(clause.OnConflict{DoNothing: true}).Create(row).Error
-}
-
+// AddTimeline leaves an entry that exists as it is, because an import can bring the same history again.
 func (r *ActivityRepository) AddTimeline(ctx context.Context, title domain.TitleID, e domain.TimelineEntry) error {
 	row, err := newTimelineRow(title, e)
 	if err != nil {
 		return err
 	}
-	return insertOnce(r.db.Conn(ctx), &row)
+	return only(database.Tables(ctx, r.db).TimelineEntries.Upsert(ctx, &row, ant.OnConflict(&models.TimelineEntries.ID).DoNothing()))
 }
 
+// AddHistory leaves an entry that exists as it is, because an import can bring the same history again.
 func (r *ActivityRepository) AddHistory(ctx context.Context, e domain.TimelineEntry) error {
 	row, err := newHistoryRow(e)
 	if err != nil {
 		return err
 	}
-	return insertOnce(r.db.Conn(ctx), &row)
+	return only(database.Tables(ctx, r.db).HistoryEntries.Upsert(ctx, &row, ant.OnConflict(&models.HistoryEntries.ID).DoNothing()))
 }
 
 func (r *ActivityRepository) DeleteTimeline(ctx context.Context, title domain.TitleID) error {
-	return r.db.Conn(ctx).Where("title_id = ?", title).Delete(&models.TimelineRow{}).Error
+	return only(database.Tables(ctx, r.db).TimelineEntries.Where(ant.Eq(&models.TimelineEntries.TitleID, string(title))).Delete(ctx))
 }
 
 func (r *ActivityRepository) DeletePipeline(ctx context.Context, title domain.TitleID) error {
-	return r.db.Conn(ctx).Where("title_id = ?", title).Delete(&models.PipelineRow{}).Error
+	return only(database.Tables(ctx, r.db).PipelineRows.Where(ant.Eq(&models.PipelineRows.TitleID, string(title))).Delete(ctx))
 }
 
+// PipelineRows returns the title's rows for these episodes, or all its rows when episodes is nil.
 func (r *ActivityRepository) PipelineRows(ctx context.Context, title domain.TitleID, episodes []string) ([]models.PipelineRow, error) {
-	q := r.db.Conn(ctx).Where("title_id = ?", title)
+	conditions := []ant.Cond{ant.Eq(&models.PipelineRows.TitleID, string(title))}
 	if episodes != nil {
-		q = q.Where("episode_id IN ?", episodes)
+		conditions = append(conditions, ant.In(&models.PipelineRows.EpisodeID, episodes...))
 	}
-	var rows []models.PipelineRow
-	return rows, q.Order("season, number, episode_id").Find(&rows).Error
+	return r.pipelineRows(ctx, conditions...)
 }
 
 func (r *ActivityRepository) PipelineRowsOfFile(ctx context.Context, file domain.MediaFileID) ([]models.PipelineRow, error) {
-	var rows []models.PipelineRow
-	return rows, r.db.Conn(ctx).Where("media_file_id = ?", file).Order("season, number, episode_id").Find(&rows).Error
+	return r.pipelineRows(ctx, ant.Eq(&models.PipelineRows.MediaFileID, string(file)))
 }
 
 func (r *ActivityRepository) PipelineRowsDownloading(ctx context.Context, download domain.DownloadID) ([]models.PipelineRow, error) {
-	var rows []models.PipelineRow
-	return rows, r.db.Conn(ctx).Where("download_id = ?", download).Order("season, number, episode_id").Find(&rows).Error
+	return r.pipelineRows(ctx, ant.Eq(&models.PipelineRows.DownloadID, string(download)))
 }
 
 func (r *ActivityRepository) Renumber(ctx context.Context, title domain.TitleID, move events.EpisodeMove) error {
-	return r.db.Conn(ctx).Model(&models.PipelineRow{}).Where("title_id = ? AND episode_id = ?", title, move.Episode).
-		Updates(map[string]any{"season": move.ToSeason, "number": move.ToNo}).Error
+	return only(database.Tables(ctx, r.db).PipelineRows.
+		Where(ant.Eq(&models.PipelineRows.TitleID, string(title)), ant.Eq(&models.PipelineRows.EpisodeID, string(move.Episode))).
+		Update(ctx, ant.Set(&models.PipelineRows.Season, move.ToSeason), ant.Set(&models.PipelineRows.Number, move.ToNo)))
 }
 
 // UnsettledRows are the rows waiting on a download or on a running transcode job.
 func (r *ActivityRepository) UnsettledRows(ctx context.Context) ([]models.PipelineRow, error) {
-	var rows []models.PipelineRow
-	err := r.db.Conn(ctx).
-		Where("download = ? OR "+transcodeStateSQL+" = ?", domain.DownloadActive, domain.StepRunning).
-		Find(&rows).Error
-	return rows, err
+	return all(database.Tables(ctx, r.db).PipelineRows.Where(ant.Or(ant.Eq(&models.PipelineRows.Download, domain.DownloadActive), transcodeRuns)).All(ctx))
 }
 
-// SavePipelineRow upserts: a movie's episode key is "", which gorm's Save would take for an unset key.
 func (r *ActivityRepository) SavePipelineRow(ctx context.Context, row *models.PipelineRow) error {
-	return r.db.Conn(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(row).Error
+	return only(database.Tables(ctx, r.db).PipelineRows.Upsert(ctx, row, ant.OnConflict(&models.PipelineRows.TitleID).And(ant.F(&models.PipelineRows.EpisodeID))))
 }
 
 func (r *ActivityRepository) Remember(ctx context.Context, kind domain.RefKind, ref string, title domain.TitleID, episodes []domain.EpisodeID) error {
@@ -278,15 +256,14 @@ func (r *ActivityRepository) Remember(ctx context.Context, kind domain.RefKind, 
 	if err != nil {
 		return err
 	}
-	return r.db.Conn(ctx).Clauses(clause.OnConflict{UpdateAll: true}).
-		Create(&models.RefRow{Kind: kind, Ref: ref, TitleID: string(title), EpisodeIDs: encoded}).Error
+	row := &models.RefRow{Kind: kind, Ref: ref, TitleID: string(title), EpisodeIDs: encoded}
+	return only(database.Tables(ctx, r.db).EventRefs.Upsert(ctx, row, ant.OnConflict(&models.EventRefs.Kind).And(ant.F(&models.EventRefs.Ref))))
 }
 
 // Lookup returns what a media file, download or search belongs to.
 func (r *ActivityRepository) Lookup(ctx context.Context, kind domain.RefKind, ref string) (domain.TitleID, []domain.EpisodeID, bool, error) {
-	var row models.RefRow
-	err := r.db.Conn(ctx).Where("kind = ? AND ref = ?", kind, ref).Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	row, err := database.Tables(ctx, r.db).EventRefs.Where(ant.Eq(&models.EventRefs.Kind, kind), ant.Eq(&models.EventRefs.Ref, ref)).First(ctx)
+	if errors.Is(err, ant.ErrNotFound) {
 		return "", nil, false, nil
 	}
 	if err != nil {
@@ -297,18 +274,17 @@ func (r *ActivityRepository) Lookup(ctx context.Context, kind domain.RefKind, re
 }
 
 func (r *ActivityRepository) MarkRemoved(ctx context.Context, title domain.TitleID, at time.Time) error {
-	return insertOnce(r.db.Conn(ctx), &models.RemovedTitleRow{TitleID: string(title), RemovedAt: at.UTC()})
+	row := &models.RemovedTitleRow{TitleID: string(title), RemovedAt: at.UTC()}
+	return only(database.Tables(ctx, r.db).RemovedTitles.Upsert(ctx, row, ant.OnConflict(&models.RemovedTitles.TitleID).DoNothing()))
 }
 
 func (r *ActivityRepository) Removed(ctx context.Context, title domain.TitleID) (bool, error) {
-	var count int64
-	err := r.db.Conn(ctx).Model(&models.RemovedTitleRow{}).Where("title_id = ?", title).Count(&count).Error
-	return count > 0, err
+	return database.Tables(ctx, r.db).RemovedTitles.Where(ant.Eq(&models.RemovedTitles.TitleID, string(title))).Exists(ctx)
 }
 
 // PruneHistory deletes history rows recorded before cutoff.
 func (r *ActivityRepository) PruneHistory(ctx context.Context, cutoff time.Time) error {
 	return r.db.Write(ctx, func(ctx context.Context) error {
-		return r.db.Conn(ctx).Where("at < ?", cutoff.UTC()).Delete(&models.HistoryRow{}).Error
+		return only(database.Tables(ctx, r.db).HistoryEntries.Where(ant.Lt(&models.HistoryEntries.At, cutoff.UTC())).Delete(ctx))
 	})
 }

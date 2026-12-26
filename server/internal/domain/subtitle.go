@@ -1,8 +1,6 @@
 package domain
 
 import (
-	"time"
-
 	"github.com/bwees/gusset/apperr"
 )
 
@@ -31,28 +29,6 @@ const (
 
 func (CoverageStatus) Values() []CoverageStatus {
 	return []CoverageStatus{CoverageSatisfied, CoveragePending, CoverageMissing}
-}
-
-type Subtitle struct {
-	Language Language
-	Forced   bool
-	SDH      bool
-	Source   SubtitleSource
-	Score    *int // percent of max, PROVIDER only
-	Synced   bool
-	Path     string // empty for EMBEDDED
-}
-
-type LanguageCoverage struct {
-	Language Language
-	Forced   bool
-	Status   CoverageStatus
-	Source   *SubtitleSource // set when Status is CoverageSatisfied
-}
-
-type SubtitleQuota struct {
-	Remaining int
-	ResetAt   time.Time
 }
 
 // SubtitleCandidate is one OpenSubtitles search result, with the attributes scoring needs. Tmdb and Imdb identify

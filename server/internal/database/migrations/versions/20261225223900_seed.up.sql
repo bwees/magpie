@@ -1,0 +1,35 @@
+-- The rows that Magpie needs before its first start.
+
+INSERT INTO acquisition_qualities (id, name, source, resolution, modifier) VALUES
+    (0, 'Unknown', 'UNKNOWN', 0, 'NONE'),
+    (1, 'SDTV', 'TV', 480, 'NONE'),
+    (2, 'DVD', 'DVD', 480, 'NONE'),
+    (3, 'WEBDL-1080p', 'WEBDL', 1080, 'NONE'),
+    (4, 'HDTV-720p', 'TV', 720, 'NONE'),
+    (5, 'WEBDL-720p', 'WEBDL', 720, 'NONE'),
+    (6, 'Bluray-720p', 'BLURAY', 720, 'NONE'),
+    (7, 'Bluray-1080p', 'BLURAY', 1080, 'NONE'),
+    (8, 'WEBDL-480p', 'WEBDL', 480, 'NONE'),
+    (9, 'HDTV-1080p', 'TV', 1080, 'NONE'),
+    (10, 'Raw-HD', 'TV', 1080, 'RAWHD'),
+    (12, 'WEBRip-480p', 'WEBRIP', 480, 'NONE'),
+    (14, 'WEBRip-720p', 'WEBRIP', 720, 'NONE'),
+    (15, 'WEBRip-1080p', 'WEBRIP', 1080, 'NONE'),
+    (16, 'HDTV-2160p', 'TV', 2160, 'NONE'),
+    (17, 'WEBRip-2160p', 'WEBRIP', 2160, 'NONE'),
+    (18, 'WEBDL-2160p', 'WEBDL', 2160, 'NONE'),
+    (19, 'Bluray-2160p', 'BLURAY', 2160, 'NONE'),
+    (20, 'Bluray-480p', 'BLURAY', 480, 'NONE'),
+    (21, 'Bluray-576p', 'BLURAY', 576, 'NONE'),
+    (22, 'BR-DISK', 'BLURAY', 1080, 'BRDISK'),
+    (23, 'DVD-R', 'DVD', 480, 'REMUX'),
+    (24, 'WORKPRINT', 'WORKPRINT', 0, 'NONE'),
+    (25, 'CAM', 'CAM', 0, 'NONE'),
+    (26, 'TELESYNC', 'TELESYNC', 0, 'NONE'),
+    (27, 'TELECINE', 'TELECINE', 0, 'NONE'),
+    (28, 'DVDSCR', 'DVD', 480, 'SCREENER'),
+    (29, 'REGIONAL', 'DVD', 480, 'REGIONAL'),
+    (30, 'Remux-1080p', 'BLURAY', 1080, 'REMUX'),
+    (31, 'Remux-2160p', 'BLURAY', 2160, 'REMUX');
+
+INSERT INTO catalog_languages (position, language, forced, hearing_impaired) VALUES (0, 'en', FALSE, FALSE);

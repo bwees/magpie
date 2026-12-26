@@ -195,7 +195,13 @@ func (f searchFixture) cutoffMet() []events.CutoffMet { return f.app.Events[even
 
 func (f searchFixture) cutoffStatus(t *testing.T, file domain.MediaFileID) (domain.CutoffStatus, error) {
 	t.Helper()
-	return f.repo.CutoffStatus(context.Background(), file)
+	score, err := f.repo.FileScore(t.Context(), file)
+	if err != nil {
+		return domain.CutoffStatus{}, err
+	}
+	statuses, err := f.repo.CutoffStatuses(t.Context(), score.Title)
+	at := slices.IndexFunc(statuses, func(s domain.CutoffStatus) bool { return s.File == file })
+	return statuses[at], err
 }
 
 func (f searchFixture) sweptTitles(t *testing.T) []domain.TitleID {

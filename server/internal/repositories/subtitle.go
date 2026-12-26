@@ -3,6 +3,7 @@ package repositories
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -11,9 +12,12 @@ import (
 	"magpie/internal/domain"
 	"magpie/internal/events"
 
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
+	"github.com/bwees/gusset/apperr"
+	"github.com/skudra-go/ant"
 )
+
+// openSubtitlesSessionID is the ID of the only row of its table.
+const openSubtitlesSessionID = 1
 
 // FileState is everything Subtitles stores about one media file.
 type FileState struct {
@@ -32,151 +36,101 @@ func NewSubtitleRepository(d *database.DB) *SubtitleRepository {
 	return &SubtitleRepository{db: d}
 }
 
-const (
-	subtitleOrder = "language, forced, sdh, added_at, id"
-	wantedOrder   = "position, forced"
-	fileOrder     = "media_file_id"
-)
-
-func (r *SubtitleRepository) ForFile(ctx context.Context, file domain.MediaFileID) ([]domain.Subtitle, error) {
-	rows, err := subtitlesOf(r.db.Conn(ctx), file)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]domain.Subtitle, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, row.Api())
-	}
-	return out, nil
-}
-
-func (r *SubtitleRepository) Coverage(ctx context.Context, file domain.MediaFileID) ([]domain.LanguageCoverage, error) {
-	rows, err := WantedOf(r.db.Conn(ctx), file)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]domain.LanguageCoverage, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, domain.LanguageCoverage{Language: row.Language, Forced: row.Forced, Status: row.Status.Coverage(), Source: row.Source})
-	}
-	return out, nil
-}
-
-func (r *SubtitleRepository) Quota(ctx context.Context) (domain.SubtitleQuota, error) {
-	s, err := Session(r.db.Conn(ctx))
-	if err != nil {
-		return domain.SubtitleQuota{}, err
-	}
-	q := domain.SubtitleQuota{}
-	if s.DownloadsRemaining != nil {
-		q.Remaining = *s.DownloadsRemaining
-	}
-	if s.ResetAt != nil {
-		q.ResetAt = s.ResetAt.UTC()
-	}
-	return q, nil
-}
-
 func (r *SubtitleRepository) State(ctx context.Context, file domain.MediaFileID) (FileState, bool, error) {
-	return LoadState(r.db.Conn(ctx), file)
-}
-
-func LoadState(conn *gorm.DB, file domain.MediaFileID) (FileState, bool, error) {
-	var files []models.FileRow
-	if err := conn.Where("media_file_id = ?", file).Limit(1).Find(&files).Error; err != nil || len(files) == 0 {
-		return FileState{}, false, err
+	tables := database.Tables(ctx, r.db)
+	row, err := one(tables.SubtitleFiles.Find(ctx, file))
+	if errors.Is(err, apperr.ErrNotFound) {
+		return FileState{}, false, nil
 	}
-	subs, err := subtitlesOf(conn, file)
 	if err != nil {
 		return FileState{}, false, err
 	}
-	wanted, err := WantedOf(conn, file)
+	subs, err := r.ofFile(ctx, file)
 	if err != nil {
 		return FileState{}, false, err
 	}
-	var blocks []models.BlockRow
-	if err := conn.Where("media_file_id = ?", file).Find(&blocks).Error; err != nil {
+	wanted, err := r.Wanted(ctx, file)
+	if err != nil {
+		return FileState{}, false, err
+	}
+	blocks, err := tables.SubtitleBlocks.Where(ant.Eq(&models.SubtitleBlocks.MediaFileID, file)).All(ctx)
+	if err != nil {
 		return FileState{}, false, err
 	}
 	blocked := map[int64]bool{}
 	for _, b := range blocks {
 		blocked[b.ProviderFileID] = true
 	}
-	return FileState{File: files[0], Subtitles: subs, Wanted: wanted, Blocked: blocked}, true, nil
+	return FileState{File: row, Subtitles: subs, Wanted: wanted, Blocked: blocked}, true, nil
 }
 
-func subtitlesOf(conn *gorm.DB, file domain.MediaFileID) ([]models.SubtitleRow, error) {
-	rows := []models.SubtitleRow{}
-	err := conn.Where("media_file_id = ?", file).Order(subtitleOrder).Find(&rows).Error
-	return rows, err
+func (r *SubtitleRepository) ofFile(ctx context.Context, file domain.MediaFileID) ([]models.SubtitleRow, error) {
+	return all(database.Tables(ctx, r.db).Subtitles.Where(ant.Eq(&models.Subtitles.MediaFileID, file)).
+		OrderBy(&models.Subtitles.Language).ThenBy(&models.Subtitles.Forced).ThenBy(&models.Subtitles.SDH).
+		ThenBy(&models.Subtitles.AddedAt).ThenBy(&models.Subtitles.ID).All(ctx))
 }
 
-func WantedOf(conn *gorm.DB, file domain.MediaFileID) ([]models.WantedRow, error) {
-	rows := []models.WantedRow{}
-	err := conn.Where("media_file_id = ?", file).Order(wantedOrder).Find(&rows).Error
-	return rows, err
+// Wanted lists the wanted tracks of a file, in the order of the languages.
+func (r *SubtitleRepository) Wanted(ctx context.Context, file domain.MediaFileID) ([]models.WantedRow, error) {
+	return all(database.Tables(ctx, r.db).WantedTracks.Where(ant.Eq(&models.WantedTracks.MediaFileID, file)).
+		OrderBy(&models.WantedTracks.Position).ThenBy(&models.WantedTracks.Forced).All(ctx))
 }
 
-func Subtitle(conn *gorm.DB, id domain.SubtitleID) (models.SubtitleRow, error) {
-	var rows []models.SubtitleRow
-	if err := conn.Where("id = ?", id).Limit(1).Find(&rows).Error; err != nil {
-		return models.SubtitleRow{}, err
+func (r *SubtitleRepository) Subtitle(ctx context.Context, id domain.SubtitleID) (models.SubtitleRow, error) {
+	row, err := one(database.Tables(ctx, r.db).Subtitles.Find(ctx, id))
+	if errors.Is(err, apperr.ErrNotFound) {
+		return row, domain.ErrSubtitleNotFound
 	}
-	if len(rows) == 0 {
-		return models.SubtitleRow{}, domain.ErrSubtitleNotFound
+	return row, err
+}
+
+// Session is what OpenSubtitles last said about the login and the quota. It is empty before the first login.
+func (r *SubtitleRepository) Session(ctx context.Context) (models.SubtitleSessionRow, error) {
+	row, err := one(database.Tables(ctx, r.db).SubtitleSessions.Find(ctx, openSubtitlesSessionID))
+	if errors.Is(err, apperr.ErrNotFound) {
+		return row, nil
 	}
-	return rows[0], nil
+	return row, err
 }
 
-func Session(conn *gorm.DB) (models.SubtitleSessionRow, error) {
-	var rows []models.SubtitleSessionRow
-	if err := conn.Where("id = ?", sessionID).Limit(1).Find(&rows).Error; err != nil || len(rows) == 0 {
-		return models.SubtitleSessionRow{ID: sessionID}, err
-	}
-	return rows[0], nil
+func (r *SubtitleRepository) SaveSession(ctx context.Context, s models.SubtitleSessionRow) error {
+	s.ID = openSubtitlesSessionID
+	return only(database.Tables(ctx, r.db).SubtitleSessions.Upsert(ctx, &s, ant.OnConflict(&models.SubtitleSessions.ID)))
 }
 
-func SubtitleSaveSession(tx *gorm.DB, s models.SubtitleSessionRow) error {
-	s.ID = sessionID
-	return tx.Save(&s).Error
+func (r *SubtitleRepository) InsertFile(ctx context.Context, f models.FileRow) error {
+	return database.Tables(ctx, r.db).SubtitleFiles.Insert(ctx, &f)
 }
 
-func InsertFile(tx *gorm.DB, f models.FileRow) error {
-	if f.EpisodeIDs == nil {
-		f.EpisodeIDs = []domain.EpisodeID{}
-	}
-	return tx.Create(&f).Error
+func (r *SubtitleRepository) SetSettled(ctx context.Context, file domain.MediaFileID, settled bool) error {
+	return r.updateFile(ctx, file, ant.Set(&models.SubtitleFiles.Settled, settled))
 }
 
-func SaveFile(tx *gorm.DB, f models.FileRow) error {
-	return tx.Save(&f).Error
+func (r *SubtitleRepository) SetFileEpisodes(ctx context.Context, file domain.MediaFileID, episodes []domain.EpisodeID) error {
+	return r.updateFile(ctx, file, ant.Set(&models.SubtitleFiles.EpisodeIDs, ant.JSON[[]domain.EpisodeID]{V: episodes}))
 }
 
-func SaveSubtitle(tx *gorm.DB, s models.SubtitleRow) error {
-	return tx.Save(&s).Error
+func (r *SubtitleRepository) updateFile(ctx context.Context, file domain.MediaFileID, change ant.Assignment) error {
+	return only(database.Tables(ctx, r.db).SubtitleFiles.Where(ant.Eq(&models.SubtitleFiles.MediaFileID, file)).Update(ctx, change))
 }
 
-func DeleteSubtitles(tx *gorm.DB, ids []domain.SubtitleID) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	return tx.Where("id IN ?", ids).Delete(&models.SubtitleRow{}).Error
+func (r *SubtitleRepository) InsertSubtitles(ctx context.Context, subs ...models.SubtitleRow) error {
+	return only(database.Tables(ctx, r.db).Subtitles.InsertMany(ctx, ant.Pointers(subs)))
 }
 
-// SaveWanted upserts: gorm's Save would insert a row whose Forced key is false, the zero value.
-func SaveWanted(tx *gorm.DB, rows []models.WantedRow) error {
+func (r *SubtitleRepository) DeleteSubtitles(ctx context.Context, ids ...domain.SubtitleID) error {
+	return only(database.Tables(ctx, r.db).Subtitles.Where(ant.In(&models.Subtitles.ID, ids...)).Delete(ctx))
+}
+
+func (r *SubtitleRepository) SaveWanted(ctx context.Context, rows ...models.WantedRow) error {
+	track := ant.OnConflict(&models.WantedTracks.MediaFileID).And(ant.F(&models.WantedTracks.Language)).And(ant.F(&models.WantedTracks.Forced))
+	return only(database.Tables(ctx, r.db).WantedTracks.InsertMany(ctx, ant.Pointers(rows), ant.WithConflict(track)))
+}
+
+func (r *SubtitleRepository) DeleteWanted(ctx context.Context, rows []models.WantedRow) error {
 	for _, row := range rows {
-		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func DeleteWanted(tx *gorm.DB, rows []models.WantedRow) error {
-	for _, row := range rows {
-		err := tx.Where("media_file_id = ? AND language = ? AND forced = ?", row.MediaFileID, row.Language, row.Forced).
-			Delete(&models.WantedRow{}).Error
+		_, err := database.Tables(ctx, r.db).WantedTracks.Where(ant.Eq(&models.WantedTracks.MediaFileID, row.MediaFileID),
+			ant.Eq(&models.WantedTracks.Language, row.Language), ant.Eq(&models.WantedTracks.Forced, row.Forced)).Delete(ctx)
 		if err != nil {
 			return err
 		}
@@ -184,14 +138,16 @@ func DeleteWanted(tx *gorm.DB, rows []models.WantedRow) error {
 	return nil
 }
 
-func Block(tx *gorm.DB, file domain.MediaFileID, providerFileID int64) error {
-	return tx.Clauses(clause.OnConflict{DoNothing: true}).
-		Create(&models.BlockRow{MediaFileID: file, ProviderFileID: providerFileID}).Error
+// Block stops searches from picking the provider's file for this media file.
+func (r *SubtitleRepository) Block(ctx context.Context, file domain.MediaFileID, providerFileID int64) error {
+	row := models.BlockRow{MediaFileID: file, ProviderFileID: providerFileID}
+	return only(database.Tables(ctx, r.db).SubtitleBlocks.
+		Upsert(ctx, &row, ant.OnConflict(&models.SubtitleBlocks.MediaFileID).And(ant.F(&models.SubtitleBlocks.ProviderFileID)).DoNothing()))
 }
 
 // DeleteFile drops everything stored for a file and returns its sidecar paths.
-func DeleteFile(tx *gorm.DB, file domain.MediaFileID) ([]string, error) {
-	subs, err := subtitlesOf(tx, file)
+func (r *SubtitleRepository) DeleteFile(ctx context.Context, file domain.MediaFileID) ([]string, error) {
+	subs, err := r.ofFile(ctx, file)
 	if err != nil {
 		return nil, err
 	}
@@ -201,27 +157,26 @@ func DeleteFile(tx *gorm.DB, file domain.MediaFileID) ([]string, error) {
 			paths = append(paths, s.Path)
 		}
 	}
-	for _, model := range []any{&models.SubtitleRow{}, &models.WantedRow{}, &models.BlockRow{}, &models.FileRow{}} {
-		if err := tx.Where("media_file_id = ?", file).Delete(model).Error; err != nil {
+	tables := database.Tables(ctx, r.db)
+	for _, remove := range []func(context.Context) (int64, error){
+		tables.Subtitles.Where(ant.Eq(&models.Subtitles.MediaFileID, file)).Delete,
+		tables.WantedTracks.Where(ant.Eq(&models.WantedTracks.MediaFileID, file)).Delete,
+		tables.SubtitleBlocks.Where(ant.Eq(&models.SubtitleBlocks.MediaFileID, file)).Delete,
+		tables.SubtitleFiles.Where(ant.Eq(&models.SubtitleFiles.MediaFileID, file)).Delete,
+	} {
+		if _, err := remove(ctx); err != nil {
 			return nil, err
 		}
 	}
 	return paths, nil
 }
 
-func SetFileEpisodes(tx *gorm.DB, file domain.MediaFileID, episodes []domain.EpisodeID) error {
-	if episodes == nil {
-		episodes = []domain.EpisodeID{}
-	}
-	return tx.Model(&models.FileRow{MediaFileID: file}).Select("EpisodeIDs").Updates(models.FileRow{EpisodeIDs: episodes}).Error
-}
-
 // MoveSidecars repoints a file's subtitles from each old path to its new one. Paths the file doesn't use
 // are skipped.
-func MoveSidecars(tx *gorm.DB, file domain.MediaFileID, moves []events.SidecarMove) error {
+func (r *SubtitleRepository) MoveSidecars(ctx context.Context, file domain.MediaFileID, moves []events.SidecarMove) error {
 	for _, m := range moves {
-		err := tx.Model(&models.SubtitleRow{}).Where("media_file_id = ? AND path = ?", file, m.OldPath).
-			Update("path", m.NewPath).Error
+		_, err := database.Tables(ctx, r.db).Subtitles.Where(ant.Eq(&models.Subtitles.MediaFileID, file), ant.Eq(&models.Subtitles.Path, m.OldPath)).
+			Update(ctx, ant.Set(&models.Subtitles.Path, m.NewPath))
 		if err != nil {
 			return err
 		}
@@ -230,46 +185,41 @@ func MoveSidecars(tx *gorm.DB, file domain.MediaFileID, moves []events.SidecarMo
 }
 
 // PathInUse reports whether any stored subtitle still points at path.
-func PathInUse(conn *gorm.DB, path string) (bool, error) {
-	var count int64
-	err := conn.Model(&models.SubtitleRow{}).Where("path = ?", path).Count(&count).Error
-	return count > 0, err
+func (r *SubtitleRepository) PathInUse(ctx context.Context, path string) (bool, error) {
+	return database.Tables(ctx, r.db).Subtitles.Where(ant.Eq(&models.Subtitles.Path, path)).Exists(ctx)
 }
 
 // FilesAfter lists files in ID order after a cursor, optionally of one title.
-func FilesAfter(conn *gorm.DB, title *domain.TitleID, after domain.MediaFileID, limit int) ([]models.FileRow, error) {
-	q := conn.Where("media_file_id > ?", after)
+func (r *SubtitleRepository) FilesAfter(ctx context.Context, title *domain.TitleID, after domain.MediaFileID, limit int) ([]models.FileRow, error) {
+	q := database.Tables(ctx, r.db).SubtitleFiles.Where(ant.Gt(&models.SubtitleFiles.MediaFileID, after))
 	if title != nil {
-		q = q.Where("title_id = ?", *title)
+		q = q.Where(ant.Eq(&models.SubtitleFiles.TitleID, *title))
 	}
-	var rows []models.FileRow
-	err := q.Order(fileOrder).Limit(limit).Find(&rows).Error
-	return rows, err
+	return all(q.OrderBy(&models.SubtitleFiles.MediaFileID).Limit(limit).All(ctx))
 }
 
 // DueFiles lists files with a wanted track to search again: missing or pending, due, not waiting on quota.
-func DueFiles(conn *gorm.DB, now time.Time) ([]domain.MediaFileID, error) {
-	var ids []domain.MediaFileID
-	err := conn.Model(&models.WantedRow{}).
-		Where("status IN ? AND candidate IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= ?)",
-			[]domain.WantedStatus{domain.WantedStatusPending, domain.WantedStatusMissing}, now).
-		Distinct().Order(fileOrder).Pluck("media_file_id", &ids).Error
-	return ids, err
+func (r *SubtitleRepository) DueFiles(ctx context.Context, now time.Time) ([]domain.MediaFileID, error) {
+	due := database.Tables(ctx, r.db).WantedTracks.Where(
+		ant.In(&models.WantedTracks.Status, domain.WantedStatusPending, domain.WantedStatusMissing),
+		ant.IsNull(&models.WantedTracks.Candidate),
+		ant.Or(ant.IsNull(&models.WantedTracks.NextAttemptAt), ant.Lte(&models.WantedTracks.NextAttemptAt, &now)),
+	)
+	return ant.Pluck(ctx, due.Distinct().OrderBy(&models.WantedTracks.MediaFileID), &models.WantedTracks.MediaFileID)
 }
 
 // WaitingDownloads lists accepted candidates whose quota wait is over, in quota order.
-func WaitingDownloads(conn *gorm.DB, now time.Time) ([]models.WantedRow, error) {
-	var rows []models.WantedRow
-	if err := conn.Where("candidate IS NOT NULL AND next_attempt_at <= ?", now).Order("created_at").Find(&rows).Error; err != nil {
-		return nil, err
-	}
+func (r *SubtitleRepository) WaitingDownloads(ctx context.Context, now time.Time) ([]models.WantedRow, error) {
+	rows, err := all(database.Tables(ctx, r.db).WantedTracks.
+		Where(ant.IsNotNull(&models.WantedTracks.Candidate), ant.Lte(&models.WantedTracks.NextAttemptAt, &now)).
+		OrderBy(&models.WantedTracks.CreatedAt).All(ctx))
 	slices.SortStableFunc(rows, func(a, b models.WantedRow) int { return cmp.Compare(a.Priority.Rank(), b.Priority.Rank()) })
-	return rows, nil
+	return rows, err
 }
 
 // Upgradable lists provider subtitles still inside their upgrade window.
-func Upgradable(conn *gorm.DB, now time.Time) ([]models.SubtitleRow, error) {
-	var rows []models.SubtitleRow
-	err := conn.Where("source = ? AND upgrade_until > ?", domain.SourceProvider, now).Order("added_at, id").Find(&rows).Error
-	return rows, err
+func (r *SubtitleRepository) Upgradable(ctx context.Context, now time.Time) ([]models.SubtitleRow, error) {
+	return all(database.Tables(ctx, r.db).Subtitles.
+		Where(ant.Eq(&models.Subtitles.Source, domain.SourceProvider), ant.Gt(&models.Subtitles.UpgradeUntil, &now)).
+		OrderBy(&models.Subtitles.AddedAt).ThenBy(&models.Subtitles.ID).All(ctx))
 }

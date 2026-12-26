@@ -3,10 +3,13 @@ package database
 import (
 	"context"
 	"errors"
+	"magpie/internal/database/models"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/skudra-go/ant"
 )
 
 var backupDay = time.Date(2026, 10, 11, 3, 0, 0, 0, time.UTC)
@@ -93,7 +96,7 @@ func TestStagedRestoreReplacesTheDatabase(t *testing.T) {
 	setKey := func(key string) {
 		t.Helper()
 		if err := d.Write(ctx, func(ctx context.Context) error {
-			return d.Conn(ctx).Exec("INSERT INTO platform_settings (key, value, updated_at) VALUES (?, '1', CURRENT_TIMESTAMP)", key).Error
+			return insertSetting(ctx, d, key)
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -116,8 +119,8 @@ func TestStagedRestoreReplacesTheDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored := td.open(t)
-	var keys []string
-	if err := restored.Conn(ctx).Table("platform_settings").Order("key").Pluck("key", &keys).Error; err != nil {
+	keys, err := ant.Pluck(ctx, Tables(ctx, restored).Settings.OrderBy(&models.Settings.Key), &models.Settings.Key)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if len(keys) != 1 || keys[0] != "platform.before" {

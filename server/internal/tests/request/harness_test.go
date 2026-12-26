@@ -20,6 +20,8 @@ import (
 	"magpie/internal/repositories"
 	"magpie/internal/seeds"
 	"magpie/internal/services"
+
+	"github.com/skudra-go/ant"
 )
 
 const (
@@ -208,10 +210,10 @@ func (h *harness) request(id domain.RequestID) domain.Request {
 	return r
 }
 
-func (h *harness) items(id domain.RequestID) []models.ItemRow {
+func (h *harness) items(id domain.RequestID) []*models.ItemRow {
 	h.t.Helper()
-	var rows []models.ItemRow
-	if err := h.db.Conn(context.Background()).Where("request_id = ?", id).Find(&rows).Error; err != nil {
+	rows, err := database.Tables(context.Background(), h.db).RequestItems.Where(ant.Eq(&models.RequestItems.RequestID, id)).All(context.Background())
+	if err != nil {
 		h.t.Fatal(err)
 	}
 	return rows

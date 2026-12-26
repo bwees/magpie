@@ -213,7 +213,7 @@ func (s *SubtitleService) retryLater(ctx context.Context, file domain.MediaFileI
 	return s.db.Write(ctx, func(ctx context.Context) error {
 		for _, row := range rows {
 			row.NextAttemptAt = &until
-			if err := repositories.SaveWanted(s.db.Conn(ctx), []models.WantedRow{row}); err != nil {
+			if err := s.subtitles.SaveWanted(ctx, row); err != nil {
 				return err
 			}
 		}
@@ -266,7 +266,7 @@ func (s *SubtitleService) markMissing(ctx context.Context, t target, row models.
 		reason := missingReason(cfg, row, t.Title.OriginalLanguage)
 		wasMissing := row.Status == domain.WantedStatusMissing
 		row.Status, row.Reason, row.NextAttemptAt, row.Source, row.Candidate = domain.WantedStatusMissing, reason, &next, nil, nil
-		if err := repositories.SaveWanted(s.db.Conn(ctx), []models.WantedRow{row}); err != nil {
+		if err := s.subtitles.SaveWanted(ctx, row); err != nil {
 			return err
 		}
 		if wasMissing {
@@ -293,7 +293,7 @@ func (s *SubtitleService) fetchAndStore(ctx context.Context, t target, row model
 // waitForQuota keeps the accepted candidate on the row and books the waiting downloads for the reset.
 func (s *SubtitleService) waitForQuota(ctx context.Context, row models.WantedRow, pick domain.PendingDownload, priority domain.WantedPriority, until time.Time) error {
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		current, err := repositories.WantedOf(s.db.Conn(ctx), row.MediaFileID)
+		current, err := s.subtitles.Wanted(ctx, row.MediaFileID)
 		if err != nil {
 			return err
 		}
@@ -308,7 +308,7 @@ func (s *SubtitleService) waitForQuota(ctx context.Context, row models.WantedRow
 			if r.Status != domain.WantedStatusSatisfied {
 				r.Status = domain.WantedStatusPending
 			}
-			if err := repositories.SaveWanted(s.db.Conn(ctx), []models.WantedRow{r}); err != nil {
+			if err := s.subtitles.SaveWanted(ctx, r); err != nil {
 				return err
 			}
 		}
@@ -354,7 +354,7 @@ func (s *SubtitleService) storeDownload(ctx context.Context, t target, track dom
 		return err
 	}
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		st, known, err := repositories.LoadState(s.db.Conn(ctx), t.File.ID)
+		st, known, err := s.subtitles.State(ctx, t.File.ID)
 		if err != nil || !known {
 			return err
 		}
@@ -398,10 +398,10 @@ func (s *SubtitleService) keep(ctx context.Context, st repositories.FileState, s
 			stalePaths = append(stalePaths, old.Path)
 		}
 	}
-	if err := repositories.DeleteSubtitles(s.db.Conn(ctx), replaced); err != nil {
+	if err := s.subtitles.DeleteSubtitles(ctx, replaced...); err != nil {
 		return err
 	}
-	if err := repositories.SaveSubtitle(s.db.Conn(ctx), sub); err != nil {
+	if err := s.subtitles.InsertSubtitles(ctx, sub); err != nil {
 		return err
 	}
 	if err := s.markSatisfied(ctx, st.Wanted, track, sub.Source); err != nil {
@@ -411,7 +411,7 @@ func (s *SubtitleService) keep(ctx context.Context, st repositories.FileState, s
 		return err
 	}
 	for _, stale := range stalePaths {
-		used, err := repositories.PathInUse(s.db.Conn(ctx), stale)
+		used, err := s.subtitles.PathInUse(ctx, stale)
 		if err != nil {
 			return err
 		}
@@ -423,7 +423,7 @@ func (s *SubtitleService) keep(ctx context.Context, st repositories.FileState, s
 		}
 	}
 	return s.settle(ctx, sub.MediaFileID, events.SubtitleAdded{
-		MediaFile: sub.MediaFileID, Title: st.File.TitleID, Episodes: append([]domain.EpisodeID{}, st.File.EpisodeIDs...),
+		MediaFile: sub.MediaFileID, Title: st.File.TitleID, Episodes: append([]domain.EpisodeID{}, st.File.EpisodeIDs.V...),
 		Language: sub.Language, Forced: sub.Forced, SDH: sub.SDH,
 		Source: sub.Source, Synced: sub.Synced, Replaces: replaces,
 	})
@@ -434,7 +434,7 @@ func (s *SubtitleService) markSatisfied(ctx context.Context, rows []models.Wante
 	for _, row := range rows {
 		if row.Language == track.Language && row.Forced == track.Forced {
 			row.Satisfy(source)
-			return repositories.SaveWanted(s.db.Conn(ctx), []models.WantedRow{row})
+			return s.subtitles.SaveWanted(ctx, row)
 		}
 	}
 	return nil
@@ -443,7 +443,7 @@ func (s *SubtitleService) markSatisfied(ctx context.Context, rows []models.Wante
 // download spends one download of the daily quota. Without quota it returns a *quotaWaitError and makes
 // no call.
 func (s *SubtitleService) download(ctx context.Context, fileID int64) ([]byte, error) {
-	sess, err := repositories.Session(s.db.Conn(ctx))
+	sess, err := s.subtitles.Session(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -481,19 +481,19 @@ func (s *SubtitleService) recordQuota(ctx context.Context, remaining int, resetA
 
 func (s *SubtitleService) updateSession(ctx context.Context, change func(*models.SubtitleSessionRow)) error {
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		sess, err := repositories.Session(s.db.Conn(ctx))
+		sess, err := s.subtitles.Session(ctx)
 		if err != nil {
 			return err
 		}
 		change(&sess)
-		return repositories.SubtitleSaveSession(s.db.Conn(ctx), sess)
+		return s.subtitles.SaveSession(ctx, sess)
 	})
 }
 
 // withLogin runs an OpenSubtitles call. On ErrAuth it logs in once and retries; a second rejection pauses
 // every call for authPause and is shown on the quota badge.
 func (s *SubtitleService) withLogin(ctx context.Context, call func() error) error {
-	sess, err := repositories.Session(s.db.Conn(ctx))
+	sess, err := s.subtitles.Session(ctx)
 	if err != nil {
 		return err
 	}

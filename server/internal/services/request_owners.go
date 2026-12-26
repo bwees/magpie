@@ -91,7 +91,7 @@ func (s *RequestService) RemoveFromLibrary(ctx context.Context, user domain.User
 				return err
 			}
 		}
-		left, err := s.requests.OwnersRow(ctx, title)
+		left, err := s.requests.Owners(ctx, title)
 		if err != nil {
 			return err
 		}
@@ -109,7 +109,7 @@ func (s *RequestService) MyLibrary(ctx context.Context, user domain.UserID) ([]d
 
 // TitleOwners returns the users who have the Title in their library, with their names.
 func (s *RequestService) TitleOwners(ctx context.Context, title domain.TitleID) ([]Owner, error) {
-	ids, err := s.requests.OwnersRow(ctx, title)
+	ids, err := s.requests.Owners(ctx, title)
 	if err != nil {
 		return nil, err
 	}
@@ -135,7 +135,7 @@ func (s *RequestService) TagTitle(ctx context.Context, job TagTitle) error {
 	if err != nil {
 		return err
 	}
-	owners, err := s.requests.OwnersRow(ctx, id)
+	owners, err := s.requests.Owners(ctx, id)
 	if err != nil {
 		return err
 	}

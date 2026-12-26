@@ -9,7 +9,7 @@ import (
 
 	"magpie/internal/apptest"
 	"magpie/internal/clients/fakes"
-	"magpie/internal/database/models"
+	"magpie/internal/database"
 	"magpie/internal/domain"
 	"magpie/internal/repositories"
 	"magpie/internal/services"
@@ -30,8 +30,9 @@ func newQualityApp(t *testing.T, constructors ...any) *apptest.App {
 		fakes.NewTMDB, services.NewQualityImportService, services.NewQualityService, func() *rescorer { return &rescorer{} },
 	)...)
 	err := a.DB().Write(context.Background(), func(ctx context.Context) error {
+		_, err := database.Tables(ctx, a.DB()).Profiles.AllRows().Delete(ctx)
 		return errors.Join(
-			a.DB().Conn(ctx).Where("1 = 1").Delete(&models.ProfileRow{}).Error,
+			err,
 			repositories.DefaultProfileKey.Set(ctx, a.Get[*settings.Store](), ""),
 			repositories.PresetsSeededKey.Set(ctx, a.Get[*settings.Store](), false),
 		)
@@ -272,7 +273,8 @@ func TestCustomFormatValidation(t *testing.T) {
 
 func TestBlockTermScoresMinus10000InEveryProfile(t *testing.T) {
 	ctx := context.Background()
-	s := newQualityService(t)
+	a := newQualityApp(t)
+	s := a.Get[*services.QualityService]()
 	if err := s.OnStart(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +285,7 @@ func TestBlockTermScoresMinus10000InEveryProfile(t *testing.T) {
 	}
 	profiles, _ := s.Profiles(ctx)
 	for _, summary := range profiles {
-		sp, err := s.ScoringProfile(ctx, summary.ID)
+		sp, err := a.Get[*repositories.QualityRepository]().ScoringProfile(ctx, summary.ID)
 		if err != nil {
 			t.Fatal(err)
 		}

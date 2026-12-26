@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 
+	"magpie/internal/database"
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
 
-	"gorm.io/gorm"
+	"github.com/bwees/gusset/apperr"
+	"github.com/skudra-go/ant"
 )
-
-const withCommentCount = "issues.*, " +
-	"(SELECT COUNT(*) FROM issue_comments c WHERE c.issue_id = issues.id) AS comments"
 
 // OpenIssueStatuses are the statuses an issue still needs someone in.
 var OpenIssueStatuses = []string{domain.IssueStatusOpen, domain.IssueStatusActionPending}
@@ -23,29 +22,17 @@ type IssueFilter struct {
 	Title    *domain.TitleID
 }
 
-func (f IssueFilter) apply(query *gorm.DB) *gorm.DB {
+func (f IssueFilter) conditions() (conditions []ant.Cond) {
 	if len(f.Statuses) > 0 {
-		query = query.Where("status IN ?", f.Statuses)
+		conditions = append(conditions, ant.In(&models.Issues.Status, f.Statuses...))
 	}
 	if f.User != nil {
-		query = query.Where("user_id = ?", *f.User)
+		conditions = append(conditions, ant.Eq(&models.Issues.UserID, *f.User))
 	}
 	if f.Title != nil {
-		query = query.Where("title_id = ?", *f.Title)
+		conditions = append(conditions, ant.Eq(&models.Issues.TitleID, *f.Title))
 	}
-	return query
-}
-
-func (r *RequestRepository) OpenIssues(ctx context.Context, title *domain.TitleID) ([]domain.Issue, error) {
-	rows, err := r.Issues(ctx, IssueFilter{Statuses: OpenIssueStatuses, Title: title})
-	if err != nil {
-		return nil, err
-	}
-	issues := make([]domain.Issue, 0, len(rows))
-	for _, row := range rows {
-		issues = append(issues, row.ToAPI())
-	}
-	return issues, nil
+	return conditions
 }
 
 func (r *RequestRepository) Issue(ctx context.Context, id domain.IssueID) (domain.Issue, error) {
@@ -56,37 +43,39 @@ func (r *RequestRepository) Issue(ctx context.Context, id domain.IssueID) (domai
 	return row.ToAPI(), nil
 }
 
+func (r *RequestRepository) withCommentCount(ctx context.Context) *ant.Query[models.IssueRow] {
+	tables := database.Tables(ctx, r.db)
+	comments := tables.IssueComments.Where(ant.EqCol(&models.IssueComments.IssueID, &models.Issues.ID))
+	return tables.Issues.With(&models.Issues.Comments, ant.SubExpr(comments, countRows).Expr())
+}
+
 func (r *RequestRepository) IssueRow(ctx context.Context, id domain.IssueID) (models.IssueRow, error) {
-	var row models.IssueRow
-	err := r.db.Conn(ctx).Select(withCommentCount).Where("id = ?", id).Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return models.IssueRow{}, domain.ErrIssueNotFound
+	row, err := one(r.withCommentCount(ctx).Where(ant.Eq(&models.Issues.ID, id)).First(ctx))
+	if errors.Is(err, apperr.ErrNotFound) {
+		return row, domain.ErrIssueNotFound
 	}
 	return row, err
 }
 
+// Issues returns the issues matching f, newest first.
 func (r *RequestRepository) Issues(ctx context.Context, f IssueFilter) ([]models.IssueRow, error) {
-	rows := []models.IssueRow{}
-	err := f.apply(r.db.Conn(ctx).Select(withCommentCount)).Order(orderNewestFirst).Find(&rows).Error
-	return rows, err
+	return all(r.withCommentCount(ctx).Where(f.conditions()...).OrderByDesc(&models.Issues.CreatedAt).ThenByDesc(&models.Issues.ID).All(ctx))
 }
 
 func (r *RequestRepository) CountIssues(ctx context.Context, f IssueFilter) (int, error) {
-	var total int64
-	err := f.apply(r.db.Conn(ctx).Model(&models.IssueRow{})).Count(&total).Error
+	total, err := database.Tables(ctx, r.db).Issues.Where(f.conditions()...).Count(ctx)
 	return int(total), err
 }
 
 func (r *RequestRepository) SaveIssue(ctx context.Context, row models.IssueRow) error {
-	return r.db.Conn(ctx).Save(&row).Error
+	return only(database.Tables(ctx, r.db).Issues.Upsert(ctx, &row, ant.OnConflict(&models.Issues.ID)))
 }
 
 func (r *RequestRepository) Comments(ctx context.Context, issue domain.IssueID) ([]models.CommentRow, error) {
-	rows := []models.CommentRow{}
-	err := r.db.Conn(ctx).Where("issue_id = ?", issue).Order("created_at, id").Find(&rows).Error
-	return rows, err
+	return all(database.Tables(ctx, r.db).IssueComments.Where(ant.Eq(&models.IssueComments.IssueID, issue)).
+		OrderBy(&models.IssueComments.CreatedAt).ThenBy(&models.IssueComments.ID).All(ctx))
 }
 
 func (r *RequestRepository) AddComment(ctx context.Context, row models.CommentRow) error {
-	return r.db.Conn(ctx).Create(&row).Error
+	return database.Tables(ctx, r.db).IssueComments.Insert(ctx, &row)
 }
