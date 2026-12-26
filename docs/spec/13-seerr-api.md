@@ -1,0 +1,27 @@
+# Seerr API
+
+Magpie answers a part of the [Seerr](https://github.com/seerr-team/seerr) API at `/api/v1`. Jellyfin apps with Seerr support can then browse and request titles in Magpie. There is no web page for it. The supported client is [Everyfin](https://github.com/zackpollard/everyfin).
+
+`SeerrController` signs users in with `IdentityService` and changes requests with `RequestService`, so the rules are the same as in Magpie's own API. `SeerrService` describes titles and requests in Seerr's words. It passes TMDB's answers on with Seerr's field names, and adds `mediaInfo`.
+
+## Routes
+
+| Group | Routes |
+|---|---|
+| Sign-in | `POST auth/jellyfin`, `POST auth/jellyfin/quickconnect/{initiate,authenticate}`, `GET auth/me`, `POST auth/logout` |
+| Settings | `GET settings/public`, `GET settings/discover`, `GET backdrops`, `GET user/{id}/quota` |
+| Titles | `GET search`, `GET discover/trending`, `GET discover/{movies,tv}`, `GET discover/{movies,tv}/upcoming`, `GET {movie,tv}/{id}`, `GET {movie,tv}/{id}/recommendations`, `GET collection/{id}`, `GET person/{id}`, `GET person/{id}/combined_credits` |
+| Requests | `GET request`, `POST request`, `GET request/count`, `DELETE request/{id}`, `POST request/{id}/{approve,decline,retry}`, `GET user/{id}/requests` |
+
+- `PUT request/{id}` always answers `404`. The client then sends a new request for the added seasons.
+- `settings/discover` lists no genre, studio or network rows, so clients do not ask for them.
+
+## Behaviour
+
+- **Session:** the cookie `connect.sid` has a Magpie session token. Without a valid session, the answer is `403` with the field `error`. Clients sign in again when they see it.
+- **Numbers as IDs:** Seerr clients need integers. The number of a user or a request is the first 53 bits of the SHA-256 of its ULID. A title has its TMDB ID.
+- **Availability:** a user who shows only their own titles sees a title of other users as not requested, so they can request it.
+- **Remove a request:** a requester cancels their own pending request. When an admin removes the request of a different user, Magpie declines it.
+- **Errors:** when TMDB or Jellyfin does not answer, or TMDB does not know a title, the status is `500`, as in Seerr.
+- **Images:** Magpie does not proxy images. Clients load them from TMDB.
+- **Limits:** the local admin cannot use these apps, because they compare Jellyfin user IDs. Download progress is not reported.

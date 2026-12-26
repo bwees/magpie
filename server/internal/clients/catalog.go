@@ -2,7 +2,9 @@ package clients
 
 import (
 	"context"
+	"encoding/json"
 	"io"
+	"net/url"
 	"time"
 
 	"magpie/internal/domain"
@@ -28,6 +30,8 @@ type TMDB interface {
 	Trending(ctx context.Context, window string) ([]TmdbSearchItem, error)
 	// Changes lists IDs of that kind changed since the given time.
 	Changes(ctx context.Context, kind domain.MediaKind, since time.Time) ([]domain.TmdbID, error)
+	// Answer returns TMDB's own answer for an API path, such as /movie/603, with every field.
+	Answer(ctx context.Context, path string, query url.Values) (json.RawMessage, error)
 	// Image downloads an image by its TMDB path at a TMDB size (TmdbImageOriginal or e.g. "w500").
 	Image(ctx context.Context, path string, size string) (io.ReadCloser, error)
 	// ImageURL is the public URL of an image, for hotlinking discovery results that aren't cached.

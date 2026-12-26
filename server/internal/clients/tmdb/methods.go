@@ -2,6 +2,7 @@ package tmdb
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -160,6 +161,12 @@ func (c *Client) Changes(ctx context.Context, kind domain.MediaKind, since time.
 			return ids, nil
 		}
 	}
+}
+
+func (c *Client) Answer(ctx context.Context, path string, query url.Values) (json.RawMessage, error) {
+	var raw json.RawMessage
+	err := c.getJSON(ctx, path, query, &raw)
+	return raw, err
 }
 
 // Image needs no key: image.tmdb.org is public.

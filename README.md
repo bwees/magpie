@@ -48,6 +48,10 @@ Only these are set on the containers. Everything else is in the UI.
 | `MAGPIE_SCRATCH_DIR` | agent | `/scratch` | Working space and the agent's ID. Mount it as a volume. |
 | `MAGPIE_AGENT_CPU` | agent | `false` | Also offer the software encoders, for testing without a GPU |
 
+## Requests from a Jellyfin app
+
+Magpie answers the Seerr API that [Everyfin](https://github.com/zackpollard/everyfin) uses. In the app, enter the Magpie URL as the Seerr address and sign in with your Jellyfin account. The local admin can't sign in there. Details: [Seerr API](docs/spec/13-seerr-api.md).
+
 ## Adding an agent on another machine
 
 Settings → Agents has the secret and a ready-made `docker run`. Agents need to reach the server over the LAN or a tailnet; they read and write media only through it.
