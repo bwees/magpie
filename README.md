@@ -1,10 +1,59 @@
+<div align="center">
+
 <img src="web/src/lib/assets/logo.svg" alt="Magpie logo" width="128" />
 
 # Magpie
 
-Self-hosted server that finds, downloads, imports, subtitles and transcodes movies and TV for a Jellyfin library. It replaces Sonarr, Radarr, Bazarr, Seerr and Tdarr. qBittorrent (5.2 or newer) and Prowlarr stay as they are. GPU work runs on agents.
+One self-hosted server for your Jellyfin library.<br>
+It finds, downloads, imports, subtitles and transcodes movies and TV.
 
-Two images:
+[![Release](https://img.shields.io/github/v/release/bwees/magpie?color=3fc6cf)](https://github.com/bwees/magpie/releases)
+[![Build](https://github.com/bwees/magpie/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/bwees/magpie/actions/workflows/build.yml)
+
+[Quick start](#quick-start) · [GPU agents](#adding-an-agent-on-another-machine) · [Development](#development)
+
+<img src="docs/home.webp" alt="Home page with recent titles, problems that need you, and live downloads" />
+
+</div>
+
+## What it does
+
+Magpie does the work of five applications.
+
+| Replaces | Magpie does this |
+|---|---|
+| Sonarr, Radarr | Searches your trackers and picks a release with quality profiles, custom formats and TRaSH sync. Imports with hardlinks. |
+| Bazarr | Uses the embedded subtitles first, then OpenSubtitles, then Whisper on your GPU (off by default). |
+| Seerr | Lets users sign in with Jellyfin, request titles and report issues. An admin can grab a new release from the issue. |
+| Tdarr | Transcodes to HEVC 10-bit or AV1 on NVIDIA, Intel and AMD GPUs. Verifies each file before it replaces the original. |
+
+It also does these tasks:
+
+- Rejects a torrent that contains a blocked file type, before the download starts.
+- Suggests titles to delete, from the Jellyfin watch history of all users.
+- Shows each user only their own titles in Jellyfin, if the user selects this.
+- Sends notifications in the app and through [shoutrrr](https://github.com/nicholas-fedor/shoutrrr) (Discord, Telegram, ntfy and more).
+- Imports your Sonarr v4 and Radarr setup one time, with a dry run first.
+
+You keep [qBittorrent](https://www.qbittorrent.org) (5.2 or newer) and [Prowlarr](https://prowlarr.com). Magpie does not support Usenet, Plex, Emby or music.
+
+## Screenshots
+
+| Series | Activity |
+|:-:|:-:|
+| ![Series page with episode status and timeline](docs/series.webp) | ![Activity page with problems, downloads and agents](docs/activity.webp) |
+| **Requests** | **Storage** |
+| ![Requests page with Approve and Decline buttons](docs/requests.webp) | ![Storage page with titles to delete](docs/storage.webp) |
+
+All pages also work on a phone.
+
+<p align="center">
+  <img src="docs/phone-home.webp" alt="Home page on a phone" width="30%" />
+  <img src="docs/phone-series.webp" alt="Series page on a phone" width="30%" />
+  <img src="docs/phone-requests.webp" alt="Requests page on a phone" width="30%" />
+</p>
+
+## Images
 
 | Image | Platforms | Contents |
 |---|---|---|
@@ -96,6 +145,7 @@ Tools come from [mise](https://mise.jdx.dev): `mise install`, then `mise run ins
 | Task | Does |
 |---|---|
 | `mise run dev` | Server with live reload plus the web dev server |
+| `mise run dev:fake` | Web dev server with sample data and no Go server |
 | `mise run lint`, `check`, `test`, `build` | The CI checks |
 | `mise run openapi` | Regenerate `server/openapi.json` and the web client |
 | `mise run schema <name>` | Write a migration after a change of the database models |
