@@ -254,14 +254,14 @@ func TestSeerrAvailabilityFollowsTheLibrary(t *testing.T) {
 	for _, episode := range []struct {
 		season, number int
 		monitored      bool
-	}{{0, 1, false}, {1, 1, false}, {2, 1, false}, {2, 2, false}, {3, 1, true}, {4, 1, true}, {4, 2, false}} {
+	}{{0, 1, false}, {1, 1, false}, {2, 1, true}, {2, 2, true}, {3, 1, true}, {4, 1, true}, {4, 2, false}, {5, 1, false}, {5, 2, false}} {
 		id := domain.NewID[domain.EpisodeID]()
 		catalog.PutEpisode(domain.Episode{ID: id, Title: series, Season: episode.season, Number: episode.number, Monitored: episode.monitored})
 		refs[fmt.Sprint(episode.season, episode.number)] = domain.EpisodeRef{Episode: id, Season: episode.season, Number: episode.number}
 	}
 	library.Put(domain.MediaFile{ID: domain.NewID[domain.MediaFileID](), Title: movie, RootFolder: f.movies, Path: "dune.mkv", Available: true}, "")
 	library.Put(domain.MediaFile{ID: domain.NewID[domain.MediaFileID](), Title: series, RootFolder: f.movies, Path: "severance.mkv", Available: true,
-		Episodes: []domain.EpisodeRef{refs["1 1"], refs["2 1"]}}, "")
+		Episodes: []domain.EpisodeRef{refs["1 1"], refs["2 1"], refs["5 1"]}}, "")
 
 	alice := f.connect(requesterName, requesterPassword)
 	standing := func() (dune, severance *dtos.SeerrMediaInfo) {
@@ -272,7 +272,7 @@ func TestSeerrAvailabilityFollowsTheLibrary(t *testing.T) {
 	if dune == nil || dune.Status != dtos.SeerrMediaAvailable {
 		t.Errorf("dune = %+v, want it available", dune)
 	}
-	want := []dtos.SeerrMediaStatus{dtos.SeerrMediaUnknown, dtos.SeerrMediaAvailable, dtos.SeerrMediaPartiallyAvailable, dtos.SeerrMediaProcessing, dtos.SeerrMediaUnknown}
+	want := []dtos.SeerrMediaStatus{dtos.SeerrMediaUnknown, dtos.SeerrMediaAvailable, dtos.SeerrMediaPartiallyAvailable, dtos.SeerrMediaProcessing, dtos.SeerrMediaUnknown, dtos.SeerrMediaUnknown}
 	if severance == nil || severance.Status != dtos.SeerrMediaPartiallyAvailable || len(severance.Seasons) != len(want) {
 		t.Fatalf("severance = %+v, want it partially available", severance)
 	}
@@ -297,10 +297,15 @@ func TestSeerrAvailabilityFollowsTheLibrary(t *testing.T) {
 func TestSeerrTitleIsFreeAgainAfterItsRemoval(t *testing.T) {
 	f := newSeerrFlow(t)
 	alice := f.connect(requesterName, requesterPassword)
-	f.askForDune(alice)
-	f.approve(f.admin.Get[dtos.RequestListResponse](requestsPath, nil).Items[0].ID)
-	title := f.titleAdded(duneTmdb)
-	f.Settle()
+	old := f.askForDune(alice)
+	approveNewest := func() domain.TitleID {
+		t.Helper()
+		request := f.admin.Get[dtos.RequestListResponse](requestsPath, nil).Items[0].ID
+		f.approve(request)
+		f.Settle()
+		return *f.admin.Get[dtos.RequestResponse](requestsPath+"/"+string(request), nil).TitleID
+	}
+	title := approveNewest()
 
 	if rec := f.admin.Do(http.MethodDelete, "/api/catalog/titles/"+string(title), nil); rec.Code != http.StatusOK {
 		t.Fatalf("remove the title = %d: %s", rec.Code, rec.Body)
@@ -309,5 +314,13 @@ func TestSeerrTitleIsFreeAgainAfterItsRemoval(t *testing.T) {
 	if dune := alice.Get[seerrCards](seerrPath+"/discover/trending", nil).Results[0]; dune.MediaInfo != nil {
 		t.Errorf("dune = %+v, want it free to request", dune.MediaInfo)
 	}
+
 	f.askForDune(alice)
+	replacement := approveNewest()
+	seeds.NewLibrary(t, f.DB()).Put(domain.MediaFile{ID: domain.NewID[domain.MediaFileID](), Title: replacement, RootFolder: f.movies, Path: "dune.mkv", Available: true}, "")
+	for _, request := range alice.Get[dtos.SeerrRequestPage](seerrPath+"/request", nil).Results {
+		if isAvailable := request.Media.Status == dtos.SeerrMediaAvailable; isAvailable == (request.ID == old.ID) {
+			t.Errorf("request = %+v with media %+v, want only the new one available", request, request.Media)
+		}
+	}
 }

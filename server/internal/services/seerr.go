@@ -94,15 +94,19 @@ func (s *SeerrService) Viewer(ctx context.Context, id domain.UserID, visible []R
 func (v SeerrViewer) sees(title domain.TitleID) bool { return v.owned == nil || v.owned[title] }
 
 // requestsFor returns the requests that decide if the viewer can request a title. The request of a different user does not
-// count for a viewer who sees only their own titles, and a request for a removed Title is history. current is empty
-// while Catalog does not have the title.
+// count for a viewer who sees only their own titles.
 func (v SeerrViewer) requestsFor(ref SeerrTitle, current domain.TitleID) []RequestView {
 	return slices.DeleteFunc(slices.Clone(v.requests), func(r RequestView) bool {
 		isOther := r.Kind != ref.Kind || r.Tmdb != ref.Tmdb
 		isHidden := v.owned != nil && r.User != v.ID
-		isHistory := r.Title != nil && *r.Title != current
-		return isOther || isHidden || isHistory
+		return isOther || isHidden || isHistory(r, current)
 	})
+}
+
+// isHistory is true for a request whose Title was removed, also when Catalog has a new one for the same TMDB ID. current
+// is empty while Catalog has none.
+func isHistory(request RequestView, current domain.TitleID) bool {
+	return request.Title != nil && *request.Title != current
 }
 
 // Request finds a visible request by its number.
@@ -175,11 +179,15 @@ func (s *SeerrService) Requests(ctx context.Context, viewer SeerrViewer, q Seerr
 
 // Request is a request with the title that it is about.
 func (s *SeerrService) Request(ctx context.Context, viewer SeerrViewer, request RequestView) (dtos.SeerrRequest, error) {
-	held, err := s.holdings(ctx, viewer, SeerrTitle{request.Kind, request.Tmdb})
+	ref := SeerrTitle{request.Kind, request.Tmdb}
+	held, err := s.holdings(ctx, viewer, ref)
 	if err != nil {
 		return dtos.SeerrRequest{}, err
 	}
-	media := seerrMediaInfo(SeerrTitle{request.Kind, request.Tmdb}, held, []RequestView{request}, nil)
+	if isHistory(request, held.title) {
+		held = holdings{status: dtos.SeerrMediaUnknown}
+	}
+	media := seerrMediaInfo(ref, held, []RequestView{request}, nil)
 	result := media.Requests[0]
 	media.Requests = nil
 	result.Media = &media
@@ -236,6 +244,10 @@ func seriesHoldings(title domain.Title, episodes []domain.Episode, available []d
 			}
 		}
 		held.seasons[number] = season.status()
+		if !season.monitored && season.available < season.total {
+			// The viewer can request the missing episodes, but a client offers no season that is partly available.
+			held.seasons[number] = dtos.SeerrMediaUnknown
+		}
 		if number != SpecialsSeason {
 			whole.available += season.available
 			whole.total += season.total
