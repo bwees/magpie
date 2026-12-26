@@ -1,5 +1,7 @@
 # Contexts talk only through published contracts
 
+Superseded by [ADR 0002](0002-flat-layers.md).
+
 Magpie is split into eight bounded contexts. Each one lives in its own Go package, and other contexts may use only its `api` package:
 - a read-only query port, implemented by the context's repository layer;
 - event structs;

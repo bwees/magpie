@@ -1,41 +1,29 @@
-// Package app lists every component of the server, so main and the flow tests start the same application.
+// Package app composes Magpie from its layers, so main and the flow tests start the same application.
 package app
 
 import (
-	"magpie/internal/acquisition"
-	acquisitionapi "magpie/internal/acquisition/api"
-	"magpie/internal/activity"
-	activityapi "magpie/internal/activity/api"
-	"magpie/internal/adapters/arr"
-	"magpie/internal/adapters/disk"
-	"magpie/internal/adapters/ffprobe"
-	"magpie/internal/adapters/jellyfin"
-	"magpie/internal/adapters/opensubtitles"
-	"magpie/internal/adapters/prowlarr"
-	"magpie/internal/adapters/qbittorrent"
-	"magpie/internal/adapters/shoutrrr"
-	"magpie/internal/adapters/subsync"
-	"magpie/internal/adapters/tmdb"
-	"magpie/internal/adapters/trash"
-	"magpie/internal/catalog"
-	catalogapi "magpie/internal/catalog/api"
-	"magpie/internal/identity"
-	"magpie/internal/library"
-	libraryapi "magpie/internal/library/api"
-	"magpie/internal/platform/access"
-	"magpie/internal/platform/backup"
-	"magpie/internal/platform/config"
-	"magpie/internal/platform/connections"
-	"magpie/internal/platform/db"
-	"magpie/internal/platform/health"
-	"magpie/internal/platform/live"
-	"magpie/internal/platform/migrate"
-	"magpie/internal/platform/restart"
-	"magpie/internal/platform/settings"
-	"magpie/internal/platform/site"
-	"magpie/internal/requests"
-	"magpie/internal/subtitles"
-	"magpie/internal/transcode"
+	"magpie/internal/clients/arr"
+	"magpie/internal/clients/disk"
+	"magpie/internal/clients/ffprobe"
+	"magpie/internal/clients/jellyfin"
+	"magpie/internal/clients/opensubtitles"
+	"magpie/internal/clients/prowlarr"
+	"magpie/internal/clients/qbittorrent"
+	"magpie/internal/clients/shoutrrr"
+	"magpie/internal/clients/subsync"
+	"magpie/internal/clients/tmdb"
+	"magpie/internal/clients/trash"
+	"magpie/internal/config"
+	"magpie/internal/controllers"
+	"magpie/internal/database"
+	"magpie/internal/database/models"
+	"magpie/internal/middleware"
+	"magpie/internal/providers"
+	"magpie/internal/repositories"
+	"magpie/internal/restart"
+	"magpie/internal/services"
+	"magpie/internal/settings"
+	"magpie/internal/workflows"
 
 	"github.com/bwees/gusset"
 	"github.com/bwees/gusset/river"
@@ -43,55 +31,149 @@ import (
 	"github.com/bwees/gusset/web"
 )
 
-// Migrations are the tables of the platform and of every context.
-func Migrations() []db.MigrationSet {
-	return []db.MigrationSet{
-		db.PlatformMigrations(), identity.Migrations(), catalog.Migrations(), requests.Migrations(), library.Migrations(),
-		acquisition.Migrations(), subtitles.Migrations(), transcode.Migrations(), activity.Migrations(),
-	}
+const (
+	Controller gusset.Layer = "controller"
+	Middleware gusset.Layer = "middleware"
+	Workflow   gusset.Layer = "workflow"
+	Service    gusset.Layer = "service"
+	Provider   gusset.Layer = "provider"
+	Repository gusset.Layer = "repository"
+	Client     gusset.Layer = "client"
+	Database   gusset.Layer = "database"
+)
+
+// rules says which layers a layer can use. Only a workflow uses more than one service.
+var rules = gusset.Rules{
+	Controller: {Workflow, Service, Provider},
+	Middleware: {Service, Provider},
+	Workflow:   {Workflow, Service, Provider, Repository, Client, Database},
+	Service:    {Provider, Repository, Client, Database},
+	Provider:   {Provider, Repository, Client, Database},
+	Repository: {Repository, Client, Database},
+	Client:     {Client, Database},
+	Database:   {Database},
 }
 
-// New returns the application. It sets restarts when a user asks for a restart.
-func New(restarts *restart.Request) func(config.Config) gusset.App {
-	return func(c config.Config) gusset.App {
-		c.Web.Port = c.Port
-		return gusset.App{Modules: []gusset.Module{
-			platform(restarts), adapters, migrate.Module,
-			identity.Module, catalog.Module, requests.Module, library.Module, acquisition.Module, subtitles.Module,
-			transcode.Module, activity.Module,
-			web.Module(c.Web), river.Module(river.SQLite), session.Module[identity.Session](c.Session),
-		}}
-	}
-}
-
-func platform(restarts *restart.Request) gusset.Module {
-	return gusset.Module{Name: "magpie", Layers: gusset.Layers{
-		"controller": {
-			access.NewController, backup.NewController, connections.NewController, live.NewController, site.NewController,
-		},
-		"service": {
-			access.NewFileGate, backup.NewService, connections.NewService, health.NewChecker,
-			func(p *gusset.Process) *restart.Restarter { return restart.New(p, restarts) },
-		},
-		"database": {db.OpenWriter, Migrations, db.New, settings.NewStore},
-	}}
-}
-
-var adapters = gusset.Module{Name: "adapters", Layers: gusset.Layers{"adapter": {
-	arr.New, tmdb.New, trash.New, shoutrrr.New, opensubtitles.New, ffprobe.New,
-	prowlarr.NewFromSettings, qbittorrent.NewFromSettings,
-	jellyfin.NewAuth, jellyfin.NewLibrary, jellyfin.NewAccess,
-	disk.NewFileSystem, disk.NewHasher, disk.NewSidecarFiles, disk.NewFileStat,
-	func() *subsync.Syncer { return subsync.New(subsync.FFmpeg{}) },
-	newMigrationTMDB,
-	func() migrate.OSDisk { return migrate.OSDisk{} },
-	func(c catalogapi.Importer, a acquisitionapi.Importer, l libraryapi.Importer, ac activityapi.Importer) migrate.Importers {
-		return migrate.Importers{Catalog: c, Acquisition: a, Library: l, Activity: ac}
+// Logic is everything between the transport and the outside systems.
+var Logic = gusset.Module{Name: "logic", Layers: gusset.Layers{
+	Workflow: {workflows.NewImporters, workflows.NewArrImportWorkflow, workflows.NewTranscodeLoop},
+	Service: {
+		services.NewActivityService,
+		services.NewAgentService,
+		services.NewBackupService,
+		services.NewCatalogService,
+		services.NewConnectionService,
+		services.NewCutoffService,
+		services.NewDownloadService,
+		services.NewIdentityService,
+		services.NewIndexerService,
+		services.NewLibraryService,
+		services.NewQualityImportService,
+		services.NewQualityService,
+		services.NewRequestService,
+		services.NewSearchService,
+		services.NewSetupService,
+		services.NewSubtitleService,
+		services.NewTranscodeService,
+		services.NewTrashSyncService,
 	},
-	func() health.Probes {
-		return health.Probes{
+	Provider: {
+		services.NewBase,
+		providers.NewAgentHub,
+		providers.NewFileGate,
+		providers.NewHealthChecker,
+		providers.NewLifetime,
+		providers.NewLiveProgress,
+		providers.NewSearchQueue,
+		providers.NewSearchRegistry,
+		providers.NewTransferGate,
+		providers.NewWake,
+		func() services.Timings { return services.DefaultTimings },
+	},
+}}
+
+// Storage is the database and its repositories.
+var Storage = gusset.Module{Name: "storage", Layers: gusset.Layers{
+	Repository: {
+		repositories.NewAcquisitionRepository,
+		repositories.NewActivityRepository,
+		repositories.NewAgentRepository,
+		repositories.NewCatalogRepository,
+		repositories.NewImageCache,
+		repositories.NewLibraryRepository,
+		repositories.NewQualityRepository,
+		repositories.NewRequestRepository,
+		repositories.NewSessionRepository,
+		repositories.NewSubtitleRepository,
+		repositories.NewTranscodeRepository,
+		repositories.NewUserRepository,
+	},
+	Database: {database.OpenWriter, database.Migrations, database.New, settings.NewStore},
+}}
+
+var transport = gusset.Module{Name: "transport", Layers: gusset.Layers{
+	Middleware: {middleware.NewSignIn, middleware.NewSetupGate},
+	Controller: {
+		controllers.NewAccessController,
+		controllers.NewActivityController,
+		controllers.NewAgentSocketController,
+		controllers.NewAutomaticSearchController,
+		controllers.NewBackupController,
+		controllers.NewCatalogController,
+		controllers.NewConnectionController,
+		controllers.NewCutoffController,
+		controllers.NewDownloadController,
+		controllers.NewIdentityController,
+		controllers.NewIndexerController,
+		controllers.NewLibraryController,
+		controllers.NewLiveController,
+		controllers.NewArrImportController,
+		controllers.NewQualityController,
+		controllers.NewRequestController,
+		controllers.NewScanController,
+		controllers.NewScanReviewController,
+		controllers.NewSearchController,
+		controllers.NewSiteController,
+		controllers.NewStorageController,
+		controllers.NewSubtitleController,
+		controllers.NewTranscodeController,
+		controllers.NewTransferController,
+	},
+}}
+
+var outside = gusset.Module{Name: "clients", Layers: gusset.Layers{Client: {
+	arr.New,
+	disk.NewFileStat, disk.NewFileSystem, disk.NewHasher, disk.NewSidecarFiles, disk.NewArrImportDisk,
+	ffprobe.New,
+	jellyfin.NewAccess, jellyfin.NewAuth, jellyfin.NewLibrary,
+	opensubtitles.New,
+	prowlarr.NewFromSettings,
+	qbittorrent.NewFromSettings,
+	shoutrrr.New,
+	func() *subsync.Syncer { return subsync.New(subsync.FFmpeg{}) },
+	tmdb.New, tmdb.NewArrImport,
+	trash.New,
+	func() providers.Probes {
+		return providers.Probes{
 			tmdb.NewHealthProbe(), qbittorrent.NewHealthProbe(), prowlarr.NewHealthProbe(), jellyfin.NewHealthProbe(),
 			opensubtitles.NewHealthProbe(),
 		}
 	},
 }}}
+
+// New returns the application. It sets restarts when a user asks for a restart.
+func New(restarts *restart.Request) func(config.Config) gusset.App {
+	return func(c config.Config) gusset.App {
+		c.Web.Port = c.Port
+		return gusset.App{
+			Modules: []gusset.Module{
+				{Name: "magpie", Layers: gusset.Layers{Provider: {
+					func(p *gusset.Process) *restart.Restarter { return restart.New(p, restarts) },
+				}}},
+				web.Module(c.Web), river.Module(river.SQLite), session.Module[models.Session](c.Session),
+				outside, Storage, Logic, transport,
+			},
+			Rules: rules,
+		}
+	}
+}

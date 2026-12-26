@@ -6,9 +6,9 @@ import (
 	"os"
 
 	"magpie/internal/app"
-	"magpie/internal/platform/config"
-	"magpie/internal/platform/db"
-	"magpie/internal/platform/restart"
+	"magpie/internal/config"
+	"magpie/internal/database"
+	"magpie/internal/restart"
 
 	"github.com/bwees/gusset"
 )
@@ -16,7 +16,7 @@ import (
 func main() {
 	if serves := len(os.Args) == 1 || os.Args[1] == "serve"; serves {
 		// A restore replaces the file, so it must occur before the application opens the database.
-		if err := db.ApplyStagedRestore(context.Background(), config.DataDir()); err != nil {
+		if err := database.ApplyStagedRestore(context.Background(), config.DataDir()); err != nil {
 			slog.Error("restore the backup", "error", err)
 			os.Exit(1)
 		}

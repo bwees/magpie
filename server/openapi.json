@@ -749,7 +749,7 @@
             "$ref": "#/components/schemas/MissingReason"
           },
           "source": {
-            "$ref": "#/components/schemas/Source"
+            "$ref": "#/components/schemas/SubtitleSource"
           },
           "status": {
             "$ref": "#/components/schemas/CoverageStatus"
@@ -1826,6 +1826,16 @@
           "tmdb"
         ],
         "type": "object"
+      },
+      "ExternalService": {
+        "enum": [
+          "TMDB",
+          "QBITTORRENT",
+          "PROWLARR",
+          "JELLYFIN",
+          "OPENSUBTITLES"
+        ],
+        "type": "string"
       },
       "Field": {
         "additionalProperties": false,
@@ -5180,7 +5190,7 @@
             "type": "integer"
           },
           "stage": {
-            "$ref": "#/components/schemas/Stage"
+            "$ref": "#/components/schemas/PipelineStage"
           },
           "steps": {
             "$ref": "#/components/schemas/PipelineStepsResponse"
@@ -5214,6 +5224,16 @@
           "updatedAt"
         ],
         "type": "object"
+      },
+      "PipelineStage": {
+        "enum": [
+          "REQUESTED",
+          "SEARCHING",
+          "DOWNLOADING",
+          "IMPORTING",
+          "AVAILABLE"
+        ],
+        "type": "string"
       },
       "PipelineStepResponse": {
         "additionalProperties": false,
@@ -5268,7 +5288,7 @@
             ]
           },
           "state": {
-            "$ref": "#/components/schemas/StepState"
+            "$ref": "#/components/schemas/PipelineStepState"
           }
         },
         "required": [
@@ -5284,6 +5304,17 @@
           "secondsLeft"
         ],
         "type": "object"
+      },
+      "PipelineStepState": {
+        "enum": [
+          "NONE",
+          "QUEUED",
+          "RUNNING",
+          "DONE",
+          "FAILED",
+          "SKIPPED"
+        ],
+        "type": "string"
       },
       "PipelineStepsResponse": {
         "additionalProperties": false,
@@ -5320,15 +5351,6 @@
           "onlyOwnTitles"
         ],
         "type": "object"
-      },
-      "Preset": {
-        "enum": [
-          "ARCHIVE",
-          "HIGH",
-          "BALANCED",
-          "SMALL"
-        ],
-        "type": "string"
       },
       "ProbeConnectionRequest": {
         "additionalProperties": false,
@@ -6459,7 +6481,7 @@
             "type": "array"
           },
           "status": {
-            "$ref": "#/components/schemas/Status"
+            "$ref": "#/components/schemas/RequestStatus"
           },
           "titleId": {
             "type": [
@@ -6495,6 +6517,18 @@
           "totalItems"
         ],
         "type": "object"
+      },
+      "RequestStatus": {
+        "enum": [
+          "PENDING",
+          "APPROVED",
+          "PROCESSING",
+          "PARTIALLY_AVAILABLE",
+          "AVAILABLE",
+          "DECLINED",
+          "FAILED"
+        ],
+        "type": "string"
       },
       "RequesterResponse": {
         "additionalProperties": false,
@@ -7122,16 +7156,6 @@
         ],
         "type": "string"
       },
-      "Service": {
-        "enum": [
-          "TMDB",
-          "QBITTORRENT",
-          "PROWLARR",
-          "JELLYFIN",
-          "OPENSUBTITLES"
-        ],
-        "type": "string"
-      },
       "ServiceHealthChanged": {
         "additionalProperties": false,
         "properties": {
@@ -7142,7 +7166,7 @@
             "type": "boolean"
           },
           "service": {
-            "$ref": "#/components/schemas/Service"
+            "$ref": "#/components/schemas/ExternalService"
           }
         },
         "required": [
@@ -7166,7 +7190,7 @@
             "type": "string"
           },
           "service": {
-            "$ref": "#/components/schemas/Service"
+            "$ref": "#/components/schemas/ExternalService"
           },
           "status": {
             "$ref": "#/components/schemas/HealthStatus"
@@ -7371,30 +7395,11 @@
         ],
         "type": "string"
       },
-      "Source": {
-        "enum": [
-          "EMBEDDED",
-          "RELEASE",
-          "PROVIDER",
-          "WHISPER"
-        ],
-        "type": "string"
-      },
       "SpecDecision": {
         "enum": [
           "PENDING",
           "DROP",
           "EDIT"
-        ],
-        "type": "string"
-      },
-      "Stage": {
-        "enum": [
-          "REQUESTED",
-          "SEARCHING",
-          "DOWNLOADING",
-          "IMPORTING",
-          "AVAILABLE"
         ],
         "type": "string"
       },
@@ -7420,18 +7425,6 @@
         ],
         "type": "object"
       },
-      "Status": {
-        "enum": [
-          "PENDING",
-          "APPROVED",
-          "PROCESSING",
-          "PARTIALLY_AVAILABLE",
-          "AVAILABLE",
-          "DECLINED",
-          "FAILED"
-        ],
-        "type": "string"
-      },
       "StatusCountResponse": {
         "additionalProperties": false,
         "properties": {
@@ -7440,7 +7433,7 @@
             "type": "integer"
           },
           "status": {
-            "$ref": "#/components/schemas/Status"
+            "$ref": "#/components/schemas/RequestStatus"
           }
         },
         "required": [
@@ -7453,17 +7446,6 @@
         "enum": [
           "PENDING",
           "DONE",
-          "SKIPPED"
-        ],
-        "type": "string"
-      },
-      "StepState": {
-        "enum": [
-          "NONE",
-          "QUEUED",
-          "RUNNING",
-          "DONE",
-          "FAILED",
           "SKIPPED"
         ],
         "type": "string"
@@ -7901,7 +7883,7 @@
             "type": "boolean"
           },
           "source": {
-            "$ref": "#/components/schemas/Source"
+            "$ref": "#/components/schemas/SubtitleSource"
           },
           "synced": {
             "type": "boolean"
@@ -7977,7 +7959,7 @@
             "type": "boolean"
           },
           "source": {
-            "$ref": "#/components/schemas/Source"
+            "$ref": "#/components/schemas/SubtitleSource"
           },
           "syncOffsetMs": {
             "format": "int64",
@@ -8051,6 +8033,15 @@
           "upgradeCheckHours"
         ],
         "type": "object"
+      },
+      "SubtitleSource": {
+        "enum": [
+          "EMBEDDED",
+          "RELEASE",
+          "PROVIDER",
+          "WHISPER"
+        ],
+        "type": "string"
       },
       "SuggestionReason": {
         "enum": [
@@ -8481,6 +8472,15 @@
         ],
         "type": "string"
       },
+      "TranscodePreset": {
+        "enum": [
+          "ARCHIVE",
+          "HIGH",
+          "BALANCED",
+          "SMALL"
+        ],
+        "type": "string"
+      },
       "TranscodeSettingsResponse": {
         "additionalProperties": false,
         "properties": {
@@ -8520,7 +8520,7 @@
             "type": "integer"
           },
           "preset": {
-            "$ref": "#/components/schemas/Preset"
+            "$ref": "#/components/schemas/TranscodePreset"
           },
           "skipAlreadyTarget": {
             "type": "boolean"
@@ -9013,7 +9013,7 @@
             "type": "integer"
           },
           "preset": {
-            "$ref": "#/components/schemas/Preset"
+            "$ref": "#/components/schemas/TranscodePreset"
           },
           "skipAlreadyTarget": {
             "type": "boolean"
@@ -9412,7 +9412,7 @@
         ],
         "summary": "What the signed-in user may do with a title's media files",
         "tags": [
-          "controller"
+          "access"
         ]
       }
     },
@@ -9976,7 +9976,7 @@
         ],
         "summary": "Sync interval, search timeout and result cache for all indexers (admin)",
         "tags": [
-          "controller"
+          "indexer"
         ],
         "x-permission": "admin"
       },
@@ -10021,7 +10021,7 @@
         ],
         "summary": "Change the options that apply to all indexers (admin)",
         "tags": [
-          "controller"
+          "indexer"
         ],
         "x-permission": "admin"
       }
@@ -10058,7 +10058,7 @@
         ],
         "summary": "List Prowlarr's indexers with Magpie's settings (admin)",
         "tags": [
-          "controller"
+          "indexer"
         ],
         "x-permission": "admin"
       }
@@ -10095,7 +10095,7 @@
         ],
         "summary": "Pull the indexer list from Prowlarr now (admin)",
         "tags": [
-          "controller"
+          "indexer"
         ],
         "x-permission": "admin"
       }
@@ -10153,7 +10153,7 @@
         ],
         "summary": "Replace Magpie's settings for one indexer (admin)",
         "tags": [
-          "controller"
+          "indexer"
         ],
         "x-permission": "admin"
       }
@@ -11052,7 +11052,7 @@
         ],
         "summary": "Open attention items, oldest first, without snoozed items or muted titles (admin)",
         "tags": [
-          "controller"
+          "activity"
         ],
         "x-permission": "admin"
       }
@@ -11104,7 +11104,7 @@
         ],
         "summary": "Attention items that cleared on their own since a time, newest first (admin)",
         "tags": [
-          "controller"
+          "activity"
         ],
         "x-permission": "admin"
       }
@@ -11144,7 +11144,7 @@
         ],
         "summary": "Dismiss one problem; requests and issues cannot be dismissed (admin)",
         "tags": [
-          "controller"
+          "activity"
         ],
         "x-permission": "admin"
       }
@@ -11184,7 +11184,7 @@
         ],
         "summary": "Hide the problems of the item's title until restored; not for requests and issues (admin)",
         "tags": [
-          "controller"
+          "activity"
         ],
         "x-permission": "admin"
       }
@@ -11224,7 +11224,7 @@
         ],
         "summary": "Undo a snooze, a dismissal or a mute (admin)",
         "tags": [
-          "controller"
+          "activity"
         ],
         "x-permission": "admin"
       }
@@ -11274,7 +11274,7 @@
         ],
         "summary": "Hide an attention item for a day or a week (admin)",
         "tags": [
-          "controller"
+          "activity"
         ],
         "x-permission": "admin"
       }
@@ -11358,7 +11358,7 @@
         ],
         "summary": "The global history, newest first (admin)",
         "tags": [
-          "controller"
+          "activity"
         ],
         "x-permission": "admin"
       }
@@ -11398,7 +11398,7 @@
         ],
         "summary": "The notification kinds your role may subscribe a URL to",
         "tags": [
-          "controller"
+          "activity"
         ]
       }
     },
@@ -11437,7 +11437,7 @@
         ],
         "summary": "Your notification URLs, masked",
         "tags": [
-          "controller"
+          "activity"
         ]
       },
       "post": {
@@ -11481,7 +11481,7 @@
         ],
         "summary": "Add a shoutrrr URL (at most 10 per user)",
         "tags": [
-          "controller"
+          "activity"
         ]
       }
     },
@@ -11520,7 +11520,7 @@
         ],
         "summary": "Delete a notification URL",
         "tags": [
-          "controller"
+          "activity"
         ]
       },
       "patch": {
@@ -11573,7 +11573,7 @@
         ],
         "summary": "Change a URL's label or event kinds",
         "tags": [
-          "controller"
+          "activity"
         ]
       }
     },
@@ -11612,7 +11612,7 @@
         ],
         "summary": "Send a test message to a URL now",
         "tags": [
-          "controller"
+          "activity"
         ]
       }
     },
@@ -11676,7 +11676,7 @@
         ],
         "summary": "Your in-app notifications, newest first, and how many are unread",
         "tags": [
-          "controller"
+          "activity"
         ]
       }
     },
@@ -11705,7 +11705,7 @@
         ],
         "summary": "Mark all your notifications read",
         "tags": [
-          "controller"
+          "activity"
         ]
       }
     },
@@ -11744,7 +11744,7 @@
         ],
         "summary": "Mark one of your notifications read",
         "tags": [
-          "controller"
+          "activity"
         ]
       }
     },
@@ -11833,7 +11833,7 @@
         ],
         "summary": "Pipeline rows: one title's rows, each listed title's or request's summary row, the active rows, or the recently active titles' summary rows",
         "tags": [
-          "controller"
+          "activity"
         ]
       }
     },
@@ -11902,7 +11902,7 @@
         ],
         "summary": "A title's timeline, newest first",
         "tags": [
-          "controller"
+          "activity"
         ]
       }
     },
@@ -11938,7 +11938,7 @@
         ],
         "summary": "TMDB logo and notice for the About page",
         "tags": [
-          "controller"
+          "catalog"
         ]
       }
     },
@@ -11984,7 +11984,7 @@
         ],
         "summary": "Search TMDB, or list this week's trending titles for an empty query",
         "tags": [
-          "controller"
+          "catalog"
         ]
       }
     },
@@ -12040,7 +12040,7 @@
         ],
         "summary": "One movie or series with its seasons, from the library when tracked, else from TMDB",
         "tags": [
-          "controller"
+          "catalog"
         ]
       }
     },
@@ -12107,7 +12107,7 @@
         ],
         "summary": "Serve a cached poster, backdrop or logo, resized to the width asked for",
         "tags": [
-          "controller"
+          "catalog"
         ]
       }
     },
@@ -12143,7 +12143,7 @@
         ],
         "summary": "Get the global wanted languages and the languages a list may hold",
         "tags": [
-          "controller"
+          "catalog"
         ]
       },
       "put": {
@@ -12187,7 +12187,7 @@
         ],
         "summary": "Replace the global wanted languages, most wanted first (admin)",
         "tags": [
-          "controller"
+          "catalog"
         ],
         "x-permission": "admin"
       }
@@ -12368,7 +12368,7 @@
         ],
         "summary": "Get the metadata language and release region",
         "tags": [
-          "controller"
+          "catalog"
         ]
       },
       "put": {
@@ -12412,7 +12412,7 @@
         ],
         "summary": "Set the metadata language and release region (admin)",
         "tags": [
-          "controller"
+          "catalog"
         ],
         "x-permission": "admin"
       }
@@ -12506,7 +12506,7 @@
         ],
         "summary": "List Titles in the library",
         "tags": [
-          "controller"
+          "catalog"
         ]
       }
     },
@@ -12552,7 +12552,7 @@
         ],
         "summary": "Monitor or unmonitor a movie, some seasons, or a whole series; an empty series scope is rejected (admin)",
         "tags": [
-          "controller"
+          "catalog"
         ],
         "x-permission": "admin"
       }
@@ -12599,7 +12599,7 @@
         ],
         "summary": "Remove a Title from Magpie for every user and delete its files from disk (admin)",
         "tags": [
-          "controller"
+          "catalog"
         ],
         "x-permission": "admin"
       },
@@ -12644,7 +12644,7 @@
         ],
         "summary": "Get one Title with its seasons and episodes",
         "tags": [
-          "controller"
+          "catalog"
         ]
       },
       "patch": {
@@ -12697,7 +12697,7 @@
         ],
         "summary": "Change a Title's profile or monitoring (admin)",
         "tags": [
-          "controller"
+          "catalog"
         ],
         "x-permission": "admin"
       }
@@ -12753,7 +12753,7 @@
         ],
         "summary": "Number a series by a TMDB episode group, or by aired order for an empty ID (admin)",
         "tags": [
-          "controller"
+          "catalog"
         ],
         "x-permission": "admin"
       }
@@ -12803,7 +12803,7 @@
         ],
         "summary": "List TMDB's episode groups for a series",
         "tags": [
-          "controller"
+          "catalog"
         ]
       }
     },
@@ -12866,7 +12866,7 @@
         ],
         "summary": "Monitor or unmonitor one episode (admin)",
         "tags": [
-          "controller"
+          "catalog"
         ],
         "x-permission": "admin"
       }
@@ -12923,7 +12923,7 @@
         ],
         "summary": "Set or clear a Title's wanted-languages override (admin)",
         "tags": [
-          "controller"
+          "catalog"
         ],
         "x-permission": "admin"
       }
@@ -12970,7 +12970,7 @@
         ],
         "summary": "Refresh a Title's metadata and images from TMDB now (admin)",
         "tags": [
-          "controller"
+          "catalog"
         ],
         "x-permission": "admin"
       }
@@ -13036,7 +13036,7 @@
         ],
         "summary": "Monitor or unmonitor a season and all its episodes (admin)",
         "tags": [
-          "controller"
+          "catalog"
         ],
         "x-permission": "admin"
       }
@@ -13073,7 +13073,7 @@
         ],
         "summary": "Permissions new Jellyfin users start with (admin)",
         "tags": [
-          "controller"
+          "identity"
         ],
         "x-permission": "admin"
       },
@@ -13118,7 +13118,7 @@
         ],
         "summary": "Set the permissions new Jellyfin users start with (admin)",
         "tags": [
-          "controller"
+          "identity"
         ],
         "x-permission": "admin"
       }
@@ -13174,7 +13174,7 @@
         ],
         "summary": "Change the local admin's password (local admin)",
         "tags": [
-          "controller"
+          "identity"
         ]
       }
     },
@@ -13216,7 +13216,7 @@
         "security": [],
         "summary": "Sign in with a Jellyfin username and password",
         "tags": [
-          "controller"
+          "identity"
         ]
       }
     },
@@ -13258,7 +13258,7 @@
         "security": [],
         "summary": "Sign in as the local admin",
         "tags": [
-          "controller"
+          "identity"
         ]
       }
     },
@@ -13290,7 +13290,7 @@
         "security": [],
         "summary": "What the sign-in page offers besides the local admin",
         "tags": [
-          "controller"
+          "identity"
         ]
       }
     },
@@ -13322,7 +13322,7 @@
         "security": [],
         "summary": "Start a Jellyfin Quick Connect sign-in; returns the code to approve and a handle to poll",
         "tags": [
-          "controller"
+          "identity"
         ]
       }
     },
@@ -13375,7 +13375,7 @@
         "security": [],
         "summary": "Poll a Quick Connect sign-in: 202 while pending, a session once approved, 410 once expired",
         "tags": [
-          "controller"
+          "identity"
         ]
       }
     },
@@ -13420,7 +13420,7 @@
         ],
         "summary": "Delete the current session",
         "tags": [
-          "controller"
+          "identity"
         ]
       }
     },
@@ -13456,7 +13456,7 @@
         ],
         "summary": "The signed-in user and their permissions",
         "tags": [
-          "controller"
+          "identity"
         ]
       }
     },
@@ -13502,7 +13502,7 @@
         ],
         "summary": "Save the signed-in user's choices; onlyOwnTitles also changes their Jellyfin account",
         "tags": [
-          "controller"
+          "identity"
         ]
       }
     },
@@ -13544,7 +13544,7 @@
         "security": [],
         "summary": "Create the local admin while no admin exists, and sign them in",
         "tags": [
-          "controller"
+          "identity"
         ]
       }
     },
@@ -13580,7 +13580,7 @@
         ],
         "summary": "The first-run wizard steps and what the admin did with each (admin)",
         "tags": [
-          "controller"
+          "identity"
         ],
         "x-permission": "admin"
       }
@@ -13617,7 +13617,7 @@
         ],
         "summary": "End the first-run wizard once every required step is done (admin)",
         "tags": [
-          "controller"
+          "identity"
         ],
         "x-permission": "admin"
       }
@@ -13675,7 +13675,7 @@
         ],
         "summary": "Mark a wizard step done or skipped; a connection step must pass a check of the saved values (admin)",
         "tags": [
-          "controller"
+          "identity"
         ],
         "x-permission": "admin"
       }
@@ -13712,7 +13712,7 @@
         ],
         "summary": "Whether Jellyfin users may sign in (admin)",
         "tags": [
-          "controller"
+          "identity"
         ],
         "x-permission": "admin"
       },
@@ -13757,7 +13757,7 @@
         ],
         "summary": "Allow or stop Jellyfin sign-in; the local admin always stays available (admin)",
         "tags": [
-          "controller"
+          "identity"
         ],
         "x-permission": "admin"
       }
@@ -13797,7 +13797,7 @@
         ],
         "summary": "Every user ordered by username (admin)",
         "tags": [
-          "controller"
+          "identity"
         ],
         "x-permission": "admin"
       }
@@ -13854,7 +13854,7 @@
         ],
         "summary": "Change a user's role, permissions or disabled flag (admin)",
         "tags": [
-          "controller"
+          "identity"
         ],
         "x-permission": "admin"
       }
@@ -13916,7 +13916,7 @@
         ],
         "summary": "Wanted episodes, those with a file and those available, and size per title, in input order or sorted (admin)",
         "tags": [
-          "controller"
+          "library"
         ],
         "x-permission": "admin"
       }
@@ -13986,7 +13986,7 @@
         ],
         "summary": "One title's media files (file managers), or several titles' files in input order (admin); newest first per title",
         "tags": [
-          "controller"
+          "library"
         ],
         "x-permission": "manage_files"
       }
@@ -14026,7 +14026,7 @@
         ],
         "summary": "Delete a media file from disk; other contexts drop what they keep for it (file managers)",
         "tags": [
-          "controller"
+          "library"
         ],
         "x-permission": "manage_files"
       },
@@ -14071,7 +14071,7 @@
         ],
         "summary": "One media file with its media info (file managers)",
         "tags": [
-          "controller"
+          "library"
         ],
         "x-permission": "manage_files"
       }
@@ -14108,7 +14108,7 @@
         ],
         "summary": "Whether qBittorrent's download folder shares a filesystem with each root folder (admin)",
         "tags": [
-          "controller"
+          "library"
         ],
         "x-permission": "admin"
       }
@@ -14162,7 +14162,7 @@
         ],
         "summary": "Imports in the given statuses, most recently changed first (admin)",
         "tags": [
-          "controller"
+          "library"
         ],
         "x-permission": "admin"
       }
@@ -14202,7 +14202,7 @@
         ],
         "summary": "Remove & blocklist a failed or manual import; Acquisition drops its download and grabs another (admin)",
         "tags": [
-          "controller"
+          "library"
         ],
         "x-permission": "admin"
       }
@@ -14259,7 +14259,7 @@
         ],
         "summary": "Import a failed or manual import with a file → episodes mapping (admin)",
         "tags": [
-          "controller"
+          "library"
         ],
         "x-permission": "admin"
       }
@@ -14306,7 +14306,7 @@
         ],
         "summary": "Run a failed or manual import again (admin)",
         "tags": [
-          "controller"
+          "library"
         ],
         "x-permission": "admin"
       }
@@ -14346,7 +14346,7 @@
         ],
         "summary": "Root folders with their hardlink check (admin)",
         "tags": [
-          "controller"
+          "library"
         ],
         "x-permission": "admin"
       },
@@ -14391,7 +14391,7 @@
         ],
         "summary": "Add a root folder; it must exist and be writable (admin)",
         "tags": [
-          "controller"
+          "library"
         ],
         "x-permission": "admin"
       }
@@ -14431,7 +14431,7 @@
         ],
         "summary": "Forget a root folder and stop tracking its media files; the files stay on disk (admin)",
         "tags": [
-          "controller"
+          "library"
         ],
         "x-permission": "admin"
       }
@@ -14823,7 +14823,7 @@
         ],
         "summary": "The Magpie version and build date",
         "tags": [
-          "controller"
+          "site"
         ]
       }
     },
@@ -14862,7 +14862,7 @@
         ],
         "summary": "List database backups, newest first (admin)",
         "tags": [
-          "controller"
+          "backup"
         ],
         "x-permission": "admin"
       },
@@ -14897,7 +14897,7 @@
         ],
         "summary": "Back up the database now (admin)",
         "tags": [
-          "controller"
+          "backup"
         ],
         "x-permission": "admin"
       }
@@ -14944,7 +14944,7 @@
         ],
         "summary": "Restore a backup and restart the server (admin)",
         "tags": [
-          "controller"
+          "backup"
         ],
         "x-permission": "admin"
       }
@@ -14981,7 +14981,7 @@
         ],
         "summary": "External service connections with masked secrets and health (admin)",
         "tags": [
-          "controller"
+          "connection"
         ],
         "x-permission": "admin"
       },
@@ -15025,7 +15025,7 @@
         ],
         "summary": "Change the connections named in the body and re-check them (admin)",
         "tags": [
-          "controller"
+          "connection"
         ],
         "x-permission": "admin"
       }
@@ -15081,7 +15081,7 @@
         ],
         "summary": "Probe unsaved values for one connection without saving them (admin)",
         "tags": [
-          "controller"
+          "connection"
         ],
         "x-permission": "admin"
       }
@@ -15111,7 +15111,7 @@
         ],
         "summary": "Forget the import to start over; anything committed stays (admin)",
         "tags": [
-          "controller"
+          "arrImport"
         ],
         "x-permission": "admin"
       },
@@ -15146,7 +15146,7 @@
         ],
         "summary": "The Sonarr/Radarr import: connections, paths, dry-run report, review queues and summary (admin)",
         "tags": [
-          "controller"
+          "arrImport"
         ],
         "x-permission": "admin"
       }
@@ -15183,7 +15183,7 @@
         ],
         "summary": "Import the plan, or resume a failed commit; runs in the background (admin)",
         "tags": [
-          "controller"
+          "arrImport"
         ],
         "x-permission": "admin"
       }
@@ -15230,7 +15230,7 @@
         ],
         "summary": "Connect or skip Sonarr or Radarr; checks the version (Sonarr ≥ 4.0) and reads its root folders (admin)",
         "tags": [
-          "controller"
+          "arrImport"
         ],
         "x-permission": "admin"
       }
@@ -15276,7 +15276,7 @@
         ],
         "summary": "Confirm the manual cutover checklist; Commit needs it (admin)",
         "tags": [
-          "controller"
+          "arrImport"
         ],
         "x-permission": "admin"
       }
@@ -15313,7 +15313,7 @@
         ],
         "summary": "Read both apps and plan the import without writing anything; runs in the background (admin)",
         "tags": [
-          "controller"
+          "arrImport"
         ],
         "x-permission": "admin"
       }
@@ -15359,7 +15359,7 @@
         ],
         "summary": "Choose folder renames and alias import (admin)",
         "tags": [
-          "controller"
+          "arrImport"
         ],
         "x-permission": "admin"
       }
@@ -15406,7 +15406,7 @@
         ],
         "summary": "Set where each app's root folder is as the server sees it (admin)",
         "tags": [
-          "controller"
+          "arrImport"
         ],
         "x-permission": "admin"
       }
@@ -15452,7 +15452,7 @@
         ],
         "summary": "Check that the server can read and write a folder (admin)",
         "tags": [
-          "controller"
+          "arrImport"
         ],
         "x-permission": "admin"
       }
@@ -15499,7 +15499,7 @@
         ],
         "summary": "Settle one review item (admin)",
         "tags": [
-          "controller"
+          "arrImport"
         ],
         "x-permission": "admin"
       }
@@ -15546,7 +15546,7 @@
         ],
         "summary": "Settle every open item of a queue with its default (admin)",
         "tags": [
-          "controller"
+          "arrImport"
         ],
         "x-permission": "admin"
       }
@@ -15605,7 +15605,7 @@
         ],
         "summary": "Search TMDB for a title to match an unmatched one to (admin)",
         "tags": [
-          "controller"
+          "arrImport"
         ],
         "x-permission": "admin"
       }
@@ -15620,7 +15620,7 @@
             "schema": {
               "description": "Only these statuses",
               "items": {
-                "$ref": "#/components/schemas/Status"
+                "$ref": "#/components/schemas/RequestStatus"
               },
               "type": "array"
             }
@@ -15679,7 +15679,7 @@
         ],
         "summary": "Requests the viewer may see, newest first: their own unless they may view others'",
         "tags": [
-          "controller"
+          "request"
         ]
       },
       "post": {
@@ -15723,7 +15723,7 @@
         ],
         "summary": "Request a movie, a whole series or chosen seasons; admins and auto-approved users are approved at once",
         "tags": [
-          "controller"
+          "request"
         ]
       }
     },
@@ -15796,7 +15796,7 @@
         ],
         "summary": "Issues the viewer may see, newest first: their own unless they may view others' requests",
         "tags": [
-          "controller"
+          "request"
         ]
       },
       "post": {
@@ -15840,7 +15840,7 @@
         ],
         "summary": "Report a problem with a Title or one episode (needs the report-issues toggle)",
         "tags": [
-          "controller"
+          "request"
         ]
       }
     },
@@ -15886,7 +15886,7 @@
         ],
         "summary": "One issue with its comment thread",
         "tags": [
-          "controller"
+          "request"
         ]
       }
     },
@@ -15942,7 +15942,7 @@
         ],
         "summary": "Fix an open issue: blocklist and re-grab, or re-run subtitles (admin)",
         "tags": [
-          "controller"
+          "request"
         ],
         "x-permission": "admin"
       }
@@ -15999,7 +15999,7 @@
         ],
         "summary": "Reply on an issue (its reporter or an admin)",
         "tags": [
-          "controller"
+          "request"
         ]
       }
     },
@@ -16045,7 +16045,7 @@
         ],
         "summary": "Close an issue by hand (its reporter or an admin)",
         "tags": [
-          "controller"
+          "request"
         ]
       }
     },
@@ -16081,7 +16081,7 @@
         ],
         "summary": "The Titles in the viewer's library",
         "tags": [
-          "controller"
+          "request"
         ]
       }
     },
@@ -16120,7 +16120,7 @@
         ],
         "summary": "Remove a Title from the viewer's library and delete their requests for it; the last owner's removal deletes the Title and its files",
         "tags": [
-          "controller"
+          "request"
         ]
       }
     },
@@ -16166,7 +16166,7 @@
         ],
         "summary": "The users who have the Title in their library (admin)",
         "tags": [
-          "controller"
+          "request"
         ],
         "x-permission": "admin"
       }
@@ -16213,7 +16213,7 @@
         ],
         "summary": "Each season of a tracked series: whether Magpie monitors it and whether an open request covers it",
         "tags": [
-          "controller"
+          "request"
         ]
       }
     },
@@ -16252,7 +16252,7 @@
         ],
         "summary": "Cancel your own pending request",
         "tags": [
-          "controller"
+          "request"
         ]
       },
       "get": {
@@ -16296,7 +16296,7 @@
         ],
         "summary": "One request with its item progress",
         "tags": [
-          "controller"
+          "request"
         ]
       }
     },
@@ -16351,7 +16351,7 @@
         ],
         "summary": "Approve a pending request, optionally with another profile (admin)",
         "tags": [
-          "controller"
+          "request"
         ],
         "x-permission": "admin"
       }
@@ -16407,7 +16407,7 @@
         ],
         "summary": "Decline a pending request (admin)",
         "tags": [
-          "controller"
+          "request"
         ],
         "x-permission": "admin"
       }
@@ -16454,7 +16454,7 @@
         ],
         "summary": "Approve a failed request again (admin)",
         "tags": [
-          "controller"
+          "request"
         ],
         "x-permission": "admin"
       }
@@ -16502,7 +16502,7 @@
         ],
         "summary": "A media file's subtitles and wanted-language coverage (file managers)",
         "tags": [
-          "controller"
+          "subtitle"
         ],
         "x-permission": "manage_files"
       }
@@ -16570,7 +16570,7 @@
         ],
         "summary": "Scored OpenSubtitles results for one language of the file, best first (file managers)",
         "tags": [
-          "controller"
+          "subtitle"
         ],
         "x-permission": "manage_files"
       }
@@ -16628,7 +16628,7 @@
         ],
         "summary": "Download a candidate, sync it and store it as the file's sidecar (file managers)",
         "tags": [
-          "controller"
+          "subtitle"
         ],
         "x-permission": "manage_files"
       }
@@ -16676,7 +16676,7 @@
         ],
         "summary": "Search the file's missing languages now, skipping the backoff (file managers)",
         "tags": [
-          "controller"
+          "subtitle"
         ],
         "x-permission": "manage_files"
       }
@@ -16713,7 +16713,7 @@
         ],
         "summary": "OpenSubtitles downloads left today (admin)",
         "tags": [
-          "controller"
+          "subtitle"
         ],
         "x-permission": "admin"
       }
@@ -16750,7 +16750,7 @@
         ],
         "summary": "Whisper, auto-sync, score thresholds and the upgrade window (admin)",
         "tags": [
-          "controller"
+          "subtitle"
         ],
         "x-permission": "admin"
       },
@@ -16795,7 +16795,7 @@
         ],
         "summary": "Replace the subtitle settings (admin)",
         "tags": [
-          "controller"
+          "subtitle"
         ],
         "x-permission": "admin"
       }
@@ -16844,7 +16844,7 @@
         ],
         "summary": "Remove a sidecar subtitle (file managers)",
         "tags": [
-          "controller"
+          "subtitle"
         ],
         "x-permission": "manage_files"
       }
@@ -16884,7 +16884,7 @@
         ],
         "summary": "Agents with devices and tested capabilities, by hostname (admin)",
         "tags": [
-          "controller"
+          "transcode"
         ],
         "x-permission": "admin"
       }
@@ -16941,7 +16941,7 @@
         ],
         "summary": "Set an agent's slots override, transfer mode and draining (admin)",
         "tags": [
-          "controller"
+          "transcode"
         ],
         "x-permission": "admin"
       }
@@ -16988,7 +16988,7 @@
         ],
         "summary": "Ask a connected agent to re-run its capability tests (admin)",
         "tags": [
-          "controller"
+          "transcode"
         ],
         "x-permission": "admin"
       }
@@ -17025,7 +17025,7 @@
         ],
         "summary": "Queued backlog jobs, eligible files and skips per reason (admin)",
         "tags": [
-          "controller"
+          "transcode"
         ],
         "x-permission": "admin"
       }
@@ -17062,7 +17062,7 @@
         ],
         "summary": "Re-evaluate every eligible and skipped file against the current policy, in the background (admin)",
         "tags": [
-          "controller"
+          "transcode"
         ],
         "x-permission": "admin"
       }
@@ -17102,7 +17102,7 @@
         ],
         "summary": "Titles and root folders kept out of transcoding (admin)",
         "tags": [
-          "controller"
+          "transcode"
         ],
         "x-permission": "admin"
       }
@@ -17151,7 +17151,7 @@
         ],
         "summary": "End an exclusion and evaluate its files again (admin)",
         "tags": [
-          "controller"
+          "transcode"
         ],
         "x-permission": "admin"
       },
@@ -17205,7 +17205,7 @@
         ],
         "summary": "Keep a title or root folder out of transcoding; its queued jobs are cancelled (admin)",
         "tags": [
-          "controller"
+          "transcode"
         ],
         "x-permission": "admin"
       }
@@ -17284,7 +17284,7 @@
         ],
         "summary": "Jobs agents hold, then queued jobs in offer order, then finished ones (admin)",
         "tags": [
-          "controller"
+          "transcode"
         ],
         "x-permission": "admin"
       }
@@ -17324,7 +17324,7 @@
         ],
         "summary": "Delete a FAILED or NOT_WORTH_IT job (admin)",
         "tags": [
-          "controller"
+          "transcode"
         ],
         "x-permission": "admin"
       }
@@ -17371,7 +17371,7 @@
         ],
         "summary": "Cancel an unfinished job; its agent drops it (admin)",
         "tags": [
-          "controller"
+          "transcode"
         ],
         "x-permission": "admin"
       }
@@ -17418,7 +17418,7 @@
         ],
         "summary": "Queue a FAILED or NOT_WORTH_IT job again from its first attempt (admin)",
         "tags": [
-          "controller"
+          "transcode"
         ],
         "x-permission": "admin"
       }
@@ -17455,7 +17455,7 @@
         ],
         "summary": "The agent shared secret from MAGPIE_AGENT_SECRET, masked and for copying (admin)",
         "tags": [
-          "controller"
+          "transcode"
         ],
         "x-permission": "admin"
       }
@@ -17492,7 +17492,7 @@
         ],
         "summary": "Transcode settings (admin)",
         "tags": [
-          "controller"
+          "transcode"
         ],
         "x-permission": "admin"
       },
@@ -17537,7 +17537,7 @@
         ],
         "summary": "Update transcode settings; a policy change re-evaluates the backlog (admin)",
         "tags": [
-          "controller"
+          "transcode"
         ],
         "x-permission": "admin"
       }

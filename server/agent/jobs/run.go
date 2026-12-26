@@ -11,7 +11,7 @@ import (
 	"magpie/agent/encode"
 	"magpie/agent/transfer"
 	"magpie/agent/whisper"
-	"magpie/internal/transcode/api/agentproto"
+	"magpie/internal/agentproto"
 )
 
 // run takes one job from fetch to result. A job the server cancelled, or that is no longer leased,

@@ -19,7 +19,7 @@ import (
 	"strconv"
 	"time"
 
-	"magpie/internal/transcode/api/agentproto"
+	"magpie/internal/agentproto"
 )
 
 var (

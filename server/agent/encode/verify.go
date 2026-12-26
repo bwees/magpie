@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"magpie/internal/transcode/api/agentproto"
+	"magpie/internal/agentproto"
 )
 
 const (

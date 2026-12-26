@@ -9,8 +9,8 @@ import (
 
 	"magpie/agent/encode"
 	"magpie/agent/whisper"
+	"magpie/internal/agentproto"
 	"magpie/internal/domain"
-	"magpie/internal/transcode/api/agentproto"
 )
 
 const (
@@ -70,7 +70,7 @@ func TestAWhisperJobNeedsAWhisperDevice(t *testing.T) {
 	f := newFixture(t, t.TempDir())
 	f.manager.SetDevices([]agentproto.DeviceReport{{
 		DeviceID: testDevice, Vendor: agentproto.VendorNVIDIA,
-		Capabilities: []agentproto.CapabilityResult{{Capability: agentproto.CapEncHEVC10, OK: true}},
+		Capabilities: []agentproto.CapabilityResult{{Capability: domain.CapEncHEVC10, OK: true}},
 	}})
 
 	if ok, reason := f.manager.Offer(whisperOffer(domain.NewID[domain.JobID]())); ok || reason != agentproto.RejectCapability {

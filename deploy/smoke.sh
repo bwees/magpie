@@ -23,4 +23,4 @@ trap cleanup EXIT
 docker compose -f "$compose_file" up --detach --wait
 
 cd "$deploy_dir/../server"
-MAGPIE_SMOKE_URL="http://127.0.0.1:$MAGPIE_SMOKE_PORT" go test -tags smoke -count=1 -v ./internal/smoke/
+MAGPIE_SMOKE_URL="http://127.0.0.1:$MAGPIE_SMOKE_PORT" go test -tags smoke -count=1 -v ./internal/tests/smoke/

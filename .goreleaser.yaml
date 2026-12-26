@@ -19,9 +19,9 @@ builds:
       - -trimpath
     ldflags:
       - -s -w
-      - -X magpie/internal/adapters/opensubtitles.AppKey={{ envOrDefault "OPENSUBTITLES_APP_KEY" "" }}
-      - -X magpie/internal/platform/buildinfo.Version={{ .Version }}
-      - -X magpie/internal/platform/buildinfo.BuildDate={{ .Date }}
+      - -X magpie/internal/clients/opensubtitles.AppKey={{ envOrDefault "OPENSUBTITLES_APP_KEY" "" }}
+      - -X magpie/internal/buildinfo.Version={{ .Version }}
+      - -X magpie/internal/buildinfo.BuildDate={{ .Date }}
     goos:
       - linux
     goarch:

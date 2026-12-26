@@ -19,8 +19,8 @@ import (
 
 	"magpie/agent/encode"
 	"magpie/agent/transfer"
+	"magpie/internal/agentproto"
 	"magpie/internal/domain"
-	"magpie/internal/transcode/api/agentproto"
 )
 
 const (
@@ -196,7 +196,7 @@ func newFixture(t *testing.T, scratch string) *fixture {
 	}, f.sender)
 	f.manager.SetDevices([]agentproto.DeviceReport{{
 		DeviceID: testDevice, Vendor: agentproto.VendorNVIDIA,
-		Capabilities: []agentproto.CapabilityResult{{Capability: agentproto.CapEncHEVC10, OK: true}, {Capability: agentproto.CapWhisperVulkan, OK: true}},
+		Capabilities: []agentproto.CapabilityResult{{Capability: domain.CapEncHEVC10, OK: true}, {Capability: domain.CapWhisperVulkan, OK: true}},
 	}})
 	f.manager.Configure(agentproto.Welcome{Mode: agentproto.ModeDownloadFirst, Slots: map[string]int{testDevice: 1}})
 	ctx, cancel := context.WithCancel(context.Background())
