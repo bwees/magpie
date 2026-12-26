@@ -6,8 +6,6 @@ import (
 	"slices"
 
 	"magpie/internal/domain"
-
-	"gorm.io/gorm"
 )
 
 var (
@@ -36,7 +34,7 @@ func (e Exclusion) row() (exclusionRow, error) {
 // Exclusions lists every exclusion, titles first.
 func (s *JobService) Exclusions(ctx context.Context) ([]Exclusion, error) {
 	var rows []exclusionRow
-	if err := s.deps.DB.Read(ctx).Order("scope DESC, ref").Find(&rows).Error; err != nil {
+	if err := s.deps.DB.Conn(ctx).Order("scope DESC, ref").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	exclusions := make([]Exclusion, 0, len(rows))
@@ -53,11 +51,11 @@ func (s *JobService) Exclude(ctx context.Context, e Exclusion) error {
 	if err != nil {
 		return err
 	}
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		if err := tx.Save(&row).Error; err != nil {
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		if err := s.deps.DB.Conn(ctx).Save(&row).Error; err != nil {
 			return err
 		}
-		return s.reevaluate(ctx, tx, row)
+		return s.reevaluate(ctx, row)
 	})
 }
 
@@ -67,30 +65,30 @@ func (s *JobService) Include(ctx context.Context, e Exclusion) error {
 	if err != nil {
 		return err
 	}
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		if err := tx.Where("scope = ? AND ref = ?", row.Scope, row.Ref).Delete(&exclusionRow{}).Error; err != nil {
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		if err := s.deps.DB.Conn(ctx).Where("scope = ? AND ref = ?", row.Scope, row.Ref).Delete(&exclusionRow{}).Error; err != nil {
 			return err
 		}
-		return s.reevaluate(ctx, tx, row)
+		return s.reevaluate(ctx, row)
 	})
 }
 
 // reevaluate runs the policy on a title's files at once. A root folder may hold the whole library, so
 // it sweeps the backlog instead.
-func (s *JobService) reevaluate(ctx context.Context, tx *gorm.DB, row exclusionRow) error {
+func (s *JobService) reevaluate(ctx context.Context, row exclusionRow) error {
 	if row.Scope == ExcludeRootFolder {
-		return s.deps.Queue.EnqueueTx(tx, sweepTask{})
+		return s.deps.Queue.EnqueueTx(ctx, sweepTask{})
 	}
-	policy, err := policyKey.GetTx(tx)
+	policy, err := policyKey.GetTx(s.deps.DB.Conn(ctx))
 	if err != nil {
 		return err
 	}
 	var files []eligibleFileRow
-	if err := tx.Where("title_id = ?", domain.TitleID(row.Ref)).Order("media_file_id").Find(&files).Error; err != nil {
+	if err := s.deps.DB.Conn(ctx).Where("title_id = ?", domain.TitleID(row.Ref)).Order("media_file_id").Find(&files).Error; err != nil {
 		return err
 	}
 	for _, file := range files {
-		if err := s.evaluate(ctx, tx, file, policy); err != nil {
+		if err := s.evaluate(ctx, file, policy); err != nil {
 			return err
 		}
 	}

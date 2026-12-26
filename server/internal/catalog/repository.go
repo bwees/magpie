@@ -130,7 +130,7 @@ func NewRepository(d *db.DB) *Repository {
 }
 
 func (r *Repository) Title(ctx context.Context, id domain.TitleID) (api.Title, error) {
-	row, err := r.title(r.db.Read(ctx), id)
+	row, err := r.title(ctx, id)
 	if err != nil {
 		return api.Title{}, err
 	}
@@ -138,7 +138,7 @@ func (r *Repository) Title(ctx context.Context, id domain.TitleID) (api.Title, e
 }
 
 func (r *Repository) TitleByTmdb(ctx context.Context, kind domain.MediaKind, id domain.TmdbID) (api.Title, error) {
-	row, err := r.titleByTmdb(r.db.Read(ctx), kind, id)
+	row, err := r.titleByTmdb(ctx, kind, id)
 	if err != nil {
 		return api.Title{}, err
 	}
@@ -146,7 +146,7 @@ func (r *Repository) TitleByTmdb(ctx context.Context, kind domain.MediaKind, id 
 }
 
 func (r *Repository) Titles(ctx context.Context, f api.TitleFilter) ([]api.Title, error) {
-	rows, err := r.titleRows(r.db.Read(ctx), TitleQuery{Filter: f})
+	rows, err := r.titleRows(ctx, TitleQuery{Filter: f})
 	if err != nil {
 		return nil, err
 	}
@@ -162,8 +162,8 @@ func (r *Repository) Titles(ctx context.Context, f api.TitleFilter) ([]api.Title
 }
 
 func (r *Repository) Episodes(ctx context.Context, title domain.TitleID) ([]api.Episode, error) {
-	conn := r.db.Read(ctx)
-	if _, err := r.title(conn, title); err != nil {
+	conn := r.db.Conn(ctx)
+	if _, err := r.title(ctx, title); err != nil {
 		return nil, err
 	}
 	rows, err := r.episodeRows(conn.Where("title_id = ?", title))
@@ -175,7 +175,7 @@ func (r *Repository) Episodes(ctx context.Context, title domain.TitleID) ([]api.
 
 func (r *Repository) Episode(ctx context.Context, id domain.EpisodeID) (api.Episode, error) {
 	var row episodeRow
-	if err := first(r.db.Read(ctx).Where("id = ?", id), &row); err != nil {
+	if err := first(r.db.Conn(ctx).Where("id = ?", id), &row); err != nil {
 		return api.Episode{}, err
 	}
 	return row.toAPI(), nil
@@ -183,7 +183,7 @@ func (r *Repository) Episode(ctx context.Context, id domain.EpisodeID) (api.Epis
 
 func (r *Repository) EpisodeByNumber(ctx context.Context, title domain.TitleID, season, number int) (api.Episode, error) {
 	var row episodeRow
-	query := r.db.Read(ctx).Where("title_id = ? AND season_number = ? AND episode_number = ?", title, season, number)
+	query := r.db.Conn(ctx).Where("title_id = ? AND season_number = ? AND episode_number = ?", title, season, number)
 	if err := first(query, &row); err != nil {
 		return api.Episode{}, err
 	}
@@ -191,8 +191,8 @@ func (r *Repository) EpisodeByNumber(ctx context.Context, title domain.TitleID, 
 }
 
 func (r *Repository) Wanted(ctx context.Context, title domain.TitleID) ([]api.Episode, bool, error) {
-	conn := r.db.Read(ctx)
-	row, err := r.title(conn, title)
+	conn := r.db.Conn(ctx)
+	row, err := r.title(ctx, title)
 	if err != nil {
 		return nil, false, err
 	}
@@ -218,7 +218,7 @@ func (r *Repository) WantedEpisodeIDs(ctx context.Context, scopes []api.WantedSc
 	for _, scope := range scopes {
 		ids = append(ids, scope.Title)
 	}
-	conn := r.db.Read(ctx)
+	conn := r.db.Conn(ctx)
 	var titles []titleRow
 	if err := conn.Where("id IN ?", ids).Find(&titles).Error; err != nil {
 		return nil, err
@@ -253,15 +253,14 @@ func (r *Repository) WantedEpisodeIDs(ctx context.Context, scopes []api.WantedSc
 
 func (r *Repository) ImagePath(ctx context.Context, title domain.TitleID, kind string) (string, error) {
 	var row imageRow
-	if err := first(r.db.Read(ctx).Where("title_id = ? AND kind = ?", title, kind), &row); err != nil {
+	if err := first(r.db.Conn(ctx).Where("title_id = ? AND kind = ?", title, kind), &row); err != nil {
 		return "", err
 	}
 	return row.LocalPath, nil
 }
 
 func (r *Repository) WantedLanguages(ctx context.Context, title domain.TitleID) ([]api.WantedLanguage, error) {
-	conn := r.db.Read(ctx)
-	row, err := r.title(conn, title)
+	row, err := r.title(ctx, title)
 	if err != nil {
 		return nil, err
 	}
@@ -269,7 +268,7 @@ func (r *Repository) WantedLanguages(ctx context.Context, title domain.TitleID) 
 	if err != nil || override != nil {
 		return override, err
 	}
-	return r.globalLanguages(conn)
+	return r.globalLanguages(ctx)
 }
 
 // languagesOverride is nil when the Title uses the global list.
@@ -285,12 +284,12 @@ func (row titleRow) languagesOverride() ([]api.WantedLanguage, error) {
 }
 
 func (r *Repository) GlobalLanguages(ctx context.Context) ([]api.WantedLanguage, error) {
-	return r.globalLanguages(r.db.Read(ctx))
+	return r.globalLanguages(ctx)
 }
 
-func (r *Repository) globalLanguages(conn *gorm.DB) ([]api.WantedLanguage, error) {
+func (r *Repository) globalLanguages(ctx context.Context) ([]api.WantedLanguage, error) {
 	var rows []languageRow
-	if err := conn.Order("position").Find(&rows).Error; err != nil {
+	if err := r.db.Conn(ctx).Order("position").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	langs := make([]api.WantedLanguage, 0, len(rows))
@@ -322,7 +321,7 @@ type SeriesSummary struct {
 }
 
 // seriesSummaries summarises the listed series. Titles without episodes are absent.
-func (r *Repository) seriesSummaries(conn *gorm.DB, titles []domain.TitleID) (map[domain.TitleID]SeriesSummary, error) {
+func (r *Repository) seriesSummaries(ctx context.Context, titles []domain.TitleID) (map[domain.TitleID]SeriesSummary, error) {
 	summaries := map[domain.TitleID]SeriesSummary{}
 	if len(titles) == 0 {
 		return summaries, nil
@@ -332,7 +331,7 @@ func (r *Repository) seriesSummaries(conn *gorm.DB, titles []domain.TitleID) (ma
 		Seasons int
 		Wanted  int
 	}
-	err := conn.Model(&episodeRow{}).
+	err := r.db.Conn(ctx).Model(&episodeRow{}).
 		Select("title_id, COUNT(DISTINCT CASE WHEN season_number <> ? THEN season_number END) AS seasons, "+
 			"SUM(CASE WHEN monitored AND released THEN 1 ELSE 0 END) AS wanted", specialsSeason).
 		Where("title_id IN ?", titles).Group("title_id").Scan(&counts).Error
@@ -343,7 +342,7 @@ func (r *Repository) seriesSummaries(conn *gorm.DB, titles []domain.TitleID) (ma
 		summaries[c.TitleID] = SeriesSummary{Seasons: c.Seasons, WantedEpisodes: c.Wanted}
 	}
 	var upcoming []episodeRow
-	err = conn.Where("title_id IN ? AND NOT released AND air_date IS NOT NULL", titles).
+	err = r.db.Conn(ctx).Where("title_id IN ? AND NOT released AND air_date IS NOT NULL", titles).
 		Order("title_id, air_date, " + orderEpisodes).Find(&upcoming).Error
 	if err != nil {
 		return nil, err
@@ -370,20 +369,20 @@ type TitleQuery struct {
 	SeriesStatus string
 }
 
-func (r *Repository) title(conn *gorm.DB, id domain.TitleID) (titleRow, error) {
+func (r *Repository) title(ctx context.Context, id domain.TitleID) (titleRow, error) {
 	var row titleRow
-	err := first(conn.Where("id = ?", id), &row)
+	err := first(r.db.Conn(ctx).Where("id = ?", id), &row)
 	return row, err
 }
 
-func (r *Repository) titleByTmdb(conn *gorm.DB, kind domain.MediaKind, id domain.TmdbID) (titleRow, error) {
+func (r *Repository) titleByTmdb(ctx context.Context, kind domain.MediaKind, id domain.TmdbID) (titleRow, error) {
 	var row titleRow
-	err := first(conn.Where("kind = ? AND tmdb_id = ?", kind, id), &row)
+	err := first(r.db.Conn(ctx).Where("kind = ? AND tmdb_id = ?", kind, id), &row)
 	return row, err
 }
 
-func (r *Repository) titleRows(conn *gorm.DB, q TitleQuery) ([]titleRow, error) {
-	query := conn.Model(&titleRow{})
+func (r *Repository) titleRows(ctx context.Context, q TitleQuery) ([]titleRow, error) {
+	query := r.db.Conn(ctx).Model(&titleRow{})
 	if q.Filter.Kind != nil {
 		query = query.Where("kind = ?", *q.Filter.Kind)
 	}
@@ -426,85 +425,85 @@ func (r *Repository) episodeRows(query *gorm.DB) ([]episodeRow, error) {
 	return rows, err
 }
 
-func (r *Repository) titleEpisodes(conn *gorm.DB, title domain.TitleID) ([]episodeRow, error) {
-	return r.episodeRows(conn.Where("title_id = ?", title))
+func (r *Repository) titleEpisodes(ctx context.Context, title domain.TitleID) ([]episodeRow, error) {
+	return r.episodeRows(r.db.Conn(ctx).Where("title_id = ?", title))
 }
 
-func (r *Repository) episode(conn *gorm.DB, title domain.TitleID, id domain.EpisodeID) (episodeRow, error) {
+func (r *Repository) episode(ctx context.Context, title domain.TitleID, id domain.EpisodeID) (episodeRow, error) {
 	var row episodeRow
-	err := first(conn.Where("title_id = ? AND id = ?", title, id), &row)
+	err := first(r.db.Conn(ctx).Where("title_id = ? AND id = ?", title, id), &row)
 	return row, err
 }
 
 // airedUnreleased lists episodes with an air date that the release clock hasn't released yet.
-func (r *Repository) airedUnreleased(conn *gorm.DB) ([]episodeRow, error) {
+func (r *Repository) airedUnreleased(ctx context.Context) ([]episodeRow, error) {
 	var rows []episodeRow
-	err := conn.Where("NOT released AND air_date IS NOT NULL").Order("title_id, " + orderEpisodes).Find(&rows).Error
+	err := r.db.Conn(ctx).Where("NOT released AND air_date IS NOT NULL").Order("title_id, " + orderEpisodes).Find(&rows).Error
 	return rows, err
 }
 
-func (r *Repository) saveEpisodes(tx *gorm.DB, rows []episodeRow) error {
+func (r *Repository) saveEpisodes(ctx context.Context, rows []episodeRow) error {
 	for _, row := range rows {
-		if err := tx.Save(&row).Error; err != nil {
+		if err := r.db.Conn(ctx).Save(&row).Error; err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (r *Repository) seasonRows(conn *gorm.DB, title domain.TitleID) ([]seasonRow, error) {
+func (r *Repository) seasonRows(ctx context.Context, title domain.TitleID) ([]seasonRow, error) {
 	var rows []seasonRow
-	err := conn.Where("title_id = ?", title).Order("number").Find(&rows).Error
+	err := r.db.Conn(ctx).Where("title_id = ?", title).Order("number").Find(&rows).Error
 	return rows, err
 }
 
-func (r *Repository) season(conn *gorm.DB, title domain.TitleID, number int) (seasonRow, error) {
+func (r *Repository) season(ctx context.Context, title domain.TitleID, number int) (seasonRow, error) {
 	var row seasonRow
-	err := first(conn.Where("title_id = ? AND number = ?", title, number), &row)
+	err := first(r.db.Conn(ctx).Where("title_id = ? AND number = ?", title, number), &row)
 	return row, err
 }
 
-func (r *Repository) saveSeason(tx *gorm.DB, row seasonRow) error {
-	return tx.Save(&row).Error
+func (r *Repository) saveSeason(ctx context.Context, row seasonRow) error {
+	return r.db.Conn(ctx).Save(&row).Error
 }
 
 // replaceSeasons swaps a Title's season rows for rows.
-func (r *Repository) replaceSeasons(tx *gorm.DB, title domain.TitleID, rows []seasonRow) error {
-	if err := tx.Where("title_id = ?", title).Delete(&seasonRow{}).Error; err != nil {
+func (r *Repository) replaceSeasons(ctx context.Context, title domain.TitleID, rows []seasonRow) error {
+	if err := r.db.Conn(ctx).Where("title_id = ?", title).Delete(&seasonRow{}).Error; err != nil {
 		return err
 	}
 	if len(rows) == 0 {
 		return nil
 	}
-	return tx.Create(&rows).Error
+	return r.db.Conn(ctx).Create(&rows).Error
 }
 
 // replaceGlobalLanguages stores langs as the global list, in order.
-func (r *Repository) replaceGlobalLanguages(tx *gorm.DB, langs []api.WantedLanguage) error {
-	if err := tx.Where("1 = 1").Delete(&languageRow{}).Error; err != nil {
+func (r *Repository) replaceGlobalLanguages(ctx context.Context, langs []api.WantedLanguage) error {
+	if err := r.db.Conn(ctx).Where("1 = 1").Delete(&languageRow{}).Error; err != nil {
 		return err
 	}
 	rows := make([]languageRow, 0, len(langs))
 	for position, lang := range langs {
 		rows = append(rows, languageRow{Position: position, Language: string(lang.Language), Forced: lang.Forced, HearingImpaired: lang.HearingImpaired})
 	}
-	return tx.Create(&rows).Error
+	return r.db.Conn(ctx).Create(&rows).Error
 }
 
-func (r *Repository) imageRows(conn *gorm.DB, title domain.TitleID) ([]imageRow, error) {
+func (r *Repository) imageRows(ctx context.Context, title domain.TitleID) ([]imageRow, error) {
 	var rows []imageRow
-	err := conn.Where("title_id = ?", title).Find(&rows).Error
+	err := r.db.Conn(ctx).Where("title_id = ?", title).Find(&rows).Error
 	return rows, err
 }
 
 // tracked finds which TMDB items are already Titles.
-func (r *Repository) tracked(conn *gorm.DB, kind domain.MediaKind, ids []domain.TmdbID) (map[domain.TmdbID]domain.TitleID, error) {
+func (r *Repository) tracked(ctx context.Context, kind domain.MediaKind, ids []domain.TmdbID) (map[domain.TmdbID]domain.TitleID, error) {
 	found := map[domain.TmdbID]domain.TitleID{}
 	if len(ids) == 0 {
 		return found, nil
 	}
 	var rows []titleRow
-	if err := conn.Select("id", "tmdb_id").Where("kind = ? AND tmdb_id IN ?", kind, ids).Find(&rows).Error; err != nil {
+	if err := r.db.Conn(ctx).Select("id", "tmdb_id").Where("kind = ? AND tmdb_id IN ?", kind, ids).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	for _, row := range rows {
@@ -513,30 +512,30 @@ func (r *Repository) tracked(conn *gorm.DB, kind domain.MediaKind, ids []domain.
 	return found, nil
 }
 
-func (r *Repository) createTitle(tx *gorm.DB, row titleRow) error {
-	return tx.Create(&row).Error
+func (r *Repository) createTitle(ctx context.Context, row titleRow) error {
+	return r.db.Conn(ctx).Create(&row).Error
 }
 
-func (r *Repository) titlesOnProfile(conn *gorm.DB, profile domain.ProfileID) ([]domain.TitleID, error) {
+func (r *Repository) titlesOnProfile(ctx context.Context, profile domain.ProfileID) ([]domain.TitleID, error) {
 	var ids []domain.TitleID
-	err := conn.Model(&titleRow{}).Where("profile_id = ?", profile).Order("id").Pluck("id", &ids).Error
+	err := r.db.Conn(ctx).Model(&titleRow{}).Where("profile_id = ?", profile).Order("id").Pluck("id", &ids).Error
 	return ids, err
 }
 
-func (r *Repository) saveTitle(tx *gorm.DB, row titleRow) error {
-	return tx.Save(&row).Error
+func (r *Repository) saveTitle(ctx context.Context, row titleRow) error {
+	return r.db.Conn(ctx).Save(&row).Error
 }
 
-func (r *Repository) deleteTitle(tx *gorm.DB, id domain.TitleID) error {
-	return tx.Where("id = ?", id).Delete(&titleRow{}).Error
+func (r *Repository) deleteTitle(ctx context.Context, id domain.TitleID) error {
+	return r.db.Conn(ctx).Where("id = ?", id).Delete(&titleRow{}).Error
 }
 
-func (r *Repository) saveImage(tx *gorm.DB, row imageRow) error {
-	return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
+func (r *Repository) saveImage(ctx context.Context, row imageRow) error {
+	return r.db.Conn(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
 }
 
-func (r *Repository) deleteImage(tx *gorm.DB, title domain.TitleID, kind string) error {
-	return tx.Where("title_id = ? AND kind = ?", title, kind).Delete(&imageRow{}).Error
+func (r *Repository) deleteImage(ctx context.Context, title domain.TitleID, kind string) error {
+	return r.db.Conn(ctx).Where("title_id = ? AND kind = ?", title, kind).Delete(&imageRow{}).Error
 }
 
 func first(query *gorm.DB, dest any) error {

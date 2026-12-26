@@ -9,12 +9,12 @@ import (
 
 	"magpie/internal/acquisition/api"
 	"magpie/internal/domain"
+	"magpie/internal/platform/db"
 	"magpie/internal/platform/jobs"
 	"magpie/internal/platform/settings"
 
 	"github.com/mikestefanello/backlite"
 	"go.uber.org/fx"
-	"gorm.io/gorm"
 )
 
 const (
@@ -106,22 +106,22 @@ func (t searchTask) key() string {
 	return strings.Join([]string{string(t.Title), strings.Join(episodes, ","), string(t.Trigger)}, "|")
 }
 
-// queueSearch queues a search in tx unless one with its key is still queued.
-func queueSearch(tx *gorm.DB, q jobs.Enqueuer, t searchTask, now time.Time) error {
-	claimed, err := claimSearchKey(tx, t.key(), now)
+// queueSearch queues a search in the transaction of ctx unless one with its key is still queued.
+func queueSearch(ctx context.Context, q jobs.Enqueuer, t searchTask, now time.Time) error {
+	claimed, err := claimSearchKey(db.Tx(ctx), t.key(), now)
 	if err != nil || !claimed {
 		return err
 	}
-	return q.EnqueueTx(tx, t)
+	return q.EnqueueTx(ctx, t)
 }
 
 // queueSearchAt is queueSearch for a search that must not start before at.
-func queueSearchAt(tx *gorm.DB, q searchJobs, t searchTask, at time.Time) error {
-	claimed, err := claimSearchKey(tx, t.key(), at)
+func queueSearchAt(ctx context.Context, q searchJobs, t searchTask, at time.Time) error {
+	claimed, err := claimSearchKey(db.Tx(ctx), t.key(), at)
 	if err != nil || !claimed {
 		return err
 	}
-	return q.EnqueueTxAt(tx, t, at)
+	return q.EnqueueTxAt(ctx, t, at)
 }
 
 func newSearchQueue(s *SearchService) backlite.Queue {

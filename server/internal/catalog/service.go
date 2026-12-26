@@ -15,8 +15,6 @@ import (
 	"magpie/internal/platform/db"
 	"magpie/internal/platform/settings"
 	requestsapi "magpie/internal/requests/api"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -85,38 +83,37 @@ type DiscoverItem struct {
 }
 
 func (s *Service) Title(ctx context.Context, id domain.TitleID) (TitleView, error) {
-	return s.view(s.db.Read(ctx), id)
+	return s.view(ctx, id)
 }
 
 func (s *Service) Titles(ctx context.Context, q TitleQuery) ([]TitleView, error) {
-	conn := s.db.Read(ctx)
-	rows, err := s.repo.titleRows(conn, q)
+	rows, err := s.repo.titleRows(ctx, q)
 	if err != nil {
 		return nil, err
 	}
 	views := make([]TitleView, 0, len(rows))
 	for _, row := range rows {
-		view, err := s.summary(conn, row)
+		view, err := s.summary(ctx, row)
 		if err != nil {
 			return nil, err
 		}
 		views = append(views, view)
 	}
-	if err := s.summariseSeries(conn, views); err != nil {
+	if err := s.summariseSeries(ctx, views); err != nil {
 		return nil, err
 	}
 	return views, nil
 }
 
 // summariseSeries fills in each series' seasons, wanted episodes and next airing.
-func (s *Service) summariseSeries(conn *gorm.DB, views []TitleView) error {
+func (s *Service) summariseSeries(ctx context.Context, views []TitleView) error {
 	var series []domain.TitleID
 	for _, v := range views {
 		if v.Kind == domain.MediaKindSeries {
 			series = append(series, v.ID)
 		}
 	}
-	summaries, err := s.repo.seriesSummaries(conn, series)
+	summaries, err := s.repo.seriesSummaries(ctx, series)
 	if err != nil {
 		return err
 	}
@@ -133,12 +130,12 @@ func (s *Service) summariseSeries(conn *gorm.DB, views []TitleView) error {
 	return nil
 }
 
-func (s *Service) summary(conn *gorm.DB, row titleRow) (TitleView, error) {
+func (s *Service) summary(ctx context.Context, row titleRow) (TitleView, error) {
 	title, err := row.toAPI()
 	if err != nil {
 		return TitleView{}, err
 	}
-	images, err := s.repo.imageRows(conn, title.ID)
+	images, err := s.repo.imageRows(ctx, title.ID)
 	if err != nil {
 		return TitleView{}, err
 	}
@@ -153,20 +150,20 @@ func (s *Service) summary(conn *gorm.DB, row titleRow) (TitleView, error) {
 	return view, nil
 }
 
-func (s *Service) view(conn *gorm.DB, id domain.TitleID) (TitleView, error) {
-	row, err := s.repo.title(conn, id)
+func (s *Service) view(ctx context.Context, id domain.TitleID) (TitleView, error) {
+	row, err := s.repo.title(ctx, id)
 	if err != nil {
 		return TitleView{}, err
 	}
-	view, err := s.summary(conn, row)
+	view, err := s.summary(ctx, row)
 	if err != nil {
 		return TitleView{}, err
 	}
-	seasons, err := s.repo.seasonRows(conn, id)
+	seasons, err := s.repo.seasonRows(ctx, id)
 	if err != nil {
 		return TitleView{}, err
 	}
-	episodes, err := s.repo.titleEpisodes(conn, id)
+	episodes, err := s.repo.titleEpisodes(ctx, id)
 	if err != nil {
 		return TitleView{}, err
 	}
@@ -180,7 +177,7 @@ func (s *Service) view(conn *gorm.DB, id domain.TitleID) (TitleView, error) {
 		view.Seasons = append(view.Seasons, sv)
 	}
 	views := []TitleView{view}
-	if err := s.summariseSeries(conn, views); err != nil {
+	if err := s.summariseSeries(ctx, views); err != nil {
 		return TitleView{}, err
 	}
 	return views[0], nil
@@ -188,30 +185,30 @@ func (s *Service) view(conn *gorm.DB, id domain.TitleID) (TitleView, error) {
 
 // MonitorTracked handles a RequestApproved for a Title Catalog already tracks: it monitors it and reports
 // handled. When the Title isn't tracked, handled is false and the caller fetches it from TMDB.
-func (s *Service) MonitorTracked(tx *gorm.DB, req requestsapi.RequestApproved) (handled bool, err error) {
-	row, err := s.repo.titleByTmdb(tx, req.Kind, req.Tmdb)
+func (s *Service) MonitorTracked(ctx context.Context, req requestsapi.RequestApproved) (handled bool, err error) {
+	row, err := s.repo.titleByTmdb(ctx, req.Kind, req.Tmdb)
 	if errors.Is(err, api.ErrNotFound) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return true, s.monitorForRequest(tx, row, req)
+	return true, s.monitorForRequest(ctx, row, req)
 }
 
 // monitorForRequest is a no-op for the request that created the Title, so a redelivered request adds nothing.
-func (s *Service) monitorForRequest(tx *gorm.DB, row titleRow, req requestsapi.RequestApproved) error {
+func (s *Service) monitorForRequest(ctx context.Context, row titleRow, req requestsapi.RequestApproved) error {
 	if row.RequestID != nil && *row.RequestID == string(req.Request) {
 		return nil
 	}
 	if domain.MediaKind(row.Kind) == domain.MediaKindSeries {
-		return s.monitorSeriesForRequest(tx, row, req)
+		return s.monitorSeriesForRequest(ctx, row, req)
 	}
 	row.Monitored = true
-	if err := s.repo.saveTitle(tx, row); err != nil {
+	if err := s.repo.saveTitle(ctx, row); err != nil {
 		return err
 	}
-	return s.publish(tx, api.MonitoringChanged{
+	return s.publish(ctx, api.MonitoringChanged{
 		Title:     domain.TitleID(row.ID),
 		Added:     []domain.EpisodeID{},
 		Removed:   []domain.EpisodeID{},
@@ -240,10 +237,10 @@ func (s *Service) addRequestedMovie(ctx context.Context, req requestsapi.Request
 	}
 
 	var added *domain.TitleID
-	err = s.db.Write(ctx, func(tx *gorm.DB) error {
-		existing, err := s.repo.titleByTmdb(tx, domain.MediaKindMovie, req.Tmdb)
+	err = s.db.Write(ctx, func(ctx context.Context) error {
+		existing, err := s.repo.titleByTmdb(ctx, domain.MediaKindMovie, req.Tmdb)
 		if err == nil {
-			return s.monitorForRequest(tx, existing, req)
+			return s.monitorForRequest(ctx, existing, req)
 		}
 		if !errors.Is(err, api.ErrNotFound) {
 			return err
@@ -258,11 +255,11 @@ func (s *Service) addRequestedMovie(ctx context.Context, req requestsapi.Request
 		row.Origin = string(domain.OriginRequest)
 		row.RequestedBy = ptr(string(req.User))
 		row.RequestID = ptr(string(req.Request))
-		if err := s.repo.createTitle(tx, row); err != nil {
+		if err := s.repo.createTitle(ctx, row); err != nil {
 			return err
 		}
 		added = ptr(domain.TitleID(row.ID))
-		return s.publish(tx, api.TitleAdded{
+		return s.publish(ctx, api.TitleAdded{
 			Title:       domain.TitleID(row.ID),
 			Kind:        domain.MediaKindMovie,
 			External:    domain.ExternalIDs{Tmdb: req.Tmdb, Tvdb: row.TvdbID, Imdb: row.ImdbID},
@@ -285,8 +282,8 @@ func (s *Service) addRequestedMovie(ctx context.Context, req requestsapi.Request
 
 // FailRequestedTitle tells Requests the Title could not be added.
 func (s *Service) FailRequestedTitle(ctx context.Context, req requestsapi.RequestApproved, cause error) error {
-	return s.db.Write(ctx, func(tx *gorm.DB) error {
-		return s.publish(tx, api.TitleAddFailed{
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		return s.publish(ctx, api.TitleAddFailed{
 			Tmdb:      req.Tmdb,
 			Kind:      req.Kind,
 			RequestID: ptr(req.Request),
@@ -355,11 +352,11 @@ func (s *Service) RunReleaseClock(ctx context.Context) error {
 	local := s.now()
 	now := local.UTC()
 	movie, unreleased := domain.MediaKindMovie, false
-	return s.db.Write(ctx, func(tx *gorm.DB) error {
-		if err := s.releaseEpisodes(tx, local); err != nil {
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		if err := s.releaseEpisodes(ctx, local); err != nil {
 			return err
 		}
-		rows, err := s.repo.titleRows(tx, TitleQuery{Filter: api.TitleFilter{Kind: &movie, Released: &unreleased}})
+		rows, err := s.repo.titleRows(ctx, TitleQuery{Filter: api.TitleFilter{Kind: &movie, Released: &unreleased}})
 		if err != nil {
 			return err
 		}
@@ -368,13 +365,13 @@ func (s *Service) RunReleaseClock(ctx context.Context) error {
 				continue
 			}
 			row.Released, row.ReleasedAt = true, &now
-			if err := s.repo.saveTitle(tx, row); err != nil {
+			if err := s.repo.saveTitle(ctx, row); err != nil {
 				return err
 			}
 			if !row.Monitored {
 				continue
 			}
-			if err := s.publish(tx, api.WantedReleased{Title: domain.TitleID(row.ID), Episodes: []domain.EpisodeID{}}); err != nil {
+			if err := s.publish(ctx, api.WantedReleased{Title: domain.TitleID(row.ID), Episodes: []domain.EpisodeID{}}); err != nil {
 				return err
 			}
 		}
@@ -415,7 +412,7 @@ func (s *Service) refreshTitles(ctx context.Context, query TitleQuery, intervalK
 		changed[id] = true
 	}
 
-	rows, err := s.repo.titleRows(s.db.Read(ctx), query)
+	rows, err := s.repo.titleRows(ctx, query)
 	if err != nil {
 		return err
 	}
@@ -446,8 +443,8 @@ func (s *Service) pauseOnUnauthorized(ctx context.Context, err error) error {
 }
 
 // ResumeRefresh clears the pause set by an invalid TMDB key.
-func (s *Service) ResumeRefresh(tx *gorm.DB) error {
-	return refreshPaused.SetTx(tx, false)
+func (s *Service) ResumeRefresh(ctx context.Context) error {
+	return refreshPaused.SetTx(ctx, false)
 }
 
 // RefreshPaused reports whether an invalid key paused metadata refresh.
@@ -457,7 +454,7 @@ func (s *Service) RefreshPaused(ctx context.Context) (bool, error) {
 
 // RefreshTitle re-reads a Title's metadata and images from TMDB.
 func (s *Service) RefreshTitle(ctx context.Context, id domain.TitleID) error {
-	row, err := s.repo.title(s.db.Read(ctx), id)
+	row, err := s.repo.title(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -472,8 +469,8 @@ func (s *Service) RefreshTitle(ctx context.Context, id domain.TitleID) error {
 	if err != nil {
 		return err
 	}
-	err = s.db.Write(ctx, func(tx *gorm.DB) error {
-		current, err := s.repo.title(tx, id)
+	err = s.db.Write(ctx, func(ctx context.Context) error {
+		current, err := s.repo.title(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -483,7 +480,7 @@ func (s *Service) RefreshTitle(ctx context.Context, id domain.TitleID) error {
 		}
 		current.Aliases = aliases
 		applyMovie(&current, movie, meta.ReleaseRegion, s.now().UTC())
-		return s.repo.saveTitle(tx, current)
+		return s.repo.saveTitle(ctx, current)
 	})
 	if err != nil {
 		return err
@@ -493,7 +490,7 @@ func (s *Service) RefreshTitle(ctx context.Context, id domain.TitleID) error {
 
 // refreshStaleImages re-downloads cached images older than five months from their stored TMDB paths.
 func (s *Service) refreshStaleImages(ctx context.Context, id domain.TitleID) error {
-	rows, err := s.repo.imageRows(s.db.Read(ctx), id)
+	rows, err := s.repo.imageRows(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -506,7 +503,7 @@ func (s *Service) refreshStaleImages(ctx context.Context, id domain.TitleID) err
 
 // cacheImages downloads images that are new, changed or stale, and drops ones TMDB no longer has.
 func (s *Service) cacheImages(ctx context.Context, id domain.TitleID, wanted TmdbImages) error {
-	rows, err := s.repo.imageRows(s.db.Read(ctx), id)
+	rows, err := s.repo.imageRows(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -537,16 +534,16 @@ func (s *Service) downloadImage(ctx context.Context, id domain.TitleID, kind, pa
 	if err != nil {
 		return fmt.Errorf("%s image: %w", kind, err)
 	}
-	return s.db.Write(ctx, func(tx *gorm.DB) error {
-		if _, err := s.repo.title(tx, id); err != nil {
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		if _, err := s.repo.title(ctx, id); err != nil {
 			return err
 		}
-		return s.repo.saveImage(tx, imageRow{TitleID: string(id), Kind: kind, TmdbPath: path, LocalPath: local, FetchedAt: s.now().UTC()})
+		return s.repo.saveImage(ctx, imageRow{TitleID: string(id), Kind: kind, TmdbPath: path, LocalPath: local, FetchedAt: s.now().UTC()})
 	})
 }
 
 func (s *Service) dropImage(ctx context.Context, id domain.TitleID, kind string) error {
-	err := s.db.Write(ctx, func(tx *gorm.DB) error { return s.repo.deleteImage(tx, id, kind) })
+	err := s.db.Write(ctx, func(ctx context.Context) error { return s.repo.deleteImage(ctx, id, kind) })
 	return errors.Join(err, s.images.RemoveKind(string(id), kind))
 }
 
@@ -576,19 +573,19 @@ func setImagePath(images *TmdbImages, kind, path string) {
 // on or off adds or removes all its monitored episodes.
 func (s *Service) UpdateTitle(ctx context.Context, id domain.TitleID, update TitleUpdate) (TitleView, error) {
 	var view TitleView
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
-		if err := s.updateTitle(tx, id, update); err != nil {
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		if err := s.updateTitle(ctx, id, update); err != nil {
 			return err
 		}
 		var err error
-		view, err = s.view(tx, id)
+		view, err = s.view(ctx, id)
 		return err
 	})
 	return view, err
 }
 
-func (s *Service) updateTitle(tx *gorm.DB, id domain.TitleID, update TitleUpdate) error {
-	row, err := s.repo.title(tx, id)
+func (s *Service) updateTitle(ctx context.Context, id domain.TitleID, update TitleUpdate) error {
+	row, err := s.repo.title(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -601,7 +598,7 @@ func (s *Service) updateTitle(tx *gorm.DB, id domain.TitleID, update TitleUpdate
 		row.Monitored = *update.Monitored
 		event := api.MonitoringChanged{Title: id, Added: []domain.EpisodeID{}, Removed: []domain.EpisodeID{}, Movie: ptr(row.Monitored)}
 		if domain.MediaKind(row.Kind) == domain.MediaKindSeries {
-			if event, err = s.seriesMonitoringChanged(tx, row); err != nil {
+			if event, err = s.seriesMonitoringChanged(ctx, row); err != nil {
 				return err
 			}
 		}
@@ -613,11 +610,11 @@ func (s *Service) updateTitle(tx *gorm.DB, id domain.TitleID, update TitleUpdate
 	if update.AllowUpgrades != nil {
 		row.AllowUpgrades = *update.AllowUpgrades
 	}
-	if err := s.repo.saveTitle(tx, row); err != nil {
+	if err := s.repo.saveTitle(ctx, row); err != nil {
 		return err
 	}
 	for _, ev := range events {
-		if err := s.publish(tx, ev); err != nil {
+		if err := s.publish(ctx, ev); err != nil {
 			return err
 		}
 	}
@@ -625,13 +622,13 @@ func (s *Service) updateTitle(tx *gorm.DB, id domain.TitleID, update TitleUpdate
 }
 
 // ReplaceProfile moves every title on a deleted profile to its replacement, publishing ProfileChanged for each.
-func (s *Service) ReplaceProfile(tx *gorm.DB, deleted acquisitionapi.ProfileDeleted) error {
-	ids, err := s.repo.titlesOnProfile(tx, deleted.Profile)
+func (s *Service) ReplaceProfile(ctx context.Context, deleted acquisitionapi.ProfileDeleted) error {
+	ids, err := s.repo.titlesOnProfile(ctx, deleted.Profile)
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
-		if err := s.updateTitle(tx, id, TitleUpdate{Profile: &deleted.ReplacedBy}); err != nil {
+		if err := s.updateTitle(ctx, id, TitleUpdate{Profile: &deleted.ReplacedBy}); err != nil {
 			return err
 		}
 	}
@@ -641,17 +638,17 @@ func (s *Service) ReplaceProfile(tx *gorm.DB, deleted acquisitionapi.ProfileDele
 // RemoveTitle deletes the Title's rows and cached images and publishes TitleRemoved. Other contexts
 // clean up their own data, and Library deletes the files: Magpie knows every file in the library.
 func (s *Service) RemoveTitle(ctx context.Context, id domain.TitleID) error {
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
-		if _, err := s.repo.title(tx, id); err != nil {
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		if _, err := s.repo.title(ctx, id); err != nil {
 			return err
 		}
-		if err := s.repo.deleteTitle(tx, id); err != nil {
+		if err := s.repo.deleteTitle(ctx, id); err != nil {
 			return err
 		}
-		if err := s.repo.forgetScanMatches(tx, id); err != nil {
+		if err := s.repo.forgetScanMatches(ctx, id); err != nil {
 			return err
 		}
-		return s.publish(tx, api.TitleRemoved{Title: id, DeleteFiles: true})
+		return s.publish(ctx, api.TitleRemoved{Title: id, DeleteFiles: true})
 	})
 	if err != nil {
 		return err
@@ -676,14 +673,13 @@ func (s *Service) Discover(ctx context.Context, query string) ([]DiscoverItem, e
 		items = page.Items
 	}
 
-	conn := s.db.Read(ctx)
 	idsByKind := map[domain.MediaKind][]domain.TmdbID{}
 	for _, item := range items {
 		idsByKind[item.Kind] = append(idsByKind[item.Kind], item.ID)
 	}
 	trackedByKind := map[domain.MediaKind]map[domain.TmdbID]domain.TitleID{}
 	for kind, ids := range idsByKind {
-		tracked, err := s.repo.tracked(conn, kind, ids)
+		tracked, err := s.repo.tracked(ctx, kind, ids)
 		if err != nil {
 			return nil, err
 		}
@@ -721,10 +717,9 @@ type DiscoverDetail struct {
 
 // DiscoverDetail reads a tracked Title from the library, and anything else from TMDB.
 func (s *Service) DiscoverDetail(ctx context.Context, kind domain.MediaKind, id domain.TmdbID) (DiscoverDetail, error) {
-	conn := s.db.Read(ctx)
-	row, err := s.repo.titleByTmdb(conn, kind, id)
+	row, err := s.repo.titleByTmdb(ctx, kind, id)
 	if err == nil {
-		return s.trackedDetail(conn, row)
+		return s.trackedDetail(ctx, row)
 	}
 	if !errors.Is(err, api.ErrNotFound) {
 		return DiscoverDetail{}, err
@@ -759,8 +754,8 @@ func (s *Service) DiscoverDetail(ctx context.Context, kind domain.MediaKind, id 
 	return detail, nil
 }
 
-func (s *Service) trackedDetail(conn *gorm.DB, row titleRow) (DiscoverDetail, error) {
-	view, err := s.view(conn, domain.TitleID(row.ID))
+func (s *Service) trackedDetail(ctx context.Context, row titleRow) (DiscoverDetail, error) {
+	view, err := s.view(ctx, domain.TitleID(row.ID))
 	if err != nil {
 		return DiscoverDetail{}, err
 	}
@@ -796,6 +791,6 @@ func (s *Service) UpdateSettings(ctx context.Context, m MetadataSettings) (Metad
 	return m, metadataSetting.Set(ctx, s.settings, m)
 }
 
-func (s *Service) publish(tx *gorm.DB, m domain.Message) error {
-	return s.bus.Publish(tx, bus.EventOf(m))
+func (s *Service) publish(ctx context.Context, m domain.Message) error {
+	return s.bus.Publish(ctx, bus.EventOf(m))
 }

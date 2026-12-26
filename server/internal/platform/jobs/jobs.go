@@ -4,7 +4,6 @@ package jobs
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"log/slog"
 	"time"
 
@@ -12,7 +11,6 @@ import (
 
 	"github.com/mikestefanello/backlite"
 	"go.uber.org/fx"
-	"gorm.io/gorm"
 )
 
 const (
@@ -28,13 +26,11 @@ const (
 	tickersGroup   = `group:"job_tickers"`
 )
 
-var ErrNotInTransaction = errors.New("jobs: EnqueueTx needs a transaction from db.Write")
-
 // Enqueuer adds tasks. It is all a ticker gets, so tickers can only enqueue.
 type Enqueuer interface {
 	Enqueue(ctx context.Context, task backlite.Task) error
 	// EnqueueTx adds the task in the caller's transaction; it runs only if that transaction commits.
-	EnqueueTx(tx *gorm.DB, task backlite.Task) error
+	EnqueueTx(ctx context.Context, task backlite.Task) error
 }
 
 type Queue struct {
@@ -157,20 +153,16 @@ func (q *Queue) Enqueue(ctx context.Context, task backlite.Task) error {
 	return err
 }
 
-func (q *Queue) EnqueueTx(tx *gorm.DB, task backlite.Task) error {
-	return q.EnqueueTxAt(tx, task, time.Time{})
+func (q *Queue) EnqueueTx(ctx context.Context, task backlite.Task) error {
+	return q.EnqueueTxAt(ctx, task, time.Time{})
 }
 
 // EnqueueTxAt is EnqueueTx for a task that must not run before at. A zero at runs it as soon as possible.
-func (q *Queue) EnqueueTxAt(tx *gorm.DB, task backlite.Task, at time.Time) error {
-	sqlTx, ok := tx.Statement.ConnPool.(*sql.Tx)
-	if !ok {
-		return ErrNotInTransaction
-	}
-	if err := db.AfterCommit(tx, q.client.Notify); err != nil {
+func (q *Queue) EnqueueTxAt(ctx context.Context, task backlite.Task, at time.Time) error {
+	if err := db.AfterCommit(ctx, q.client.Notify); err != nil {
 		return err
 	}
-	add := q.client.Add(task).Ctx(tx.Statement.Context).Tx(sqlTx)
+	add := q.client.Add(task).Ctx(ctx).Tx(db.Tx(ctx).Statement.ConnPool.(*sql.Tx))
 	if !at.IsZero() {
 		add = add.At(at)
 	}

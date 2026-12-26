@@ -209,7 +209,7 @@ func NewJobRepository(d *db.DB, agents *AgentRepository, store *settings.Store) 
 }
 
 func (r *JobRepository) Job(ctx context.Context, id domain.JobID) (api.Job, error) {
-	row, err := jobIn(r.db.Read(ctx), id)
+	row, err := jobIn(r.db.Conn(ctx), id)
 	if errors.Is(err, ErrJobNotFound) {
 		return api.Job{}, api.ErrNotFound
 	}
@@ -218,7 +218,7 @@ func (r *JobRepository) Job(ctx context.Context, id domain.JobID) (api.Job, erro
 
 func (r *JobRepository) JobsForMediaFile(ctx context.Context, id domain.MediaFileID) ([]api.Job, error) {
 	var rows []jobRow
-	if err := r.db.Read(ctx).Where("media_file_id = ?", id).Order(newestJobsFirst).Find(&rows).Error; err != nil {
+	if err := r.db.Conn(ctx).Where("media_file_id = ?", id).Order(newestJobsFirst).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	return publicJobs(rows), nil
@@ -226,7 +226,7 @@ func (r *JobRepository) JobsForMediaFile(ctx context.Context, id domain.MediaFil
 
 func (r *JobRepository) ActiveJobs(ctx context.Context) ([]api.Job, error) {
 	var rows []jobRow
-	if err := r.db.Read(ctx).Where("state IN ?", activeStates()).Order(offerOrder).Find(&rows).Error; err != nil {
+	if err := r.db.Conn(ctx).Where("state IN ?", activeStates()).Order(offerOrder).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	return publicJobs(rows), nil
@@ -241,7 +241,7 @@ func (r *JobRepository) QueueSummary(ctx context.Context) (api.QueueSummary, err
 		return api.QueueSummary{}, err
 	}
 	var queuedBytes int64
-	err = r.db.Read(ctx).Model(&jobRow{}).Select("COALESCE(SUM(source_size), 0)").
+	err = r.db.Conn(ctx).Model(&jobRow{}).Select("COALESCE(SUM(source_size), 0)").
 		Where("state = ? AND kind = ?", api.StateQueued, api.JobKindTranscode).Scan(&queuedBytes).Error
 	return api.QueueSummary{Counts: counts, EstimatedSavedBytes: queuedBytes * expectedSavingPct / percent}, err
 }
@@ -253,7 +253,7 @@ func (r *JobRepository) counts(ctx context.Context) (map[api.JobState]int, error
 		State api.JobState
 		N     int
 	}
-	if err := r.db.Read(ctx).Model(&jobRow{}).Select("state, COUNT(*) AS n").Group("state").Scan(&rows).Error; err != nil {
+	if err := r.db.Conn(ctx).Model(&jobRow{}).Select("state, COUNT(*) AS n").Group("state").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	counts := map[api.JobState]int{}
@@ -265,8 +265,8 @@ func (r *JobRepository) counts(ctx context.Context) (map[api.JobState]int, error
 
 // Agents lists every agent, ordered by hostname, with the jobs it holds.
 func (r *JobRepository) Agents(ctx context.Context) ([]api.Agent, error) {
-	conn := r.db.Read(ctx)
-	agents, err := r.agents.agents(conn, nil)
+	conn := r.db.Conn(ctx)
+	agents, err := r.agents.agents(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +289,7 @@ func (r *JobRepository) Agents(ctx context.Context) ([]api.Agent, error) {
 
 func (r *JobRepository) IsExcluded(ctx context.Context, title domain.TitleID) (bool, error) {
 	var n int64
-	err := r.db.Read(ctx).Model(&exclusionRow{}).Where("scope = ? AND ref = ?", ExcludeTitle, title).Count(&n).Error
+	err := r.db.Conn(ctx).Model(&exclusionRow{}).Where("scope = ? AND ref = ?", ExcludeTitle, title).Count(&n).Error
 	return n > 0, err
 }
 
@@ -308,7 +308,7 @@ type JobFilter struct {
 }
 
 func (r *JobRepository) filtered(ctx context.Context, f JobFilter) *gorm.DB {
-	q := r.db.Read(ctx).Model(&jobRow{})
+	q := r.db.Conn(ctx).Model(&jobRow{})
 	if len(f.States) > 0 {
 		q = q.Where("state IN ?", f.States)
 	}
@@ -350,7 +350,7 @@ type stagedFile struct {
 // stagedFiles lists the staging path of every job that was ever offered.
 func (r *JobRepository) stagedFiles(ctx context.Context) ([]stagedFile, error) {
 	var files []stagedFile
-	err := r.db.Read(ctx).Model(&jobRow{}).
+	err := r.db.Conn(ctx).Model(&jobRow{}).
 		Select("staging_path AS path, state IN ? AS needed", stagedNeededStates).
 		Where("staging_path != ''").Scan(&files).Error
 	return files, err

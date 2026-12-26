@@ -15,8 +15,6 @@ import (
 	"magpie/internal/platform/health"
 	"magpie/internal/platform/jobs"
 	"magpie/internal/platform/settings"
-
-	"gorm.io/gorm"
 )
 
 // SecretMask stands in for a stored secret in responses. Sending it back keeps the stored value.
@@ -74,18 +72,18 @@ func (s *Service) Save(ctx context.Context, update Update) (Connections, error) 
 		return Connections{}, err
 	}
 
-	err = s.db.Write(ctx, func(tx *gorm.DB) error {
+	err = s.db.Write(ctx, func(ctx context.Context) error {
 		if err := errors.Join(
-			settings.TMDB.SetTx(tx, next.TMDB),
-			settings.QBittorrent.SetTx(tx, next.QBittorrent),
-			settings.Prowlarr.SetTx(tx, next.Prowlarr),
-			settings.Jellyfin.SetTx(tx, next.Jellyfin),
-			settings.OpenSubtitles.SetTx(tx, next.OpenSubtitles),
+			settings.TMDB.SetTx(ctx, next.TMDB),
+			settings.QBittorrent.SetTx(ctx, next.QBittorrent),
+			settings.Prowlarr.SetTx(ctx, next.Prowlarr),
+			settings.Jellyfin.SetTx(ctx, next.Jellyfin),
+			settings.OpenSubtitles.SetTx(ctx, next.OpenSubtitles),
 		); err != nil {
 			return err
 		}
 		for _, service := range changed {
-			if err := s.queue.EnqueueTx(tx, health.CheckTask{Service: service}); err != nil {
+			if err := s.queue.EnqueueTx(ctx, health.CheckTask{Service: service}); err != nil {
 				return err
 			}
 		}

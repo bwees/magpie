@@ -23,11 +23,11 @@ func newIssueActionHandler(s *SearchService) bus.Handler {
 
 // Regrab answers an issue's REGRAB: it blocklists the release of the reported file for good, even a
 // transcoded one, and queues a REGRAB search for the episode or the movie.
-func (s *SearchService) Regrab(ctx context.Context, tx *gorm.DB, e requestsapi.IssueActionRequested) error {
+func (s *SearchService) Regrab(ctx context.Context, e requestsapi.IssueActionRequested) error {
 	if e.Action != requestsapi.IssueActionRegrab {
 		return nil
 	}
-	first, err := claimRegrab(tx, e.Issue, s.now().UTC())
+	first, err := claimRegrab(s.deps.DB.Conn(ctx), e.Issue, s.now().UTC())
 	if err != nil || !first {
 		return err
 	}
@@ -36,7 +36,7 @@ func (s *SearchService) Regrab(ctx context.Context, tx *gorm.DB, e requestsapi.I
 		return err
 	}
 	for _, f := range files {
-		if err := s.blocklistReported(tx, f); err != nil {
+		if err := s.blocklistReported(ctx, f); err != nil {
 			return err
 		}
 	}
@@ -44,7 +44,7 @@ func (s *SearchService) Regrab(ctx context.Context, tx *gorm.DB, e requestsapi.I
 	if e.Episode != nil {
 		task.Episodes = append(task.Episodes, *e.Episode)
 	}
-	return queueSearch(tx, s.deps.Jobs, task, s.now().UTC())
+	return queueSearch(ctx, s.deps.Jobs, task, s.now().UTC())
 }
 
 // reportedFiles is the file covering the issue's episode, else every file of the title.
@@ -62,8 +62,8 @@ func (s *SearchService) reportedFiles(ctx context.Context, e requestsapi.IssueAc
 // blocklistReported blocks the file's source torrent by hash, and by release name and indexer when its
 // download is known, so an indexer that reports no hash can't offer it again. A scanned file with
 // neither is only searched again.
-func (s *SearchService) blocklistReported(tx *gorm.DB, f libraryapi.MediaFile) error {
-	indexer, err := sourceIndexer(tx, f.Download)
+func (s *SearchService) blocklistReported(ctx context.Context, f libraryapi.MediaFile) error {
+	indexer, err := sourceIndexer(s.deps.DB.Conn(ctx), f.Download)
 	if err != nil {
 		return err
 	}
@@ -71,11 +71,11 @@ func (s *SearchService) blocklistReported(tx *gorm.DB, f libraryapi.MediaFile) e
 	if entry.InfoHash == "" && (indexer == "" || entry.ReleaseName == "") {
 		return nil
 	}
-	blocked, err := issueBlocked(tx, entry)
+	blocked, err := issueBlocked(s.deps.DB.Conn(ctx), entry)
 	if err != nil || blocked {
 		return err
 	}
-	_, err = insertBlocklistEntry(tx, entry)
+	_, err = insertBlocklistEntry(s.deps.DB.Conn(ctx), entry)
 	return err
 }
 

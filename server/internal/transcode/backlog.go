@@ -11,13 +11,12 @@ import (
 	"magpie/internal/transcode/api/agentproto"
 
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 // TaskQueue enqueues Transcode's backlite tasks. EnqueueTxAt spaces the backlog sweep's batches.
 type TaskQueue interface {
 	jobs.Enqueuer
-	EnqueueTxAt(tx *gorm.DB, task backlite.Task, at time.Time) error
+	EnqueueTxAt(ctx context.Context, task backlite.Task, at time.Time) error
 }
 
 const (
@@ -47,7 +46,7 @@ func newSweepQueue(s *JobService) backlite.Queue {
 
 // RequestSweep queues a re-evaluation of every eligible file against the current policy.
 func (s *JobService) RequestSweep(ctx context.Context) error {
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error { return s.deps.Queue.EnqueueTx(tx, sweepTask{}) })
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error { return s.deps.Queue.EnqueueTx(ctx, sweepTask{}) })
 }
 
 // SweepBacklog evaluates one batch of the sweep. A shutdown stops it between files; backlite runs the
@@ -57,9 +56,9 @@ func (s *JobService) SweepBacklog(ctx context.Context, task sweepTask) error {
 	if err != nil {
 		return err
 	}
-	q := s.deps.DB.Read(ctx).Where("media_file_id > ?", task.After).Order("media_file_id").Limit(sweepBatch)
+	q := s.deps.DB.Conn(ctx).Where("media_file_id > ?", task.After).Order("media_file_id").Limit(sweepBatch)
 	if task.Reason != "" {
-		q = q.Where("media_file_id IN (?)", s.deps.DB.Read(ctx).Model(&skipRow{}).Select("media_file_id").Where("reason = ?", task.Reason))
+		q = q.Where("media_file_id IN (?)", s.deps.DB.Conn(ctx).Model(&skipRow{}).Select("media_file_id").Where("reason = ?", task.Reason))
 	}
 	var batch []eligibleFileRow
 	if err := q.Find(&batch).Error; err != nil {
@@ -69,7 +68,7 @@ func (s *JobService) SweepBacklog(ctx context.Context, task sweepTask) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := s.deps.DB.Write(ctx, func(tx *gorm.DB) error { return s.evaluate(ctx, tx, eligible, policy) }); err != nil {
+		if err := s.deps.DB.Write(ctx, func(ctx context.Context) error { return s.evaluate(ctx, eligible, policy) }); err != nil {
 			return err
 		}
 	}
@@ -77,7 +76,7 @@ func (s *JobService) SweepBacklog(ctx context.Context, task sweepTask) error {
 		return nil
 	}
 	next := sweepTask{Reason: task.Reason, After: batch[len(batch)-1].MediaFileID}
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error { return s.deps.Queue.EnqueueTxAt(tx, next, s.now().Add(sweepPause)) })
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error { return s.deps.Queue.EnqueueTxAt(ctx, next, s.now().Add(sweepPause)) })
 }
 
 // liftsNoCapableAgent reports whether a newly passed capability is one a transcode target needs.
@@ -103,21 +102,21 @@ func (s *JobService) UpdatePolicy(ctx context.Context, updated Policy) error {
 	if err := updated.validate(); err != nil {
 		return err
 	}
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		current, err := policyKey.GetTx(tx)
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		current, err := policyKey.GetTx(s.deps.DB.Conn(ctx))
 		if err != nil {
 			return err
 		}
-		if err := policyKey.SetTx(tx, updated); err != nil {
+		if err := policyKey.SetTx(ctx, updated); err != nil {
 			return err
 		}
-		if err := s.kickAfterCommit(tx); err != nil {
+		if err := s.kickAfterCommit(ctx); err != nil {
 			return err
 		}
 		if current.Hash() == updated.Hash() && (current.Enabled || !updated.Enabled) {
 			return nil
 		}
-		return s.deps.Queue.EnqueueTx(tx, sweepTask{})
+		return s.deps.Queue.EnqueueTx(ctx, sweepTask{})
 	})
 }
 
@@ -130,7 +129,7 @@ type BacklogSummary struct {
 }
 
 func (s *JobService) Backlog(ctx context.Context) (BacklogSummary, error) {
-	conn := s.deps.DB.Read(ctx)
+	conn := s.deps.DB.Conn(ctx)
 	var backlog, eligible int64
 	err := conn.Model(&jobRow{}).Where("state = ? AND kind = ? AND origin <> ?", api.StateQueued, api.JobKindTranscode, domain.OriginDownload).
 		Count(&backlog).Error

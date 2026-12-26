@@ -7,8 +7,6 @@ import (
 	libraryapi "magpie/internal/library/api"
 	"magpie/internal/platform/bus"
 	requestsapi "magpie/internal/requests/api"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -25,32 +23,32 @@ func newLibraryHandler(s *Service) bus.Handler {
 		EventTypes: []string{
 			libraryapi.TypeFileImported, libraryapi.TypeFileTranscoded, libraryapi.TypeFileRenamed, libraryapi.TypeFileDeleted,
 		},
-		Handle: func(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			switch ev.Type {
 			case libraryapi.TypeFileImported:
 				e, err := bus.Decode[libraryapi.FileImported](ev)
 				if err != nil {
 					return err
 				}
-				return s.recordImport(ctx, tx, e)
+				return s.recordImport(ctx, e)
 			case libraryapi.TypeFileTranscoded:
 				e, err := bus.Decode[libraryapi.FileTranscoded](ev)
 				if err != nil {
 					return err
 				}
-				return s.recordTranscode(ctx, tx, e)
+				return s.recordTranscode(ctx, e)
 			case libraryapi.TypeFileRenamed:
 				e, err := bus.Decode[libraryapi.FileRenamed](ev)
 				if err != nil {
 					return err
 				}
-				return s.followRename(tx, e)
+				return s.followRename(ctx, e)
 			default:
 				e, err := bus.Decode[libraryapi.FileDeleted](ev)
 				if err != nil {
 					return err
 				}
-				return s.forgetFile(tx, e)
+				return s.forgetFile(ctx, e)
 			}
 		},
 	}
@@ -60,12 +58,12 @@ func newIssueActionHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerIssueAction,
 		EventTypes: []string{requestsapi.TypeIssueActionRequested},
-		Handle: func(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			e, err := bus.Decode[requestsapi.IssueActionRequested](ev)
 			if err != nil {
 				return err
 			}
-			return s.rerun(ctx, tx, e)
+			return s.rerun(ctx, e)
 		},
 	}
 }
@@ -75,12 +73,12 @@ func newLanguagesChangedHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerLanguagesChanged,
 		EventTypes: []string{catalogapi.TypeLanguagesChanged},
-		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			e, err := bus.Decode[catalogapi.LanguagesChanged](ev)
 			if err != nil {
 				return err
 			}
-			return s.deps.Jobs.EnqueueTx(tx, recomputeTask{Title: e.Title})
+			return s.deps.Jobs.EnqueueTx(ctx, recomputeTask{Title: e.Title})
 		},
 	}
 }

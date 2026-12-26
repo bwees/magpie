@@ -20,8 +20,6 @@ import (
 	"magpie/internal/platform/owner"
 	"magpie/internal/platform/parse"
 	"magpie/internal/platform/settings"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -92,18 +90,18 @@ func ptr[T any](v T) *T { return &v }
 // StartScan queues a library scan unless one is running.
 func (s *Service) StartScan(ctx context.Context) (ScanStatus, error) {
 	now := s.now().UTC()
-	err := s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		state, err := scanStateKey.GetTx(tx)
+	err := s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		state, err := scanStateKey.GetTx(s.deps.DB.Conn(ctx))
 		if err != nil {
 			return err
 		}
 		if state.Running && state.StartedAt != nil && now.Sub(*state.StartedAt) < scanStaleAfter {
 			return nil
 		}
-		if err := scanStateKey.SetTx(tx, ScanState{Running: true, StartedAt: &now}); err != nil {
+		if err := scanStateKey.SetTx(ctx, ScanState{Running: true, StartedAt: &now}); err != nil {
 			return err
 		}
-		return s.deps.Jobs.EnqueueTx(tx, scanTask{})
+		return s.deps.Jobs.EnqueueTx(ctx, scanTask{})
 	})
 	if err != nil {
 		return ScanStatus{}, err
@@ -190,23 +188,23 @@ func (s *Service) scanRoots(ctx context.Context) (int, error) {
 // reportFolders asks Catalog about each folder, or relinks one Catalog already matched.
 func (s *Service) reportFolders(ctx context.Context, folders []scanFolderRow) error {
 	now := s.now().UTC()
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		for _, row := range folders {
 			matched := row.Status == ScanFolderIgnored && row.TitleID != nil
 			row.Status, row.UpdatedAt = ScanFolderFound, now
 			row.FoundAt = cmp.Or(row.FoundAt, now)
-			if err := saveScanFolder(tx, row); err != nil {
+			if err := saveScanFolder(s.deps.DB.Conn(ctx), row); err != nil {
 				return err
 			}
 			if matched {
-				if err := s.deps.Jobs.EnqueueTx(tx, linkTask{Folder: row.Path}); err != nil {
+				if err := s.deps.Jobs.EnqueueTx(ctx, linkTask{Folder: row.Path}); err != nil {
 					return err
 				}
 				continue
 			}
 			title, year, hint := parseFolder(filepath.Base(row.Path), row.Kind)
 			found := api.FolderFound{Path: row.Path, Kind: row.Kind, ParsedTitle: title, Year: year, TmdbHint: hint}
-			if err := s.deps.Bus.Publish(tx, bus.EventOf(found)); err != nil {
+			if err := s.deps.Bus.Publish(ctx, bus.EventOf(found)); err != nil {
 				return err
 			}
 		}
@@ -263,8 +261,8 @@ func topFolderOf(root, path string) (string, bool) {
 
 // QueueLink records the title Catalog matched a scan folder to and queues linking its files, unless they
 // are linked already.
-func (s *Service) QueueLink(ctx context.Context, tx *gorm.DB, matched catalogapi.ScanFolderMatched) error {
-	row, err := scanFolderIn(tx, matched.Folder)
+func (s *Service) QueueLink(ctx context.Context, matched catalogapi.ScanFolderMatched) error {
+	row, err := scanFolderIn(s.deps.DB.Conn(ctx), matched.Folder)
 	switch {
 	case errors.Is(err, errScanFolderMissing):
 		if row, err = s.unreportedFolder(ctx, matched.Folder); err != nil {
@@ -276,10 +274,10 @@ func (s *Service) QueueLink(ctx context.Context, tx *gorm.DB, matched catalogapi
 		return nil
 	}
 	row.TitleID, row.Status, row.UpdatedAt = &matched.Title, ScanFolderFound, s.now().UTC()
-	if err := saveScanFolder(tx, row); err != nil {
+	if err := saveScanFolder(s.deps.DB.Conn(ctx), row); err != nil {
 		return err
 	}
-	return s.deps.Jobs.EnqueueTx(tx, linkTask{Folder: matched.Folder})
+	return s.deps.Jobs.EnqueueTx(ctx, linkTask{Folder: matched.Folder})
 }
 
 // unreportedFolder is a scan folder row for a folder no scan reported, found by the root folder holding it.
@@ -308,7 +306,7 @@ type linkPlan struct {
 // LinkFolder links a matched folder's playable videos to its title where they are, or at the fixed naming
 // when the admin opted in, and publishes FileImported{LIBRARY_SCAN} for each. A folder with none is IGNORED.
 func (s *Service) LinkFolder(ctx context.Context, folder string) error {
-	row, err := scanFolderIn(s.deps.DB.Read(ctx), folder)
+	row, err := scanFolderIn(s.deps.DB.Conn(ctx), folder)
 	if errors.Is(err, errScanFolderMissing) {
 		return nil
 	}
@@ -336,8 +334,8 @@ func (s *Service) LinkFolder(ctx context.Context, folder string) error {
 		return err
 	}
 	if len(plan.videos) == 0 {
-		return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-			return setScanFolderStatus(tx, folder, ScanFolderIgnored, s.now().UTC())
+		return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+			return setScanFolderStatus(s.deps.DB.Conn(ctx), folder, ScanFolderIgnored, s.now().UTC())
 		})
 	}
 	options, err := scanOptionsKey.Get(ctx, s.deps.Store)
@@ -495,8 +493,8 @@ func (s *Service) inspect(ctx context.Context, videos []plannedVideo) ([]placedV
 // and marks the folder LINKED, all at once.
 func (s *Service) commitLink(ctx context.Context, plan linkPlan, placed []placedVideo) error {
 	now := s.now().UTC()
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		row, err := scanFolderIn(tx, plan.folder.Path)
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		row, err := scanFolderIn(s.deps.DB.Conn(ctx), plan.folder.Path)
 		if err != nil || row.Status == ScanFolderLinked {
 			return err
 		}
@@ -511,14 +509,14 @@ func (s *Service) commitLink(ctx context.Context, plan linkPlan, placed []placed
 				RootFolderID: plan.root.ID,
 				ETag:         v.etag,
 			}
-			if err := insertMediaFile(tx, file); err != nil {
+			if err := insertMediaFile(s.deps.DB.Conn(ctx), file); err != nil {
 				return err
 			}
-			if err := s.publishImported(tx, importedEvent(file, v.sidecars)); err != nil {
+			if err := s.publishImported(ctx, importedEvent(file, v.sidecars)); err != nil {
 				return err
 			}
 		}
-		return setScanFolderStatus(tx, plan.folder.Path, ScanFolderLinked, now)
+		return setScanFolderStatus(s.deps.DB.Conn(ctx), plan.folder.Path, ScanFolderLinked, now)
 	})
 }
 

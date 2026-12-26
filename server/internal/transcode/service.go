@@ -16,8 +16,6 @@ import (
 	"magpie/internal/platform/settings"
 	"magpie/internal/transcode/api"
 	"magpie/internal/transcode/api/agentproto"
-
-	"gorm.io/gorm"
 )
 
 var ErrInvalidSetting = errors.New("transcode: setting out of range")
@@ -79,32 +77,32 @@ func NewAgentService(d *db.DB, b *bus.Bus, repo *AgentRepository, hub *AgentHub,
 
 // rememberPassed records the capabilities the devices passed. The first agent to pass a target's test
 // encode sweeps the files skipped for want of one.
-func (s *AgentService) rememberPassed(tx *gorm.DB, id domain.AgentID, devices []agentproto.DeviceReport) error {
-	first, err := s.repo.recordPassed(tx, id, devices, s.now())
+func (s *AgentService) rememberPassed(ctx context.Context, id domain.AgentID, devices []agentproto.DeviceReport) error {
+	first, err := s.repo.recordPassed(ctx, id, devices, s.now())
 	if err != nil || !liftsNoCapableAgent(first) {
 		return err
 	}
-	return s.queue.EnqueueTx(tx, sweepTask{Reason: api.SkipNoCapableAgent})
+	return s.queue.EnqueueTx(ctx, sweepTask{Reason: api.SkipNoCapableAgent})
 }
 
 // Connect registers the agent on its first Hello, refreshes it on later ones, and returns its Welcome.
 // An agent that was offline publishes AgentOnline.
 func (s *AgentService) Connect(ctx context.Context, hello agentproto.Hello) (agentproto.Welcome, error) {
 	var welcome agentproto.Welcome
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
-		wasOnline, err := s.repo.register(tx, hello, s.now(), s.timings.RetestDelay)
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		wasOnline, err := s.repo.register(ctx, hello, s.now(), s.timings.RetestDelay)
 		if err != nil {
 			return err
 		}
-		if err := s.rememberPassed(tx, hello.AgentID, hello.Devices); err != nil {
+		if err := s.rememberPassed(ctx, hello.AgentID, hello.Devices); err != nil {
 			return err
 		}
 		if !wasOnline {
-			if err := s.bus.Publish(tx, bus.EventOf(api.AgentOnline{Agent: hello.AgentID, Hostname: hello.Hostname})); err != nil {
+			if err := s.bus.Publish(ctx, bus.EventOf(api.AgentOnline{Agent: hello.AgentID, Hostname: hello.Hostname})); err != nil {
 				return err
 			}
 		}
-		welcome, err = s.welcomeTx(tx, hello.AgentID)
+		welcome, err = s.welcomeTx(ctx, hello.AgentID)
 		return err
 	})
 	return welcome, err
@@ -112,16 +110,16 @@ func (s *AgentService) Connect(ctx context.Context, hello agentproto.Hello) (age
 
 // Heartbeat marks the agent seen. An agent that had gone offline publishes AgentOnline again.
 func (s *AgentService) Heartbeat(ctx context.Context, id domain.AgentID, heartbeat agentproto.Heartbeat) error {
-	return s.db.Write(ctx, func(tx *gorm.DB) error {
-		wasOnline, err := s.repo.seen(tx, id, heartbeat.ScratchFree, s.now())
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		wasOnline, err := s.repo.seen(ctx, id, heartbeat.ScratchFree, s.now())
 		if err != nil || wasOnline {
 			return err
 		}
-		row, err := s.repo.row(tx, id)
+		row, err := s.repo.row(ctx, id)
 		if err != nil {
 			return err
 		}
-		return s.bus.Publish(tx, bus.EventOf(api.AgentOnline{Agent: id, Hostname: row.Hostname}))
+		return s.bus.Publish(ctx, bus.EventOf(api.AgentOnline{Agent: id, Hostname: row.Hostname}))
 	})
 }
 
@@ -129,15 +127,15 @@ func (s *AgentService) Heartbeat(ctx context.Context, id domain.AgentID, heartbe
 // device that passes again becomes healthy.
 func (s *AgentService) CapabilitiesChanged(ctx context.Context, id domain.AgentID, changed agentproto.CapabilitiesChanged) error {
 	var welcome agentproto.Welcome
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
-		if err := s.repo.saveDevices(tx, id, changed.Devices, s.now(), s.timings.RetestDelay); err != nil {
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		if err := s.repo.saveDevices(ctx, id, changed.Devices, s.now(), s.timings.RetestDelay); err != nil {
 			return err
 		}
-		if err := s.rememberPassed(tx, id, changed.Devices); err != nil {
+		if err := s.rememberPassed(ctx, id, changed.Devices); err != nil {
 			return err
 		}
 		var err error
-		welcome, err = s.welcomeTx(tx, id)
+		welcome, err = s.welcomeTx(ctx, id)
 		return err
 	})
 	if err != nil {
@@ -150,30 +148,30 @@ func (s *AgentService) CapabilitiesChanged(ctx context.Context, id domain.AgentI
 
 // Disconnected takes an agent offline once its socket closes, unless it has reconnected since.
 func (s *AgentService) Disconnected(ctx context.Context, id domain.AgentID) error {
-	return s.db.Write(ctx, func(tx *gorm.DB) error {
+	return s.db.Write(ctx, func(ctx context.Context) error {
 		if s.hub.connected(id) {
 			return nil
 		}
-		row, err := s.repo.row(tx, id)
+		row, err := s.repo.row(ctx, id)
 		if err != nil || !row.Online {
 			return err
 		}
-		return s.takeOffline(tx, row)
+		return s.takeOffline(ctx, row)
 	})
 }
 
-func (s *AgentService) takeOffline(tx *gorm.DB, agent agentRow) error {
-	if err := s.repo.setOffline(tx, domain.AgentID(agent.ID)); err != nil {
+func (s *AgentService) takeOffline(ctx context.Context, agent agentRow) error {
+	if err := s.repo.setOffline(ctx, domain.AgentID(agent.ID)); err != nil {
 		return err
 	}
-	return s.bus.Publish(tx, bus.EventOf(api.AgentOffline{Agent: domain.AgentID(agent.ID), Since: agent.LastSeenAt}))
+	return s.bus.Publish(ctx, bus.EventOf(api.AgentOffline{Agent: domain.AgentID(agent.ID), Since: agent.LastSeenAt}))
 }
 
 // DeviceUnhealthy frees the device's slots. The sweep asks for a retest after RetestDelay.
 func (s *AgentService) DeviceUnhealthy(ctx context.Context, id domain.AgentID, report agentproto.DeviceUnhealthy) error {
 	slog.WarnContext(ctx, "transcode: device unhealthy", "agent", id, "device", report.DeviceID, "error", report.Error)
-	return s.db.Write(ctx, func(tx *gorm.DB) error {
-		return s.repo.markUnhealthy(tx, SlotKey{Agent: id, Device: report.DeviceID}, s.now().Add(s.timings.RetestDelay))
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		return s.repo.markUnhealthy(ctx, SlotKey{Agent: id, Device: report.DeviceID}, s.now().Add(s.timings.RetestDelay))
 	})
 }
 
@@ -181,17 +179,17 @@ func (s *AgentService) DeviceUnhealthy(ctx context.Context, id domain.AgentID, r
 func (s *AgentService) Sweep(ctx context.Context) error {
 	now := s.now()
 	var retests []SlotKey
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
-		silent, err := s.repo.silentAgents(tx, now.Add(-offlineAfter(s.timings)))
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		silent, err := s.repo.silentAgents(ctx, now.Add(-offlineAfter(s.timings)))
 		if err != nil {
 			return err
 		}
 		for _, agent := range silent {
-			if err := s.takeOffline(tx, agent); err != nil {
+			if err := s.takeOffline(ctx, agent); err != nil {
 				return err
 			}
 		}
-		retests, err = s.repo.dueRetests(tx, now, now.Add(s.timings.RetestDelay))
+		retests, err = s.repo.dueRetests(ctx, now, now.Add(s.timings.RetestDelay))
 		return err
 	})
 	if err != nil {
@@ -218,18 +216,18 @@ func (s *AgentService) Update(ctx context.Context, id domain.AgentID, overrides 
 	}
 	var before, after api.Agent
 	var welcome agentproto.Welcome
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
+	err := s.db.Write(ctx, func(ctx context.Context) error {
 		var err error
-		if before, err = s.repo.agentTx(tx, id); err != nil {
+		if before, err = s.repo.agentTx(ctx, id); err != nil {
 			return err
 		}
-		if err := s.repo.updateOverrides(tx, id, overrides); err != nil {
+		if err := s.repo.updateOverrides(ctx, id, overrides); err != nil {
 			return err
 		}
-		if after, err = s.repo.agentTx(tx, id); err != nil {
+		if after, err = s.repo.agentTx(ctx, id); err != nil {
 			return err
 		}
-		welcome, err = s.welcomeTx(tx, id)
+		welcome, err = s.welcomeTx(ctx, id)
 		return err
 	})
 	if err != nil {
@@ -258,12 +256,12 @@ func (s *AgentService) UpdateSettings(ctx context.Context, updated AgentSettings
 		return err
 	}
 	welcomes := map[domain.AgentID]agentproto.Welcome{}
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
-		if err := agentSettingsKey.SetTx(tx, updated); err != nil {
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		if err := agentSettingsKey.SetTx(ctx, updated); err != nil {
 			return err
 		}
 		for _, id := range s.hub.Connected() {
-			welcome, err := s.welcomeTx(tx, id)
+			welcome, err := s.welcomeTx(ctx, id)
 			if err != nil {
 				return err
 			}
@@ -286,12 +284,12 @@ func (s *AgentService) DefaultSlots(ctx context.Context) (int, error) {
 	return current.DefaultSlotsPerGPU, err
 }
 
-func (s *AgentService) welcomeTx(tx *gorm.DB, id domain.AgentID) (agentproto.Welcome, error) {
-	agent, err := s.repo.agentTx(tx, id)
+func (s *AgentService) welcomeTx(ctx context.Context, id domain.AgentID) (agentproto.Welcome, error) {
+	agent, err := s.repo.agentTx(ctx, id)
 	if err != nil {
 		return agentproto.Welcome{}, err
 	}
-	current, err := agentSettingsKey.GetTx(tx)
+	current, err := agentSettingsKey.GetTx(s.db.Conn(ctx))
 	if err != nil {
 		return agentproto.Welcome{}, err
 	}

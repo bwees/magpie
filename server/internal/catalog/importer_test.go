@@ -43,7 +43,7 @@ func TestServicePassesTheImporterContract(t *testing.T) {
 func (h *harness) idSource(title domain.TitleID) string {
 	h.t.Helper()
 	var source string
-	err := h.db.Read(context.Background()).Table("catalog_titles").Select("external_id_source").Where("id = ?", title).Take(&source).Error
+	err := h.db.Conn(context.Background()).Table("catalog_titles").Select("external_id_source").Where("id = ?", title).Take(&source).Error
 	if err != nil {
 		h.t.Fatal(err)
 	}

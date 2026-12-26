@@ -80,7 +80,7 @@ func pendingFrom(rows []pendingRow) ([]PendingRelease, error) {
 
 // PendingReleases lists a title's held releases, or every one for an empty title, oldest publish first.
 func (r *Repository) PendingReleases(ctx context.Context, title domain.TitleID) ([]PendingRelease, error) {
-	return pendingReleases(r.db.Read(ctx), title)
+	return pendingReleases(r.db.Conn(ctx), title)
 }
 
 func pendingReleases(conn *gorm.DB, title domain.TitleID) ([]PendingRelease, error) {
@@ -97,7 +97,7 @@ func pendingReleases(conn *gorm.DB, title domain.TitleID) ([]PendingRelease, err
 
 func (r *Repository) hasPending(ctx context.Context) (bool, error) {
 	var found int64
-	err := r.db.Read(ctx).Model(&pendingRow{}).Limit(1).Count(&found).Error
+	err := r.db.Conn(ctx).Model(&pendingRow{}).Limit(1).Count(&found).Error
 	return found > 0, err
 }
 
@@ -157,8 +157,8 @@ func claimSearchKey(tx *gorm.DB, key string, at time.Time) (bool, error) {
 }
 
 func (r *Repository) releaseSearchKey(ctx context.Context, key string) error {
-	return r.db.Write(ctx, func(tx *gorm.DB) error {
-		return tx.Delete(&searchJobRow{}, "key = ?", key).Error
+	return r.db.Write(ctx, func(ctx context.Context) error {
+		return r.db.Conn(ctx).Delete(&searchJobRow{}, "key = ?", key).Error
 	})
 }
 

@@ -14,7 +14,6 @@ import (
 	"magpie/internal/transcode/api"
 
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 const (
@@ -50,7 +49,7 @@ type verdict struct {
 // TranscodeVerified for Library to swap in. A Whisper subtitle must parse with at least one cue; it then
 // publishes WhisperCompleted and the job is done.
 func (s *JobService) Verify(ctx context.Context, id domain.JobID) error {
-	row, err := jobIn(s.deps.DB.Read(ctx), id)
+	row, err := jobIn(s.deps.DB.Conn(ctx), id)
 	if errors.Is(err, ErrJobNotFound) || (err == nil && row.State != api.StateVerifying) {
 		return nil
 	}
@@ -61,20 +60,20 @@ func (s *JobService) Verify(ctx context.Context, id domain.JobID) error {
 	if err != nil {
 		return err
 	}
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		if f != nil {
-			return s.failAttempt(tx, row, *f)
+			return s.failAttempt(ctx, row, *f)
 		}
 		now := s.now()
 		changes := map[string]any{"state": next.state, "progress": 1, "updated_at": now}
 		if next.state == api.StateCompleted {
 			changes["finished_at"] = now
 		}
-		moved, err := moveJob(tx, row.ID, []api.JobState{api.StateVerifying}, changes)
+		moved, err := moveJob(s.deps.DB.Conn(ctx), row.ID, []api.JobState{api.StateVerifying}, changes)
 		if err != nil || !moved {
 			return err
 		}
-		return s.deps.Bus.Publish(tx, bus.EventOf(next.event))
+		return s.deps.Bus.Publish(ctx, bus.EventOf(next.event))
 	})
 }
 

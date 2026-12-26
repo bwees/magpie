@@ -123,7 +123,7 @@ func insertImport(tx *gorm.DB, completed acquisitionapi.DownloadCompleted, now t
 const emptyJSONList = "[]"
 
 func (r *Repository) Import(ctx context.Context, id domain.DownloadID) (Import, error) {
-	return importIn(r.db.Read(ctx), id)
+	return importIn(r.db.Conn(ctx), id)
 }
 
 func importIn(conn *gorm.DB, id domain.DownloadID) (Import, error) {
@@ -140,7 +140,7 @@ func importIn(conn *gorm.DB, id domain.DownloadID) (Import, error) {
 // Imports lists imports in the given statuses, most recently changed first.
 func (r *Repository) Imports(ctx context.Context, statuses []ImportStatus) ([]Import, error) {
 	var rows []importRow
-	if err := r.db.Read(ctx).Where("status IN ?", statuses).Order("updated_at DESC, download_id DESC").Find(&rows).Error; err != nil {
+	if err := r.db.Conn(ctx).Where("status IN ?", statuses).Order("updated_at DESC, download_id DESC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	imports := make([]Import, 0, len(rows))

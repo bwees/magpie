@@ -14,7 +14,6 @@ import (
 	"magpie/internal/domain"
 	"magpie/internal/library/api"
 
-	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -70,7 +69,7 @@ func (s *Service) ImportMediaFiles(ctx context.Context, in []api.ImportMediaFile
 	if err != nil {
 		return nil, err
 	}
-	known, err := s.knownImports(s.deps.DB.Read(ctx), in)
+	known, err := s.knownImports(ctx, in)
 	if err != nil {
 		return nil, err
 	}
@@ -93,16 +92,16 @@ func (s *Service) ImportMediaFiles(ctx context.Context, in []api.ImportMediaFile
 	}
 
 	var out map[domain.SourceKey]domain.MediaFileID
-	err = s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+	err = s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		var err error
-		if out, err = s.knownImports(tx, in); err != nil {
+		if out, err = s.knownImports(ctx, in); err != nil {
 			return err
 		}
 		for _, v := range videos {
 			if _, ok := out[v.in.Source]; ok {
 				continue
 			}
-			if out[v.in.Source], err = s.linkMigrated(tx, v); err != nil {
+			if out[v.in.Source], err = s.linkMigrated(ctx, v); err != nil {
 				return err
 			}
 		}
@@ -112,7 +111,7 @@ func (s *Service) ImportMediaFiles(ctx context.Context, in []api.ImportMediaFile
 }
 
 // knownImports maps the sources already imported, and those whose path Library already holds, to their files.
-func (s *Service) knownImports(conn *gorm.DB, in []api.ImportMediaFile) (map[domain.SourceKey]domain.MediaFileID, error) {
+func (s *Service) knownImports(ctx context.Context, in []api.ImportMediaFile) (map[domain.SourceKey]domain.MediaFileID, error) {
 	sources := make([]domain.SourceKey, 0, len(in))
 	paths := make([]string, 0, len(in))
 	for _, file := range in {
@@ -120,11 +119,11 @@ func (s *Service) knownImports(conn *gorm.DB, in []api.ImportMediaFile) (map[dom
 		paths = append(paths, filepath.Clean(file.Path))
 	}
 	var imported []importSourceRow
-	if err := conn.Where("source_key IN ?", sources).Find(&imported).Error; err != nil {
+	if err := s.deps.DB.Conn(ctx).Where("source_key IN ?", sources).Find(&imported).Error; err != nil {
 		return nil, err
 	}
 	var held []mediaFileRow
-	if err := conn.Select("id", "path").Where("path IN ?", paths).Find(&held).Error; err != nil {
+	if err := s.deps.DB.Conn(ctx).Select("id", "path").Where("path IN ?", paths).Find(&held).Error; err != nil {
 		return nil, err
 	}
 	existing := map[domain.MediaFileID]bool{}
@@ -138,7 +137,7 @@ func (s *Service) knownImports(conn *gorm.DB, in []api.ImportMediaFile) (map[dom
 	for _, row := range imported {
 		ids = append(ids, row.MediaFile)
 	}
-	if err := conn.Model(&mediaFileRow{}).Where("id IN ?", ids).Pluck("id", &stillThere).Error; err != nil {
+	if err := s.deps.DB.Conn(ctx).Model(&mediaFileRow{}).Where("id IN ?", ids).Pluck("id", &stillThere).Error; err != nil {
 		return nil, err
 	}
 	for _, id := range stillThere {
@@ -256,7 +255,7 @@ func (s *Service) episodeRefs(ctx context.Context, ids []domain.EpisodeID) ([]do
 }
 
 // linkMigrated stores one migrated file and publishes its FileImported.
-func (s *Service) linkMigrated(tx *gorm.DB, v migratedVideo) (domain.MediaFileID, error) {
+func (s *Service) linkMigrated(ctx context.Context, v migratedVideo) (domain.MediaFileID, error) {
 	importedAt := s.now().UTC()
 	if !v.in.AddedAt.IsZero() {
 		importedAt = v.in.AddedAt.UTC()
@@ -271,12 +270,12 @@ func (s *Service) linkMigrated(tx *gorm.DB, v migratedVideo) (domain.MediaFileID
 		RootFolderID: v.root.ID,
 		ETag:         v.placed.etag,
 	}
-	if err := insertMediaFile(tx, file); err != nil {
+	if err := insertMediaFile(s.deps.DB.Conn(ctx), file); err != nil {
 		return "", err
 	}
 	source := importSourceRow{SourceKey: v.in.Source, MediaFile: file.ID}
-	if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&source).Error; err != nil {
+	if err := s.deps.DB.Conn(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&source).Error; err != nil {
 		return "", err
 	}
-	return file.ID, s.publishImported(tx, importedEvent(file, v.placed.sidecars))
+	return file.ID, s.publishImported(ctx, importedEvent(file, v.placed.sidecars))
 }

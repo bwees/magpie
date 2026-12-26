@@ -10,7 +10,6 @@ import (
 	"magpie/internal/platform/bus"
 
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 const (
@@ -43,12 +42,12 @@ func newTitleRemovedHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerTitleRemoved,
 		EventTypes: []string{catalogapi.TypeTitleRemoved},
-		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			removed, err := bus.Decode[catalogapi.TitleRemoved](ev)
 			if err != nil {
 				return err
 			}
-			return s.deps.Jobs.EnqueueTx(tx, removeTitleTask{Title: removed.Title, DeleteFiles: removed.DeleteFiles})
+			return s.deps.Jobs.EnqueueTx(ctx, removeTitleTask{Title: removed.Title, DeleteFiles: removed.DeleteFiles})
 		},
 	}
 }
@@ -76,7 +75,7 @@ func (s *Service) RemoveTitle(ctx context.Context, title domain.TitleID, deleteF
 				return err
 			}
 		}
-		err := s.deps.DB.Write(ctx, func(tx *gorm.DB) error { return s.forgetFile(tx, f, api.DeleteTitleRemoved) })
+		err := s.deps.DB.Write(ctx, func(ctx context.Context) error { return s.forgetFile(ctx, f, api.DeleteTitleRemoved) })
 		if err != nil {
 			return err
 		}

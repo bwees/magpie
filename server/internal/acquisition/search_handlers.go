@@ -5,8 +5,6 @@ import (
 
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/platform/bus"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -17,16 +15,16 @@ const (
 )
 
 // handle decodes an event's payload for one of the search service's reactions.
-func handle[T any](name, eventType string, react func(context.Context, *gorm.DB, T) error) bus.Handler {
+func handle[T any](name, eventType string, react func(context.Context, T) error) bus.Handler {
 	return bus.Handler{
 		Name:       name,
 		EventTypes: []string{eventType},
-		Handle: func(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			payload, err := bus.Decode[T](ev)
 			if err != nil {
 				return err
 			}
-			return react(ctx, tx, payload)
+			return react(ctx, payload)
 		},
 	}
 }

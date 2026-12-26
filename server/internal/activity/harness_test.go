@@ -22,7 +22,6 @@ import (
 	transcodetest "magpie/internal/transcode/api/contracttest"
 
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 const (
@@ -109,8 +108,8 @@ func (q *queued) Enqueue(_ context.Context, task backlite.Task) error {
 	return nil
 }
 
-func (q *queued) EnqueueTx(tx *gorm.DB, task backlite.Task) error {
-	return q.Enqueue(tx.Statement.Context, task)
+func (q *queued) EnqueueTx(ctx context.Context, task backlite.Task) error {
+	return q.Enqueue(db.Tx(ctx).Statement.Context, task)
 }
 
 // sends returns the queued send tasks and forgets them.
@@ -209,8 +208,8 @@ func (h *harness) deliverEvent(ev bus.Event) {
 		if !slices.Contains(handler.EventTypes, ev.Type) {
 			continue
 		}
-		err := h.db.Write(context.Background(), func(tx *gorm.DB) error {
-			return handler.Handle(context.Background(), tx, ev)
+		err := h.db.Write(context.Background(), func(ctx context.Context) error {
+			return handler.Handle(ctx, ev)
 		})
 		if err != nil {
 			h.t.Fatalf("%s handling %s: %v", handler.Name, ev.Type, err)

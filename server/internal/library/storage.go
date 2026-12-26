@@ -18,7 +18,6 @@ import (
 	"magpie/internal/platform/settings"
 
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 const (
@@ -346,7 +345,7 @@ func (s *Service) DeleteFiles(ctx context.Context, ids []domain.MediaFileID) err
 		if err := s.removeFiles([]string{f.Path}); err != nil {
 			return err
 		}
-		err = s.deps.DB.Write(ctx, func(tx *gorm.DB) error { return s.forgetFile(tx, f, api.DeleteRemoved) })
+		err = s.deps.DB.Write(ctx, func(ctx context.Context) error { return s.forgetFile(ctx, f, api.DeleteRemoved) })
 		if err != nil {
 			return err
 		}
@@ -368,36 +367,36 @@ func (s *Service) SetKept(ctx context.Context, scope domain.StorageScope, kept b
 	}
 	now := s.now().UTC()
 	if scope.Whole() {
-		return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+		return s.deps.DB.Write(ctx, func(ctx context.Context) error {
 			if !kept {
-				if err := clearKeeps(tx, scope.Title); err != nil {
+				if err := clearKeeps(s.deps.DB.Conn(ctx), scope.Title); err != nil {
 					return err
 				}
 			}
-			return setKeep(tx, keepKey{Title: scope.Title, Season: wholeTitle}, kept, now)
+			return setKeep(s.deps.DB.Conn(ctx), keepKey{Title: scope.Title, Season: wholeTitle}, kept, now)
 		})
 	}
 	others, err := s.otherSeasons(ctx, scope)
 	if err != nil {
 		return err
 	}
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		seriesKept, err := isKept(tx, keepKey{Title: scope.Title, Season: wholeTitle})
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		seriesKept, err := isKept(s.deps.DB.Conn(ctx), keepKey{Title: scope.Title, Season: wholeTitle})
 		if err != nil {
 			return err
 		}
 		if !kept && seriesKept {
-			if err := setKeep(tx, keepKey{Title: scope.Title, Season: wholeTitle}, false, now); err != nil {
+			if err := setKeep(s.deps.DB.Conn(ctx), keepKey{Title: scope.Title, Season: wholeTitle}, false, now); err != nil {
 				return err
 			}
 			for _, season := range others {
-				if err := setKeep(tx, keepKey{Title: scope.Title, Season: season}, true, now); err != nil {
+				if err := setKeep(s.deps.DB.Conn(ctx), keepKey{Title: scope.Title, Season: season}, true, now); err != nil {
 					return err
 				}
 			}
 		}
 		for _, season := range scope.Seasons {
-			if err := setKeep(tx, keepKey{Title: scope.Title, Season: season}, kept, now); err != nil {
+			if err := setKeep(s.deps.DB.Conn(ctx), keepKey{Title: scope.Title, Season: season}, kept, now); err != nil {
 				return err
 			}
 		}
@@ -464,9 +463,9 @@ func newWatchSyncPeriodic() jobs.Periodic {
 func (s *Service) StartWatchSync(ctx context.Context) (WatchSync, error) {
 	now := s.now().UTC()
 	var state WatchSync
-	err := s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+	err := s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		var err error
-		state, err = watchSyncKey.GetTx(tx)
+		state, err = watchSyncKey.GetTx(s.deps.DB.Conn(ctx))
 		if err != nil {
 			return err
 		}
@@ -474,10 +473,10 @@ func (s *Service) StartWatchSync(ctx context.Context) (WatchSync, error) {
 			return nil
 		}
 		state.Running, state.StartedAt = true, &now
-		if err := watchSyncKey.SetTx(tx, state); err != nil {
+		if err := watchSyncKey.SetTx(ctx, state); err != nil {
 			return err
 		}
-		return s.deps.Jobs.EnqueueTx(tx, watchSyncTask{})
+		return s.deps.Jobs.EnqueueTx(ctx, watchSyncTask{})
 	})
 	return state, err
 }
@@ -508,13 +507,13 @@ func (s *Service) SyncWatchHistory(ctx context.Context) error {
 func (s *Service) claimWatchSync(ctx context.Context) (WatchSync, error) {
 	now := s.now().UTC()
 	var state WatchSync
-	err := s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+	err := s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		var err error
-		if state, err = watchSyncKey.GetTx(tx); err != nil {
+		if state, err = watchSyncKey.GetTx(s.deps.DB.Conn(ctx)); err != nil {
 			return err
 		}
 		state.Running, state.StartedAt = true, &now
-		return watchSyncKey.SetTx(tx, state)
+		return watchSyncKey.SetTx(ctx, state)
 	})
 	return state, err
 }
@@ -555,11 +554,11 @@ func (s *Service) copyWatchHistory(ctx context.Context, state WatchSync) error {
 	now := s.now().UTC()
 	state.SyncedAt, state.Error = &now, ""
 	state.PlayedPaths, state.MatchedPaths = len(played), len(matched)
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		if err := replaceWatchHistory(tx, slices.Collect(maps.Values(rows))); err != nil {
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		if err := replaceWatchHistory(s.deps.DB.Conn(ctx), slices.Collect(maps.Values(rows))); err != nil {
 			return err
 		}
-		return watchSyncKey.SetTx(tx, state)
+		return watchSyncKey.SetTx(ctx, state)
 	})
 }
 

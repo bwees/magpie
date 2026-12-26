@@ -16,7 +16,6 @@ import (
 
 	"github.com/mikestefanello/backlite"
 	"go.uber.org/fx"
-	"gorm.io/gorm"
 )
 
 const (
@@ -70,10 +69,10 @@ func (r *PipelineRepair) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return r.db.Write(ctx, func(tx *gorm.DB) error {
+	return r.db.Write(ctx, func(ctx context.Context) error {
 		var touched []domain.TitleID
 		for _, read := range rows {
-			repaired, err := r.repairRow(tx, read, o)
+			repaired, err := r.repairRow(ctx, read, o)
 			if err != nil {
 				return err
 			}
@@ -82,7 +81,7 @@ func (r *PipelineRepair) Run(ctx context.Context) error {
 			}
 		}
 		for _, title := range touched {
-			if err := r.service.pipelineChanged(ctx, tx, bus.NewEvent(typePipelineRepaired, string(title), nil), title); err != nil {
+			if err := r.service.pipelineChanged(ctx, bus.NewEvent(typePipelineRepaired, string(title), nil), title); err != nil {
 				return err
 			}
 		}
@@ -121,8 +120,8 @@ func (r *PipelineRepair) owners(ctx context.Context, rows []pipelineRow) (owners
 	return o, nil
 }
 
-func (r *PipelineRepair) repairRow(tx *gorm.DB, read pipelineRow, o owners) (bool, error) {
-	current, err := r.repo.pipelineRows(tx, domain.TitleID(read.TitleID), []string{read.EpisodeID})
+func (r *PipelineRepair) repairRow(ctx context.Context, read pipelineRow, o owners) (bool, error) {
+	current, err := r.repo.pipelineRows(ctx, domain.TitleID(read.TitleID), []string{read.EpisodeID})
 	if err != nil || len(current) == 0 || current[0].LastEventID != read.LastEventID {
 		return false, err
 	}
@@ -138,7 +137,7 @@ func (r *PipelineRepair) repairRow(tx *gorm.DB, read pipelineRow, o owners) (boo
 	if err := row.setFacets(f); err != nil {
 		return false, err
 	}
-	return true, r.repo.savePipelineRow(tx, &row)
+	return true, r.repo.savePipelineRow(ctx, &row)
 }
 
 // settle drops from f what its owners say has ended, and reports whether anything had.

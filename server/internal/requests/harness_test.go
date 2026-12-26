@@ -28,7 +28,6 @@ import (
 
 	"github.com/go-fuego/fuego"
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 const (
@@ -181,7 +180,7 @@ func (q *queue) Enqueue(_ context.Context, task backlite.Task) error {
 	return nil
 }
 
-func (q *queue) EnqueueTx(_ *gorm.DB, task backlite.Task) error {
+func (q *queue) EnqueueTx(ctx context.Context, task backlite.Task) error {
 	return q.Enqueue(context.Background(), task)
 }
 
@@ -237,8 +236,8 @@ func (h *harness) deliverEvent(ev bus.Event) {
 		if !slices.Contains(handler.EventTypes, ev.Type) {
 			continue
 		}
-		err := h.db.Write(context.Background(), func(tx *gorm.DB) error {
-			return handler.Handle(context.Background(), tx, ev)
+		err := h.db.Write(context.Background(), func(ctx context.Context) error {
+			return handler.Handle(ctx, ev)
 		})
 		if err != nil {
 			h.t.Fatalf("%s handling %s: %v", handler.Name, ev.Type, err)
@@ -268,8 +267,8 @@ func (h *harness) movieTitle(tmdb domain.TmdbID, monitored bool) domain.TitleID 
 // own puts the Title in the users' libraries.
 func (h *harness) own(title domain.TitleID, users ...domain.UserID) {
 	h.t.Helper()
-	err := h.db.Write(context.Background(), func(tx *gorm.DB) error {
-		_, err := h.repo.addOwners(tx, title, users)
+	err := h.db.Write(context.Background(), func(ctx context.Context) error {
+		_, err := h.repo.addOwners(ctx, title, users)
 		return err
 	})
 	if err != nil {
@@ -298,7 +297,7 @@ func (h *harness) request(id domain.RequestID) api.Request {
 func (h *harness) items(id domain.RequestID) []itemRow {
 	h.t.Helper()
 	var rows []itemRow
-	if err := h.db.Read(context.Background()).Where("request_id = ?", id).Find(&rows).Error; err != nil {
+	if err := h.db.Conn(context.Background()).Where("request_id = ?", id).Find(&rows).Error; err != nil {
 		h.t.Fatal(err)
 	}
 	return rows
@@ -309,7 +308,7 @@ func events[T domain.Message](h *harness) []T {
 	h.t.Helper()
 	var zero T
 	var rows []struct{ Payload string }
-	err := h.db.Read(context.Background()).Table("platform_outbox").Select("payload").
+	err := h.db.Conn(context.Background()).Table("platform_outbox").Select("payload").
 		Where("type = ?", zero.Type()).Order("seq").Find(&rows).Error
 	if err != nil {
 		h.t.Fatal(err)

@@ -10,8 +10,6 @@ import (
 	"magpie/internal/domain"
 	"magpie/internal/library/api"
 	"magpie/internal/platform/bus"
-
-	"gorm.io/gorm"
 )
 
 var (
@@ -122,11 +120,11 @@ func (s *Service) restart(ctx context.Context, id domain.DownloadID, mapping []F
 	if err != nil {
 		return ImportView{}, err
 	}
-	err = s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		if _, err := importIn(tx, id); err != nil {
+	err = s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		if _, err := importIn(s.deps.DB.Conn(ctx), id); err != nil {
 			return err
 		}
-		moved, err := moveImport(tx, id, stoppedImports, map[string]any{
+		moved, err := moveImport(s.deps.DB.Conn(ctx), id, stoppedImports, map[string]any{
 			"status": ImportPending, "mapping": encoded, "last_error": "", "updated_at": s.now().UTC(),
 		})
 		if err != nil {
@@ -135,7 +133,7 @@ func (s *Service) restart(ctx context.Context, id domain.DownloadID, mapping []F
 		if !moved {
 			return ErrImportNotStopped
 		}
-		return s.deps.Jobs.EnqueueTx(tx, newImportTask(id))
+		return s.deps.Jobs.EnqueueTx(ctx, newImportTask(id))
 	})
 	if err != nil {
 		return ImportView{}, err
@@ -150,18 +148,18 @@ func (s *Service) restart(ctx context.Context, id domain.DownloadID, mapping []F
 // RemoveImport takes a failed or manual import off the queue and tells Acquisition to blocklist its
 // release, delete the download with its data and grab another.
 func (s *Service) RemoveImport(ctx context.Context, id domain.DownloadID) error {
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		imp, err := importIn(tx, id)
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		imp, err := importIn(s.deps.DB.Conn(ctx), id)
 		if err != nil {
 			return err
 		}
-		moved, err := moveImport(tx, id, stoppedImports, map[string]any{"status": ImportRemoved, "updated_at": s.now().UTC()})
+		moved, err := moveImport(s.deps.DB.Conn(ctx), id, stoppedImports, map[string]any{"status": ImportRemoved, "updated_at": s.now().UTC()})
 		if err != nil {
 			return err
 		}
 		if !moved {
 			return ErrImportNotStopped
 		}
-		return s.deps.Bus.Publish(tx, bus.EventOf(api.ImportRemoved{Download: id, Title: imp.Title, ReleaseName: imp.ReleaseName}))
+		return s.deps.Bus.Publish(ctx, bus.EventOf(api.ImportRemoved{Download: id, Title: imp.Title, ReleaseName: imp.ReleaseName}))
 	})
 }

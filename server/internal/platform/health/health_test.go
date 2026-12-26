@@ -39,7 +39,7 @@ func newChecker(t *testing.T, probes ...Probe) (*Checker, *db.DB) {
 func published(t *testing.T, d *db.DB) []platformapi.ServiceHealthChanged {
 	t.Helper()
 	var payloads []string
-	err := d.Read(context.Background()).Table("platform_outbox").
+	err := d.Conn(context.Background()).Table("platform_outbox").
 		Where("type = ?", platformapi.TypeServiceHealthChanged).Order("seq").Pluck("payload", &payloads).Error
 	if err != nil {
 		t.Fatal(err)

@@ -18,7 +18,6 @@ import (
 	"magpie/internal/platform/settings"
 
 	"go.uber.org/fx"
-	"gorm.io/gorm"
 )
 
 var ErrReleaseUnavailable = errors.New("acquisition: the release couldn't be fetched from its indexer")
@@ -401,17 +400,17 @@ var droppable = []api.DownloadState{api.StateAwaitingMetadata, api.StateDownload
 func (s *DownloadService) commit(ctx context.Context, out grabOutcome) error {
 	now := s.now().UTC()
 	next := out.next()
-	err := s.deps.DB.Write(context.WithoutCancel(ctx), func(tx *gorm.DB) error {
+	err := s.deps.DB.Write(context.WithoutCancel(ctx), func(ctx context.Context) error {
 		if out.added != nil {
-			if err := insertDownload(tx, *out.added); err != nil {
+			if err := insertDownload(s.deps.DB.Conn(ctx), *out.added); err != nil {
 				return err
 			}
-			if err := s.deps.Bus.Publish(tx, bus.EventOf(grabbedEvent(*out.added))); err != nil {
+			if err := s.deps.Bus.Publish(ctx, bus.EventOf(grabbedEvent(*out.added))); err != nil {
 				return err
 			}
 		}
 		for _, r := range out.rejections {
-			if err := s.storeRejection(tx, r, next, now); err != nil {
+			if err := s.storeRejection(ctx, r, next, now); err != nil {
 				return err
 			}
 		}
@@ -419,7 +418,7 @@ func (s *DownloadService) commit(ctx context.Context, out grabOutcome) error {
 			return nil
 		}
 		first := out.rejections[0]
-		return queueSearch(tx, s.deps.Jobs, searchTask{Title: first.Title, Episodes: nonNil(first.Episodes), Trigger: api.TriggerAuto}, now)
+		return queueSearch(ctx, s.deps.Jobs, searchTask{Title: first.Title, Episodes: nonNil(first.Episodes), Trigger: api.TriggerAuto}, now)
 	})
 	if err != nil {
 		return err
@@ -435,9 +434,9 @@ func (s *DownloadService) commit(ctx context.Context, out grabOutcome) error {
 	return nil
 }
 
-func (s *DownloadService) storeRejection(tx *gorm.DB, r rejection, next *domain.DownloadID, now time.Time) error {
+func (s *DownloadService) storeRejection(ctx context.Context, r rejection, next *domain.DownloadID, now time.Time) error {
 	if r.Download != nil {
-		moved, err := moveDownload(tx, r.Download.ID, droppable, map[string]any{
+		moved, err := moveDownload(s.deps.DB.Conn(ctx), r.Download.ID, droppable, map[string]any{
 			"state": cmp.Or(r.State, api.StateFailed), "removed_at": now, "failure": cmp.Or(r.Failure, string(r.Reason)),
 		})
 		if err != nil || !moved {
@@ -449,7 +448,7 @@ func (s *DownloadService) storeRejection(tx *gorm.DB, r rejection, next *domain.
 		expires := now.Add(TemporaryBlockFor)
 		entry.ExpiresAt = &expires
 	}
-	if _, err := insertBlocklistEntry(tx, entry); err != nil {
+	if _, err := insertBlocklistEntry(s.deps.DB.Conn(ctx), entry); err != nil {
 		return err
 	}
 	rejected := api.ReleaseRejected{
@@ -461,11 +460,11 @@ func (s *DownloadService) storeRejection(tx *gorm.DB, r rejection, next *domain.
 	}
 	if r.Download != nil && r.Failure != "" {
 		failed := api.DownloadFailed{Download: r.Download.ID, Title: r.Title, Reason: r.Failure}
-		if err := s.deps.Bus.Publish(tx, bus.EventOf(failed)); err != nil {
+		if err := s.deps.Bus.Publish(ctx, bus.EventOf(failed)); err != nil {
 			return err
 		}
 	}
-	return s.deps.Bus.Publish(tx, bus.EventOf(rejected))
+	return s.deps.Bus.Publish(ctx, bus.EventOf(rejected))
 }
 
 func grabbedEvent(d download) api.ReleaseGrabbed {

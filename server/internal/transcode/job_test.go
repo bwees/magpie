@@ -16,8 +16,6 @@ import (
 	"magpie/internal/platform/bus"
 	"magpie/internal/transcode/api"
 	"magpie/internal/transcode/api/agentproto"
-
-	"gorm.io/gorm"
 )
 
 func decodeEvents[T any](t *testing.T, payloads []string) []T {
@@ -147,8 +145,8 @@ func TestLeaseExpiryRequeuesAwayFromTheAgentForTwoMinutes(t *testing.T) {
 
 func (f *fixture) setPrefetch(id domain.JobID, prefetch bool) {
 	f.t.Helper()
-	err := f.db.Write(context.Background(), func(tx *gorm.DB) error {
-		return tx.Model(&jobRow{}).Where("id = ?", id).Update("prefetch", prefetch).Error
+	err := f.db.Write(context.Background(), func(ctx context.Context) error {
+		return f.db.Conn(ctx).Model(&jobRow{}).Where("id = ?", id).Update("prefetch", prefetch).Error
 	})
 	if err != nil {
 		f.t.Fatal(err)
@@ -519,7 +517,7 @@ func (f *fixture) offeredToAny(agents []*testAgent) agentproto.JobOffer {
 
 func (f *fixture) firstOffered() *jobRow {
 	var rows []jobRow
-	if err := f.db.Read(context.Background()).Where("state = ?", api.StateOffered).Find(&rows).Error; err != nil {
+	if err := f.db.Conn(context.Background()).Where("state = ?", api.StateOffered).Find(&rows).Error; err != nil {
 		f.t.Fatal(err)
 	}
 	if len(rows) == 0 {

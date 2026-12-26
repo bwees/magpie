@@ -25,7 +25,6 @@ import (
 	"magpie/internal/platform/settings"
 
 	"github.com/go-fuego/fuego"
-	"gorm.io/gorm"
 )
 
 const (
@@ -131,7 +130,7 @@ func (e *testEnv) setup() *http.Cookie {
 func (e *testEnv) storedSession(token string) sessionRow {
 	e.t.Helper()
 	var row sessionRow
-	if err := e.db.Read(context.Background()).Where("token_hash = ?", hashToken(token)).Take(&row).Error; err != nil {
+	if err := e.db.Conn(context.Background()).Where("token_hash = ?", hashToken(token)).Take(&row).Error; err != nil {
 		e.t.Fatalf("session row: %v", err)
 	}
 	return row
@@ -160,7 +159,7 @@ func problemType(t *testing.T, rec *httptest.ResponseRecorder) problem.Type {
 func outboxUserCreated(t *testing.T, d *db.DB) []api.UserCreated {
 	t.Helper()
 	var payloads []string
-	if err := d.Read(context.Background()).Table("platform_outbox").Where("type = ?", api.TypeUserCreated).Pluck("payload", &payloads).Error; err != nil {
+	if err := d.Conn(context.Background()).Table("platform_outbox").Where("type = ?", api.TypeUserCreated).Pluck("payload", &payloads).Error; err != nil {
 		t.Fatal(err)
 	}
 	events := make([]api.UserCreated, 0, len(payloads))
@@ -250,7 +249,7 @@ func TestLocalAdminPasswordIsStoredWithArgon2id(t *testing.T) {
 	env.setup()
 
 	var hash string
-	if err := env.db.Read(context.Background()).Table("identity_users").Where("is_local_admin").Pluck("password_hash", &hash).Error; err != nil {
+	if err := env.db.Conn(context.Background()).Table("identity_users").Where("is_local_admin").Pluck("password_hash", &hash).Error; err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(hash, argon2idPrefix) || strings.Contains(hash, adminPassword) {
@@ -271,7 +270,7 @@ func TestSessionCookieIsARandomTokenStoredOnlyAsItsHash(t *testing.T) {
 	}
 	sum := sha256.Sum256([]byte(cookie.Value))
 	var stored []string
-	if err := env.db.Read(context.Background()).Table("identity_sessions").Pluck("token_hash", &stored).Error; err != nil {
+	if err := env.db.Conn(context.Background()).Table("identity_sessions").Pluck("token_hash", &stored).Error; err != nil {
 		t.Fatal(err)
 	}
 	if len(stored) != 1 || stored[0] != hex.EncodeToString(sum[:]) {
@@ -348,7 +347,7 @@ func TestSessionUnusedForThirtyDaysIsRejected(t *testing.T) {
 		t.Fatalf("me after 30 idle days = %d, want 401", rec.Code)
 	}
 	var left int64
-	if err := env.db.Read(context.Background()).Table("identity_sessions").Count(&left).Error; err != nil {
+	if err := env.db.Conn(context.Background()).Table("identity_sessions").Count(&left).Error; err != nil {
 		t.Fatal(err)
 	}
 	if left != 0 {
@@ -391,7 +390,7 @@ func (e *testEnv) holdWriter() (release func()) {
 	released := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- e.db.Write(context.Background(), func(*gorm.DB) error {
+		done <- e.db.Write(context.Background(), func(context.Context) error {
 			close(held)
 			<-released
 			return nil
@@ -468,7 +467,7 @@ func TestExpiredSessionIsRejectedWhileTheWriterIsBusy(t *testing.T) {
 		t.Fatalf("me with the writer free = %d, want 401", rec.Code)
 	}
 	var left int64
-	if err := env.db.Read(context.Background()).Table("identity_sessions").Count(&left).Error; err != nil {
+	if err := env.db.Conn(context.Background()).Table("identity_sessions").Count(&left).Error; err != nil {
 		t.Fatal(err)
 	}
 	if left != 0 {
@@ -482,12 +481,12 @@ func TestAdminOnlyRoutesForbidRequesters(t *testing.T) {
 
 	requester := userRow{ID: domain.NewID[domain.UserID](), Username: "bob", DisplayName: "Bob", Role: api.RoleRequester, CreatedAt: env.clock}
 	var issued issuedSession
-	err := env.db.Write(context.Background(), func(tx *gorm.DB) error {
-		if err := env.repo.insertUser(tx, requester); err != nil {
+	err := env.db.Write(context.Background(), func(ctx context.Context) error {
+		if err := env.repo.insertUser(ctx, requester); err != nil {
 			return err
 		}
 		var err error
-		issued, err = env.service.startSession(tx, requester.ID, "")
+		issued, err = env.service.startSession(ctx, requester.ID, "")
 		return err
 	})
 	if err != nil {

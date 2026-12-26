@@ -6,8 +6,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -23,7 +21,7 @@ func holdWriter(t *testing.T, d *DB) (release func()) {
 	released := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
-		done <- d.Write(context.Background(), func(*gorm.DB) error {
+		done <- d.Write(context.Background(), func(context.Context) error {
 			close(held)
 			<-released
 			return nil
@@ -44,7 +42,7 @@ func writeWithCancel(d *DB) (time.Duration, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), cancelAfter)
 	defer cancel()
 	begun := time.Now()
-	err := d.Write(ctx, func(*gorm.DB) error { return nil })
+	err := d.Write(ctx, func(context.Context) error { return nil })
 	return time.Since(begun), err
 }
 

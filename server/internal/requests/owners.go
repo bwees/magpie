@@ -12,7 +12,6 @@ import (
 
 	"github.com/mikestefanello/backlite"
 	"go.uber.org/fx"
-	"gorm.io/gorm"
 )
 
 const (
@@ -72,22 +71,22 @@ func tagLibraryOnStart(lc fx.Lifecycle, q jobs.Enqueuer) {
 }
 
 // own adds the users to the Title's owners and, when that changes them, queues the Title's Jellyfin tags.
-func (s *Service) own(tx *gorm.DB, title domain.TitleID, users []domain.UserID) error {
-	added, err := s.repo.addOwners(tx, title, users)
+func (s *Service) own(ctx context.Context, title domain.TitleID, users []domain.UserID) error {
+	added, err := s.repo.addOwners(ctx, title, users)
 	if err != nil || !added {
 		return err
 	}
-	return s.jobs.EnqueueTx(tx, tagTitleTask{Title: title})
+	return s.jobs.EnqueueTx(ctx, tagTitleTask{Title: title})
 }
 
 // AdoptTitle gives a Title that entered Magpie without a request, from a library scan or a migration, to
 // the admins.
-func (s *Service) AdoptTitle(ctx context.Context, tx *gorm.DB, title domain.TitleID) error {
+func (s *Service) AdoptTitle(ctx context.Context, title domain.TitleID) error {
 	admins, err := s.adminIDs(ctx)
 	if err != nil {
 		return err
 	}
-	return s.own(tx, title, admins)
+	return s.own(ctx, title, admins)
 }
 
 func (s *Service) adminIDs(ctx context.Context) ([]domain.UserID, error) {
@@ -110,15 +109,15 @@ func (s *Service) RemoveFromLibrary(ctx context.Context, user domain.UserID, tit
 	if err != nil {
 		return err
 	}
-	return s.db.Write(ctx, func(tx *gorm.DB) error {
-		removed, err := s.repo.removeOwner(tx, title, user)
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		removed, err := s.repo.removeOwner(ctx, title, user)
 		if err != nil {
 			return err
 		}
 		if !removed {
 			return ErrNotOwner
 		}
-		deleted, err := s.repo.deleteUserRequests(tx, user, tracked)
+		deleted, err := s.repo.deleteUserRequests(ctx, user, tracked)
 		if err != nil {
 			return err
 		}
@@ -126,29 +125,29 @@ func (s *Service) RemoveFromLibrary(ctx context.Context, user domain.UserID, tit
 			if row.Status != api.StatusPending {
 				continue
 			}
-			if err := s.publish(tx, api.RequestCancelled{Request: row.ID, User: user}); err != nil {
+			if err := s.publish(ctx, api.RequestCancelled{Request: row.ID, User: user}); err != nil {
 				return err
 			}
 		}
-		left, err := s.repo.owners(tx, title)
+		left, err := s.repo.owners(ctx, title)
 		if err != nil {
 			return err
 		}
 		if len(left) == 0 {
-			return s.publish(tx, api.LastOwnerRemoved{Title: title, User: user})
+			return s.publish(ctx, api.LastOwnerRemoved{Title: title, User: user})
 		}
-		return s.jobs.EnqueueTx(tx, tagTitleTask{Title: title})
+		return s.jobs.EnqueueTx(ctx, tagTitleTask{Title: title})
 	})
 }
 
 // MyLibrary returns the Titles in the user's library.
 func (s *Service) MyLibrary(ctx context.Context, user domain.UserID) ([]domain.TitleID, error) {
-	return s.repo.ownedTitles(s.db.Read(ctx), user)
+	return s.repo.ownedTitles(ctx, user)
 }
 
 // TitleOwners returns the users who have the Title in their library, with their names.
 func (s *Service) TitleOwners(ctx context.Context, title domain.TitleID) ([]Owner, error) {
-	ids, err := s.repo.owners(s.db.Read(ctx), title)
+	ids, err := s.repo.owners(ctx, title)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +172,7 @@ func (s *Service) TagTitle(ctx context.Context, id domain.TitleID) error {
 	if err != nil {
 		return err
 	}
-	owners, err := s.repo.owners(s.db.Read(ctx), id)
+	owners, err := s.repo.owners(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -200,8 +199,8 @@ func (s *Service) TagLibrary(ctx context.Context) error {
 		return err
 	}
 	var owners map[domain.TitleID][]domain.UserID
-	err = s.db.Write(ctx, func(tx *gorm.DB) error {
-		if owners, err = s.repo.ownersByTitle(tx); err != nil {
+	err = s.db.Write(ctx, func(ctx context.Context) error {
+		if owners, err = s.repo.ownersByTitle(ctx); err != nil {
 			return err
 		}
 		for _, t := range titles {
@@ -209,7 +208,7 @@ func (s *Service) TagLibrary(ctx context.Context) error {
 				continue
 			}
 			owners[t.ID] = admins
-			if _, err := s.repo.addOwners(tx, t.ID, admins); err != nil {
+			if _, err := s.repo.addOwners(ctx, t.ID, admins); err != nil {
 				return err
 			}
 		}

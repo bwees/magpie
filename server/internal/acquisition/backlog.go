@@ -8,8 +8,6 @@ import (
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-
-	"gorm.io/gorm"
 )
 
 // wantedTitle is a monitored title with what it wants and the files it has.
@@ -44,7 +42,7 @@ func (s *SearchService) SweepCutoffUnmet(ctx context.Context) error {
 		if err != nil || !upgrades {
 			return nil, false, err
 		}
-		below, err := upgradableFileScores(s.deps.DB.Read(ctx), w.title.ID)
+		below, err := upgradableFileScores(s.deps.DB.Conn(ctx), w.title.ID)
 		if err != nil {
 			return nil, false, err
 		}
@@ -110,10 +108,10 @@ func seasonSearches(title domain.TitleID, episodes []catalogapi.Episode) []searc
 // queueSpread queues searches MinSweepGap apart, so no indexer gets more than one query per IndexerQueryGap.
 func (s *SearchService) queueSpread(ctx context.Context, tasks []searchTask) error {
 	start := s.now().UTC()
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		at := start
 		for _, t := range tasks {
-			if err := queueSearchAt(tx, s.deps.Jobs, t, at); err != nil {
+			if err := queueSearchAt(ctx, s.deps.Jobs, t, at); err != nil {
 				return err
 			}
 			at = at.Add(MinSweepGap)

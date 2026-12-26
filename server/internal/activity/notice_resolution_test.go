@@ -10,8 +10,6 @@ import (
 	"magpie/internal/platform/bus"
 	requestsapi "magpie/internal/requests/api"
 	transcodeapi "magpie/internal/transcode/api"
-
-	"gorm.io/gorm"
 )
 
 func TestAgentOfflineNoticeNamesTheAgentAndResolvesWhenItReturns(t *testing.T) {
@@ -39,7 +37,7 @@ func TestAgentOfflineNoticeNamesTheAgentAndResolvesWhenItReturns(t *testing.T) {
 
 func (h *harness) handle(handler bus.Handler, ev bus.Event) {
 	h.t.Helper()
-	err := h.db.Write(context.Background(), func(tx *gorm.DB) error { return handler.Handle(context.Background(), tx, ev) })
+	err := h.db.Write(context.Background(), func(ctx context.Context) error { return handler.Handle(ctx, ev) })
 	if err != nil {
 		h.t.Fatal(err)
 	}

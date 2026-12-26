@@ -18,7 +18,6 @@ import (
 	"magpie/internal/requests/api"
 
 	"go.uber.org/fx"
-	"gorm.io/gorm"
 )
 
 var (
@@ -164,20 +163,20 @@ func (s *Service) Create(ctx context.Context, user domain.UserID, in NewRequest)
 	if auto {
 		row.Status, row.DecidedBy, row.DecidedAt = api.StatusApproved, &user, &now
 	}
-	err = s.db.Write(ctx, func(tx *gorm.DB) error {
-		if err := s.checkNotOwned(tx, monitored, user); err != nil {
+	err = s.db.Write(ctx, func(ctx context.Context) error {
+		if err := s.checkNotOwned(ctx, monitored, user); err != nil {
 			return err
 		}
-		if err := s.checkNotRequested(ctx, tx, user, in); err != nil {
+		if err := s.checkNotRequested(ctx, user, in); err != nil {
 			return err
 		}
-		if err := s.repo.create(tx, row); err != nil {
+		if err := s.repo.create(ctx, row); err != nil {
 			return err
 		}
 		if auto {
-			return s.publish(tx, approved(row, user, true))
+			return s.publish(ctx, approved(row, user, true))
 		}
-		return s.publish(tx, api.RequestCreated{Request: row.ID, User: user, Kind: in.Kind, Tmdb: in.Tmdb, Scope: in.Scope, Seasons: in.Seasons})
+		return s.publish(ctx, api.RequestCreated{Request: row.ID, User: user, Kind: in.Kind, Tmdb: in.Tmdb, Scope: in.Scope, Seasons: in.Seasons})
 	})
 	if err != nil {
 		return RequestView{}, err
@@ -245,11 +244,11 @@ func (s *Service) monitoredTitle(ctx context.Context, in NewRequest) (*domain.Ti
 }
 
 // checkNotOwned rejects a request for a monitored Title that is already in the user's library.
-func (s *Service) checkNotOwned(tx *gorm.DB, monitored *domain.TitleID, user domain.UserID) error {
+func (s *Service) checkNotOwned(ctx context.Context, monitored *domain.TitleID, user domain.UserID) error {
 	if monitored == nil {
 		return nil
 	}
-	owners, err := s.repo.owners(tx, *monitored)
+	owners, err := s.repo.owners(ctx, *monitored)
 	if err != nil {
 		return err
 	}
@@ -265,8 +264,8 @@ func allMonitored(episodes []catalogapi.Episode) bool {
 
 // checkNotRequested rejects a request that an open request of the same user already covers. A request
 // whose Title was removed from Catalog is history and covers nothing.
-func (s *Service) checkNotRequested(ctx context.Context, tx *gorm.DB, user domain.UserID, in NewRequest) error {
-	candidates, err := s.repo.requests(tx, requestFilter{Statuses: openStatuses, User: &user, Kind: &in.Kind, Tmdb: &in.Tmdb})
+func (s *Service) checkNotRequested(ctx context.Context, user domain.UserID, in NewRequest) error {
+	candidates, err := s.repo.requests(ctx, requestFilter{Statuses: openStatuses, User: &user, Kind: &in.Kind, Tmdb: &in.Tmdb})
 	if err != nil {
 		return err
 	}
@@ -313,10 +312,10 @@ func (s *Service) Approve(ctx context.Context, admin domain.UserID, id domain.Re
 	if err != nil {
 		return RequestView{}, err
 	}
-	return s.decide(ctx, id, api.StatusPending, func(tx *gorm.DB, row *requestRow) error {
+	return s.decide(ctx, id, api.StatusPending, func(ctx context.Context, row *requestRow) error {
 		now := s.now().UTC()
 		row.Status, row.ProfileID, row.DecidedBy, row.DecidedAt = api.StatusApproved, chosen, &admin, &now
-		return s.publish(tx, approved(*row, admin, false))
+		return s.publish(ctx, approved(*row, admin, false))
 	})
 }
 
@@ -333,39 +332,39 @@ func (s *Service) profileFor(ctx context.Context, profile *domain.ProfileID) (do
 
 // Decline declines a pending request.
 func (s *Service) Decline(ctx context.Context, admin domain.UserID, id domain.RequestID, reason string) (RequestView, error) {
-	return s.decide(ctx, id, api.StatusPending, func(tx *gorm.DB, row *requestRow) error {
+	return s.decide(ctx, id, api.StatusPending, func(ctx context.Context, row *requestRow) error {
 		now := s.now().UTC()
 		row.Status, row.DecidedBy, row.DecidedAt = api.StatusDeclined, &admin, &now
 		if reason != "" {
 			row.DeclineReason = &reason
 		}
-		return s.publish(tx, api.RequestDeclined{Request: row.ID, User: row.UserID, Reason: reason})
+		return s.publish(ctx, api.RequestDeclined{Request: row.ID, User: row.UserID, Reason: reason})
 	})
 }
 
 // Retry approves a failed request again, so Catalog tries to add its Title once more.
 func (s *Service) Retry(ctx context.Context, admin domain.UserID, id domain.RequestID) (RequestView, error) {
-	return s.decide(ctx, id, api.StatusFailed, func(tx *gorm.DB, row *requestRow) error {
+	return s.decide(ctx, id, api.StatusFailed, func(ctx context.Context, row *requestRow) error {
 		now := s.now().UTC()
 		row.Status, row.DecidedBy, row.DecidedAt, row.FailureReason = api.StatusApproved, &admin, &now, nil
-		return s.publish(tx, approved(*row, admin, false))
+		return s.publish(ctx, approved(*row, admin, false))
 	})
 }
 
 // decide changes a request that must be in status from, then saves it.
-func (s *Service) decide(ctx context.Context, id domain.RequestID, from api.Status, change func(tx *gorm.DB, row *requestRow) error) (RequestView, error) {
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
-		row, err := s.repo.request(tx, id)
+func (s *Service) decide(ctx context.Context, id domain.RequestID, from api.Status, change func(ctx context.Context, row *requestRow) error) (RequestView, error) {
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		row, err := s.repo.request(ctx, id)
 		if err != nil {
 			return err
 		}
 		if row.Status != from {
 			return fmt.Errorf("%w: request is %s", ErrWrongStatus, row.Status)
 		}
-		if err := change(tx, &row); err != nil {
+		if err := change(ctx, &row); err != nil {
 			return err
 		}
-		return s.repo.save(tx, row)
+		return s.repo.save(ctx, row)
 	})
 	if err != nil {
 		return RequestView{}, err
@@ -375,8 +374,8 @@ func (s *Service) decide(ctx context.Context, id domain.RequestID, from api.Stat
 
 // Cancel deletes the user's own pending request.
 func (s *Service) Cancel(ctx context.Context, user domain.UserID, id domain.RequestID) error {
-	return s.db.Write(ctx, func(tx *gorm.DB) error {
-		current, err := s.repo.request(tx, id)
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		current, err := s.repo.request(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -386,10 +385,10 @@ func (s *Service) Cancel(ctx context.Context, user domain.UserID, id domain.Requ
 		if current.Status != api.StatusPending {
 			return fmt.Errorf("%w: request is %s", ErrWrongStatus, current.Status)
 		}
-		if err := s.repo.delete(tx, id); err != nil {
+		if err := s.repo.delete(ctx, id); err != nil {
 			return err
 		}
-		return s.publish(tx, api.RequestCancelled{Request: id, User: user})
+		return s.publish(ctx, api.RequestCancelled{Request: id, User: user})
 	})
 }
 
@@ -427,9 +426,8 @@ func (s *Service) List(ctx context.Context, viewer domain.Principal, q ListQuery
 		}
 		q.User = &viewer.User
 	}
-	conn := s.db.Read(ctx)
 	visible := requestFilter{User: q.User, Title: q.Title}
-	counts, err := s.repo.countByStatus(conn, visible)
+	counts, err := s.repo.countByStatus(ctx, visible)
 	if err != nil {
 		return ListResult{}, err
 	}
@@ -441,7 +439,7 @@ func (s *Service) List(ctx context.Context, viewer domain.Principal, q ListQuery
 		return result, nil
 	}
 	visible.Statuses = q.Statuses
-	rows, err := s.repo.requests(conn, visible)
+	rows, err := s.repo.requests(ctx, visible)
 	if err != nil {
 		return ListResult{}, err
 	}
@@ -461,7 +459,7 @@ func seesEveryone(viewer domain.Principal) bool {
 }
 
 func (s *Service) view(ctx context.Context, id domain.RequestID) (RequestView, error) {
-	row, err := s.repo.request(s.db.Read(ctx), id)
+	row, err := s.repo.request(ctx, id)
 	if err != nil {
 		return RequestView{}, err
 	}
@@ -498,8 +496,8 @@ func (s *Service) views(ctx context.Context, rows []requestRow) ([]RequestView, 
 
 // LinkTitle links a request to the Title Catalog added or monitored for it, and builds its items.
 // Unknown requests and requests no longer approved are ignored.
-func (s *Service) LinkTitle(ctx context.Context, tx *gorm.DB, id domain.RequestID, title domain.TitleID) error {
-	row, err := s.repo.request(tx, id)
+func (s *Service) LinkTitle(ctx context.Context, id domain.RequestID, title domain.TitleID) error {
+	row, err := s.repo.request(ctx, id)
 	if errors.Is(err, api.ErrNotFound) {
 		return nil
 	}
@@ -510,20 +508,20 @@ func (s *Service) LinkTitle(ctx context.Context, tx *gorm.DB, id domain.RequestI
 	if row.Status == api.StatusApproved {
 		row.Status = api.StatusProcessing
 	}
-	if err := s.own(tx, title, []domain.UserID{row.UserID}); err != nil {
+	if err := s.own(ctx, title, []domain.UserID{row.UserID}); err != nil {
 		return err
 	}
-	return s.track(ctx, tx, row)
+	return s.track(ctx, row)
 }
 
 // ExtendItems adds newly wanted episodes to the approved requests on a Title.
-func (s *Service) ExtendItems(ctx context.Context, tx *gorm.DB, title domain.TitleID) error {
-	rows, err := s.repo.requests(tx, requestFilter{Title: &title, Statuses: trackingStatuses})
+func (s *Service) ExtendItems(ctx context.Context, title domain.TitleID) error {
+	rows, err := s.repo.requests(ctx, requestFilter{Title: &title, Statuses: trackingStatuses})
 	if err != nil {
 		return err
 	}
 	for _, row := range rows {
-		if err := s.track(ctx, tx, row); err != nil {
+		if err := s.track(ctx, row); err != nil {
 			return err
 		}
 	}
@@ -532,26 +530,26 @@ func (s *Service) ExtendItems(ctx context.Context, tx *gorm.DB, title domain.Tit
 
 // track stores the request's items in scope and saves it. A new item makes an AVAILABLE request partial again.
 // Items whose files are already in the library count as available at once.
-func (s *Service) track(ctx context.Context, tx *gorm.DB, row requestRow) error {
+func (s *Service) track(ctx context.Context, row requestRow) error {
 	items, err := s.itemsInScope(ctx, row)
 	if err != nil {
 		return err
 	}
-	added, err := s.repo.addItems(tx, items)
+	added, err := s.repo.addItems(ctx, items)
 	if err != nil {
 		return err
 	}
 	if added && row.Status == api.StatusAvailable {
 		row.Status = api.StatusPartiallyAvailable
 	}
-	if err := s.repo.save(tx, row); err != nil {
+	if err := s.repo.save(ctx, row); err != nil {
 		return err
 	}
-	return s.markInLibrary(ctx, tx, row)
+	return s.markInLibrary(ctx, row)
 }
 
 // markInLibrary marks the request's items whose files Library already has, then settles the request.
-func (s *Service) markInLibrary(ctx context.Context, tx *gorm.DB, row requestRow) error {
+func (s *Service) markInLibrary(ctx context.Context, row requestRow) error {
 	var episodes []domain.EpisodeID
 	if row.Kind == domain.MediaKindSeries {
 		found, err := s.library.AvailableEpisodes(ctx, *row.TitleID)
@@ -562,27 +560,27 @@ func (s *Service) markInLibrary(ctx context.Context, tx *gorm.DB, row requestRow
 	} else if files, err := s.library.FilesForTitle(ctx, *row.TitleID); err != nil || len(files) == 0 {
 		return err
 	}
-	return s.markItems(tx, row.ID, episodes, s.now().UTC())
+	return s.markItems(ctx, row.ID, episodes, s.now().UTC())
 }
 
 // markItems sets availableAt on the request's movie item when episodes is nil, else on those episodes'
 // items, then settles the request.
-func (s *Service) markItems(tx *gorm.DB, id domain.RequestID, episodes []domain.EpisodeID, now time.Time) error {
-	if err := s.repo.markItemsAvailable(tx, id, episodes, now); err != nil {
+func (s *Service) markItems(ctx context.Context, id domain.RequestID, episodes []domain.EpisodeID, now time.Time) error {
+	if err := s.repo.markItemsAvailable(ctx, id, episodes, now); err != nil {
 		return err
 	}
-	counted, err := s.repo.request(tx, id)
+	counted, err := s.repo.request(ctx, id)
 	if err != nil {
 		return err
 	}
-	return s.settle(tx, counted, now)
+	return s.settle(ctx, counted, now)
 }
 
 // MarkAvailable records that a Title's movie or episodes are available, then moves each approved
 // request on it: some items available is PARTIALLY_AVAILABLE, all of them AVAILABLE. A request publishes
 // RequestAvailable the first time it becomes AVAILABLE, and never again.
-func (s *Service) MarkAvailable(tx *gorm.DB, title domain.TitleID, episodes []domain.EpisodeID) error {
-	rows, err := s.repo.requests(tx, requestFilter{Title: &title, Statuses: trackingStatuses})
+func (s *Service) MarkAvailable(ctx context.Context, title domain.TitleID, episodes []domain.EpisodeID) error {
+	rows, err := s.repo.requests(ctx, requestFilter{Title: &title, Statuses: trackingStatuses})
 	if err != nil {
 		return err
 	}
@@ -592,7 +590,7 @@ func (s *Service) MarkAvailable(tx *gorm.DB, title domain.TitleID, episodes []do
 		if row.Kind == domain.MediaKindSeries {
 			confirmed = append([]domain.EpisodeID{}, episodes...)
 		}
-		if err := s.markItems(tx, row.ID, confirmed, now); err != nil {
+		if err := s.markItems(ctx, row.ID, confirmed, now); err != nil {
 			return err
 		}
 	}
@@ -600,7 +598,7 @@ func (s *Service) MarkAvailable(tx *gorm.DB, title domain.TitleID, episodes []do
 }
 
 // settle derives a linked request's status from its item progress.
-func (s *Service) settle(tx *gorm.DB, row requestRow, now time.Time) error {
+func (s *Service) settle(ctx context.Context, row requestRow, now time.Time) error {
 	switch {
 	case row.AvailableItems == 0:
 		return nil
@@ -613,13 +611,13 @@ func (s *Service) settle(tx *gorm.DB, row requestRow, now time.Time) error {
 	if first {
 		row.AvailableAt = &now
 	}
-	if err := s.repo.save(tx, row); err != nil {
+	if err := s.repo.save(ctx, row); err != nil {
 		return err
 	}
 	if !first {
 		return nil
 	}
-	return s.publish(tx, api.RequestAvailable{Request: row.ID, User: row.UserID, Title: *row.TitleID})
+	return s.publish(ctx, api.RequestAvailable{Request: row.ID, User: row.UserID, Title: *row.TitleID})
 }
 
 // itemsInScope is the movie, or every wanted (monitored and released) episode in the request's seasons.
@@ -650,8 +648,8 @@ func (s *Service) itemsInScope(ctx context.Context, row requestRow) ([]itemRow, 
 }
 
 // Fail marks an approved request FAILED when Catalog could not add its Title.
-func (s *Service) Fail(tx *gorm.DB, id domain.RequestID, reason string) error {
-	row, err := s.repo.request(tx, id)
+func (s *Service) Fail(ctx context.Context, id domain.RequestID, reason string) error {
+	row, err := s.repo.request(ctx, id)
 	if errors.Is(err, api.ErrNotFound) {
 		return nil
 	}
@@ -659,11 +657,11 @@ func (s *Service) Fail(tx *gorm.DB, id domain.RequestID, reason string) error {
 		return err
 	}
 	row.Status, row.FailureReason = api.StatusFailed, &reason
-	return s.repo.save(tx, row)
+	return s.repo.save(ctx, row)
 }
 
-func (s *Service) publish(tx *gorm.DB, m domain.Message) error {
-	return s.bus.Publish(tx, bus.EventOf(m))
+func (s *Service) publish(ctx context.Context, m domain.Message) error {
+	return s.bus.Publish(ctx, bus.EventOf(m))
 }
 
 func deref(s *string) string {

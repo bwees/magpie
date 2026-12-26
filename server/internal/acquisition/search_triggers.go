@@ -9,8 +9,6 @@ import (
 	catalogapi "magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	"magpie/internal/platform/db"
-
-	"gorm.io/gorm"
 )
 
 // searchedOnAdd are the origins whose titles are searched as soon as they are added. Scanned and migrated
@@ -18,51 +16,51 @@ import (
 var searchedOnAdd = []domain.Origin{domain.OriginRequest, domain.OriginManual}
 
 // SearchAdded queues an AUTO search for what a newly requested or added title wants, when the setting is on.
-func (s *SearchService) SearchAdded(ctx context.Context, tx *gorm.DB, e catalogapi.TitleAdded) error {
+func (s *SearchService) SearchAdded(ctx context.Context, e catalogapi.TitleAdded) error {
 	if !slices.Contains(searchedOnAdd, e.Origin) {
 		return nil
 	}
-	on, err := SearchOnAddKey.GetTx(tx)
+	on, err := SearchOnAddKey.GetTx(s.deps.DB.Conn(ctx))
 	if err != nil || !on {
 		return err
 	}
-	return s.queueWanted(ctx, tx, e.Title, nil)
+	return s.queueWanted(ctx, e.Title, nil)
 }
 
 // SearchReleased queues an AUTO search for items that just reached their release date.
-func (s *SearchService) SearchReleased(ctx context.Context, tx *gorm.DB, e catalogapi.WantedReleased) error {
-	return s.queueWanted(ctx, tx, e.Title, e.Episodes)
+func (s *SearchService) SearchReleased(ctx context.Context, e catalogapi.WantedReleased) error {
+	return s.queueWanted(ctx, e.Title, e.Episodes)
 }
 
 // SearchMonitored searches newly monitored released items and drops the held releases of unmonitored ones.
-func (s *SearchService) SearchMonitored(ctx context.Context, tx *gorm.DB, e catalogapi.MonitoringChanged) error {
+func (s *SearchService) SearchMonitored(ctx context.Context, e catalogapi.MonitoringChanged) error {
 	movieUnmonitored := e.Movie != nil && !*e.Movie
 	if len(e.Removed) > 0 || movieUnmonitored {
 		unmonitored := itemSet{}
 		unmonitored.add(e.Removed)
-		if err := dropPending(tx, e.Title, unmonitored); err != nil {
+		if err := dropPending(s.deps.DB.Conn(ctx), e.Title, unmonitored); err != nil {
 			return err
 		}
 	}
 	switch {
 	case e.Movie != nil && *e.Movie:
-		return s.queueWanted(ctx, tx, e.Title, nil)
+		return s.queueWanted(ctx, e.Title, nil)
 	case len(e.Added) > 0:
-		return s.queueWanted(ctx, tx, e.Title, e.Added)
+		return s.queueWanted(ctx, e.Title, e.Added)
 	}
 	return nil
 }
 
 // ForgetTitle stops everything for a removed title: its searches, its held releases and its downloads.
-func (s *SearchService) ForgetTitle(_ context.Context, tx *gorm.DB, e catalogapi.TitleRemoved) error {
-	if err := dropPending(tx, e.Title, nil); err != nil {
+func (s *SearchService) ForgetTitle(ctx context.Context, e catalogapi.TitleRemoved) error {
+	if err := dropPending(s.deps.DB.Conn(ctx), e.Title, nil); err != nil {
 		return err
 	}
 	cancelSearches := func() { s.running.Go(func() { s.cancelTitle(e.Title) }) }
-	if err := db.AfterCommit(tx, cancelSearches); err != nil {
+	if err := db.AfterCommit(ctx, cancelSearches); err != nil {
 		return err
 	}
-	return s.deps.Jobs.EnqueueTx(tx, removeTitleTask{Title: e.Title, DeleteFiles: e.DeleteFiles})
+	return s.deps.Jobs.EnqueueTx(ctx, removeTitleTask{Title: e.Title, DeleteFiles: e.DeleteFiles})
 }
 
 func (s *SearchService) cancelTitle(title domain.TitleID) {
@@ -75,7 +73,7 @@ func (s *SearchService) cancelTitle(title domain.TitleID) {
 
 // queueWanted queues one AUTO search for the title's monitored, released items, narrowed to only when it is
 // set. A movie is searched when it is wanted.
-func (s *SearchService) queueWanted(ctx context.Context, tx *gorm.DB, title domain.TitleID, only []domain.EpisodeID) error {
+func (s *SearchService) queueWanted(ctx context.Context, title domain.TitleID, only []domain.EpisodeID) error {
 	episodes, wanted, err := s.deps.Catalog.Wanted(ctx, title)
 	if errors.Is(err, catalogapi.ErrNotFound) || (err == nil && !wanted) {
 		return nil
@@ -92,5 +90,5 @@ func (s *SearchService) queueWanted(ctx context.Context, tx *gorm.DB, title doma
 	if len(episodes) > 0 && len(task.Episodes) == 0 {
 		return nil
 	}
-	return queueSearch(tx, s.deps.Jobs, task, s.now().UTC())
+	return queueSearch(ctx, s.deps.Jobs, task, s.now().UTC())
 }

@@ -81,9 +81,9 @@ func NewAgentRepository(d *db.DB) *AgentRepository {
 
 // register creates or refreshes the agent from its Hello and replaces its devices. It reports whether
 // the agent was already online.
-func (r *AgentRepository) register(tx *gorm.DB, hello agentproto.Hello, now time.Time, retestDelay time.Duration) (wasOnline bool, err error) {
+func (r *AgentRepository) register(ctx context.Context, hello agentproto.Hello, now time.Time, retestDelay time.Duration) (wasOnline bool, err error) {
 	var existing agentRow
-	err = tx.Where("id = ?", hello.AgentID).Take(&existing).Error
+	err = r.db.Conn(ctx).Where("id = ?", hello.AgentID).Take(&existing).Error
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		existing = agentRow{ID: string(hello.AgentID), CreatedAt: now}
@@ -100,19 +100,19 @@ func (r *AgentRepository) register(tx *gorm.DB, hello agentproto.Hello, now time
 	existing.ScratchFreeBytes = hello.ScratchFree
 	existing.Online = true
 	existing.LastSeenAt = now
-	if err := tx.Save(&existing).Error; err != nil {
+	if err := r.db.Conn(ctx).Save(&existing).Error; err != nil {
 		return false, err
 	}
 
-	if err := tx.Where("agent_id = ?", hello.AgentID).Delete(&deviceRow{}).Error; err != nil {
+	if err := r.db.Conn(ctx).Where("agent_id = ?", hello.AgentID).Delete(&deviceRow{}).Error; err != nil {
 		return false, err
 	}
-	return wasOnline, r.saveDevices(tx, hello.AgentID, hello.Devices, now, retestDelay)
+	return wasOnline, r.saveDevices(ctx, hello.AgentID, hello.Devices, now, retestDelay)
 }
 
 // saveDevices upserts each reported device with its capabilities. A device that passed nothing is
 // unhealthy and gets a retest after retestDelay.
-func (r *AgentRepository) saveDevices(tx *gorm.DB, agent domain.AgentID, reports []agentproto.DeviceReport, now time.Time, retestDelay time.Duration) error {
+func (r *AgentRepository) saveDevices(ctx context.Context, agent domain.AgentID, reports []agentproto.DeviceReport, now time.Time, retestDelay time.Duration) error {
 	for _, report := range reports {
 		healthy := slices.ContainsFunc(report.Capabilities, func(c agentproto.CapabilityResult) bool { return c.OK })
 		device := deviceRow{
@@ -129,10 +129,10 @@ func (r *AgentRepository) saveDevices(tx *gorm.DB, agent domain.AgentID, reports
 			retestAt := now.Add(retestDelay)
 			device.RetestAt = &retestAt
 		}
-		if err := tx.Save(&device).Error; err != nil {
+		if err := r.db.Conn(ctx).Save(&device).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("agent_id = ? AND device_id = ?", agent, report.DeviceID).Delete(&capabilityRow{}).Error; err != nil {
+		if err := r.db.Conn(ctx).Where("agent_id = ? AND device_id = ?", agent, report.DeviceID).Delete(&capabilityRow{}).Error; err != nil {
 			return err
 		}
 		for _, result := range report.Capabilities {
@@ -144,7 +144,7 @@ func (r *AgentRepository) saveDevices(tx *gorm.DB, agent domain.AgentID, reports
 				Error:      result.Error,
 				TestedAt:   now,
 			}
-			if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
+			if err := r.db.Conn(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
 				return err
 			}
 		}
@@ -153,7 +153,7 @@ func (r *AgentRepository) saveDevices(tx *gorm.DB, agent domain.AgentID, reports
 }
 
 // recordPassed remembers each capability the reports passed and returns those no agent had passed before.
-func (r *AgentRepository) recordPassed(tx *gorm.DB, agent domain.AgentID, reports []agentproto.DeviceReport, now time.Time) ([]agentproto.Capability, error) {
+func (r *AgentRepository) recordPassed(ctx context.Context, agent domain.AgentID, reports []agentproto.DeviceReport, now time.Time) ([]agentproto.Capability, error) {
 	var first []agentproto.Capability
 	for _, report := range reports {
 		for _, result := range report.Capabilities {
@@ -161,7 +161,7 @@ func (r *AgentRepository) recordPassed(tx *gorm.DB, agent domain.AgentID, report
 				continue
 			}
 			row := passedCapabilityRow{Capability: result.Capability, AgentID: agent, PassedAt: now}
-			created := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+			created := r.db.Conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
 			if created.Error != nil {
 				return nil, created.Error
 			}
@@ -174,18 +174,18 @@ func (r *AgentRepository) recordPassed(tx *gorm.DB, agent domain.AgentID, report
 }
 
 // seen records a heartbeat and reports whether the agent was already online.
-func (r *AgentRepository) seen(tx *gorm.DB, id domain.AgentID, scratchFree int64, now time.Time) (wasOnline bool, err error) {
-	row, err := r.row(tx, id)
+func (r *AgentRepository) seen(ctx context.Context, id domain.AgentID, scratchFree int64, now time.Time) (wasOnline bool, err error) {
+	row, err := r.row(ctx, id)
 	if err != nil {
 		return false, err
 	}
-	return row.Online, tx.Model(&agentRow{}).Where("id = ?", id).
+	return row.Online, r.db.Conn(ctx).Model(&agentRow{}).Where("id = ?", id).
 		Updates(map[string]any{"online": true, "last_seen_at": now, "scratch_free_bytes": scratchFree}).Error
 }
 
 // markUnhealthy takes a device out of scheduling until a retest at retestAt passes.
-func (r *AgentRepository) markUnhealthy(tx *gorm.DB, key SlotKey, retestAt time.Time) error {
-	result := tx.Model(&deviceRow{}).Where("agent_id = ? AND device_id = ?", key.Agent, key.Device).
+func (r *AgentRepository) markUnhealthy(ctx context.Context, key SlotKey, retestAt time.Time) error {
+	result := r.db.Conn(ctx).Model(&deviceRow{}).Where("agent_id = ? AND device_id = ?", key.Agent, key.Device).
 		Updates(map[string]any{"healthy": false, "retest_at": retestAt})
 	if result.Error != nil {
 		return result.Error
@@ -197,21 +197,21 @@ func (r *AgentRepository) markUnhealthy(tx *gorm.DB, key SlotKey, retestAt time.
 }
 
 // silentAgents returns online agents not heard from since cutoff.
-func (r *AgentRepository) silentAgents(tx *gorm.DB, cutoff time.Time) ([]agentRow, error) {
+func (r *AgentRepository) silentAgents(ctx context.Context, cutoff time.Time) ([]agentRow, error) {
 	var rows []agentRow
-	err := tx.Where("online AND last_seen_at < ?", cutoff).Find(&rows).Error
+	err := r.db.Conn(ctx).Where("online AND last_seen_at < ?", cutoff).Find(&rows).Error
 	return rows, err
 }
 
-func (r *AgentRepository) setOffline(tx *gorm.DB, id domain.AgentID) error {
-	return tx.Model(&agentRow{}).Where("id = ?", id).Update("online", false).Error
+func (r *AgentRepository) setOffline(ctx context.Context, id domain.AgentID) error {
+	return r.db.Conn(ctx).Model(&agentRow{}).Where("id = ?", id).Update("online", false).Error
 }
 
 // dueRetests returns unhealthy devices of online agents whose retest time has come, and moves each
 // one's next retest to next so a retest that never answers is asked for again.
-func (r *AgentRepository) dueRetests(tx *gorm.DB, now, next time.Time) ([]SlotKey, error) {
+func (r *AgentRepository) dueRetests(ctx context.Context, now, next time.Time) ([]SlotKey, error) {
 	var rows []deviceRow
-	err := tx.Joins("JOIN "+agentsTable+" ON "+agentsTable+".id = "+devicesTable+".agent_id").
+	err := r.db.Conn(ctx).Joins("JOIN "+agentsTable+" ON "+agentsTable+".id = "+devicesTable+".agent_id").
 		Where(agentsTable+".online AND NOT "+devicesTable+".healthy AND "+devicesTable+".retest_at <= ?", now).
 		Find(&rows).Error
 	if err != nil {
@@ -219,7 +219,7 @@ func (r *AgentRepository) dueRetests(tx *gorm.DB, now, next time.Time) ([]SlotKe
 	}
 	keys := make([]SlotKey, 0, len(rows))
 	for _, row := range rows {
-		if err := tx.Model(&row).Update("retest_at", next).Error; err != nil {
+		if err := r.db.Conn(ctx).Model(&row).Update("retest_at", next).Error; err != nil {
 			return nil, err
 		}
 		keys = append(keys, SlotKey{Agent: domain.AgentID(row.AgentID), Device: row.DeviceID})
@@ -227,9 +227,9 @@ func (r *AgentRepository) dueRetests(tx *gorm.DB, now, next time.Time) ([]SlotKe
 	return keys, nil
 }
 
-func (r *AgentRepository) updateOverrides(tx *gorm.DB, id domain.AgentID, o AgentOverrides) error {
+func (r *AgentRepository) updateOverrides(ctx context.Context, id domain.AgentID, o AgentOverrides) error {
 	mode := string(o.Mode)
-	result := tx.Model(&agentRow{}).Where("id = ?", id).
+	result := r.db.Conn(ctx).Model(&agentRow{}).Where("id = ?", id).
 		Updates(map[string]any{"slots_override": o.SlotsOverride, "mode_override": &mode, "draining": o.Draining})
 	if result.Error != nil {
 		return result.Error
@@ -240,9 +240,9 @@ func (r *AgentRepository) updateOverrides(tx *gorm.DB, id domain.AgentID, o Agen
 	return nil
 }
 
-func (r *AgentRepository) row(tx *gorm.DB, id domain.AgentID) (agentRow, error) {
+func (r *AgentRepository) row(ctx context.Context, id domain.AgentID) (agentRow, error) {
 	var row agentRow
-	err := tx.Where("id = ?", id).Take(&row).Error
+	err := r.db.Conn(ctx).Where("id = ?", id).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return row, ErrAgentNotFound
 	}
@@ -251,12 +251,12 @@ func (r *AgentRepository) row(tx *gorm.DB, id domain.AgentID) (agentRow, error) 
 
 // Agents returns every agent with devices and capabilities, ordered by hostname.
 func (r *AgentRepository) Agents(ctx context.Context) ([]api.Agent, error) {
-	return r.agents(r.db.Read(ctx), nil)
+	return r.agents(ctx, nil)
 }
 
 // agentTx reads one agent inside a write transaction.
-func (r *AgentRepository) agentTx(tx *gorm.DB, id domain.AgentID) (api.Agent, error) {
-	agents, err := r.agents(tx, &id)
+func (r *AgentRepository) agentTx(ctx context.Context, id domain.AgentID) (api.Agent, error) {
+	agents, err := r.agents(ctx, &id)
 	if err != nil {
 		return api.Agent{}, err
 	}
@@ -266,8 +266,8 @@ func (r *AgentRepository) agentTx(tx *gorm.DB, id domain.AgentID) (api.Agent, er
 	return agents[0], nil
 }
 
-func (r *AgentRepository) agents(conn *gorm.DB, only *domain.AgentID) ([]api.Agent, error) {
-	agentQuery, deviceQuery, capabilityQuery := conn, conn, conn
+func (r *AgentRepository) agents(ctx context.Context, only *domain.AgentID) ([]api.Agent, error) {
+	agentQuery, deviceQuery, capabilityQuery := r.db.Conn(ctx), r.db.Conn(ctx), r.db.Conn(ctx)
 	if only != nil {
 		agentQuery = agentQuery.Where("id = ?", *only)
 		deviceQuery = deviceQuery.Where("agent_id = ?", *only)

@@ -36,7 +36,7 @@ var (
 
 // HandleFunc runs inside a write transaction. Its changes, any events it publishes and the
 // processed-event record commit together. It must not do network I/O; enqueue a job for that.
-type HandleFunc func(ctx context.Context, tx *gorm.DB, ev Event) error
+type HandleFunc func(ctx context.Context, ev Event) error
 
 // Handler is one durable subscription with its own cursor and delivery state.
 type Handler struct {
@@ -163,9 +163,9 @@ func (d *Dispatcher) Notify() {
 }
 
 func (d *Dispatcher) ensureSubscriptions(ctx context.Context) error {
-	return d.db.Write(ctx, func(tx *gorm.DB) error {
+	return d.db.Write(ctx, func(ctx context.Context) error {
 		for _, h := range d.handlers {
-			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&subscriptionRow{Handler: h.Name}).Error; err != nil {
+			if err := d.db.Conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&subscriptionRow{Handler: h.Name}).Error; err != nil {
 				return err
 			}
 		}
@@ -213,15 +213,15 @@ func (d *Dispatcher) step(ctx context.Context, h Handler) (bool, error) {
 	}
 
 	var sub subscriptionRow
-	if err := d.db.Read(ctx).Where("handler = ?", h.Name).Take(&sub).Error; err != nil {
+	if err := d.db.Conn(ctx).Where("handler = ?", h.Name).Take(&sub).Error; err != nil {
 		return false, err
 	}
 	var latest int64
-	if err := d.db.Read(ctx).Model(&outboxRow{}).Select("COALESCE(MAX(seq), 0)").Scan(&latest).Error; err != nil {
+	if err := d.db.Conn(ctx).Model(&outboxRow{}).Select("COALESCE(MAX(seq), 0)").Scan(&latest).Error; err != nil {
 		return false, err
 	}
 	var next []outboxRow
-	if err := d.db.Read(ctx).
+	if err := d.db.Conn(ctx).
 		Where("seq > ? AND seq <= ? AND type IN ?", sub.Cursor, latest, h.EventTypes).
 		Order("seq").Limit(1).Find(&next).Error; err != nil {
 		return false, err
@@ -237,18 +237,18 @@ func (d *Dispatcher) step(ctx context.Context, h Handler) (bool, error) {
 
 func (d *Dispatcher) deliverNext(ctx context.Context, h Handler, row outboxRow, now time.Time) error {
 	var held int64
-	if err := d.db.Read(ctx).Model(&queueRow{}).
+	if err := d.db.Conn(ctx).Model(&queueRow{}).
 		Where("handler = ? AND aggregate_id = ? AND parked_at IS NULL", h.Name, row.AggregateID).
 		Count(&held).Error; err != nil {
 		return err
 	}
 	if held > 0 {
-		return d.db.Write(ctx, func(tx *gorm.DB) error {
+		return d.db.Write(ctx, func(ctx context.Context) error {
 			waiting := queueRow{Handler: h.Name, EventID: row.ID, Seq: row.Seq, AggregateID: row.AggregateID, NextAttemptAt: now}
-			if err := tx.Create(&waiting).Error; err != nil {
+			if err := d.db.Conn(ctx).Create(&waiting).Error; err != nil {
 				return err
 			}
-			return setCursor(tx, h, row.Seq)
+			return setCursor(d.db.Conn(ctx), h, row.Seq)
 		})
 	}
 
@@ -257,22 +257,22 @@ func (d *Dispatcher) deliverNext(ctx context.Context, h Handler, row outboxRow, 
 	if err := d.checkpoint(h, ev); err != nil {
 		return err
 	}
-	return d.db.Write(ctx, func(tx *gorm.DB) error {
+	return d.db.Write(ctx, func(ctx context.Context) error {
 		if handleErr != nil {
 			failed := queueRow{Handler: h.Name, EventID: row.ID, Seq: row.Seq, AggregateID: row.AggregateID}
 			recordFailure(&failed, handleErr, now)
 			logFailure(ctx, h, ev, failed)
-			if err := tx.Create(&failed).Error; err != nil {
+			if err := d.db.Conn(ctx).Create(&failed).Error; err != nil {
 				return err
 			}
 		}
-		return setCursor(tx, h, row.Seq)
+		return setCursor(d.db.Conn(ctx), h, row.Seq)
 	})
 }
 
 func (d *Dispatcher) retry(ctx context.Context, h Handler, queued queueRow, now time.Time) error {
 	var row outboxRow
-	if err := d.db.Read(ctx).Where("id = ?", queued.EventID).Take(&row).Error; err != nil {
+	if err := d.db.Conn(ctx).Where("id = ?", queued.EventID).Take(&row).Error; err != nil {
 		return fmt.Errorf("loading queued event %s: %w", queued.EventID, err)
 	}
 	ev := row.event()
@@ -280,13 +280,13 @@ func (d *Dispatcher) retry(ctx context.Context, h Handler, queued queueRow, now 
 	if err := d.checkpoint(h, ev); err != nil {
 		return err
 	}
-	return d.db.Write(ctx, func(tx *gorm.DB) error {
+	return d.db.Write(ctx, func(ctx context.Context) error {
 		if handleErr == nil {
-			return tx.Delete(&queued).Error
+			return d.db.Conn(ctx).Delete(&queued).Error
 		}
 		recordFailure(&queued, handleErr, now)
 		logFailure(ctx, h, ev, queued)
-		return tx.Save(&queued).Error
+		return d.db.Conn(ctx).Save(&queued).Error
 	})
 }
 
@@ -299,9 +299,9 @@ func (d *Dispatcher) checkpoint(h Handler, ev Event) error {
 
 // handle runs h once per event: an event already in processed_events is skipped.
 func (d *Dispatcher) handle(ctx context.Context, h Handler, ev Event) error {
-	return d.db.Write(ctx, func(tx *gorm.DB) (err error) {
+	return d.db.Write(ctx, func(ctx context.Context) (err error) {
 		var done int64
-		if err := tx.Model(&processedRow{}).Where("handler = ? AND event_id = ?", h.Name, ev.ID).Count(&done).Error; err != nil {
+		if err := d.db.Conn(ctx).Model(&processedRow{}).Where("handler = ? AND event_id = ?", h.Name, ev.ID).Count(&done).Error; err != nil {
 			return err
 		}
 		if done > 0 {
@@ -312,15 +312,15 @@ func (d *Dispatcher) handle(ctx context.Context, h Handler, ev Event) error {
 				err = fmt.Errorf("handler panicked: %v", recovered)
 			}
 		}()
-		if err := h.Handle(ctx, tx, ev); err != nil {
+		if err := h.Handle(ctx, ev); err != nil {
 			return err
 		}
-		return tx.Create(&processedRow{Handler: h.Name, EventID: ev.ID, ProcessedAt: d.now().UTC()}).Error
+		return d.db.Conn(ctx).Create(&processedRow{Handler: h.Name, EventID: ev.ID, ProcessedAt: d.now().UTC()}).Error
 	})
 }
 
 func (d *Dispatcher) advance(ctx context.Context, h Handler, seq int64) error {
-	return d.db.Write(ctx, func(tx *gorm.DB) error { return setCursor(tx, h, seq) })
+	return d.db.Write(ctx, func(ctx context.Context) error { return setCursor(d.db.Conn(ctx), h, seq) })
 }
 
 func setCursor(tx *gorm.DB, h Handler, seq int64) error {
@@ -333,7 +333,7 @@ const headCondition = "parked_at IS NULL AND seq = (SELECT MIN(q.seq) FROM platf
 
 func (d *Dispatcher) dueHead(ctx context.Context, h Handler, now time.Time) (queueRow, bool, error) {
 	var heads []queueRow
-	err := d.db.Read(ctx).
+	err := d.db.Conn(ctx).
 		Where("handler = ? AND next_attempt_at <= ?", h.Name, now).
 		Where(headCondition).
 		Order("seq").Limit(1).Find(&heads).Error
@@ -345,7 +345,7 @@ func (d *Dispatcher) dueHead(ctx context.Context, h Handler, now time.Time) (que
 
 func (d *Dispatcher) nextDue(ctx context.Context, h Handler) (time.Time, bool) {
 	var heads []queueRow
-	err := d.db.Read(ctx).Where("handler = ?", h.Name).Where(headCondition).
+	err := d.db.Conn(ctx).Where("handler = ?", h.Name).Where(headCondition).
 		Order("next_attempt_at").Limit(1).Find(&heads).Error
 	if err != nil || len(heads) == 0 {
 		return time.Time{}, false

@@ -10,8 +10,6 @@ import (
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
 	"magpie/internal/platform/db"
-
-	"gorm.io/gorm"
 )
 
 const migratedSuffix = " (Sonarr/Radarr)"
@@ -55,14 +53,14 @@ func (i *Importer) ImportTimeline(ctx context.Context, in []api.ImportTimelineEv
 		}
 		names[row.Title] = title.Name
 	}
-	return i.db.Write(ctx, func(tx *gorm.DB) error {
+	return i.db.Write(ctx, func(ctx context.Context) error {
 		touched := map[domain.TitleID]bool{}
 		for _, row := range in {
 			kind, ok := importedKinds[row.Kind]
 			if !ok {
 				continue
 			}
-			if removed, err := i.repo.removed(tx, row.Title); err != nil || removed {
+			if removed, err := i.repo.removed(ctx, row.Title); err != nil || removed {
 				if err != nil {
 					return err
 				}
@@ -78,27 +76,27 @@ func (i *Importer) ImportTimeline(ctx context.Context, in []api.ImportTimelineEv
 			if err != nil {
 				return err
 			}
-			if err := i.repo.addTimeline(tx, timeline); err != nil {
+			if err := i.repo.addTimeline(ctx, timeline); err != nil {
 				return err
 			}
 			history, err := newHistoryRow(entry)
 			if err != nil {
 				return err
 			}
-			if err := i.repo.addHistory(tx, history); err != nil {
+			if err := i.repo.addHistory(ctx, history); err != nil {
 				return err
 			}
 			touched[title] = true
 		}
 		for title := range touched {
-			if err := i.service.announce(tx, api.ProjectionTimeline, &title); err != nil {
+			if err := i.service.announce(ctx, api.ProjectionTimeline, &title); err != nil {
 				return err
 			}
 		}
 		if len(touched) == 0 {
 			return nil
 		}
-		return i.service.announce(tx, api.ProjectionHistory, nil)
+		return i.service.announce(ctx, api.ProjectionHistory, nil)
 	})
 }
 

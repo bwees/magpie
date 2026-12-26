@@ -76,7 +76,7 @@ func (f *fixture) eventuallyAgent(id domain.AgentID, what string, ok func(api.Ag
 func (f *fixture) agentRows() int64 {
 	f.t.Helper()
 	var n int64
-	if err := f.db.Read(context.Background()).Table(agentsTable).Count(&n).Error; err != nil {
+	if err := f.db.Conn(context.Background()).Table(agentsTable).Count(&n).Error; err != nil {
 		f.t.Fatal(err)
 	}
 	return n
@@ -85,7 +85,7 @@ func (f *fixture) agentRows() int64 {
 func (f *fixture) published(eventType string) []string {
 	f.t.Helper()
 	var payloads []string
-	err := f.db.Read(context.Background()).Table("platform_outbox").Where("type = ?", eventType).Order("seq").Pluck("payload", &payloads).Error
+	err := f.db.Conn(context.Background()).Table("platform_outbox").Where("type = ?", eventType).Order("seq").Pluck("payload", &payloads).Error
 	if err != nil {
 		f.t.Fatal(err)
 	}

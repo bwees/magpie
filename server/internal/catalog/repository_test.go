@@ -10,8 +10,6 @@ import (
 	"magpie/internal/catalog/api/contracttest"
 	"magpie/internal/platform/db"
 	"magpie/internal/platform/db/dbtest"
-
-	"gorm.io/gorm"
 )
 
 // Seed catalog #13 is in the suite: unknown TitleIDs give ErrNotFound from Title and Episodes.
@@ -26,13 +24,13 @@ func TestRepositoryPassesTheReaderContract(t *testing.T) {
 // loadFixture stores a contract fixture the way the service would, so the real Reader reads it back.
 func loadFixture(t *testing.T, d *db.DB, f contracttest.Fixture) {
 	t.Helper()
-	err := d.Write(context.Background(), func(tx *gorm.DB) error {
-		if err := tx.Where("1 = 1").Delete(&languageRow{}).Error; err != nil {
+	err := d.Write(context.Background(), func(ctx context.Context) error {
+		if err := d.Conn(ctx).Where("1 = 1").Delete(&languageRow{}).Error; err != nil {
 			return err
 		}
 		for position, lang := range f.GlobalLanguages {
 			row := languageRow{Position: position, Language: string(lang.Language), Forced: lang.Forced, HearingImpaired: lang.HearingImpaired}
-			if err := tx.Create(&row).Error; err != nil {
+			if err := d.Conn(ctx).Create(&row).Error; err != nil {
 				return err
 			}
 		}
@@ -46,7 +44,7 @@ func loadFixture(t *testing.T, d *db.DB, f contracttest.Fixture) {
 				value := string(encoded)
 				row.LanguagesOverride = &value
 			}
-			if err := tx.Create(&row).Error; err != nil {
+			if err := d.Conn(ctx).Create(&row).Error; err != nil {
 				return err
 			}
 		}
@@ -56,13 +54,13 @@ func loadFixture(t *testing.T, d *db.DB, f contracttest.Fixture) {
 				SeasonNumber: e.Season, EpisodeNumber: e.Number, AiredSeason: e.AiredSeason, AiredNumber: e.AiredNumber,
 				Name: e.Name, AirDate: e.AirDate, RuntimeMinutes: e.RuntimeMinutes, Monitored: e.Monitored, Released: e.Released,
 			}
-			if err := tx.Create(&row).Error; err != nil {
+			if err := d.Conn(ctx).Create(&row).Error; err != nil {
 				return err
 			}
 		}
 		for _, img := range f.Images {
 			row := imageRow{TitleID: string(img.Title), Kind: img.Kind, TmdbPath: img.Path, LocalPath: img.Path, FetchedAt: time.Now()}
-			if err := tx.Create(&row).Error; err != nil {
+			if err := d.Conn(ctx).Create(&row).Error; err != nil {
 				return err
 			}
 		}

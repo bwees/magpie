@@ -17,7 +17,6 @@ import (
 
 	"github.com/mikestefanello/backlite"
 	"go.uber.org/fx"
-	"gorm.io/gorm"
 )
 
 var (
@@ -28,7 +27,7 @@ var (
 // TaskQueue queues Subtitles' jobs, some of them for later. *jobs.Queue implements it.
 type TaskQueue interface {
 	jobs.Enqueuer
-	EnqueueTxAt(tx *gorm.DB, task backlite.Task, at time.Time) error
+	EnqueueTxAt(ctx context.Context, task backlite.Task, at time.Time) error
 }
 
 type Deps struct {
@@ -89,7 +88,7 @@ type QuotaView struct {
 }
 
 func (s *Service) Quota(ctx context.Context) (QuotaView, error) {
-	sess, err := session(s.deps.DB.Read(ctx))
+	sess, err := session(s.deps.DB.Conn(ctx))
 	if err != nil {
 		return QuotaView{}, err
 	}
@@ -126,7 +125,7 @@ func (s *Service) FileTitle(ctx context.Context, file domain.MediaFileID) (domai
 
 // SubtitleTitle returns the title of the media file a subtitle belongs to.
 func (s *Service) SubtitleTitle(ctx context.Context, id SubtitleID) (domain.TitleID, error) {
-	sub, err := subtitle(s.deps.DB.Read(ctx), id)
+	sub, err := subtitle(s.deps.DB.Conn(ctx), id)
 	if err != nil {
 		return "", err
 	}
@@ -140,14 +139,14 @@ func nonNil[T any](list []T) []T {
 	return list
 }
 
-func (s *Service) publish(tx *gorm.DB, m domain.Message) error {
-	return s.deps.Bus.Publish(tx, bus.EventOf(m))
+func (s *Service) publish(ctx context.Context, m domain.Message) error {
+	return s.deps.Bus.Publish(ctx, bus.EventOf(m))
 }
 
 // settle records whether a file still has work in progress and publishes CoverageSettled when the last
 // in-progress track finishes.
-func (s *Service) settle(tx *gorm.DB, file domain.MediaFileID) error {
-	st, ok, err := loadState(tx, file)
+func (s *Service) settle(ctx context.Context, file domain.MediaFileID) error {
+	st, ok, err := loadState(s.deps.DB.Conn(ctx), file)
 	if err != nil || !ok {
 		return err
 	}
@@ -159,19 +158,19 @@ func (s *Service) settle(tx *gorm.DB, file domain.MediaFileID) error {
 		return nil
 	}
 	st.File.Settled = !inProgress
-	if err := saveFile(tx, st.File); err != nil {
+	if err := saveFile(s.deps.DB.Conn(ctx), st.File); err != nil {
 		return err
 	}
 	if inProgress {
 		return nil
 	}
 	satisfied, missing := settledLanguages(st.Wanted)
-	return s.publish(tx, api.CoverageSettled{MediaFile: file, Title: st.File.TitleID, Satisfied: satisfied, Missing: missing})
+	return s.publish(ctx, api.CoverageSettled{MediaFile: file, Title: st.File.TitleID, Satisfied: satisfied, Missing: missing})
 }
 
 // queueSearch books a search of the file's open tracks, now or at a later time.
-func (s *Service) queueSearch(tx *gorm.DB, file domain.MediaFileID, priority Priority, at time.Time) error {
-	return s.deps.Jobs.EnqueueTxAt(tx, searchTask{MediaFile: file, Priority: priority}, at)
+func (s *Service) queueSearch(ctx context.Context, file domain.MediaFileID, priority Priority, at time.Time) error {
+	return s.deps.Jobs.EnqueueTxAt(ctx, searchTask{MediaFile: file, Priority: priority}, at)
 }
 
 // hasOpenTrack reports whether any row still needs a search.

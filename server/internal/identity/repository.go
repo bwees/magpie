@@ -161,7 +161,7 @@ func NewRepository(d *db.DB) *Repository {
 
 func (r *Repository) User(ctx context.Context, id domain.UserID) (api.User, error) {
 	var row userRow
-	err := r.db.Read(ctx).Where(byID, id).Take(&row).Error
+	err := r.db.Conn(ctx).Where(byID, id).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return api.User{}, api.ErrNotFound
 	}
@@ -173,7 +173,7 @@ func (r *Repository) User(ctx context.Context, id domain.UserID) (api.User, erro
 
 func (r *Repository) Users(ctx context.Context, ids []domain.UserID) ([]api.User, error) {
 	var rows []userRow
-	if err := r.db.Read(ctx).Where(byIDs, ids).Find(&rows).Error; err != nil {
+	if err := r.db.Conn(ctx).Where(byIDs, ids).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	found := make(map[domain.UserID]api.User, len(rows))
@@ -190,11 +190,11 @@ func (r *Repository) Users(ctx context.Context, ids []domain.UserID) ([]api.User
 }
 
 func (r *Repository) Admins(ctx context.Context) ([]api.User, error) {
-	return r.list(r.db.Read(ctx).Where(byRole, api.RoleAdmin).Where(byEnabled))
+	return r.list(r.db.Conn(ctx).Where(byRole, api.RoleAdmin).Where(byEnabled))
 }
 
 func (r *Repository) All(ctx context.Context) ([]api.User, error) {
-	return r.list(r.db.Read(ctx))
+	return r.list(r.db.Conn(ctx))
 }
 
 func (r *Repository) list(query *gorm.DB) ([]api.User, error) {
@@ -209,74 +209,74 @@ func (r *Repository) list(query *gorm.DB) ([]api.User, error) {
 	return users, nil
 }
 
-func (r *Repository) adminExists(conn *gorm.DB) (bool, error) {
+func (r *Repository) adminExists(ctx context.Context) (bool, error) {
 	var rows []userRow
-	if err := conn.Where(byRole, api.RoleAdmin).Limit(1).Find(&rows).Error; err != nil {
+	if err := r.db.Conn(ctx).Where(byRole, api.RoleAdmin).Limit(1).Find(&rows).Error; err != nil {
 		return false, err
 	}
 	return len(rows) > 0, nil
 }
 
 // localAdminByUsername matches case-insensitively, as the username column does.
-func (r *Repository) localAdminByUsername(conn *gorm.DB, username string) (userRow, error) {
+func (r *Repository) localAdminByUsername(ctx context.Context, username string) (userRow, error) {
 	var row userRow
-	err := conn.Where(byLocalAdmin).Where(byUsername, username).Take(&row).Error
+	err := r.db.Conn(ctx).Where(byLocalAdmin).Where(byUsername, username).Take(&row).Error
 	return row, err
 }
 
-func (r *Repository) userRow(conn *gorm.DB, id domain.UserID) (userRow, error) {
+func (r *Repository) userRow(ctx context.Context, id domain.UserID) (userRow, error) {
 	var row userRow
-	err := conn.Where(byID, id).Take(&row).Error
+	err := r.db.Conn(ctx).Where(byID, id).Take(&row).Error
 	return row, err
 }
 
-func (r *Repository) insertUser(tx *gorm.DB, row userRow) error {
-	return tx.Create(&row).Error
+func (r *Repository) insertUser(ctx context.Context, row userRow) error {
+	return r.db.Conn(ctx).Create(&row).Error
 }
 
-func (r *Repository) setPasswordHash(tx *gorm.DB, id domain.UserID, hash string) error {
-	return tx.Model(&userRow{}).Where(byID, id).Update("password_hash", hash).Error
+func (r *Repository) setPasswordHash(ctx context.Context, id domain.UserID, hash string) error {
+	return r.db.Conn(ctx).Model(&userRow{}).Where(byID, id).Update("password_hash", hash).Error
 }
 
-func (r *Repository) setLastLogin(tx *gorm.DB, id domain.UserID, at time.Time) error {
-	return tx.Model(&userRow{}).Where(byID, id).Update("last_login_at", at).Error
+func (r *Repository) setLastLogin(ctx context.Context, id domain.UserID, at time.Time) error {
+	return r.db.Conn(ctx).Model(&userRow{}).Where(byID, id).Update("last_login_at", at).Error
 }
 
-func (r *Repository) userByJellyfinID(conn *gorm.DB, jellyfinID string) (userRow, error) {
+func (r *Repository) userByJellyfinID(ctx context.Context, jellyfinID string) (userRow, error) {
 	var row userRow
-	err := conn.Where(byJellyfinID, jellyfinID).Take(&row).Error
+	err := r.db.Conn(ctx).Where(byJellyfinID, jellyfinID).Take(&row).Error
 	return row, err
 }
 
 // usernameTaken matches case-insensitively, as the username column does.
-func (r *Repository) usernameTaken(conn *gorm.DB, username string) (bool, error) {
+func (r *Repository) usernameTaken(ctx context.Context, username string) (bool, error) {
 	var rows []userRow
-	if err := conn.Where(byUsername, username).Limit(1).Find(&rows).Error; err != nil {
+	if err := r.db.Conn(ctx).Where(byUsername, username).Limit(1).Find(&rows).Error; err != nil {
 		return false, err
 	}
 	return len(rows) > 0, nil
 }
 
-func (r *Repository) allRows(conn *gorm.DB) ([]userRow, error) {
+func (r *Repository) allRows(ctx context.Context) ([]userRow, error) {
 	var rows []userRow
-	err := conn.Order(orderByUsername).Find(&rows).Error
+	err := r.db.Conn(ctx).Order(orderByUsername).Find(&rows).Error
 	return rows, err
 }
 
-func (r *Repository) enabledAdminCount(conn *gorm.DB) (int64, error) {
+func (r *Repository) enabledAdminCount(ctx context.Context) (int64, error) {
 	var n int64
-	err := conn.Model(&userRow{}).Where(byRole, api.RoleAdmin).Where(byEnabled).Count(&n).Error
+	err := r.db.Conn(ctx).Model(&userRow{}).Where(byRole, api.RoleAdmin).Where(byEnabled).Count(&n).Error
 	return n, err
 }
 
-func (r *Repository) recordLogin(tx *gorm.DB, id domain.UserID, displayName string, at time.Time) error {
-	return tx.Model(&userRow{}).Where(byID, id).
+func (r *Repository) recordLogin(ctx context.Context, id domain.UserID, displayName string, at time.Time) error {
+	return r.db.Conn(ctx).Model(&userRow{}).Where(byID, id).
 		Updates(map[string]any{"display_name": displayName, "last_login_at": at}).Error
 }
 
 // saveAccess writes the role, permission toggles and disabled flag of row.
-func (r *Repository) saveAccess(tx *gorm.DB, row userRow) error {
-	return tx.Model(&userRow{}).Where(byID, row.ID).Updates(map[string]any{
+func (r *Repository) saveAccess(ctx context.Context, row userRow) error {
+	return r.db.Conn(ctx).Model(&userRow{}).Where(byID, row.ID).Updates(map[string]any{
 		"role":                 row.Role,
 		"auto_approve_movies":  row.AutoApproveMovies,
 		"auto_approve_tv":      row.AutoApproveTV,
@@ -287,33 +287,33 @@ func (r *Repository) saveAccess(tx *gorm.DB, row userRow) error {
 	}).Error
 }
 
-func (r *Repository) setOnlyOwnTitles(tx *gorm.DB, id domain.UserID, on bool) error {
-	return tx.Model(&userRow{}).Where(byID, id).Update("only_own_titles", on).Error
+func (r *Repository) setOnlyOwnTitles(ctx context.Context, id domain.UserID, on bool) error {
+	return r.db.Conn(ctx).Model(&userRow{}).Where(byID, id).Update("only_own_titles", on).Error
 }
 
-func (r *Repository) deleteUserSessions(tx *gorm.DB, user domain.UserID) error {
-	return tx.Where(byUserID, user).Delete(&sessionRow{}).Error
+func (r *Repository) deleteUserSessions(ctx context.Context, user domain.UserID) error {
+	return r.db.Conn(ctx).Where(byUserID, user).Delete(&sessionRow{}).Error
 }
 
-func (r *Repository) session(conn *gorm.DB, tokenHash string) (sessionRow, error) {
+func (r *Repository) session(ctx context.Context, tokenHash string) (sessionRow, error) {
 	var row sessionRow
-	err := conn.Where(byTokenHash, tokenHash).Take(&row).Error
+	err := r.db.Conn(ctx).Where(byTokenHash, tokenHash).Take(&row).Error
 	return row, err
 }
 
-func (r *Repository) insertSession(tx *gorm.DB, row sessionRow) error {
-	return tx.Create(&row).Error
+func (r *Repository) insertSession(ctx context.Context, row sessionRow) error {
+	return r.db.Conn(ctx).Create(&row).Error
 }
 
-func (r *Repository) touchSession(tx *gorm.DB, tokenHash string, seenAt, expiresAt time.Time) error {
-	return tx.Model(&sessionRow{}).Where(byTokenHash, tokenHash).
+func (r *Repository) touchSession(ctx context.Context, tokenHash string, seenAt, expiresAt time.Time) error {
+	return r.db.Conn(ctx).Model(&sessionRow{}).Where(byTokenHash, tokenHash).
 		Updates(map[string]any{"last_seen_at": seenAt, "expires_at": expiresAt}).Error
 }
 
-func (r *Repository) deleteSession(tx *gorm.DB, tokenHash string) error {
-	return tx.Where(byTokenHash, tokenHash).Delete(&sessionRow{}).Error
+func (r *Repository) deleteSession(ctx context.Context, tokenHash string) error {
+	return r.db.Conn(ctx).Where(byTokenHash, tokenHash).Delete(&sessionRow{}).Error
 }
 
-func (r *Repository) deleteOtherSessions(tx *gorm.DB, user domain.UserID, keepTokenHash string) error {
-	return tx.Where(byUserID, user).Where(byOtherTokenHash, keepTokenHash).Delete(&sessionRow{}).Error
+func (r *Repository) deleteOtherSessions(ctx context.Context, user domain.UserID, keepTokenHash string) error {
+	return r.db.Conn(ctx).Where(byUserID, user).Where(byOtherTokenHash, keepTokenHash).Delete(&sessionRow{}).Error
 }

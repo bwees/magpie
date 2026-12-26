@@ -47,8 +47,8 @@ func NewImporter(d *db.DB) *Importer {
 
 func (i *Importer) ImportCustomFormats(ctx context.Context, in []api.ImportCustomFormat) (map[domain.SourceKey]api.CustomFormatID, error) {
 	out := map[domain.SourceKey]api.CustomFormatID{}
-	err := i.db.Write(ctx, func(tx *gorm.DB) error {
-		formats, err := loadFormats(tx)
+	err := i.db.Write(ctx, func(ctx context.Context) error {
+		formats, err := loadFormats(i.db.Conn(ctx))
 		if err != nil {
 			return err
 		}
@@ -57,12 +57,12 @@ func (i *Importer) ImportCustomFormats(ctx context.Context, in []api.ImportCusto
 			byName[nameKey(f.Name)] = f.ID
 		}
 		for _, imported := range in {
-			id, err := importedTarget(tx, imported.Source, importSourceFormat)
+			id, err := importedTarget(i.db.Conn(ctx), imported.Source, importSourceFormat)
 			if err != nil {
 				return err
 			}
 			if id == "" {
-				if id, err = i.importFormat(tx, imported, byName); err != nil {
+				if id, err = i.importFormat(ctx, imported, byName); err != nil {
 					return err
 				}
 			}
@@ -73,7 +73,7 @@ func (i *Importer) ImportCustomFormats(ctx context.Context, in []api.ImportCusto
 	return out, err
 }
 
-func (i *Importer) importFormat(tx *gorm.DB, in api.ImportCustomFormat, byName map[string]api.CustomFormatID) (string, error) {
+func (i *Importer) importFormat(ctx context.Context, in api.ImportCustomFormat, byName map[string]api.CustomFormatID) (string, error) {
 	name := strings.TrimSpace(in.Name)
 	id, merged := byName[nameKey(name)]
 	if !merged {
@@ -81,25 +81,25 @@ func (i *Importer) importFormat(tx *gorm.DB, in api.ImportCustomFormat, byName m
 		if _, err := CompileFormat(f); err != nil {
 			return "", err
 		}
-		if err := saveFormat(tx, f, i.now()); err != nil {
+		if err := saveFormat(i.db.Conn(ctx), f, i.now()); err != nil {
 			return "", err
 		}
 		id = f.ID
 		byName[nameKey(name)] = id
 	}
-	return string(id), saveImportSource(tx, in.Source, importSourceFormat, string(id))
+	return string(id), saveImportSource(i.db.Conn(ctx), in.Source, importSourceFormat, string(id))
 }
 
 func (i *Importer) ImportQualityProfiles(ctx context.Context, in []api.ImportQualityProfile) (map[domain.SourceKey]domain.ProfileID, error) {
 	out := map[domain.SourceKey]domain.ProfileID{}
-	err := i.db.Write(ctx, func(tx *gorm.DB) error {
+	err := i.db.Write(ctx, func(ctx context.Context) error {
 		for _, imported := range in {
-			id, err := importedTarget(tx, imported.Source, importSourceProfile)
+			id, err := importedTarget(i.db.Conn(ctx), imported.Source, importSourceProfile)
 			if err != nil {
 				return err
 			}
 			if id == "" {
-				if id, err = i.importProfile(tx, imported); err != nil {
+				if id, err = i.importProfile(ctx, imported); err != nil {
 					return err
 				}
 			}
@@ -110,15 +110,15 @@ func (i *Importer) ImportQualityProfiles(ctx context.Context, in []api.ImportQua
 	return out, err
 }
 
-func (i *Importer) importProfile(tx *gorm.DB, in api.ImportQualityProfile) (string, error) {
+func (i *Importer) importProfile(ctx context.Context, in api.ImportQualityProfile) (string, error) {
 	name := strings.TrimSpace(in.Name)
 	var named []profileRow
-	if err := tx.Where("name = ?", name).Limit(1).Find(&named).Error; err != nil {
+	if err := i.db.Conn(ctx).Where("name = ?", name).Limit(1).Find(&named).Error; err != nil {
 		return "", err
 	}
 	if len(named) > 0 {
 		id := string(named[0].ID)
-		return id, saveImportSource(tx, in.Source, importSourceProfile, id)
+		return id, saveImportSource(i.db.Conn(ctx), in.Source, importSourceProfile, id)
 	}
 	p := api.Profile{
 		ID:                    domain.NewID[domain.ProfileID](),
@@ -145,17 +145,17 @@ func (i *Importer) importProfile(tx *gorm.DB, in api.ImportQualityProfile) (stri
 	if err := validateProfile(p); err != nil {
 		return "", fmt.Errorf("profile %q: %w", name, err)
 	}
-	formats, err := loadFormats(tx)
+	formats, err := loadFormats(i.db.Conn(ctx))
 	if err != nil {
 		return "", err
 	}
 	if err := applyOverrides(&p, formatsByID(formats)); err != nil {
 		return "", fmt.Errorf("profile %q: %w", name, err)
 	}
-	if err := saveProfile(tx, p, i.now()); err != nil {
+	if err := saveProfile(i.db.Conn(ctx), p, i.now()); err != nil {
 		return "", err
 	}
-	return string(p.ID), saveImportSource(tx, in.Source, importSourceProfile, string(p.ID))
+	return string(p.ID), saveImportSource(i.db.Conn(ctx), in.Source, importSourceProfile, string(p.ID))
 }
 
 // ImportDelayProfiles sets the default delay to the shortest untagged delay. Magpie has no tag-scoped
@@ -171,28 +171,28 @@ func (i *Importer) ImportDelayProfiles(ctx context.Context, in []api.ImportDelay
 	if shortest == nil {
 		return nil
 	}
-	return i.db.Write(ctx, func(tx *gorm.DB) error { return DefaultDelayKey.SetTx(tx, settings.Duration(*shortest)) })
+	return i.db.Write(ctx, func(ctx context.Context) error { return DefaultDelayKey.SetTx(ctx, settings.Duration(*shortest)) })
 }
 
 // ImportBlocklist stores each row once as a permanent MIGRATED entry.
 func (i *Importer) ImportBlocklist(ctx context.Context, in []api.ImportBlockedRelease) error {
-	return i.db.Write(ctx, func(tx *gorm.DB) error {
+	return i.db.Write(ctx, func(ctx context.Context) error {
 		for _, row := range in {
-			id, err := importedTarget(tx, row.Source, importSourceBlocklist)
+			id, err := importedTarget(i.db.Conn(ctx), row.Source, importSourceBlocklist)
 			if err != nil {
 				return err
 			}
 			if id != "" {
 				continue
 			}
-			entry, err := insertBlocklistEntry(tx, api.BlocklistEntry{
+			entry, err := insertBlocklistEntry(i.db.Conn(ctx), api.BlocklistEntry{
 				Title: row.Title, InfoHash: strings.ToLower(row.InfoHash), ReleaseName: row.ReleaseName,
 				Indexer: row.Indexer, Reason: api.BlocklistMigrated, At: row.At.UTC(),
 			})
 			if err != nil {
 				return err
 			}
-			if err := saveImportSource(tx, row.Source, importSourceBlocklist, entry.ID); err != nil {
+			if err := saveImportSource(i.db.Conn(ctx), row.Source, importSourceBlocklist, entry.ID); err != nil {
 				return err
 			}
 		}

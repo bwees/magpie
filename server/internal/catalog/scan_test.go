@@ -241,7 +241,7 @@ func TestMatchingAnUnknownTmdbIDKeepsTheRow(t *testing.T) {
 func (h *harness) eventTypes() []string {
 	h.t.Helper()
 	var types []string
-	if err := h.db.Read(context.Background()).Table("platform_outbox").Order("seq").Pluck("type", &types).Error; err != nil {
+	if err := h.db.Conn(context.Background()).Table("platform_outbox").Order("seq").Pluck("type", &types).Error; err != nil {
 		h.t.Fatal(err)
 	}
 	return types

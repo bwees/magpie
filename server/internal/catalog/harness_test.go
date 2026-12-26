@@ -26,7 +26,6 @@ import (
 
 	"github.com/go-fuego/fuego"
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 const (
@@ -84,8 +83,8 @@ func (r *taskRecorder) Enqueue(_ context.Context, task backlite.Task) error {
 	return nil
 }
 
-func (r *taskRecorder) EnqueueTx(tx *gorm.DB, task backlite.Task) error {
-	return db.AfterCommit(tx, func() { r.add(task, 0) })
+func (r *taskRecorder) EnqueueTx(ctx context.Context, task backlite.Task) error {
+	return db.AfterCommit(ctx, func() { r.add(task, 0) })
 }
 
 func (r *taskRecorder) later(_ context.Context, task backlite.Task, wait time.Duration) error {
@@ -155,7 +154,7 @@ func newHarness(t *testing.T) *harness {
 
 func (h *harness) handle(handler bus.Handler, m domain.Message) error {
 	ev := bus.EventOf(m)
-	return h.db.Write(context.Background(), func(tx *gorm.DB) error { return handler.Handle(context.Background(), tx, ev) })
+	return h.db.Write(context.Background(), func(ctx context.Context) error { return handler.Handle(ctx, ev) })
 }
 
 // deliver hands an event to the RequestApproved handler, as the dispatcher would.
@@ -205,7 +204,7 @@ func events[T domain.Message](h *harness) []T {
 	h.t.Helper()
 	var zero T
 	var rows []struct{ Payload string }
-	err := h.db.Read(context.Background()).Table("platform_outbox").Select("payload").
+	err := h.db.Conn(context.Background()).Table("platform_outbox").Select("payload").
 		Where("type = ?", zero.Type()).Order("seq").Find(&rows).Error
 	if err != nil {
 		h.t.Fatal(err)
@@ -229,7 +228,7 @@ type cachedImage struct {
 func (h *harness) image(title domain.TitleID, kind string) cachedImage {
 	h.t.Helper()
 	var img cachedImage
-	err := h.db.Read(context.Background()).Table("catalog_images").Select("local_path, fetched_at").
+	err := h.db.Conn(context.Background()).Table("catalog_images").Select("local_path, fetched_at").
 		Where("title_id = ? AND kind = ?", title, kind).Take(&img).Error
 	if err != nil {
 		h.t.Fatal(err)
@@ -239,8 +238,8 @@ func (h *harness) image(title domain.TitleID, kind string) cachedImage {
 
 func (h *harness) ageImage(title domain.TitleID, kind string, fetchedAt time.Time) {
 	h.t.Helper()
-	err := h.db.Write(context.Background(), func(tx *gorm.DB) error {
-		return tx.Table("catalog_images").Where("title_id = ? AND kind = ?", title, kind).Update("fetched_at", fetchedAt).Error
+	err := h.db.Write(context.Background(), func(ctx context.Context) error {
+		return h.db.Conn(ctx).Table("catalog_images").Where("title_id = ? AND kind = ?", title, kind).Update("fetched_at", fetchedAt).Error
 	})
 	if err != nil {
 		h.t.Fatal(err)

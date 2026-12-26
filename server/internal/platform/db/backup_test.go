@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"gorm.io/gorm"
 )
 
 var backupDay = time.Date(2026, 10, 11, 3, 0, 0, 0, time.UTC)
@@ -94,8 +92,8 @@ func TestStagedRestoreReplacesDatabaseOnOpen(t *testing.T) {
 
 	setKey := func(key string) {
 		t.Helper()
-		if err := d.Write(ctx, func(tx *gorm.DB) error {
-			return tx.Exec("INSERT INTO platform_settings (key, value, updated_at) VALUES (?, '1', CURRENT_TIMESTAMP)", key).Error
+		if err := d.Write(ctx, func(ctx context.Context) error {
+			return d.Conn(ctx).Exec("INSERT INTO platform_settings (key, value, updated_at) VALUES (?, '1', CURRENT_TIMESTAMP)", key).Error
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -116,7 +114,7 @@ func TestStagedRestoreReplacesDatabaseOnOpen(t *testing.T) {
 
 	restored := td.open(t)
 	var keys []string
-	if err := restored.Read(ctx).Table("platform_settings").Order("key").Pluck("key", &keys).Error; err != nil {
+	if err := restored.Conn(ctx).Table("platform_settings").Order("key").Pluck("key", &keys).Error; err != nil {
 		t.Fatal(err)
 	}
 	if len(keys) != 1 || keys[0] != "platform.before" {

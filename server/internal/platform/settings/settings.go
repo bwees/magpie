@@ -55,7 +55,7 @@ func (k Key[T]) String() string {
 }
 
 func (k Key[T]) Get(ctx context.Context, s *Store) (T, error) {
-	return k.get(s.db.Read(ctx))
+	return k.get(s.db.Conn(ctx))
 }
 
 // GetTx reads inside a write transaction, seeing its uncommitted changes.
@@ -64,11 +64,11 @@ func (k Key[T]) GetTx(tx *gorm.DB) (T, error) {
 }
 
 func (k Key[T]) Set(ctx context.Context, s *Store, value T) error {
-	return s.db.Write(ctx, func(tx *gorm.DB) error { return k.SetTx(tx, value) })
+	return s.db.Write(ctx, func(ctx context.Context) error { return k.SetTx(ctx, value) })
 }
 
 // SetTx writes in the caller's transaction so a setting can change together with other state.
-func (k Key[T]) SetTx(tx *gorm.DB, value T) error {
+func (k Key[T]) SetTx(ctx context.Context, value T) error {
 	if !k.Owner.Known() {
 		return fmt.Errorf("%w: %q", ErrUnknownOwner, k)
 	}
@@ -76,7 +76,7 @@ func (k Key[T]) SetTx(tx *gorm.DB, value T) error {
 	if err != nil {
 		return fmt.Errorf("encoding setting %s: %w", k, err)
 	}
-	return tx.Clauses(clause.OnConflict{UpdateAll: true}).
+	return db.Tx(ctx).Clauses(clause.OnConflict{UpdateAll: true}).
 		Create(&row{Key: k.String(), Value: string(encoded), UpdatedAt: time.Now()}).Error
 }
 

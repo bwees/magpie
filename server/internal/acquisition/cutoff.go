@@ -71,12 +71,12 @@ func (s fileScorer) score(f FileScore) FileScore {
 
 // RecordImport scores an imported file and publishes CutoffMet when it meets the cutoff. A redelivered
 // import keeps what is known about the file, so CutoffMet goes out once.
-func (s *CutoffService) RecordImport(ctx context.Context, tx *gorm.DB, e libraryapi.FileImported) error {
-	scorer, found, err := scorerFor(ctx, tx, s.deps.Catalog, e.Title)
+func (s *CutoffService) RecordImport(ctx context.Context, e libraryapi.FileImported) error {
+	scorer, found, err := scorerFor(ctx, s.deps.DB.Conn(ctx), s.deps.Catalog, e.Title)
 	if err != nil || !found {
 		return err
 	}
-	before, _, err := loadFileScore(tx, e.MediaFile)
+	before, _, err := loadFileScore(s.deps.DB.Conn(ctx), e.MediaFile)
 	if err != nil {
 		return err
 	}
@@ -88,32 +88,32 @@ func (s *CutoffService) RecordImport(ctx context.Context, tx *gorm.DB, e library
 		File: e.MediaFile, Title: e.Title, Episodes: episodes, Quality: e.Quality, ReleaseName: e.ReleaseName,
 		Path: e.Path, SizeBytes: e.Size, Transcoded: before.Transcoded, Origin: e.Origin,
 	})
-	return s.save(tx, before, after)
+	return s.save(ctx, before, after)
 }
 
 // RecordTranscode stops upgrades for a transcoded file. Its score stays the original's.
-func (s *CutoffService) RecordTranscode(tx *gorm.DB, e libraryapi.FileTranscoded) error {
-	return markFileTranscoded(tx, e.MediaFile)
+func (s *CutoffService) RecordTranscode(ctx context.Context, e libraryapi.FileTranscoded) error {
+	return markFileTranscoded(s.deps.DB.Conn(ctx), e.MediaFile)
 }
 
 // Forget drops a deleted file's score, whatever the reason.
-func (s *CutoffService) Forget(tx *gorm.DB, e libraryapi.FileDeleted) error {
-	return deleteFileScore(tx, e.MediaFile)
+func (s *CutoffService) Forget(ctx context.Context, e libraryapi.FileDeleted) error {
+	return deleteFileScore(s.deps.DB.Conn(ctx), e.MediaFile)
 }
 
 // RescoreTitle evaluates a title's files against its current profile, publishing CutoffMet for files that
 // newly meet it.
-func (s *CutoffService) RescoreTitle(ctx context.Context, tx *gorm.DB, title domain.TitleID) error {
-	scores, err := titleFileScores(tx, title)
+func (s *CutoffService) RescoreTitle(ctx context.Context, title domain.TitleID) error {
+	scores, err := titleFileScores(s.deps.DB.Conn(ctx), title)
 	if err != nil || len(scores) == 0 {
 		return err
 	}
-	scorer, found, err := scorerFor(ctx, tx, s.deps.Catalog, title)
+	scorer, found, err := scorerFor(ctx, s.deps.DB.Conn(ctx), s.deps.Catalog, title)
 	if err != nil || !found {
 		return err
 	}
 	for _, before := range scores {
-		if err := s.save(tx, before, scorer.score(before)); err != nil {
+		if err := s.save(ctx, before, scorer.score(before)); err != nil {
 			return err
 		}
 	}
@@ -123,7 +123,7 @@ func (s *CutoffService) RescoreTitle(ctx context.Context, tx *gorm.DB, title dom
 // Rescore evaluates again every file scored under profile, or every file when profile is empty, one title
 // per transaction.
 func (s *CutoffService) Rescore(ctx context.Context, profile domain.ProfileID) error {
-	titles, err := scoredTitles(s.deps.DB.Read(ctx), profile)
+	titles, err := scoredTitles(s.deps.DB.Conn(ctx), profile)
 	if err != nil {
 		return err
 	}
@@ -131,7 +131,7 @@ func (s *CutoffService) Rescore(ctx context.Context, profile domain.ProfileID) e
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := s.deps.DB.Write(ctx, func(tx *gorm.DB) error { return s.RescoreTitle(ctx, tx, title) })
+		err := s.deps.DB.Write(ctx, func(ctx context.Context) error { return s.RescoreTitle(ctx, title) })
 		if err != nil {
 			return err
 		}
@@ -141,14 +141,14 @@ func (s *CutoffService) Rescore(ctx context.Context, profile domain.ProfileID) e
 
 // save stores a file's score. A file that now meets the cutoff and didn't before is published, unless it
 // was transcoded, which only happens after it met the cutoff.
-func (s *CutoffService) save(tx *gorm.DB, before, after FileScore) error {
-	if err := saveFileScore(tx, after, s.now().UTC()); err != nil {
+func (s *CutoffService) save(ctx context.Context, before, after FileScore) error {
+	if err := saveFileScore(s.deps.DB.Conn(ctx), after, s.now().UTC()); err != nil {
 		return err
 	}
 	if before.CutoffMet || !after.CutoffMet || after.Transcoded {
 		return nil
 	}
-	return s.deps.Bus.Publish(tx, bus.EventOf(api.CutoffMet{
+	return s.deps.Bus.Publish(ctx, bus.EventOf(api.CutoffMet{
 		File: after.File, Title: after.Title, Episodes: nonNil(after.Episodes), Quality: after.Quality,
 		CFScore: after.CFScore, Origin: after.Origin,
 	}))

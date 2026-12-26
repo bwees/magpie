@@ -19,7 +19,6 @@ import (
 	"magpie/internal/transcode/api"
 
 	"github.com/go-fuego/fuego"
-	"gorm.io/gorm"
 )
 
 type apiClient struct {
@@ -105,8 +104,8 @@ func TestAgentResponseHasUsableSlotsAndEachGPUsLimit(t *testing.T) {
 // touchUnseen moves the jobs not yet listed to the newest update time, as progress or a retry does.
 func (f *fixture) touchUnseen(seen []string) {
 	f.t.Helper()
-	err := f.db.Write(context.Background(), func(tx *gorm.DB) error {
-		q := tx.Model(&jobRow{})
+	err := f.db.Write(context.Background(), func(ctx context.Context) error {
+		q := f.db.Conn(ctx).Model(&jobRow{})
 		if len(seen) > 0 {
 			q = q.Where("id NOT IN ?", seen)
 		}
@@ -293,8 +292,8 @@ func TestJobEndpointDismissesOnlyFailedJobs(t *testing.T) {
 	if rec := c.do(admin, http.MethodDelete, path, nil); rec.Code != http.StatusConflict {
 		t.Fatalf("dismiss of a queued job = %d, want 409", rec.Code)
 	}
-	err := f.db.Write(context.Background(), func(tx *gorm.DB) error {
-		return tx.Model(&jobRow{}).Where("id = ?", job.ID).Update("state", api.StateFailed).Error
+	err := f.db.Write(context.Background(), func(ctx context.Context) error {
+		return f.db.Conn(ctx).Model(&jobRow{}).Where("id = ?", job.ID).Update("state", api.StateFailed).Error
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -305,7 +304,7 @@ func TestJobEndpointDismissesOnlyFailedJobs(t *testing.T) {
 	if rec := c.do(admin, http.MethodDelete, path, nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("dismiss = %d: %s", rec.Code, rec.Body.String())
 	}
-	if _, err := jobIn(f.db.Read(context.Background()), job.ID); !errors.Is(err, ErrJobNotFound) {
+	if _, err := jobIn(f.db.Conn(context.Background()), job.ID); !errors.Is(err, ErrJobNotFound) {
 		t.Fatalf("after dismiss err = %v, want ErrJobNotFound", err)
 	}
 	if rec := c.do(admin, http.MethodDelete, path, nil); rec.Code != http.StatusNotFound {

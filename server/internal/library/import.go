@@ -68,12 +68,12 @@ type importPlan struct {
 }
 
 // QueueImport records a finished download and queues its import, once per download.
-func (s *Service) QueueImport(tx *gorm.DB, completed acquisitionapi.DownloadCompleted) error {
-	inserted, err := insertImport(tx, completed, s.now().UTC())
+func (s *Service) QueueImport(ctx context.Context, completed acquisitionapi.DownloadCompleted) error {
+	inserted, err := insertImport(s.deps.DB.Conn(ctx), completed, s.now().UTC())
 	if err != nil || !inserted {
 		return err
 	}
-	return s.deps.Jobs.EnqueueTx(tx, newImportTask(completed.Download))
+	return s.deps.Jobs.EnqueueTx(ctx, newImportTask(completed.Download))
 }
 
 // importDownload runs a pending import. It returns an *importProblem when the user has to step in, and
@@ -535,15 +535,15 @@ func (s *Service) commitImport(ctx context.Context, plan importPlan, placed []pl
 	}
 	covered := coveredBy(plan.videos)
 	var retired []string
-	err = s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+	err = s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		retired = nil
-		moved, err := moveImport(tx, download, []ImportStatus{ImportPending}, map[string]any{
+		moved, err := moveImport(s.deps.DB.Conn(ctx), download, []ImportStatus{ImportPending}, map[string]any{
 			"status": ImportImported, "last_error": "", "files": files, "updated_at": now,
 		})
 		if err != nil || !moved {
 			return err
 		}
-		existing, err := titleFiles(tx, plan.title.ID)
+		existing, err := titleFiles(s.deps.DB.Conn(ctx), plan.title.ID)
 		if err != nil {
 			return err
 		}
@@ -558,7 +558,7 @@ func (s *Service) commitImport(ctx context.Context, plan importPlan, placed []pl
 				RootFolderID: plan.root.ID,
 				ETag:         v.etag,
 			}
-			if err := insertMediaFile(tx, file); err != nil {
+			if err := insertMediaFile(s.deps.DB.Conn(ctx), file); err != nil {
 				return err
 			}
 			replaced := replacedBy(existing, plan.title.Kind, v.plannedVideo, covered)
@@ -566,11 +566,11 @@ func (s *Service) commitImport(ctx context.Context, plan importPlan, placed []pl
 			if len(replaced) > 0 {
 				imported.Replaces = &replaced[0].ID
 			}
-			if err := s.publishImported(tx, imported); err != nil {
+			if err := s.publishImported(ctx, imported); err != nil {
 				return err
 			}
 			for _, old := range replaced {
-				if err := s.forgetFile(tx, old, api.DeleteUpgraded); err != nil {
+				if err := s.forgetFile(ctx, old, api.DeleteUpgraded); err != nil {
 					return err
 				}
 				if !slices.Contains(targets, old.Path) {
@@ -611,20 +611,20 @@ func (s *Service) failImport(ctx context.Context, id domain.DownloadID, problem 
 		}
 		changes["files"] = files
 	}
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		moved, err := moveImport(tx, id, []ImportStatus{ImportPending}, changes)
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		moved, err := moveImport(s.deps.DB.Conn(ctx), id, []ImportStatus{ImportPending}, changes)
 		if err != nil || !moved {
 			return err
 		}
 		failed := api.ImportFailed{Download: id, Reason: problem.reason, Retryable: false, Manual: problem.status == ImportManual}
-		return s.deps.Bus.Publish(tx, bus.EventOf(failed))
+		return s.deps.Bus.Publish(ctx, bus.EventOf(failed))
 	})
 }
 
 // noteAttempt records a failed attempt that will be retried.
 func (s *Service) noteAttempt(ctx context.Context, id domain.DownloadID, cause error) error {
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		_, err := moveImport(tx, id, []ImportStatus{ImportPending}, map[string]any{
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		_, err := moveImport(s.deps.DB.Conn(ctx), id, []ImportStatus{ImportPending}, map[string]any{
 			"last_error": cause.Error(), "attempts": gorm.Expr("attempts + 1"), "updated_at": s.now().UTC(),
 		})
 		return err

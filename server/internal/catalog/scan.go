@@ -14,8 +14,6 @@ import (
 	"magpie/internal/catalog/api"
 	"magpie/internal/domain"
 	libraryapi "magpie/internal/library/api"
-
-	"gorm.io/gorm"
 )
 
 // ScanReviewState is where a library folder Catalog couldn't match with certainty stands.
@@ -78,11 +76,11 @@ type ScanReview struct {
 // MatchThreshold. A match creates the Title if it's new and publishes ScanFolderMatched; anything else waits in
 // the review queue. A folder Catalog has seen before is left alone.
 func (s *Service) MatchFolder(ctx context.Context, found libraryapi.FolderFound) error {
-	if _, err := s.repo.scanReviewByPath(s.db.Read(ctx), found.Path); !errors.Is(err, errScanReviewMissing) {
+	if _, err := s.repo.scanReviewByPath(ctx, found.Path); !errors.Is(err, errScanReviewMissing) {
 		return err
 	}
-	matched := func(tx *gorm.DB, title domain.TitleID) error {
-		return s.repo.insertScanReview(tx, s.newScanReview(found, ScanReviewMatched, &title, nil))
+	matched := func(ctx context.Context, title domain.TitleID) error {
+		return s.repo.insertScanReview(ctx, s.newScanReview(found, ScanReviewMatched, &title, nil))
 	}
 	if found.TmdbHint != nil {
 		err := s.matchFolder(ctx, found.Path, found.Kind, *found.TmdbHint, matched)
@@ -98,8 +96,8 @@ func (s *Service) MatchFolder(ctx context.Context, found libraryapi.FolderFound)
 	if lone, ok := certain(candidates); ok {
 		return s.matchFolder(ctx, found.Path, found.Kind, lone.Tmdb, matched)
 	}
-	return s.db.Write(ctx, func(tx *gorm.DB) error {
-		return s.repo.insertScanReview(tx, s.newScanReview(found, ScanReviewPending, nil, candidates))
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		return s.repo.insertScanReview(ctx, s.newScanReview(found, ScanReviewPending, nil, candidates))
 	})
 }
 
@@ -204,17 +202,17 @@ func editDistance(a, b []rune) int {
 
 // matchFolder links a folder to a TMDB title: it fetches the title unless it's tracked, then in one
 // transaction creates it if it's new, lets record note the match, and publishes ScanFolderMatched.
-func (s *Service) matchFolder(ctx context.Context, folder string, kind domain.MediaKind, tmdb domain.TmdbID, record func(tx *gorm.DB, title domain.TitleID) error) error {
+func (s *Service) matchFolder(ctx context.Context, folder string, kind domain.MediaKind, tmdb domain.TmdbID, record func(ctx context.Context, title domain.TitleID) error) error {
 	create, images, err := s.scannedTitle(ctx, folder, kind, tmdb)
 	if err != nil {
 		return err
 	}
 	var added *domain.TitleID
-	err = s.db.Write(ctx, func(tx *gorm.DB) error {
-		row, err := s.repo.titleByTmdb(tx, kind, tmdb)
+	err = s.db.Write(ctx, func(ctx context.Context) error {
+		row, err := s.repo.titleByTmdb(ctx, kind, tmdb)
 		switch {
 		case errors.Is(err, api.ErrNotFound) && create != nil:
-			if row, err = create(tx); err != nil {
+			if row, err = create(ctx); err != nil {
 				return err
 			}
 			added = ptr(domain.TitleID(row.ID))
@@ -224,10 +222,10 @@ func (s *Service) matchFolder(ctx context.Context, folder string, kind domain.Me
 			return err
 		}
 		title := domain.TitleID(row.ID)
-		if err := record(tx, title); err != nil {
+		if err := record(ctx, title); err != nil {
 			return err
 		}
-		return s.publish(tx, api.ScanFolderMatched{Folder: folder, Title: title})
+		return s.publish(ctx, api.ScanFolderMatched{Folder: folder, Title: title})
 	})
 	if err != nil || added == nil {
 		return err
@@ -239,8 +237,8 @@ func (s *Service) matchFolder(ctx context.Context, folder string, kind domain.Me
 }
 
 // scannedTitle fetches an untracked title from TMDB and returns how to store it; create is nil for a tracked one.
-func (s *Service) scannedTitle(ctx context.Context, folder string, kind domain.MediaKind, tmdb domain.TmdbID) (create func(tx *gorm.DB) (titleRow, error), images TmdbImages, err error) {
-	_, err = s.repo.titleByTmdb(s.db.Read(ctx), kind, tmdb)
+func (s *Service) scannedTitle(ctx context.Context, folder string, kind domain.MediaKind, tmdb domain.TmdbID) (create func(ctx context.Context) (titleRow, error), images TmdbImages, err error) {
+	_, err = s.repo.titleByTmdb(ctx, kind, tmdb)
 	if !errors.Is(err, api.ErrNotFound) {
 		return nil, TmdbImages{}, err
 	}
@@ -253,29 +251,29 @@ func (s *Service) scannedTitle(ctx context.Context, folder string, kind domain.M
 		if err != nil {
 			return nil, TmdbImages{}, err
 		}
-		return func(tx *gorm.DB) (titleRow, error) { return s.createScannedSeries(tx, snap, folder) }, snap.series.Images, nil
+		return func(ctx context.Context) (titleRow, error) { return s.createScannedSeries(ctx, snap, folder) }, snap.series.Images, nil
 	}
 	movie, err := s.tmdb.Movie(ctx, tmdb, meta.Language)
 	if err != nil {
 		return nil, TmdbImages{}, err
 	}
-	return func(tx *gorm.DB) (titleRow, error) {
-		return s.createScannedMovie(tx, movie, meta.ReleaseRegion, folder)
+	return func(ctx context.Context) (titleRow, error) {
+		return s.createScannedMovie(ctx, movie, meta.ReleaseRegion, folder)
 	}, movie.Images, nil
 }
 
 // createScannedMovie stores a monitored movie on the default profile and publishes TitleAdded{LIBRARY_SCAN}.
-func (s *Service) createScannedMovie(tx *gorm.DB, movie TmdbMovie, region, folder string) (titleRow, error) {
+func (s *Service) createScannedMovie(ctx context.Context, movie TmdbMovie, region, folder string) (titleRow, error) {
 	row, err := s.movieRow(movie, region)
 	if err != nil {
 		return titleRow{}, err
 	}
 	row.Monitored = true
 	row.Origin = string(domain.OriginLibraryScan)
-	if err := s.repo.createTitle(tx, row); err != nil {
+	if err := s.repo.createTitle(ctx, row); err != nil {
 		return titleRow{}, err
 	}
-	return row, s.publish(tx, api.TitleAdded{
+	return row, s.publish(ctx, api.TitleAdded{
 		Title:      domain.TitleID(row.ID),
 		Kind:       domain.MediaKindMovie,
 		External:   domain.ExternalIDs{Tmdb: movie.ID, Tvdb: row.TvdbID, Imdb: row.ImdbID},
@@ -288,16 +286,16 @@ func (s *Service) createScannedMovie(tx *gorm.DB, movie TmdbMovie, region, folde
 
 // createScannedSeries stores a series on the default profile with every regular season and future seasons
 // monitored, as a whole-series request would, and publishes TitleAdded{LIBRARY_SCAN}.
-func (s *Service) createScannedSeries(tx *gorm.DB, snap seriesSnapshot, folder string) (titleRow, error) {
+func (s *Service) createScannedSeries(ctx context.Context, snap seriesSnapshot, folder string) (titleRow, error) {
 	row := s.newSeriesRow(snap.series.ID)
 	row.Monitored = true
 	row.MonitorFutureSeasons = true
 	row.Origin = string(domain.OriginLibraryScan)
-	row, changes, err := s.createSeries(tx, row, snap, regularSeason)
+	row, changes, err := s.createSeries(ctx, row, snap, regularSeason)
 	if err != nil {
 		return titleRow{}, err
 	}
-	return row, s.publish(tx, api.TitleAdded{
+	return row, s.publish(ctx, api.TitleAdded{
 		Title:      domain.TitleID(row.ID),
 		Kind:       domain.MediaKindSeries,
 		External:   domain.ExternalIDs{Tmdb: snap.series.ID, Tvdb: row.TvdbID, Imdb: row.ImdbID},
@@ -310,7 +308,7 @@ func (s *Service) createScannedSeries(tx *gorm.DB, snap seriesSnapshot, folder s
 
 // ScanReviews lists the folders waiting for the admin, oldest first.
 func (s *Service) ScanReviews(ctx context.Context) ([]ScanReview, error) {
-	rows, err := s.repo.scanReviews(s.db.Read(ctx), ScanReviewPending)
+	rows, err := s.repo.scanReviews(ctx, ScanReviewPending)
 	if err != nil {
 		return nil, err
 	}
@@ -344,8 +342,8 @@ func (s *Service) MatchScanReview(ctx context.Context, id string, tmdb domain.Tm
 	if err != nil {
 		return ScanReview{}, err
 	}
-	err = s.matchFolder(ctx, row.FolderPath, row.Kind, tmdb, func(tx *gorm.DB, title domain.TitleID) error {
-		return s.resolveReview(tx, id, ScanReviewMatched, &title)
+	err = s.matchFolder(ctx, row.FolderPath, row.Kind, tmdb, func(ctx context.Context, title domain.TitleID) error {
+		return s.resolveReview(ctx, id, ScanReviewMatched, &title)
 	})
 	if err != nil {
 		return ScanReview{}, err
@@ -358,7 +356,7 @@ func (s *Service) IgnoreScanReview(ctx context.Context, id string) (ScanReview, 
 	if _, err := s.pendingReview(ctx, id); err != nil {
 		return ScanReview{}, err
 	}
-	err := s.db.Write(ctx, func(tx *gorm.DB) error { return s.resolveReview(tx, id, ScanReviewIgnored, nil) })
+	err := s.db.Write(ctx, func(ctx context.Context) error { return s.resolveReview(ctx, id, ScanReviewIgnored, nil) })
 	if err != nil {
 		return ScanReview{}, err
 	}
@@ -366,7 +364,7 @@ func (s *Service) IgnoreScanReview(ctx context.Context, id string) (ScanReview, 
 }
 
 func (s *Service) pendingReview(ctx context.Context, id string) (scanReviewRow, error) {
-	row, err := s.repo.scanReview(s.db.Read(ctx), id)
+	row, err := s.repo.scanReview(ctx, id)
 	if err != nil {
 		return scanReviewRow{}, err
 	}
@@ -376,8 +374,8 @@ func (s *Service) pendingReview(ctx context.Context, id string) (scanReviewRow, 
 	return row, nil
 }
 
-func (s *Service) resolveReview(tx *gorm.DB, id string, state ScanReviewState, title *domain.TitleID) error {
-	moved, err := s.repo.resolveScanReview(tx, id, state, title, s.now().UTC())
+func (s *Service) resolveReview(ctx context.Context, id string, state ScanReviewState, title *domain.TitleID) error {
+	moved, err := s.repo.resolveScanReview(ctx, id, state, title, s.now().UTC())
 	if err == nil && !moved {
 		return ErrScanReviewResolved
 	}
@@ -385,7 +383,7 @@ func (s *Service) resolveReview(tx *gorm.DB, id string, state ScanReviewState, t
 }
 
 func (s *Service) reviewByID(ctx context.Context, id string) (ScanReview, error) {
-	row, err := s.repo.scanReview(s.db.Read(ctx), id)
+	row, err := s.repo.scanReview(ctx, id)
 	if err != nil {
 		return ScanReview{}, err
 	}

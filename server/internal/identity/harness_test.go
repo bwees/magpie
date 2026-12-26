@@ -133,7 +133,7 @@ func (e *env) userByJellyfinID(jellyfinID string) api.User {
 func (e *env) rowCount(table string) int64 {
 	e.t.Helper()
 	var n int64
-	if err := e.db.Read(context.Background()).Table(table).Count(&n).Error; err != nil {
+	if err := e.db.Conn(context.Background()).Table(table).Count(&n).Error; err != nil {
 		e.t.Fatal(err)
 	}
 	return n
@@ -142,7 +142,7 @@ func (e *env) rowCount(table string) int64 {
 func (e *env) userCreated() []api.UserCreated {
 	e.t.Helper()
 	var payloads []string
-	if err := e.db.Read(context.Background()).Table("platform_outbox").Where("type = ?", api.TypeUserCreated).Pluck("payload", &payloads).Error; err != nil {
+	if err := e.db.Conn(context.Background()).Table("platform_outbox").Where("type = ?", api.TypeUserCreated).Pluck("payload", &payloads).Error; err != nil {
 		e.t.Fatal(err)
 	}
 	events := make([]api.UserCreated, 0, len(payloads))

@@ -12,8 +12,6 @@ import (
 	libraryapi "magpie/internal/library/api"
 	"magpie/internal/transcode/api"
 	"magpie/internal/transcode/api/agentproto"
-
-	"gorm.io/gorm"
 )
 
 // Schedule is one scheduler pass: expired offers and leases go back to the queue, prefetched jobs whose
@@ -52,14 +50,14 @@ func (s *JobService) Schedule(ctx context.Context) error {
 }
 
 func (s *JobService) expireOffers(ctx context.Context) error {
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		var rows []jobRow
 		cutoff := s.now().Add(-s.deps.Timings.OfferTimeout)
-		if err := tx.Where("state = ? AND offered_at < ?", api.StateOffered, cutoff).Find(&rows).Error; err != nil {
+		if err := s.deps.DB.Conn(ctx).Where("state = ? AND offered_at < ?", api.StateOffered, cutoff).Find(&rows).Error; err != nil {
 			return err
 		}
 		for _, row := range rows {
-			if err := s.requeueOffer(tx, row, nil); err != nil {
+			if err := s.requeueOffer(ctx, row, nil); err != nil {
 				return err
 			}
 		}
@@ -68,14 +66,14 @@ func (s *JobService) expireOffers(ctx context.Context) error {
 }
 
 func (s *JobService) expireLeases(ctx context.Context) error {
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		var rows []jobRow
-		if err := tx.Where("state IN ? AND lease_expires_at < ?", agentHeld, s.now()).Find(&rows).Error; err != nil {
+		if err := s.deps.DB.Conn(ctx).Where("state IN ? AND lease_expires_at < ?", agentHeld, s.now()).Find(&rows).Error; err != nil {
 			return err
 		}
 		for _, row := range rows {
 			slog.WarnContext(ctx, "transcode: lease expired", "job", row.ID, "agent", agentOf(row), "state", row.State)
-			if err := s.failAttempt(tx, row, leaseExpired); err != nil {
+			if err := s.failAttempt(ctx, row, leaseExpired); err != nil {
 				return err
 			}
 		}
@@ -94,7 +92,7 @@ func (s *JobService) fleet(ctx context.Context) (Fleet, []jobRow, error) {
 		return Fleet{}, nil, err
 	}
 	var held []jobRow
-	if err := s.deps.DB.Read(ctx).Where("state IN ? AND agent_id IS NOT NULL", slotStates).Find(&held).Error; err != nil {
+	if err := s.deps.DB.Conn(ctx).Where("state IN ? AND agent_id IS NOT NULL", slotStates).Find(&held).Error; err != nil {
 		return Fleet{}, nil, err
 	}
 	fleet := Fleet{
@@ -136,8 +134,8 @@ func (s *JobService) startPrefetched(ctx context.Context, fleet *Fleet, prefetch
 			slog.WarnContext(ctx, "transcode: starting a prefetched job", "job", row.ID, "agent", key.Agent, "error", err)
 			continue
 		}
-		err = s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-			_, err := moveJob(tx, row.ID, agentHeld, map[string]any{"prefetch": false, "updated_at": s.now()})
+		err = s.deps.DB.Write(ctx, func(ctx context.Context) error {
+			_, err := moveJob(s.deps.DB.Conn(ctx), row.ID, agentHeld, map[string]any{"prefetch": false, "updated_at": s.now()})
 			return err
 		})
 		if err != nil {
@@ -155,7 +153,7 @@ func (s *JobService) startPrefetched(ctx context.Context, fleet *Fleet, prefetch
 func (s *JobService) queued(ctx context.Context, transcoding bool) ([]QueuedJob, map[domain.JobID]jobRow, error) {
 	now := s.now()
 	var rows []jobRow
-	q := s.deps.DB.Read(ctx).Where("state = ? AND (not_before IS NULL OR not_before <= ?)", api.StateQueued, now)
+	q := s.deps.DB.Conn(ctx).Where("state = ? AND (not_before IS NULL OR not_before <= ?)", api.StateQueued, now)
 	if !transcoding {
 		q = q.Where("kind <> ?", api.JobKindTranscode)
 	}
@@ -247,8 +245,8 @@ func (s *JobService) offer(ctx context.Context, row jobRow, offer Offer, agent a
 	now := s.now()
 	lease := now.Add(s.deps.Timings.LeaseTTL)
 	var offered bool
-	err = s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
-		offered, err = moveJob(tx, row.ID, []api.JobState{api.StateQueued}, map[string]any{
+	err = s.deps.DB.Write(ctx, func(ctx context.Context) error {
+		offered, err = moveJob(s.deps.DB.Conn(ctx), row.ID, []api.JobState{api.StateQueued}, map[string]any{
 			"state": api.StateOffered, "agent_id": offer.Slot.Agent, "device_id": device.ID, "offered_at": now,
 			"lease_expires_at": lease, "prefetch": offer.Prefetch, "spec": encoded, "source_etag": source.ETag,
 			"transfer_etag": spec.Source.ETag, "source_size": info.Size, "staging_path": stagedPath(source.StagingDir, row.ID, row.Kind),
@@ -261,9 +259,9 @@ func (s *JobService) offer(ctx context.Context, row jobRow, offer Offer, agent a
 	}
 	jobOffer := agentproto.JobOffer{Spec: spec, LeaseExpires: lease, Prefetch: offer.Prefetch}
 	if err := s.deps.Hub.Send(ctx, offer.Slot.Agent, agentproto.TypeJobOffer, jobOffer); err != nil {
-		return errors.Join(err, s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+		return errors.Join(err, s.deps.DB.Write(ctx, func(ctx context.Context) error {
 			row.State = api.StateOffered
-			return s.requeueOffer(tx, row, nil)
+			return s.requeueOffer(ctx, row, nil)
 		}))
 	}
 	return nil
@@ -271,9 +269,9 @@ func (s *JobService) offer(ctx context.Context, row jobRow, offer Offer, agent a
 
 // failQueued ends a queued job that can't run, such as one whose file is gone.
 func (s *JobService) failQueued(ctx context.Context, row jobRow, f failure) error {
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		row.AgentID = nil
-		return s.failAttempt(tx, row, f)
+		return s.failAttempt(ctx, row, f)
 	})
 }
 

@@ -43,7 +43,7 @@ type keepKey struct {
 
 func (r *Repository) watchHistory(ctx context.Context) (map[domain.MediaFileID][]watchRow, error) {
 	var rows []watchRow
-	if err := r.db.Read(ctx).Find(&rows).Error; err != nil {
+	if err := r.db.Conn(ctx).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	byFile := map[domain.MediaFileID][]watchRow{}
@@ -55,7 +55,7 @@ func (r *Repository) watchHistory(ctx context.Context) (map[domain.MediaFileID][
 
 func (r *Repository) keeps(ctx context.Context) (map[keepKey]bool, error) {
 	var rows []keepRow
-	if err := r.db.Read(ctx).Find(&rows).Error; err != nil {
+	if err := r.db.Conn(ctx).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	kept := make(map[keepKey]bool, len(rows))
@@ -68,7 +68,7 @@ func (r *Repository) keeps(ctx context.Context) (map[keepKey]bool, error) {
 // filePaths maps every media file's path to its ID.
 func (r *Repository) filePaths(ctx context.Context) (map[string]domain.MediaFileID, error) {
 	var rows []mediaFileRow
-	if err := r.db.Read(ctx).Select("id", "path").Find(&rows).Error; err != nil {
+	if err := r.db.Conn(ctx).Select("id", "path").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	paths := make(map[string]domain.MediaFileID, len(rows))

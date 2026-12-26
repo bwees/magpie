@@ -80,7 +80,7 @@ web/                           SvelteKit SPA
 [Ticket 20](../../.scratch/v1-spec/issues/20-postgres-in-v1.md), research [19](../../.scratch/v1-spec/research/19-sqlite-and-postgres.md).
 
 - One SQLite file in the data dir. WAL mode, `synchronous=NORMAL`, `foreign_keys=ON`. The data dir must be on local disk (WAL doesn't work over NFS/SMB). Startup refuses a network filesystem.
-- **Writer pool:** `SetMaxOpenConns(1)`, DSN `_txlock=immediate`. All write transactions go through `db.Write(ctx, func(tx) error)`.
+- **Writer pool:** `SetMaxOpenConns(1)`, DSN `_txlock=immediate`. All write transactions go through `db.Write(ctx, func(ctx) error)`, and `db.Conn(ctx)` returns the transaction in `ctx`.
 - **Reader pool:** N connections (default `GOMAXPROCS*2`), read-only. Long reads must not hold a transaction across network I/O, which avoids WAL checkpoint starvation.
 - **Ownership:** each context owns its tables, prefixed with the context name (`catalog_titles`, `acquisition_downloads`, …). No cross-context foreign keys; references are plain ID columns.
 - **Migrations:** goose SQL files, one directory per context, run in a fixed order at startup after a pre-migration backup. No GORM AutoMigrate.

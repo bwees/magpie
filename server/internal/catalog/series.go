@@ -15,7 +15,6 @@ import (
 	requestsapi "magpie/internal/requests/api"
 
 	"github.com/oklog/ulid/v2"
-	"gorm.io/gorm"
 )
 
 var (
@@ -101,11 +100,11 @@ type seriesChanges struct {
 	unreleased []domain.EpisodeID
 }
 
-func (s *Service) publishUnreleased(tx *gorm.DB, title domain.TitleID, changes seriesChanges) error {
+func (s *Service) publishUnreleased(ctx context.Context, title domain.TitleID, changes seriesChanges) error {
 	if len(changes.unreleased) == 0 {
 		return nil
 	}
-	return s.publish(tx, api.EpisodesUnreleased{Title: title, Episodes: changes.unreleased})
+	return s.publish(ctx, api.EpisodesUnreleased{Title: title, Episodes: changes.unreleased})
 }
 
 func (c seriesChanges) monitored() []domain.EpisodeID {
@@ -133,9 +132,9 @@ func (c seriesChanges) announced() []domain.EpisodeRef {
 // applySeries merges TMDB's episodes into the stored ones and renumbers them for the snapshot's group. New
 // episodes take their season's monitoring. When numbering moved, seasons are rebuilt and a season is
 // monitored when any of its episodes is.
-func (s *Service) applySeries(tx *gorm.DB, row titleRow, snap seriesSnapshot, update seriesUpdate) (seriesChanges, error) {
+func (s *Service) applySeries(ctx context.Context, row titleRow, snap seriesSnapshot, update seriesUpdate) (seriesChanges, error) {
 	id := domain.TitleID(row.ID)
-	episodes, err := s.repo.titleEpisodes(tx, id)
+	episodes, err := s.repo.titleEpisodes(ctx, id)
 	if err != nil {
 		return seriesChanges{}, err
 	}
@@ -164,7 +163,7 @@ func (s *Service) applySeries(tx *gorm.DB, row titleRow, snap seriesSnapshot, up
 	renumber(episodes, snap.group)
 	slices.SortFunc(episodes, byCurrentOrder)
 
-	seasons, err := s.repo.seasonRows(tx, id)
+	seasons, err := s.repo.seasonRows(ctx, id)
 	if err != nil {
 		return seriesChanges{}, err
 	}
@@ -197,7 +196,7 @@ func (s *Service) applySeries(tx *gorm.DB, row titleRow, snap seriesSnapshot, up
 			})
 		}
 	}
-	if err := s.repo.saveEpisodes(tx, episodes); err != nil {
+	if err := s.repo.saveEpisodes(ctx, episodes); err != nil {
 		return seriesChanges{}, err
 	}
 	changes.episodes = episodes
@@ -228,7 +227,7 @@ func (s *Service) applySeries(tx *gorm.DB, row titleRow, snap seriesSnapshot, up
 		}
 		rows = append(rows, season)
 	}
-	return changes, s.repo.replaceSeasons(tx, id, rows)
+	return changes, s.repo.replaceSeasons(ctx, id, rows)
 }
 
 func newSeasonID() string {
@@ -289,10 +288,10 @@ func (s *Service) addRequestedSeries(ctx context.Context, req requestsapi.Reques
 	}
 
 	var added *domain.TitleID
-	err = s.db.Write(ctx, func(tx *gorm.DB) error {
-		existing, err := s.repo.titleByTmdb(tx, domain.MediaKindSeries, req.Tmdb)
+	err = s.db.Write(ctx, func(ctx context.Context) error {
+		existing, err := s.repo.titleByTmdb(ctx, domain.MediaKindSeries, req.Tmdb)
 		if err == nil {
-			return s.monitorForRequest(tx, existing, req)
+			return s.monitorForRequest(ctx, existing, req)
 		}
 		if !errors.Is(err, api.ErrNotFound) {
 			return err
@@ -305,12 +304,12 @@ func (s *Service) addRequestedSeries(ctx context.Context, req requestsapi.Reques
 		row.Origin = string(domain.OriginRequest)
 		row.RequestedBy = ptr(string(req.User))
 		row.RequestID = ptr(string(req.Request))
-		row, changes, err := s.createSeries(tx, row, snap, requestedSeasons(req))
+		row, changes, err := s.createSeries(ctx, row, snap, requestedSeasons(req))
 		if err != nil {
 			return err
 		}
 		added = ptr(domain.TitleID(row.ID))
-		return s.publish(tx, api.TitleAdded{
+		return s.publish(ctx, api.TitleAdded{
 			Title:       domain.TitleID(row.ID),
 			Kind:        domain.MediaKindSeries,
 			External:    domain.ExternalIDs{Tmdb: req.Tmdb, Tvdb: row.TvdbID, Imdb: row.ImdbID},
@@ -344,21 +343,21 @@ func (s *Service) newSeriesRow(tmdb domain.TmdbID) titleRow {
 
 // createSeries stores a new series with TMDB's metadata and episodes. Seasons the policy picks start
 // monitored, and episodes that have aired are released at once.
-func (s *Service) createSeries(tx *gorm.DB, row titleRow, snap seriesSnapshot, policy seasonPolicy) (titleRow, seriesChanges, error) {
+func (s *Service) createSeries(ctx context.Context, row titleRow, snap seriesSnapshot, policy seasonPolicy) (titleRow, seriesChanges, error) {
 	now := s.now().UTC()
 	if err := applySeriesMeta(&row, snap.series, now); err != nil {
 		return titleRow{}, seriesChanges{}, err
 	}
-	if err := s.repo.createTitle(tx, row); err != nil {
+	if err := s.repo.createTitle(ctx, row); err != nil {
 		return titleRow{}, seriesChanges{}, err
 	}
-	changes, err := s.applySeries(tx, row, snap, seriesUpdate{newSeason: policy, releaseAired: true})
+	changes, err := s.applySeries(ctx, row, snap, seriesUpdate{newSeason: policy, releaseAired: true})
 	if err != nil {
 		return titleRow{}, seriesChanges{}, err
 	}
 	if changes.anyReleased() {
 		row.Released, row.ReleasedAt = true, &now
-		if err := s.repo.saveTitle(tx, row); err != nil {
+		if err := s.repo.saveTitle(ctx, row); err != nil {
 			return titleRow{}, seriesChanges{}, err
 		}
 	}
@@ -366,22 +365,22 @@ func (s *Service) createSeries(tx *gorm.DB, row titleRow, snap seriesSnapshot, p
 }
 
 // monitorSeriesForRequest monitors the requested seasons of a tracked series and their episodes.
-func (s *Service) monitorSeriesForRequest(tx *gorm.DB, row titleRow, req requestsapi.RequestApproved) error {
+func (s *Service) monitorSeriesForRequest(ctx context.Context, row titleRow, req requestsapi.RequestApproved) error {
 	id := domain.TitleID(row.ID)
 	wanted := requestedSeasons(req)
-	seasons, err := s.repo.seasonRows(tx, id)
+	seasons, err := s.repo.seasonRows(ctx, id)
 	if err != nil {
 		return err
 	}
 	for _, season := range seasons {
 		if wanted(season.Number) && !season.Monitored {
 			season.Monitored = true
-			if err := s.repo.saveSeason(tx, season); err != nil {
+			if err := s.repo.saveSeason(ctx, season); err != nil {
 				return err
 			}
 		}
 	}
-	episodes, err := s.repo.titleEpisodes(tx, id)
+	episodes, err := s.repo.titleEpisodes(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -394,15 +393,15 @@ func (s *Service) monitorSeriesForRequest(tx *gorm.DB, row titleRow, req request
 			added = append(added, domain.EpisodeID(e.ID))
 		}
 	}
-	if err := s.repo.saveEpisodes(tx, episodes); err != nil {
+	if err := s.repo.saveEpisodes(ctx, episodes); err != nil {
 		return err
 	}
 	row.Monitored = true
 	row.MonitorFutureSeasons = row.MonitorFutureSeasons || req.Scope == requestsapi.ScopeAllSeasons
-	if err := s.repo.saveTitle(tx, row); err != nil {
+	if err := s.repo.saveTitle(ctx, row); err != nil {
 		return err
 	}
-	return s.publish(tx, api.MonitoringChanged{
+	return s.publish(ctx, api.MonitoringChanged{
 		Title:     id,
 		Added:     added,
 		Removed:   []domain.EpisodeID{},
@@ -422,8 +421,8 @@ func (s *Service) refreshSeries(ctx context.Context, row titleRow) error {
 		return err
 	}
 	id := domain.TitleID(row.ID)
-	err = s.db.Write(ctx, func(tx *gorm.DB) error {
-		current, err := s.repo.title(tx, id)
+	err = s.db.Write(ctx, func(ctx context.Context) error {
+		current, err := s.repo.title(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -432,25 +431,25 @@ func (s *Service) refreshSeries(ctx context.Context, row titleRow) error {
 		}
 		groupDropped := current.EpisodeGroupID != snap.groupID
 		current.EpisodeGroupID = snap.groupID
-		if err := s.repo.saveTitle(tx, current); err != nil {
+		if err := s.repo.saveTitle(ctx, current); err != nil {
 			return err
 		}
-		changes, err := s.applySeries(tx, current, snap, seriesUpdate{newSeason: futureSeasons(current)})
+		changes, err := s.applySeries(ctx, current, snap, seriesUpdate{newSeason: futureSeasons(current)})
 		if err != nil {
 			return err
 		}
-		if err := s.publishUnreleased(tx, id, changes); err != nil {
+		if err := s.publishUnreleased(ctx, id, changes); err != nil {
 			return err
 		}
 		if len(changes.moves) > 0 || groupDropped {
-			if err := s.publish(tx, api.EpisodeGroupChanged{Title: id, GroupID: snap.groupID, Moves: changes.moves}); err != nil {
+			if err := s.publish(ctx, api.EpisodeGroupChanged{Title: id, GroupID: snap.groupID, Moves: changes.moves}); err != nil {
 				return err
 			}
 		}
 		if len(changes.added) == 0 {
 			return nil
 		}
-		return s.publish(tx, api.EpisodesAnnounced{Title: id, Episodes: changes.announced()})
+		return s.publish(ctx, api.EpisodesAnnounced{Title: id, Episodes: changes.announced()})
 	})
 	if err != nil {
 		return err
@@ -460,7 +459,7 @@ func (s *Service) refreshSeries(ctx context.Context, row titleRow) error {
 
 // EpisodeGroups lists the episode groups TMDB has for a series.
 func (s *Service) EpisodeGroups(ctx context.Context, id domain.TitleID) ([]TmdbEpisodeGroupSummary, error) {
-	row, err := s.seriesRow(s.db.Read(ctx), id)
+	row, err := s.seriesRow(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -470,7 +469,7 @@ func (s *Service) EpisodeGroups(ctx context.Context, id domain.TitleID) ([]TmdbE
 // SelectEpisodeGroup renumbers a series by a TMDB episode group, or by aired order for "", and publishes
 // EpisodeGroupChanged with every episode that moved. Monitoring stays with each episode.
 func (s *Service) SelectEpisodeGroup(ctx context.Context, id domain.TitleID, groupID string) (TitleView, error) {
-	row, err := s.seriesRow(s.db.Read(ctx), id)
+	row, err := s.seriesRow(ctx, id)
 	if err != nil {
 		return TitleView{}, err
 	}
@@ -483,28 +482,28 @@ func (s *Service) SelectEpisodeGroup(ctx context.Context, id domain.TitleID, gro
 		snap.group = &group
 	}
 	var view TitleView
-	err = s.db.Write(ctx, func(tx *gorm.DB) error {
-		current, err := s.repo.title(tx, id)
+	err = s.db.Write(ctx, func(ctx context.Context) error {
+		current, err := s.repo.title(ctx, id)
 		if err != nil {
 			return err
 		}
 		if current.EpisodeGroupID != groupID {
 			current.EpisodeGroupID = groupID
-			if err := s.repo.saveTitle(tx, current); err != nil {
+			if err := s.repo.saveTitle(ctx, current); err != nil {
 				return err
 			}
-			changes, err := s.applySeries(tx, current, snap, seriesUpdate{newSeason: futureSeasons(current)})
+			changes, err := s.applySeries(ctx, current, snap, seriesUpdate{newSeason: futureSeasons(current)})
 			if err != nil {
 				return err
 			}
-			if err := s.publishUnreleased(tx, id, changes); err != nil {
+			if err := s.publishUnreleased(ctx, id, changes); err != nil {
 				return err
 			}
-			if err := s.publish(tx, api.EpisodeGroupChanged{Title: id, GroupID: groupID, Moves: changes.moves}); err != nil {
+			if err := s.publish(ctx, api.EpisodeGroupChanged{Title: id, GroupID: groupID, Moves: changes.moves}); err != nil {
 				return err
 			}
 		}
-		view, err = s.view(tx, id)
+		view, err = s.view(ctx, id)
 		return err
 	})
 	return view, err
@@ -521,8 +520,8 @@ func (s *Service) listedGroup(ctx context.Context, series domain.TmdbID, groupID
 	return s.tmdb.EpisodeGroup(ctx, groupID)
 }
 
-func (s *Service) seriesRow(conn *gorm.DB, id domain.TitleID) (titleRow, error) {
-	row, err := s.repo.title(conn, id)
+func (s *Service) seriesRow(ctx context.Context, id domain.TitleID) (titleRow, error) {
+	row, err := s.repo.title(ctx, id)
 	if err != nil {
 		return titleRow{}, err
 	}
@@ -554,9 +553,9 @@ func (s *Service) SetScopeMonitored(ctx context.Context, scope domain.StorageSco
 }
 
 func (s *Service) setSeasonsMonitored(ctx context.Context, id domain.TitleID, numbers []int, monitored bool) (TitleView, error) {
-	return s.changeMonitoring(ctx, id, func(tx *gorm.DB) (func(episodeRow) bool, error) {
+	return s.changeMonitoring(ctx, id, func(ctx context.Context) (func(episodeRow) bool, error) {
 		for _, number := range numbers {
-			season, err := s.repo.season(tx, id, number)
+			season, err := s.repo.season(ctx, id, number)
 			if errors.Is(err, api.ErrNotFound) {
 				return nil, fmt.Errorf("%w: season %d of %s", ErrSeasonNotFound, number, id)
 			}
@@ -564,7 +563,7 @@ func (s *Service) setSeasonsMonitored(ctx context.Context, id domain.TitleID, nu
 				return nil, err
 			}
 			season.Monitored = monitored
-			if err := s.repo.saveSeason(tx, season); err != nil {
+			if err := s.repo.saveSeason(ctx, season); err != nil {
 				return nil, err
 			}
 		}
@@ -574,8 +573,8 @@ func (s *Service) setSeasonsMonitored(ctx context.Context, id domain.TitleID, nu
 
 // SetEpisodeMonitored sets one episode's flag. Its season's flag stays as it is.
 func (s *Service) SetEpisodeMonitored(ctx context.Context, id domain.TitleID, episode domain.EpisodeID, monitored bool) (TitleView, error) {
-	return s.changeMonitoring(ctx, id, func(tx *gorm.DB) (func(episodeRow) bool, error) {
-		if _, err := s.repo.episode(tx, id, episode); errors.Is(err, api.ErrNotFound) {
+	return s.changeMonitoring(ctx, id, func(ctx context.Context) (func(episodeRow) bool, error) {
+		if _, err := s.repo.episode(ctx, id, episode); errors.Is(err, api.ErrNotFound) {
 			return nil, fmt.Errorf("%w: episode %s of %s", ErrEpisodeNotFound, episode, id)
 		} else if err != nil {
 			return nil, err
@@ -586,27 +585,27 @@ func (s *Service) SetEpisodeMonitored(ctx context.Context, id domain.TitleID, ep
 
 // changeMonitoring sets monitored on the episodes pick selects and publishes MonitoringChanged for the
 // ones whose flag changed.
-func (s *Service) changeMonitoring(ctx context.Context, id domain.TitleID, pick func(tx *gorm.DB) (func(episodeRow) bool, error), monitored bool) (TitleView, error) {
+func (s *Service) changeMonitoring(ctx context.Context, id domain.TitleID, pick func(ctx context.Context) (func(episodeRow) bool, error), monitored bool) (TitleView, error) {
 	var view TitleView
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
-		if _, err := s.seriesRow(tx, id); err != nil {
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		if _, err := s.seriesRow(ctx, id); err != nil {
 			return err
 		}
-		selected, err := pick(tx)
+		selected, err := pick(ctx)
 		if err != nil {
 			return err
 		}
-		if err := s.setEpisodesMonitored(tx, id, selected, monitored); err != nil {
+		if err := s.setEpisodesMonitored(ctx, id, selected, monitored); err != nil {
 			return err
 		}
-		view, err = s.view(tx, id)
+		view, err = s.view(ctx, id)
 		return err
 	})
 	return view, err
 }
 
-func (s *Service) setEpisodesMonitored(tx *gorm.DB, id domain.TitleID, selected func(episodeRow) bool, monitored bool) error {
-	episodes, err := s.repo.titleEpisodes(tx, id)
+func (s *Service) setEpisodesMonitored(ctx context.Context, id domain.TitleID, selected func(episodeRow) bool, monitored bool) error {
+	episodes, err := s.repo.titleEpisodes(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -619,7 +618,7 @@ func (s *Service) setEpisodesMonitored(tx *gorm.DB, id domain.TitleID, selected 
 			changedIDs = append(changedIDs, domain.EpisodeID(e.ID))
 		}
 	}
-	if err := s.repo.saveEpisodes(tx, changed); err != nil || len(changed) == 0 {
+	if err := s.repo.saveEpisodes(ctx, changed); err != nil || len(changed) == 0 {
 		return err
 	}
 	event := api.MonitoringChanged{Title: id, Added: []domain.EpisodeID{}, Removed: []domain.EpisodeID{}}
@@ -628,23 +627,23 @@ func (s *Service) setEpisodesMonitored(tx *gorm.DB, id domain.TitleID, selected 
 	} else {
 		event.Removed = changedIDs
 	}
-	return s.publish(tx, event)
+	return s.publish(ctx, event)
 }
 
 // UnmonitorFile stops upgrades for what a file held: its episodes, or the movie.
-func (s *Service) UnmonitorFile(tx *gorm.DB, deleted libraryapi.FileDeleted) error {
+func (s *Service) UnmonitorFile(ctx context.Context, deleted libraryapi.FileDeleted) error {
 	if len(deleted.Episodes) == 0 {
-		return s.updateTitle(tx, deleted.Title, TitleUpdate{Monitored: ptr(false)})
+		return s.updateTitle(ctx, deleted.Title, TitleUpdate{Monitored: ptr(false)})
 	}
-	return s.setEpisodesMonitored(tx, deleted.Title, func(e episodeRow) bool {
+	return s.setEpisodesMonitored(ctx, deleted.Title, func(e episodeRow) bool {
 		return slices.ContainsFunc(deleted.Episodes, func(ref domain.EpisodeRef) bool { return string(ref.Episode) == e.ID })
 	}, false)
 }
 
 // seriesMonitoringChanged is the event for turning a whole series on or off: its monitored episodes start
 // or stop being wanted.
-func (s *Service) seriesMonitoringChanged(tx *gorm.DB, row titleRow) (api.MonitoringChanged, error) {
-	episodes, err := s.repo.titleEpisodes(tx, domain.TitleID(row.ID))
+func (s *Service) seriesMonitoringChanged(ctx context.Context, row titleRow) (api.MonitoringChanged, error) {
+	episodes, err := s.repo.titleEpisodes(ctx, domain.TitleID(row.ID))
 	if err != nil {
 		return api.MonitoringChanged{}, err
 	}
@@ -660,8 +659,8 @@ func (s *Service) seriesMonitoringChanged(tx *gorm.DB, row titleRow) (api.Monito
 
 // releaseEpisodes marks episodes that have aired as released and publishes one WantedReleased per
 // monitored series for its monitored ones. A series is released once any episode is.
-func (s *Service) releaseEpisodes(tx *gorm.DB, now time.Time) error {
-	rows, err := s.repo.airedUnreleased(tx)
+func (s *Service) releaseEpisodes(ctx context.Context, now time.Time) error {
+	rows, err := s.repo.airedUnreleased(ctx)
 	if err != nil {
 		return err
 	}
@@ -672,7 +671,7 @@ func (s *Service) releaseEpisodes(tx *gorm.DB, now time.Time) error {
 			continue
 		}
 		row.Released, row.ReleasedAt = true, ptr(now.UTC())
-		if err := s.repo.saveEpisodes(tx, []episodeRow{row}); err != nil {
+		if err := s.repo.saveEpisodes(ctx, []episodeRow{row}); err != nil {
 			return err
 		}
 		title := domain.TitleID(row.TitleID)
@@ -685,20 +684,20 @@ func (s *Service) releaseEpisodes(tx *gorm.DB, now time.Time) error {
 		}
 	}
 	for _, id := range titles {
-		row, err := s.repo.title(tx, id)
+		row, err := s.repo.title(ctx, id)
 		if err != nil {
 			return err
 		}
 		if !row.Released {
 			row.Released, row.ReleasedAt = true, ptr(now.UTC())
-			if err := s.repo.saveTitle(tx, row); err != nil {
+			if err := s.repo.saveTitle(ctx, row); err != nil {
 				return err
 			}
 		}
 		if !row.Monitored || len(released[id]) == 0 {
 			continue
 		}
-		if err := s.publish(tx, api.WantedReleased{Title: id, Episodes: released[id]}); err != nil {
+		if err := s.publish(ctx, api.WantedReleased{Title: id, Episodes: released[id]}); err != nil {
 			return err
 		}
 	}

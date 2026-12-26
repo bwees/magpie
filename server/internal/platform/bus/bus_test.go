@@ -11,8 +11,6 @@ import (
 
 	"magpie/internal/platform/db"
 	"magpie/internal/platform/db/dbtest"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -54,7 +52,7 @@ func (r *recorder) handler() Handler {
 	return Handler{
 		Name:       r.name,
 		EventTypes: []string{typeThingHappened},
-		Handle: func(_ context.Context, _ *gorm.DB, ev Event) error {
+		Handle: func(ctx context.Context, ev Event) error {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			if r.failing[ev.AggregateID] {
@@ -107,9 +105,9 @@ func newHarness(t *testing.T, d *db.DB, handlers ...Handler) *harness {
 
 func (h *harness) publish(aggregate string, things ...string) {
 	h.t.Helper()
-	err := h.db.Write(context.Background(), func(tx *gorm.DB) error {
+	err := h.db.Write(context.Background(), func(ctx context.Context) error {
 		for _, thing := range things {
-			if err := h.bus.Publish(tx, NewEvent(typeThingHappened, aggregate, thingHappened{Thing: thing})); err != nil {
+			if err := h.bus.Publish(ctx, NewEvent(typeThingHappened, aggregate, thingHappened{Thing: thing})); err != nil {
 				return err
 			}
 		}
@@ -142,7 +140,7 @@ func (h *harness) drain() {
 func (h *harness) queued(handler, thingEventAggregate string) []queueRow {
 	h.t.Helper()
 	var rows []queueRow
-	if err := h.db.Read(context.Background()).Where("handler = ? AND aggregate_id = ?", handler, thingEventAggregate).Order("seq").Find(&rows).Error; err != nil {
+	if err := h.db.Conn(context.Background()).Where("handler = ? AND aggregate_id = ?", handler, thingEventAggregate).Order("seq").Find(&rows).Error; err != nil {
 		h.t.Fatal(err)
 	}
 	return rows
@@ -151,7 +149,7 @@ func (h *harness) queued(handler, thingEventAggregate string) []queueRow {
 func (h *harness) count(table string) int64 {
 	h.t.Helper()
 	var n int64
-	if err := h.db.Read(context.Background()).Table(table).Count(&n).Error; err != nil {
+	if err := h.db.Conn(context.Background()).Table(table).Count(&n).Error; err != nil {
 		h.t.Fatal(err)
 	}
 	return n
@@ -179,8 +177,8 @@ func TestRolledBackTransactionPublishesNothing(t *testing.T) {
 	h.bus.Subscribe(func(ev Event) { delivered = append(delivered, ev) })
 	errAbort := errors.New("abort")
 
-	err := h.db.Write(context.Background(), func(tx *gorm.DB) error {
-		if err := h.bus.Publish(tx, NewEvent(typeThingHappened, aggregateA, thingHappened{Thing: "a1"})); err != nil {
+	err := h.db.Write(context.Background(), func(ctx context.Context) error {
+		if err := h.bus.Publish(ctx, NewEvent(typeThingHappened, aggregateA, thingHappened{Thing: "a1"})); err != nil {
 			return err
 		}
 		return errAbort
@@ -198,11 +196,8 @@ func TestRolledBackTransactionPublishesNothing(t *testing.T) {
 }
 
 func TestPublishNeedsWriteTransaction(t *testing.T) {
-	d := dbtest.Open(t)
 	b := New()
-	conn := d.Read(context.Background())
-
-	if err := b.Publish(conn, NewEvent(typeThingHappened, aggregateA, thingHappened{})); !errors.Is(err, db.ErrNotInWrite) {
+	if err := b.Publish(context.Background(), NewEvent(typeThingHappened, aggregateA, thingHappened{})); !errors.Is(err, db.ErrNotInWrite) {
 		t.Fatalf("err = %v, want ErrNotInWrite", err)
 	}
 }
@@ -340,7 +335,7 @@ func TestRedeliveryAfterCrashIsDeduped(t *testing.T) {
 	handler := Handler{
 		Name:       handlerRecorder,
 		EventTypes: []string{typeThingHappened},
-		Handle: func(context.Context, *gorm.DB, Event) error {
+		Handle: func(context.Context, Event) error {
 			calls++
 			return nil
 		},
@@ -361,7 +356,7 @@ func TestRedeliveryAfterCrashIsDeduped(t *testing.T) {
 		t.Errorf("handler ran %d times, want 1", calls)
 	}
 	var sub subscriptionRow
-	if err := d.Read(context.Background()).Where("handler = ?", handlerRecorder).Take(&sub).Error; err != nil {
+	if err := d.Conn(context.Background()).Where("handler = ?", handlerRecorder).Take(&sub).Error; err != nil {
 		t.Fatal(err)
 	}
 	if sub.Cursor == 0 {
@@ -380,7 +375,7 @@ func TestPruneFollowsRetention(t *testing.T) {
 	publishAt := func(aggregate, thing string, at time.Time) {
 		ev := NewEvent(typeThingHappened, aggregate, thingHappened{Thing: thing})
 		ev.OccurredAt = at
-		if err := d.Write(ctx, func(tx *gorm.DB) error { return h.bus.Publish(tx, ev) }); err != nil {
+		if err := d.Write(ctx, func(ctx context.Context) error { return h.bus.Publish(ctx, ev) }); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -391,7 +386,7 @@ func TestPruneFollowsRetention(t *testing.T) {
 	h.drain()
 
 	oldProcessed := processedRow{Handler: handlerRecorder, EventID: "old", ProcessedAt: h.clock.now().Add(-ProcessedRetention - time.Hour)}
-	if err := d.Write(ctx, func(tx *gorm.DB) error { return tx.Create(&oldProcessed).Error }); err != nil {
+	if err := d.Write(ctx, func(ctx context.Context) error { return d.Conn(ctx).Create(&oldProcessed).Error }); err != nil {
 		t.Fatal(err)
 	}
 
@@ -400,7 +395,7 @@ func TestPruneFollowsRetention(t *testing.T) {
 	}
 
 	var things []string
-	if err := d.Read(ctx).Model(&outboxRow{}).Order("seq").Pluck("json_extract(payload, '$.thing')", &things).Error; err != nil {
+	if err := d.Conn(ctx).Model(&outboxRow{}).Order("seq").Pluck("json_extract(payload, '$.thing')", &things).Error; err != nil {
 		t.Fatal(err)
 	}
 	assertThings(t, things, "old-queued", "recent")
@@ -414,7 +409,7 @@ func TestPruneFollowsRetention(t *testing.T) {
 	if err := lagging.disp.Prune(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := d.Read(ctx).Model(&outboxRow{}).Order("seq").Pluck("json_extract(payload, '$.thing')", &things).Error; err != nil {
+	if err := d.Conn(ctx).Model(&outboxRow{}).Order("seq").Pluck("json_extract(payload, '$.thing')", &things).Error; err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(things, "old-unseen") {
@@ -428,7 +423,7 @@ func TestEphemeralEventsStayInProcess(t *testing.T) {
 	handler := Handler{
 		Name:       handlerRecorder,
 		EventTypes: []string{typeThingProgress},
-		Handle:     func(context.Context, *gorm.DB, Event) error { calls++; return nil },
+		Handle:     func(context.Context, Event) error { calls++; return nil },
 	}
 	h := newHarness(t, d, handler)
 	var delivered []Event
@@ -455,7 +450,7 @@ func TestStartedDispatcherDeliversOnCommit(t *testing.T) {
 	handler := Handler{
 		Name:       handlerRecorder,
 		EventTypes: []string{typeThingHappened},
-		Handle: func(_ context.Context, _ *gorm.DB, ev Event) error {
+		Handle: func(ctx context.Context, ev Event) error {
 			payload, err := Decode[thingHappened](ev)
 			got <- payload.Thing
 			return err

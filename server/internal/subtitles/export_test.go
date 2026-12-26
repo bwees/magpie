@@ -11,7 +11,6 @@ import (
 	"magpie/internal/subtitles/api/contracttest"
 
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 var (
@@ -55,21 +54,21 @@ func IsSearch(task backlite.Task, file domain.MediaFileID) bool {
 
 // Handle runs a bus handler on one message in its own transaction, as the dispatcher would.
 func Handle(ctx context.Context, d *db.DB, h bus.Handler, m domain.Message) error {
-	return d.Write(ctx, func(tx *gorm.DB) error { return h.Handle(ctx, tx, bus.EventOf(m)) })
+	return d.Write(ctx, func(ctx context.Context) error { return h.Handle(ctx, bus.EventOf(m)) })
 }
 
 // SeedQuota stores what OpenSubtitles last said about the daily quota.
 func SeedQuota(ctx context.Context, d *db.DB, remaining int, resetAt time.Time) error {
-	return d.Write(ctx, func(tx *gorm.DB) error {
-		return saveSession(tx, sessionRow{DownloadsRemaining: &remaining, ResetAt: &resetAt})
+	return d.Write(ctx, func(ctx context.Context) error {
+		return saveSession(d.Conn(ctx), sessionRow{DownloadsRemaining: &remaining, ResetAt: &resetAt})
 	})
 }
 
 // SeedReader stores a contract-suite fixture. Scores are stored as percent of 100.
 func SeedReader(ctx context.Context, d *db.DB, f contracttest.Fixture) error {
-	return d.Write(ctx, func(tx *gorm.DB) error {
+	return d.Write(ctx, func(ctx context.Context) error {
 		for id, file := range f.Files {
-			if err := insertFile(tx, fileRow{MediaFileID: id, TitleID: domain.NewID[domain.TitleID](), Settled: true, ImportedAt: time.Now()}); err != nil {
+			if err := insertFile(d.Conn(ctx), fileRow{MediaFileID: id, TitleID: domain.NewID[domain.TitleID](), Settled: true, ImportedAt: time.Now()}); err != nil {
 				return err
 			}
 			for _, sub := range file.Subtitles {
@@ -81,7 +80,7 @@ func SeedReader(ctx context.Context, d *db.DB, f contracttest.Fixture) error {
 					points, max := *sub.Score, percent
 					row.Score, row.MaxScore = &points, &max
 				}
-				if err := saveSubtitle(tx, row); err != nil {
+				if err := saveSubtitle(d.Conn(ctx), row); err != nil {
 					return err
 				}
 			}
@@ -90,12 +89,12 @@ func SeedReader(ctx context.Context, d *db.DB, f contracttest.Fixture) error {
 					MediaFileID: id, Language: cov.Language, Forced: cov.Forced, Position: position,
 					Status: statusFor(cov.Status), Source: cov.Source, Priority: PriorityImport, CreatedAt: time.Now(),
 				}
-				if err := saveWanted(tx, []wantedRow{row}); err != nil {
+				if err := saveWanted(d.Conn(ctx), []wantedRow{row}); err != nil {
 					return err
 				}
 			}
 		}
-		return saveSession(tx, sessionRow{DownloadsRemaining: &f.Quota.Remaining, ResetAt: &f.Quota.ResetAt})
+		return saveSession(d.Conn(ctx), sessionRow{DownloadsRemaining: &f.Quota.Remaining, ResetAt: &f.Quota.ResetAt})
 	})
 }
 

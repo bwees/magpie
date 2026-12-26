@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"time"
-
-	"gorm.io/gorm"
 )
 
 // sweep is the periodic pass. Its quota order: downloads waiting since the last reset (imports and manual
@@ -17,13 +15,13 @@ func (s *Service) sweep(ctx context.Context) error {
 	if err := s.upgradeAll(ctx); err != nil {
 		return err
 	}
-	due, err := dueFiles(s.deps.DB.Read(ctx), s.now())
+	due, err := dueFiles(s.deps.DB.Conn(ctx), s.now())
 	if err != nil {
 		return err
 	}
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		for _, file := range due {
-			if err := s.queueSearch(tx, file, PriorityBacklog, time.Time{}); err != nil {
+			if err := s.queueSearch(ctx, file, PriorityBacklog, time.Time{}); err != nil {
 				return err
 			}
 		}
@@ -36,7 +34,7 @@ func (s *Service) sweep(ctx context.Context) error {
 func (s *Service) drainDownloads(ctx context.Context) error {
 	s.drainLock.Lock()
 	defer s.drainLock.Unlock()
-	rows, err := waitingDownloads(s.deps.DB.Read(ctx), s.now())
+	rows, err := waitingDownloads(s.deps.DB.Conn(ctx), s.now())
 	if err != nil {
 		return err
 	}
@@ -78,29 +76,29 @@ func (s *Service) drainOne(ctx context.Context, row wantedRow, cfg Settings) err
 
 // postponeDownloads moves the waiting downloads to a later time after OpenSubtitles failed.
 func (s *Service) postponeDownloads(ctx context.Context, rows []wantedRow, until time.Time) error {
-	return s.deps.DB.Write(ctx, func(tx *gorm.DB) error {
+	return s.deps.DB.Write(ctx, func(ctx context.Context) error {
 		for _, row := range rows {
-			current, err := wantedOf(tx, row.MediaFileID)
+			current, err := wantedOf(s.deps.DB.Conn(ctx), row.MediaFileID)
 			if err != nil {
 				return err
 			}
 			for _, r := range current {
 				if r.Language == row.Language && r.Forced == row.Forced && r.Candidate != nil {
 					r.NextAttemptAt = &until
-					if err := saveWanted(tx, []wantedRow{r}); err != nil {
+					if err := saveWanted(s.deps.DB.Conn(ctx), []wantedRow{r}); err != nil {
 						return err
 					}
 				}
 			}
 		}
-		return s.deps.Jobs.EnqueueTxAt(tx, downloadsTask{}, until)
+		return s.deps.Jobs.EnqueueTxAt(ctx, downloadsTask{}, until)
 	})
 }
 
 // upgradeAll re-searches provider subtitles inside their upgrade window and replaces one only with a
 // candidate at least one point better.
 func (s *Service) upgradeAll(ctx context.Context) error {
-	subs, err := upgradable(s.deps.DB.Read(ctx), s.now())
+	subs, err := upgradable(s.deps.DB.Conn(ctx), s.now())
 	if err != nil {
 		return err
 	}

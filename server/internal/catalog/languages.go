@@ -9,8 +9,6 @@ import (
 
 	"magpie/internal/catalog/api"
 	"magpie/internal/domain"
-
-	"gorm.io/gorm"
 )
 
 var ErrInvalidLanguages = errors.New("catalog: invalid wanted languages")
@@ -89,11 +87,11 @@ func (s *Service) SetGlobalLanguages(ctx context.Context, langs []api.WantedLang
 	if err := validateLanguages(langs); err != nil {
 		return nil, err
 	}
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
-		if err := s.repo.replaceGlobalLanguages(tx, langs); err != nil {
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		if err := s.repo.replaceGlobalLanguages(ctx, langs); err != nil {
 			return err
 		}
-		return s.publish(tx, api.LanguagesChanged{Languages: langs})
+		return s.publish(ctx, api.LanguagesChanged{Languages: langs})
 	})
 	return langs, err
 }
@@ -107,15 +105,15 @@ func (s *Service) SetTitleLanguages(ctx context.Context, id domain.TitleID, lang
 		}
 	}
 	var view TitleView
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
-		row, err := s.repo.title(tx, id)
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		row, err := s.repo.title(ctx, id)
 		if err != nil {
 			return err
 		}
 		effective := langs
 		row.LanguagesOverride = nil
 		if langs == nil {
-			if effective, err = s.repo.globalLanguages(tx); err != nil {
+			if effective, err = s.repo.globalLanguages(ctx); err != nil {
 				return err
 			}
 		} else {
@@ -125,13 +123,13 @@ func (s *Service) SetTitleLanguages(ctx context.Context, id domain.TitleID, lang
 			}
 			row.LanguagesOverride = ptr(string(encoded))
 		}
-		if err := s.repo.saveTitle(tx, row); err != nil {
+		if err := s.repo.saveTitle(ctx, row); err != nil {
 			return err
 		}
-		if err := s.publish(tx, api.LanguagesChanged{Title: &id, Languages: effective}); err != nil {
+		if err := s.publish(ctx, api.LanguagesChanged{Title: &id, Languages: effective}); err != nil {
 			return err
 		}
-		view, err = s.view(tx, id)
+		view, err = s.view(ctx, id)
 		return err
 	})
 	return view, err

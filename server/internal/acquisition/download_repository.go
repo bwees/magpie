@@ -120,7 +120,7 @@ func downloadsFrom(rows []downloadRow) ([]download, error) {
 // Download returns one download. ErrDownloadNotFound for an unknown ID.
 func (r *Repository) Download(ctx context.Context, id domain.DownloadID) (download, error) {
 	var rows []downloadRow
-	if err := r.db.Read(ctx).Where("id = ?", id).Limit(1).Find(&rows).Error; err != nil {
+	if err := r.db.Conn(ctx).Where("id = ?", id).Limit(1).Find(&rows).Error; err != nil {
 		return download{}, err
 	}
 	if len(rows) == 0 {
@@ -132,7 +132,7 @@ func (r *Repository) Download(ctx context.Context, id domain.DownloadID) (downlo
 // activeDownloads lists downloads still in qBittorrent, newest first.
 func (r *Repository) activeDownloads(ctx context.Context) ([]download, error) {
 	var rows []downloadRow
-	if err := r.db.Read(ctx).Where("removed_at IS NULL").Order("grabbed_at DESC, id DESC").Find(&rows).Error; err != nil {
+	if err := r.db.Conn(ctx).Where("removed_at IS NULL").Order("grabbed_at DESC, id DESC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	return downloadsFrom(rows)
@@ -141,7 +141,7 @@ func (r *Repository) activeDownloads(ctx context.Context) ([]download, error) {
 // titleDownloads lists every download of a title, removed ones included, newest first.
 func (r *Repository) titleDownloads(ctx context.Context, title domain.TitleID) ([]download, error) {
 	var rows []downloadRow
-	if err := r.db.Read(ctx).Where("title_id = ?", title).Order("grabbed_at DESC, id DESC").Find(&rows).Error; err != nil {
+	if err := r.db.Conn(ctx).Where("title_id = ?", title).Order("grabbed_at DESC, id DESC").Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	return downloadsFrom(rows)
@@ -149,7 +149,7 @@ func (r *Repository) titleDownloads(ctx context.Context, title domain.TitleID) (
 
 func (r *Repository) hasActiveDownloads(ctx context.Context) (bool, error) {
 	var found int64
-	err := r.db.Read(ctx).Model(&downloadRow{}).Where("removed_at IS NULL AND state NOT IN ?", finishedStates).Limit(1).Count(&found).Error
+	err := r.db.Conn(ctx).Model(&downloadRow{}).Where("removed_at IS NULL AND state NOT IN ?", finishedStates).Limit(1).Count(&found).Error
 	return found > 0, err
 }
 
@@ -164,7 +164,7 @@ func (downloadMarkRow) TableName() string { return "acquisition_download_marks" 
 // downloadMarks reads the stored progress marks of some downloads.
 func (r *Repository) downloadMarks(ctx context.Context, ids []domain.DownloadID) (map[domain.DownloadID]progressMark, error) {
 	var rows []downloadMarkRow
-	if err := r.db.Read(ctx).Where("download_id IN ?", ids).Find(&rows).Error; err != nil {
+	if err := r.db.Conn(ctx).Where("download_id IN ?", ids).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	marks := make(map[domain.DownloadID]progressMark, len(rows))
@@ -180,12 +180,12 @@ func (r *Repository) saveDownloadMarks(ctx context.Context, marks map[domain.Dow
 	for id, mark := range marks {
 		rows = append(rows, downloadMarkRow{DownloadID: id, Progress: mark.progress, At: mark.at.UTC()})
 	}
-	return r.db.Write(ctx, func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&rows).Error; err != nil {
+	return r.db.Write(ctx, func(ctx context.Context) error {
+		if err := r.db.Conn(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&rows).Error; err != nil {
 			return err
 		}
-		fetching := tx.Model(&downloadRow{}).Select("id").Where("removed_at IS NULL AND state IN ?", fetchingStates)
-		return tx.Where("download_id NOT IN (?)", fetching).Delete(&downloadMarkRow{}).Error
+		fetching := r.db.Conn(ctx).Model(&downloadRow{}).Select("id").Where("removed_at IS NULL AND state IN ?", fetchingStates)
+		return r.db.Conn(ctx).Where("download_id NOT IN (?)", fetching).Delete(&downloadMarkRow{}).Error
 	})
 }
 

@@ -39,7 +39,7 @@ type UserDetails struct {
 }
 
 func (s *Service) Users(ctx context.Context) ([]UserDetails, error) {
-	rows, err := s.repo.allRows(s.db.Read(ctx))
+	rows, err := s.repo.allRows(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -56,8 +56,8 @@ func (s *Service) UpdateUser(ctx context.Context, principal domain.Principal, id
 		return UserDetails{}, ErrUnknownRole
 	}
 	var updated userRow
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
-		current, err := s.repo.userRow(tx, id)
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		current, err := s.repo.userRow(ctx, id)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return api.ErrNotFound
 		}
@@ -65,14 +65,14 @@ func (s *Service) UpdateUser(ctx context.Context, principal domain.Principal, id
 			return err
 		}
 		updated = current.with(change)
-		if err := s.checkChange(tx, principal, current, updated); err != nil {
+		if err := s.checkChange(ctx, principal, current, updated); err != nil {
 			return err
 		}
-		if err := s.repo.saveAccess(tx, updated); err != nil {
+		if err := s.repo.saveAccess(ctx, updated); err != nil {
 			return err
 		}
 		if updated.Disabled && !current.Disabled {
-			return s.repo.deleteUserSessions(tx, id)
+			return s.repo.deleteUserSessions(ctx, id)
 		}
 		return nil
 	})
@@ -81,9 +81,9 @@ func (s *Service) UpdateUser(ctx context.Context, principal domain.Principal, id
 
 // checkChange enforces the invariants in order: the last admin stays, the local admin is fixed,
 // and nobody edits their own account.
-func (s *Service) checkChange(tx *gorm.DB, principal domain.Principal, current, updated userRow) error {
+func (s *Service) checkChange(ctx context.Context, principal domain.Principal, current, updated userRow) error {
 	if current.enabledAdmin() && !updated.enabledAdmin() {
-		admins, err := s.repo.enabledAdminCount(tx)
+		admins, err := s.repo.enabledAdminCount(ctx)
 		if err != nil {
 			return err
 		}

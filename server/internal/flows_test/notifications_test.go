@@ -16,7 +16,6 @@ import (
 	"magpie/internal/platform/bus"
 
 	"go.uber.org/fx"
-	"gorm.io/gorm"
 )
 
 const (
@@ -37,11 +36,11 @@ func TestImportFailureReachesTheBellAndTheAdminsURL(t *testing.T) {
 	}
 
 	download := domain.NewID[domain.DownloadID]()
-	err := h.DB.Write(context.Background(), func(tx *gorm.DB) error {
-		if err := h.Bus.Publish(tx, bus.EventOf(acquisitionapi.ReleaseGrabbed{Download: download, Title: domain.NewID[domain.TitleID]()})); err != nil {
+	err := h.DB.Write(context.Background(), func(ctx context.Context) error {
+		if err := h.Bus.Publish(ctx, bus.EventOf(acquisitionapi.ReleaseGrabbed{Download: download, Title: domain.NewID[domain.TitleID]()})); err != nil {
 			return err
 		}
-		return h.Bus.Publish(tx, bus.EventOf(libraryapi.ImportFailed{Download: download, Reason: "no video file"}))
+		return h.Bus.Publish(ctx, bus.EventOf(libraryapi.ImportFailed{Download: download, Reason: "no video file"}))
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -12,7 +12,6 @@ import (
 	"magpie/internal/platform/settings"
 
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 const (
@@ -52,7 +51,7 @@ func TestBackliteUsesTheAppDatabase(t *testing.T) {
 	d := dbtest.Open(t)
 	q, ran := newRunningQueue(t, d)
 
-	if !d.Read(context.Background()).Migrator().HasTable("backlite_tasks") {
+	if !d.Conn(context.Background()).Migrator().HasTable("backlite_tasks") {
 		t.Fatal("backlite tables missing from the app database")
 	}
 	if err := q.Enqueue(context.Background(), pingTask{Note: "hello"}); err != nil {
@@ -74,8 +73,8 @@ func TestEnqueueTxRunsOnlyAfterCommit(t *testing.T) {
 	ctx := context.Background()
 	errAbort := errors.New("abort")
 
-	err := d.Write(ctx, func(tx *gorm.DB) error {
-		if err := q.EnqueueTx(tx, pingTask{Note: "rolled back"}); err != nil {
+	err := d.Write(ctx, func(ctx context.Context) error {
+		if err := q.EnqueueTx(ctx, pingTask{Note: "rolled back"}); err != nil {
 			return err
 		}
 		return errAbort
@@ -83,7 +82,7 @@ func TestEnqueueTxRunsOnlyAfterCommit(t *testing.T) {
 	if !errors.Is(err, errAbort) {
 		t.Fatal(err)
 	}
-	if err := d.Write(ctx, func(tx *gorm.DB) error { return q.EnqueueTx(tx, pingTask{Note: "committed"}) }); err != nil {
+	if err := d.Write(ctx, func(ctx context.Context) error { return q.EnqueueTx(ctx, pingTask{Note: "committed"}) }); err != nil {
 		t.Fatal(err)
 	}
 
@@ -103,11 +102,11 @@ func TestEnqueueTxAtWaitsUntilItsTime(t *testing.T) {
 	q, ran := newRunningQueue(t, d)
 	ctx := context.Background()
 
-	err := d.Write(ctx, func(tx *gorm.DB) error {
-		if err := q.EnqueueTxAt(tx, pingTask{Note: "later"}, time.Now().Add(later)); err != nil {
+	err := d.Write(ctx, func(ctx context.Context) error {
+		if err := q.EnqueueTxAt(ctx, pingTask{Note: "later"}, time.Now().Add(later)); err != nil {
 			return err
 		}
-		return q.EnqueueTxAt(tx, pingTask{Note: "now"}, time.Time{})
+		return q.EnqueueTxAt(ctx, pingTask{Note: "now"}, time.Time{})
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +134,7 @@ func (c *fakeClock) now() time.Time { return c.at }
 func queuedTasks(t *testing.T, d *db.DB) int64 {
 	t.Helper()
 	var count int64
-	if err := d.Read(context.Background()).Table("backlite_tasks").Count(&count).Error; err != nil {
+	if err := d.Conn(context.Background()).Table("backlite_tasks").Count(&count).Error; err != nil {
 		t.Fatal(err)
 	}
 	return count
@@ -205,7 +204,7 @@ func TestPausedPeriodicNeverRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	var booked int64
-	if err := d.Read(context.Background()).Model(&scheduleRow{}).Count(&booked).Error; err != nil {
+	if err := d.Conn(context.Background()).Model(&scheduleRow{}).Count(&booked).Error; err != nil {
 		t.Fatal(err)
 	}
 	if booked != 0 {

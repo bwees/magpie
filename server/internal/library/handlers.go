@@ -5,8 +5,6 @@ import (
 
 	acquisitionapi "magpie/internal/acquisition/api"
 	"magpie/internal/platform/bus"
-
-	"gorm.io/gorm"
 )
 
 const handlerDownloadCompleted = "library.import-on-download-completed"
@@ -17,12 +15,12 @@ func newDownloadCompletedHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerDownloadCompleted,
 		EventTypes: []string{acquisitionapi.TypeDownloadCompleted},
-		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			completed, err := bus.Decode[acquisitionapi.DownloadCompleted](ev)
 			if err != nil {
 				return err
 			}
-			return s.QueueImport(tx, completed)
+			return s.QueueImport(ctx, completed)
 		},
 	}
 }

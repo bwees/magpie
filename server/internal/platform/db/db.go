@@ -54,7 +54,7 @@ var readerPragmas = []string{
 	"busy_timeout(5000)",
 }
 
-var ErrNotInWrite = errors.New("db: transaction did not come from DB.Write")
+var ErrNotInWrite = errors.New("db: no write transaction in the context")
 
 // DB is the single writer connection plus a read-only pool. Every write goes through Write.
 type DB struct {
@@ -136,15 +136,23 @@ func (d *DB) Close() error {
 	return errors.Join(closeGorm(d.reader), closeGorm(d.writer))
 }
 
-// Read returns the read-only pool. Keep reads short and never hold one across network I/O.
-func (d *DB) Read(ctx context.Context) *gorm.DB {
+// Conn returns the write transaction in ctx, or the read-only pool. Keep reads short and never hold one
+// across network I/O.
+func (d *DB) Conn(ctx context.Context) *gorm.DB {
+	if transactionFrom(ctx) != nil {
+		return Tx(ctx)
+	}
 	return d.reader.WithContext(ctx)
 }
 
-// Write runs fn in an immediate transaction on the writer. Hooks registered with AfterCommit run after
-// a successful commit and before the next write starts, so they see commits in order. A Write still
-// waiting for its turn when ctx ends returns ctx's error.
-func (d *DB) Write(ctx context.Context, fn func(tx *gorm.DB) error) error {
+// Write runs fn in an immediate transaction on the writer. The ctx of fn carries the transaction, so every
+// Conn that gets it reads and writes in the transaction. A Write inside a Write joins it. Hooks registered
+// with AfterCommit run after a successful commit and before the next write starts, so they see commits in
+// order. A Write still waiting for its turn when ctx ends returns ctx's error.
+func (d *DB) Write(ctx context.Context, fn func(ctx context.Context) error) error {
+	if transactionFrom(ctx) != nil {
+		return fn(ctx)
+	}
 	select {
 	case d.writeTurn <- struct{}{}:
 	case <-ctx.Done():
@@ -152,11 +160,17 @@ func (d *DB) Write(ctx context.Context, fn func(tx *gorm.DB) error) error {
 	}
 	defer func() { <-d.writeTurn }()
 
-	hooks := &commitHooks{}
-	if err := d.writer.WithContext(withCommitHooks(ctx, hooks)).Transaction(fn); err != nil {
+	tx := &transaction{}
+	err := d.writer.WithContext(ctx).Transaction(func(conn *gorm.DB) error {
+		tx.conn = conn
+		return fn(context.WithValue(ctx, transactionKey{}, tx))
+	})
+	if err != nil {
 		return err
 	}
-	hooks.run()
+	for _, hook := range tx.afterCommit {
+		hook()
+	}
 	return nil
 }
 

@@ -37,7 +37,6 @@ import (
 	"magpie/internal/transcode/api/agentproto"
 
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 const (
@@ -199,11 +198,11 @@ func (q *testQueue) Enqueue(_ context.Context, task backlite.Task) error {
 	return nil
 }
 
-func (q *testQueue) EnqueueTx(_ *gorm.DB, task backlite.Task) error {
+func (q *testQueue) EnqueueTx(ctx context.Context, task backlite.Task) error {
 	return q.Enqueue(context.Background(), task)
 }
 
-func (q *testQueue) EnqueueTxAt(_ *gorm.DB, task backlite.Task, _ time.Time) error {
+func (q *testQueue) EnqueueTxAt(ctx context.Context, task backlite.Task, _ time.Time) error {
 	return q.Enqueue(context.Background(), task)
 }
 
@@ -212,7 +211,7 @@ func (q *testQueue) EnqueueTxAt(_ *gorm.DB, task backlite.Task, _ time.Time) err
 func (f *fixture) knownEncoder(c agentproto.Capability) {
 	f.t.Helper()
 	row := passedCapabilityRow{Capability: c, AgentID: domain.NewID[domain.AgentID](), PassedAt: testStart}
-	if err := f.db.Write(context.Background(), func(tx *gorm.DB) error { return tx.Create(&row).Error }); err != nil {
+	if err := f.db.Write(context.Background(), func(ctx context.Context) error { return f.db.Conn(ctx).Create(&row).Error }); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -336,7 +335,7 @@ func (f *fixture) cutoff(file sourceFile, origin domain.Origin) {
 // handle runs a bus handler on one message in its own transaction, as the dispatcher would.
 func (f *fixture) handle(h bus.Handler, m domain.Message) {
 	f.t.Helper()
-	err := f.db.Write(context.Background(), func(tx *gorm.DB) error { return h.Handle(context.Background(), tx, bus.EventOf(m)) })
+	err := f.db.Write(context.Background(), func(ctx context.Context) error { return h.Handle(ctx, bus.EventOf(m)) })
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -346,7 +345,7 @@ func (f *fixture) handle(h bus.Handler, m domain.Message) {
 func (f *fixture) onlyJob(file sourceFile) jobRow {
 	f.t.Helper()
 	var rows []jobRow
-	if err := f.db.Read(context.Background()).Where("media_file_id = ?", file.ID).Find(&rows).Error; err != nil {
+	if err := f.db.Conn(context.Background()).Where("media_file_id = ?", file.ID).Find(&rows).Error; err != nil {
 		f.t.Fatal(err)
 	}
 	if len(rows) != 1 {
@@ -357,7 +356,7 @@ func (f *fixture) onlyJob(file sourceFile) jobRow {
 
 func (f *fixture) job(id domain.JobID) jobRow {
 	f.t.Helper()
-	row, err := jobIn(f.db.Read(context.Background()), id)
+	row, err := jobIn(f.db.Conn(context.Background()), id)
 	if err != nil {
 		f.t.Fatal(err)
 	}

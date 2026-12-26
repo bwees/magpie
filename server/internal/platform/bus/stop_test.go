@@ -7,8 +7,6 @@ import (
 	"time"
 
 	"magpie/internal/platform/db/dbtest"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -40,7 +38,7 @@ func TestStopIsPromptWhileAnotherWriteHoldsTheWriter(t *testing.T) {
 	released := make(chan struct{})
 	writeDone := make(chan error, 1)
 	go func() {
-		writeDone <- d.Write(context.Background(), func(*gorm.DB) error {
+		writeDone <- d.Write(context.Background(), func(context.Context) error {
 			close(writerTaken)
 			<-released
 			return nil
@@ -66,7 +64,7 @@ func TestStopGivesUpOnAHandlerThatIgnoresCancellation(t *testing.T) {
 	stuck := Handler{
 		Name:       handlerRecorder,
 		EventTypes: []string{typeThingHappened},
-		Handle: func(context.Context, *gorm.DB, Event) error {
+		Handle: func(context.Context, Event) error {
 			close(entered)
 			<-release
 			return nil

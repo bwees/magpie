@@ -10,8 +10,6 @@ import (
 	"magpie/internal/platform/bus"
 	"magpie/internal/requests/api"
 	subtitlesapi "magpie/internal/subtitles/api"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -32,15 +30,15 @@ func newTitleAddedHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerTitleAdded,
 		EventTypes: []string{catalogapi.TypeTitleAdded},
-		Handle: func(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			added, err := bus.Decode[catalogapi.TitleAdded](ev)
 			if err != nil {
 				return err
 			}
 			if added.RequestID == nil {
-				return s.AdoptTitle(ctx, tx, added.Title)
+				return s.AdoptTitle(ctx, added.Title)
 			}
-			return s.LinkTitle(ctx, tx, *added.RequestID, added.Title)
+			return s.LinkTitle(ctx, *added.RequestID, added.Title)
 		},
 	}
 }
@@ -51,12 +49,12 @@ func newRetagHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerRetag,
 		EventTypes: []string{libraryapi.TypeFileImported, libraryapi.TypeFileRenamed, libraryapi.TypeFileTranscoded},
-		Handle: func(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			title, err := s.changedTitle(ctx, ev)
 			if err != nil || title == "" {
 				return err
 			}
-			return s.jobs.EnqueueTx(tx, tagTitleTask{Title: title})
+			return s.jobs.EnqueueTx(ctx, tagTitleTask{Title: title})
 		},
 	}
 }
@@ -88,15 +86,15 @@ func newMonitoringHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerMonitoring,
 		EventTypes: []string{catalogapi.TypeMonitoringChanged},
-		Handle: func(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			changed, err := bus.Decode[catalogapi.MonitoringChanged](ev)
 			if err != nil {
 				return err
 			}
 			if changed.RequestID != nil {
-				return s.LinkTitle(ctx, tx, *changed.RequestID, changed.Title)
+				return s.LinkTitle(ctx, *changed.RequestID, changed.Title)
 			}
-			return s.ExtendItems(ctx, tx, changed.Title)
+			return s.ExtendItems(ctx, changed.Title)
 		},
 	}
 }
@@ -106,12 +104,12 @@ func newEpisodesHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerEpisodes,
 		EventTypes: []string{catalogapi.TypeWantedReleased, catalogapi.TypeEpisodesAnnounced},
-		Handle: func(ctx context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			title, err := episodesTitle(ev)
 			if err != nil {
 				return err
 			}
-			return s.ExtendItems(ctx, tx, title)
+			return s.ExtendItems(ctx, title)
 		},
 	}
 }
@@ -130,12 +128,12 @@ func newItemAvailableHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerItemAvailable,
 		EventTypes: []string{libraryapi.TypeItemAvailable},
-		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			available, err := bus.Decode[libraryapi.ItemAvailable](ev)
 			if err != nil {
 				return err
 			}
-			return s.MarkAvailable(tx, available.Title, available.Episodes)
+			return s.MarkAvailable(ctx, available.Title, available.Episodes)
 		},
 	}
 }
@@ -145,7 +143,7 @@ func newRegrabDoneHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerRegrabDone,
 		EventTypes: []string{libraryapi.TypeFileImported},
-		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			imported, err := bus.Decode[libraryapi.FileImported](ev)
 			if err != nil || imported.Origin != domain.OriginDownload {
 				return err
@@ -154,7 +152,7 @@ func newRegrabDoneHandler(s *Service) bus.Handler {
 			for _, ep := range imported.Episodes {
 				episodes = append(episodes, ep.Episode)
 			}
-			return s.ResolveAction(tx, api.IssueActionRegrab, imported.Title, episodes)
+			return s.ResolveAction(ctx, api.IssueActionRegrab, imported.Title, episodes)
 		},
 	}
 }
@@ -164,12 +162,12 @@ func newSubtitlesDoneHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerSubtitlesDone,
 		EventTypes: []string{subtitlesapi.TypeSubtitleAdded},
-		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			added, err := bus.Decode[subtitlesapi.SubtitleAdded](ev)
 			if err != nil {
 				return err
 			}
-			return s.ResolveAction(tx, api.IssueActionRerunSubtitles, added.Title, added.Episodes)
+			return s.ResolveAction(ctx, api.IssueActionRerunSubtitles, added.Title, added.Episodes)
 		},
 	}
 }
@@ -179,15 +177,15 @@ func newTitleRemovedHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerTitleRemoved,
 		EventTypes: []string{catalogapi.TypeTitleRemoved},
-		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			removed, err := bus.Decode[catalogapi.TitleRemoved](ev)
 			if err != nil {
 				return err
 			}
-			if err := s.repo.forgetOwners(tx, removed.Title); err != nil {
+			if err := s.repo.forgetOwners(ctx, removed.Title); err != nil {
 				return err
 			}
-			return s.CloseForRemovedTitle(tx, removed.Title)
+			return s.CloseForRemovedTitle(ctx, removed.Title)
 		},
 	}
 }
@@ -196,12 +194,12 @@ func newTitleAddFailedHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerTitleAddFailed,
 		EventTypes: []string{catalogapi.TypeTitleAddFailed},
-		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			failed, err := bus.Decode[catalogapi.TitleAddFailed](ev)
 			if err != nil || failed.RequestID == nil {
 				return err
 			}
-			return s.Fail(tx, *failed.RequestID, failed.Reason)
+			return s.Fail(ctx, *failed.RequestID, failed.Reason)
 		},
 	}
 }

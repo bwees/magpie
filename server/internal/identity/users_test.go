@@ -249,7 +249,7 @@ func TestJellyfinUserNamedLikeTheLocalAdminGetsADistinctUsername(t *testing.T) {
 func (e *env) sessionsOf(id domain.UserID) int64 {
 	e.t.Helper()
 	var n int64
-	if err := e.db.Read(context.Background()).Table(identitySessionTable).Where("user_id = ?", id).Count(&n).Error; err != nil {
+	if err := e.db.Conn(context.Background()).Table(identitySessionTable).Where("user_id = ?", id).Count(&n).Error; err != nil {
 		e.t.Fatal(err)
 	}
 	return n

@@ -159,7 +159,7 @@ func cutoffStatus(conn *gorm.DB, f FileScore) (api.CutoffStatus, error) {
 
 // CutoffStatus implements api.Reader.
 func (r *Repository) CutoffStatus(ctx context.Context, file domain.MediaFileID) (api.CutoffStatus, error) {
-	conn := r.db.Read(ctx)
+	conn := r.db.Conn(ctx)
 	f, found, err := loadFileScore(conn, file)
 	if err != nil {
 		return api.CutoffStatus{}, err
@@ -172,7 +172,7 @@ func (r *Repository) CutoffStatus(ctx context.Context, file domain.MediaFileID) 
 
 // CutoffStatuses is CutoffStatus for every scored file of a title.
 func (r *Repository) CutoffStatuses(ctx context.Context, title domain.TitleID) ([]api.CutoffStatus, error) {
-	conn := r.db.Read(ctx)
+	conn := r.db.Conn(ctx)
 	scores, err := titleFileScores(conn, title)
 	if err != nil {
 		return nil, err

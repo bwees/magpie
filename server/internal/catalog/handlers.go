@@ -9,8 +9,6 @@ import (
 	"magpie/internal/platform/bus"
 	"magpie/internal/platform/jobs"
 	requestsapi "magpie/internal/requests/api"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -27,12 +25,12 @@ func newFileDeletedHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerFileDeleted,
 		EventTypes: []string{libraryapi.TypeFileDeleted},
-		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			deleted, err := bus.Decode[libraryapi.FileDeleted](ev)
 			if err != nil || deleted.Reason != libraryapi.DeleteRootFolderRemoved {
 				return err
 			}
-			return s.UnmonitorFile(tx, deleted)
+			return s.UnmonitorFile(ctx, deleted)
 		},
 	}
 }
@@ -42,12 +40,12 @@ func newFolderFoundHandler(queue jobs.Enqueuer) bus.Handler {
 	return bus.Handler{
 		Name:       handlerFolderFound,
 		EventTypes: []string{libraryapi.TypeFolderFound},
-		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			found, err := bus.Decode[libraryapi.FolderFound](ev)
 			if err != nil {
 				return err
 			}
-			return queue.EnqueueTx(tx, newMatchFolderTask(found))
+			return queue.EnqueueTx(ctx, newMatchFolderTask(found))
 		},
 	}
 }
@@ -58,16 +56,16 @@ func newRequestApprovedHandler(s *Service, queue jobs.Enqueuer) bus.Handler {
 	return bus.Handler{
 		Name:       handlerRequestApproved,
 		EventTypes: []string{requestsapi.TypeRequestApproved},
-		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			req, err := bus.Decode[requestsapi.RequestApproved](ev)
 			if err != nil {
 				return err
 			}
-			handled, err := s.MonitorTracked(tx, req)
+			handled, err := s.MonitorTracked(ctx, req)
 			if err != nil || handled {
 				return err
 			}
-			return queue.EnqueueTx(tx, addTitleTask{Request: req, Retries: addTitleRetries})
+			return queue.EnqueueTx(ctx, addTitleTask{Request: req, Retries: addTitleRetries})
 		},
 	}
 }
@@ -78,12 +76,12 @@ func newLastOwnerRemovedHandler(queue jobs.Enqueuer) bus.Handler {
 	return bus.Handler{
 		Name:       handlerLastOwnerRemoved,
 		EventTypes: []string{requestsapi.TypeLastOwnerRemoved},
-		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			removed, err := bus.Decode[requestsapi.LastOwnerRemoved](ev)
 			if err != nil {
 				return err
 			}
-			return queue.EnqueueTx(tx, removeTitleTask{Title: removed.Title})
+			return queue.EnqueueTx(ctx, removeTitleTask{Title: removed.Title})
 		},
 	}
 }
@@ -93,12 +91,12 @@ func newProfileDeletedHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerProfileDeleted,
 		EventTypes: []string{acquisitionapi.TypeProfileDeleted},
-		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			deleted, err := bus.Decode[acquisitionapi.ProfileDeleted](ev)
 			if err != nil {
 				return err
 			}
-			return s.ReplaceProfile(tx, deleted)
+			return s.ReplaceProfile(ctx, deleted)
 		},
 	}
 }
@@ -108,12 +106,12 @@ func newTmdbHealthHandler(s *Service) bus.Handler {
 	return bus.Handler{
 		Name:       handlerTmdbHealth,
 		EventTypes: []string{platformapi.TypeServiceHealthChanged},
-		Handle: func(_ context.Context, tx *gorm.DB, ev bus.Event) error {
+		Handle: func(ctx context.Context, ev bus.Event) error {
 			health, err := bus.Decode[platformapi.ServiceHealthChanged](ev)
 			if err != nil || health.Service != platformapi.ServiceTMDB || !health.Healthy {
 				return err
 			}
-			return s.ResumeRefresh(tx)
+			return s.ResumeRefresh(ctx)
 		},
 	}
 }

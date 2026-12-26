@@ -18,7 +18,6 @@ import (
 
 	"github.com/dlclark/regexp2/v2"
 	"github.com/mikestefanello/backlite"
-	"gorm.io/gorm"
 )
 
 // BlockTermScore is TRaSH's "never grab" score, which the block-term action gives its format.
@@ -88,16 +87,16 @@ func (s *QualityService) CreateProfile(ctx context.Context, p api.Profile) (api.
 // differs from the format's TRaSH score is a user override, which TRaSH sync leaves alone; setting
 // it back to TRaSH's value clears that.
 func (s *QualityService) UpdateProfile(ctx context.Context, p api.Profile) (api.Profile, error) {
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
-		stored, err := loadProfile(tx, p.ID)
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		stored, err := loadProfile(s.db.Conn(ctx), p.ID)
 		if err != nil {
 			return err
 		}
 		p.Preset, p.TrashProfileID, p.TrashScoreSet = stored.Preset, stored.TrashProfileID, stored.TrashScoreSet
-		if err := s.saveValidProfile(tx, &p); err != nil {
+		if err := s.saveValidProfile(ctx, &p); err != nil {
 			return err
 		}
-		return s.jobs.EnqueueTx(tx, rescoreTask{Profile: p.ID})
+		return s.jobs.EnqueueTx(ctx, rescoreTask{Profile: p.ID})
 	})
 	if err != nil {
 		return api.Profile{}, err
@@ -106,32 +105,32 @@ func (s *QualityService) UpdateProfile(ctx context.Context, p api.Profile) (api.
 }
 
 func (s *QualityService) writeProfile(ctx context.Context, p api.Profile) (api.Profile, error) {
-	if err := s.db.Write(ctx, func(tx *gorm.DB) error { return s.saveValidProfile(tx, &p) }); err != nil {
+	if err := s.db.Write(ctx, func(ctx context.Context) error { return s.saveValidProfile(ctx, &p) }); err != nil {
 		return api.Profile{}, err
 	}
 	return s.repo.Profile(ctx, p.ID)
 }
 
-func (s *QualityService) saveValidProfile(tx *gorm.DB, p *api.Profile) error {
+func (s *QualityService) saveValidProfile(ctx context.Context, p *api.Profile) error {
 	p.Name = strings.TrimSpace(p.Name)
 	if err := validateProfile(*p); err != nil {
 		return err
 	}
-	taken, err := profileNameTaken(tx, p.Name, p.ID)
+	taken, err := profileNameTaken(s.db.Conn(ctx), p.Name, p.ID)
 	if err != nil {
 		return err
 	}
 	if taken {
 		return fmt.Errorf("%w: profile %q", ErrNameTaken, p.Name)
 	}
-	formats, err := loadFormats(tx)
+	formats, err := loadFormats(s.db.Conn(ctx))
 	if err != nil {
 		return err
 	}
 	if err := applyOverrides(p, formatsByID(formats)); err != nil {
 		return err
 	}
-	return saveProfile(tx, *p, s.now())
+	return saveProfile(s.db.Conn(ctx), *p, s.now())
 }
 
 func validateProfile(p api.Profile) error {
@@ -213,21 +212,21 @@ func trashScore(f CustomFormat, scoreSet string) (int, bool) {
 
 // DeleteProfile publishes ProfileDeleted, so Catalog moves the profile's titles to the default profile.
 func (s *QualityService) DeleteProfile(ctx context.Context, id domain.ProfileID) error {
-	return s.db.Write(ctx, func(tx *gorm.DB) error {
-		defaultProfile, err := DefaultProfileKey.GetTx(tx)
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		defaultProfile, err := DefaultProfileKey.GetTx(s.db.Conn(ctx))
 		if err != nil {
 			return err
 		}
 		if id == defaultProfile {
 			return ErrDefaultProfile
 		}
-		if err := deleteProfile(tx, id); err != nil {
+		if err := deleteProfile(s.db.Conn(ctx), id); err != nil {
 			return err
 		}
-		if err := s.jobs.EnqueueTx(tx, rescoreTask{Profile: id}); err != nil {
+		if err := s.jobs.EnqueueTx(ctx, rescoreTask{Profile: id}); err != nil {
 			return err
 		}
-		return s.bus.Publish(tx, bus.EventOf(api.ProfileDeleted{Profile: id, ReplacedBy: defaultProfile}))
+		return s.bus.Publish(ctx, bus.EventOf(api.ProfileDeleted{Profile: id, ReplacedBy: defaultProfile}))
 	})
 }
 
@@ -235,8 +234,8 @@ func (s *QualityService) DeleteProfile(ctx context.Context, id domain.ProfileID)
 // have been synced so far. TRaSH sync attaches the rest later.
 func (s *QualityService) CreateFromPreset(ctx context.Context, preset api.QualityPreset) (api.Profile, error) {
 	var id domain.ProfileID
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
-		p, err := s.createPreset(tx, preset)
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		p, err := s.createPreset(ctx, preset)
 		id = p.ID
 		return err
 	})
@@ -246,18 +245,18 @@ func (s *QualityService) CreateFromPreset(ctx context.Context, preset api.Qualit
 	return s.repo.Profile(ctx, id)
 }
 
-func (s *QualityService) createPreset(tx *gorm.DB, preset api.QualityPreset) (api.Profile, error) {
+func (s *QualityService) createPreset(ctx context.Context, preset api.QualityPreset) (api.Profile, error) {
 	if !knownPreset(preset) {
 		return api.Profile{}, fmt.Errorf("%w: unknown preset %q", ErrInvalidProfile, preset)
 	}
 	p := PresetProfile(preset)
 	p.ID = domain.NewID[domain.ProfileID]()
-	formats, err := loadFormats(tx)
+	formats, err := loadFormats(s.db.Conn(ctx))
 	if err != nil {
 		return api.Profile{}, err
 	}
 	p.FormatScores = presetScores(preset, formats, p.TrashScoreSet)
-	return p, s.saveValidProfile(tx, &p)
+	return p, s.saveValidProfile(ctx, &p)
 }
 
 // presetScores scores every synced format the preset names, at TRaSH's score.
@@ -281,13 +280,13 @@ func presetScores(preset api.QualityPreset, formats []CustomFormat, scoreSet str
 // SeedPresets creates the resolution presets on the first start and makes 1080p the default.
 // Later starts do nothing, so presets the user deleted stay deleted.
 func (s *QualityService) SeedPresets(ctx context.Context) error {
-	return s.db.Write(ctx, func(tx *gorm.DB) error {
-		seeded, err := presetsSeededKey.GetTx(tx)
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		seeded, err := presetsSeededKey.GetTx(s.db.Conn(ctx))
 		if err != nil || seeded {
 			return err
 		}
 		for _, preset := range FirstRunPresets {
-			p, err := s.createPreset(tx, preset)
+			p, err := s.createPreset(ctx, preset)
 			if errors.Is(err, ErrNameTaken) {
 				continue
 			}
@@ -295,12 +294,12 @@ func (s *QualityService) SeedPresets(ctx context.Context) error {
 				return err
 			}
 			if preset == DefaultPreset {
-				if err := DefaultProfileKey.SetTx(tx, p.ID); err != nil {
+				if err := DefaultProfileKey.SetTx(ctx, p.ID); err != nil {
 					return err
 				}
 			}
 		}
-		return presetsSeededKey.SetTx(tx, true)
+		return presetsSeededKey.SetTx(ctx, true)
 	})
 }
 
@@ -332,19 +331,19 @@ func (s *QualityService) writeFormat(ctx context.Context, f CustomFormat, follow
 	if _, err := CompileFormat(f); err != nil {
 		return CustomFormat{}, err
 	}
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
-		taken, err := formatNameTaken(tx, f.Name, f.ID)
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		taken, err := formatNameTaken(s.db.Conn(ctx), f.Name, f.ID)
 		if err != nil {
 			return err
 		}
 		if taken {
 			return fmt.Errorf("%w: custom format %q", ErrNameTaken, f.Name)
 		}
-		if err := saveFormat(tx, f, s.now()); err != nil {
+		if err := saveFormat(s.db.Conn(ctx), f, s.now()); err != nil {
 			return err
 		}
 		for _, task := range followUps {
-			if err := s.jobs.EnqueueTx(tx, task); err != nil {
+			if err := s.jobs.EnqueueTx(ctx, task); err != nil {
 				return err
 			}
 		}
@@ -357,11 +356,11 @@ func (s *QualityService) writeFormat(ctx context.Context, f CustomFormat, follow
 }
 
 func (s *QualityService) DeleteFormat(ctx context.Context, id api.CustomFormatID) error {
-	return s.db.Write(ctx, func(tx *gorm.DB) error {
-		if err := deleteFormat(tx, id); err != nil {
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		if err := deleteFormat(s.db.Conn(ctx), id); err != nil {
 			return err
 		}
-		return s.jobs.EnqueueTx(tx, rescoreEveryFile)
+		return s.jobs.EnqueueTx(ctx, rescoreEveryFile)
 	})
 }
 
@@ -377,27 +376,27 @@ func (s *QualityService) BlockTerm(ctx context.Context, term string) (CustomForm
 		Name:  blockTermNamePrefix + term,
 		Specs: []api.FormatSpec{{Kind: api.SpecReleaseTitle, Name: term, Value: regexp2.Escape(term)}},
 	}
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
-		taken, err := formatNameTaken(tx, f.Name, f.ID)
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		taken, err := formatNameTaken(s.db.Conn(ctx), f.Name, f.ID)
 		if err != nil {
 			return err
 		}
 		if taken {
 			return fmt.Errorf("%w: %q is already blocked", ErrNameTaken, term)
 		}
-		if err := saveFormat(tx, f, s.now()); err != nil {
+		if err := saveFormat(s.db.Conn(ctx), f, s.now()); err != nil {
 			return err
 		}
-		ids, err := profileIDs(tx)
+		ids, err := profileIDs(s.db.Conn(ctx))
 		if err != nil {
 			return err
 		}
 		for _, id := range ids {
-			if err := upsertFormatScore(tx, formatScoreRow{ProfileID: id, FormatID: f.ID, Score: BlockTermScore}); err != nil {
+			if err := upsertFormatScore(s.db.Conn(ctx), formatScoreRow{ProfileID: id, FormatID: f.ID, Score: BlockTermScore}); err != nil {
 				return err
 			}
 		}
-		return s.jobs.EnqueueTx(tx, rescoreEveryFile)
+		return s.jobs.EnqueueTx(ctx, rescoreEveryFile)
 	})
 	if err != nil {
 		return CustomFormat{}, err
@@ -435,8 +434,8 @@ func (s *QualityService) UpdateSettings(ctx context.Context, cfg QualitySettings
 	if cfg.SettleWindow < MinSettleWindow || cfg.SettleWindow > MaxSettleWindow {
 		return QualitySettings{}, fmt.Errorf("%w: the settle window must be %v-%v", ErrInvalidSettings, MinSettleWindow, MaxSettleWindow)
 	}
-	err := s.db.Write(ctx, func(tx *gorm.DB) error {
-		found, err := profileExists(tx, cfg.DefaultProfile)
+	err := s.db.Write(ctx, func(ctx context.Context) error {
+		found, err := profileExists(s.db.Conn(ctx), cfg.DefaultProfile)
 		if err != nil {
 			return err
 		}
@@ -444,11 +443,11 @@ func (s *QualityService) UpdateSettings(ctx context.Context, cfg QualitySettings
 			return fmt.Errorf("%w: default profile %q doesn't exist", ErrInvalidSettings, cfg.DefaultProfile)
 		}
 		return errors.Join(
-			DefaultProfileKey.SetTx(tx, cfg.DefaultProfile),
-			DefaultDelayKey.SetTx(tx, settings.Duration(cfg.DefaultDelay)),
-			SettleWindowKey.SetTx(tx, settings.Duration(cfg.SettleWindow)),
-			TrashSyncEnabledKey.SetTx(tx, cfg.TrashSyncEnabled),
-			UpgradesEnabledKey.SetTx(tx, cfg.UpgradesEnabled),
+			DefaultProfileKey.SetTx(ctx, cfg.DefaultProfile),
+			DefaultDelayKey.SetTx(ctx, settings.Duration(cfg.DefaultDelay)),
+			SettleWindowKey.SetTx(ctx, settings.Duration(cfg.SettleWindow)),
+			TrashSyncEnabledKey.SetTx(ctx, cfg.TrashSyncEnabled),
+			UpgradesEnabledKey.SetTx(ctx, cfg.UpgradesEnabled),
 		)
 	})
 	if err != nil {
