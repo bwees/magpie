@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.14.0](https://github.com/bwees/magpie/compare/v0.13.0...v0.14.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* move the database to ant ([#38](https://github.com/bwees/magpie/issues/38))
+* move the server to gusset ([#34](https://github.com/bwees/magpie/issues/34))
+
+### Features
+
+* move the database to ant ([#38](https://github.com/bwees/magpie/issues/38)) ([93959e4](https://github.com/bwees/magpie/commit/93959e47997dd70f43b1e04e319a737b77eb5a08))
+* move the server to gusset ([#34](https://github.com/bwees/magpie/issues/34)) ([b9dd691](https://github.com/bwees/magpie/commit/b9dd6918b7851ae28a20e32c87c54f76cc00a17c))
+* **web:** replace the stock bird icon with a Magpie logo ([#31](https://github.com/bwees/magpie/issues/31)) ([ad26320](https://github.com/bwees/magpie/commit/ad26320a4db5557843b44fefbde9d34c4e27a417))
+* **web:** show episode release dates and simplify the episode status ([b712392](https://github.com/bwees/magpie/commit/b712392c2ebeec0e6c4216efc675f7cc72648014))
+
+
+### Bug Fixes
+
+* **transcode:** stop failing good transcodes of files with no video duration ([#37](https://github.com/bwees/magpie/issues/37)) ([7b154bb](https://github.com/bwees/magpie/commit/7b154bb081a7ec3e931f60b84ed2caf2808f7514))
+
 ## [0.13.0](https://github.com/bwees/magpie/compare/v0.12.1...v0.13.0) (2026-12-20)
 
 
