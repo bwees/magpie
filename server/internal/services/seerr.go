@@ -244,10 +244,6 @@ func seriesHoldings(title domain.Title, episodes []domain.Episode, available []d
 			}
 		}
 		held.seasons[number] = season.status()
-		if !season.monitored && season.available < season.total {
-			// The viewer can request the missing episodes, but a client offers no season that is partly available.
-			held.seasons[number] = dtos.SeerrMediaUnknown
-		}
 		if number != SpecialsSeason {
 			whole.available += season.available
 			whole.total += season.total

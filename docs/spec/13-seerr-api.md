@@ -22,8 +22,8 @@ Magpie answers a part of the [Seerr](https://github.com/seerr-team/seerr) API at
 
 - **Session:** the cookie `connect.sid` has a Magpie session token. Without a valid session, the answer is `403` with the field `error`. Clients sign in again when they see it.
 - **Numbers as IDs:** Seerr clients need integers. The number of a user or a request is the first 53 bits of the SHA-256 of its ULID. A title has its TMDB ID.
-- **Availability:** a user who shows only their own titles sees a title of other users as not requested, so they can request it. A season counts as requested only when each of its episodes is monitored. A season with missing episodes that are not monitored counts as not requested, also when a part of it is available, because clients offer no partly available season. A request for a removed title is history, and does not count.
+- **Availability:** a user who shows only their own titles sees a title of other users as not requested, so they can request it. A season counts as requested only when each of its episodes is monitored. A request for a removed title is history, and does not count.
 - **Remove a request:** a requester cancels their own pending request. When an admin removes the request of a different user, Magpie declines it.
 - **Errors:** when TMDB or Jellyfin does not answer, or TMDB does not know a title, the status is `500`, as in Seerr.
 - **Images:** Magpie does not proxy images. Clients load them from TMDB.
-- **Limits:** the local admin cannot use these apps, because they compare Jellyfin user IDs. Download progress is not reported.
+- **Limits:** the local admin cannot use these apps, because they compare Jellyfin user IDs. Download progress is not reported. Everyfin offers no season that is partly available, so its missing episodes need a request in Magpie's own web page.

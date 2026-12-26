@@ -272,7 +272,7 @@ func TestSeerrAvailabilityFollowsTheLibrary(t *testing.T) {
 	if dune == nil || dune.Status != dtos.SeerrMediaAvailable {
 		t.Errorf("dune = %+v, want it available", dune)
 	}
-	want := []dtos.SeerrMediaStatus{dtos.SeerrMediaUnknown, dtos.SeerrMediaAvailable, dtos.SeerrMediaPartiallyAvailable, dtos.SeerrMediaProcessing, dtos.SeerrMediaUnknown, dtos.SeerrMediaUnknown}
+	want := []dtos.SeerrMediaStatus{dtos.SeerrMediaUnknown, dtos.SeerrMediaAvailable, dtos.SeerrMediaPartiallyAvailable, dtos.SeerrMediaProcessing, dtos.SeerrMediaUnknown, dtos.SeerrMediaPartiallyAvailable}
 	if severance == nil || severance.Status != dtos.SeerrMediaPartiallyAvailable || len(severance.Seasons) != len(want) {
 		t.Fatalf("severance = %+v, want it partially available", severance)
 	}
