@@ -98,7 +98,7 @@ func (s *SeerrService) addStanding(ctx context.Context, viewer SeerrViewer, card
 	if err != nil {
 		return err
 	}
-	if info := seerrMediaInfo(ref, held, viewer.requestsFor(ref), nil); info.Status != dtos.SeerrMediaUnknown || len(info.Requests) > 0 {
+	if info := seerrMediaInfo(ref, held, viewer.requestsFor(ref, held.title), nil); info.Status != dtos.SeerrMediaUnknown || len(info.Requests) > 0 {
 		card[seerrFieldMediaInfo] = info
 	}
 	return nil
@@ -132,7 +132,7 @@ func (s *SeerrService) Title(ctx context.Context, viewer SeerrViewer, ref SeerrT
 		}
 	}
 	held, err := s.holdings(ctx, viewer, ref)
-	answer[seerrFieldMediaInfo] = seerrMediaInfo(ref, held, viewer.requestsFor(ref), seasons)
+	answer[seerrFieldMediaInfo] = seerrMediaInfo(ref, held, viewer.requestsFor(ref, held.title), seasons)
 	return answer, err
 }
 

@@ -93,8 +93,16 @@ func (s *SeerrService) Viewer(ctx context.Context, id domain.UserID, visible []R
 
 func (v SeerrViewer) sees(title domain.TitleID) bool { return v.owned == nil || v.owned[title] }
 
-func (v SeerrViewer) requestsFor(title SeerrTitle) []RequestView {
-	return slices.DeleteFunc(slices.Clone(v.requests), func(r RequestView) bool { return r.Kind != title.Kind || r.Tmdb != title.Tmdb })
+// requestsFor returns the requests that decide if the viewer can request a title. The request of a different user does not
+// count for a viewer who sees only their own titles, and a request for a removed Title is history. current is empty
+// while Catalog does not have the title.
+func (v SeerrViewer) requestsFor(ref SeerrTitle, current domain.TitleID) []RequestView {
+	return slices.DeleteFunc(slices.Clone(v.requests), func(r RequestView) bool {
+		isOther := r.Kind != ref.Kind || r.Tmdb != ref.Tmdb
+		isHidden := v.owned != nil && r.User != v.ID
+		isHistory := r.Title != nil && *r.Title != current
+		return isOther || isHidden || isHistory
+	})
 }
 
 // Request finds a visible request by its number.
@@ -150,8 +158,9 @@ func (s *SeerrService) Requests(ctx context.Context, viewer SeerrViewer, q Seerr
 	matching := slices.DeleteFunc(slices.Clone(viewer.requests), func(r RequestView) bool {
 		return (q.Requester != 0 && q.Requester != seerrNumber(r.User)) || (q.PendingOnly && r.Status != domain.StatusPending)
 	})
+	pagesFor := func(requests int) int { return (requests + q.Take - 1) / q.Take }
 	page := dtos.SeerrRequestPage{Results: []dtos.SeerrRequest{}, PageInfo: dtos.SeerrPageInfo{
-		Page: q.Skip/q.Take + 1, Pages: (len(matching) + q.Take - 1) / q.Take, PageSize: q.Take, Results: len(matching),
+		Page: pagesFor(q.Skip) + 1, Pages: pagesFor(len(matching)), PageSize: q.Take, Results: len(matching),
 	}}
 	from := min(q.Skip, len(matching))
 	for _, request := range matching[from : from+min(q.Take, len(matching)-from)] {
@@ -179,17 +188,22 @@ func (s *SeerrService) Request(ctx context.Context, viewer SeerrViewer, request 
 
 // holdings is what a viewer sees in the library of one title. seasons is nil for a series that Magpie does not track.
 type holdings struct {
+	// title is empty while Catalog does not have the title.
+	title   domain.TitleID
 	status  dtos.SeerrMediaStatus
 	seasons map[int]dtos.SeerrMediaStatus
 }
 
 func (s *SeerrService) holdings(ctx context.Context, viewer SeerrViewer, ref SeerrTitle) (holdings, error) {
 	title, err := s.catalog.TitleByTmdb(ctx, ref.Kind, ref.Tmdb)
-	if errors.Is(err, apperr.ErrNotFound) || (err == nil && !viewer.sees(title.ID)) {
+	if errors.Is(err, apperr.ErrNotFound) {
 		return holdings{status: dtos.SeerrMediaUnknown}, nil
 	}
 	if err != nil {
 		return holdings{}, err
+	}
+	if !viewer.sees(title.ID) {
+		return holdings{title: title.ID, status: dtos.SeerrMediaUnknown}, nil
 	}
 	if ref.Kind == domain.MediaKindMovie {
 		files, err := s.library.FilesForTitle(ctx, title.ID)
@@ -197,7 +211,7 @@ func (s *SeerrService) holdings(ctx context.Context, viewer SeerrViewer, ref See
 		if slices.ContainsFunc(files, func(file domain.MediaFile) bool { return file.Available }) {
 			movie.available = 1
 		}
-		return holdings{status: movie.status()}, err
+		return holdings{title: title.ID, status: movie.status()}, err
 	}
 	episodes, err := s.catalog.Episodes(ctx, title.ID)
 	if err != nil {
@@ -208,18 +222,19 @@ func (s *SeerrService) holdings(ctx context.Context, viewer SeerrViewer, ref See
 }
 
 func seriesHoldings(title domain.Title, episodes []domain.Episode, available []domain.EpisodeID) holdings {
-	whole, bySeason := tally{monitored: title.Monitored}, map[int]tally{}
+	bySeason := map[int][]domain.Episode{}
 	for _, episode := range episodes {
-		season := bySeason[episode.Season]
-		season.total++
-		season.monitored = season.monitored || (title.Monitored && episode.Monitored)
-		if slices.Contains(available, episode.ID) {
-			season.available++
-		}
-		bySeason[episode.Season] = season
+		bySeason[episode.Season] = append(bySeason[episode.Season], episode)
 	}
-	held := holdings{seasons: map[int]dtos.SeerrMediaStatus{}}
-	for number, season := range bySeason {
+	whole := tally{monitored: title.Monitored}
+	held := holdings{title: title.ID, seasons: map[int]dtos.SeerrMediaStatus{}}
+	for number, inSeason := range bySeason {
+		season := tally{total: len(inSeason), monitored: title.Monitored && allMonitored(inSeason)}
+		for _, episode := range inSeason {
+			if slices.Contains(available, episode.ID) {
+				season.available++
+			}
+		}
 		held.seasons[number] = season.status()
 		if number != SpecialsSeason {
 			whole.available += season.available

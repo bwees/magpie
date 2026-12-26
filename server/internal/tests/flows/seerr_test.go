@@ -254,7 +254,7 @@ func TestSeerrAvailabilityFollowsTheLibrary(t *testing.T) {
 	for _, episode := range []struct {
 		season, number int
 		monitored      bool
-	}{{0, 1, false}, {1, 1, false}, {2, 1, false}, {2, 2, false}, {3, 1, true}} {
+	}{{0, 1, false}, {1, 1, false}, {2, 1, false}, {2, 2, false}, {3, 1, true}, {4, 1, true}, {4, 2, false}} {
 		id := domain.NewID[domain.EpisodeID]()
 		catalog.PutEpisode(domain.Episode{ID: id, Title: series, Season: episode.season, Number: episode.number, Monitored: episode.monitored})
 		refs[fmt.Sprint(episode.season, episode.number)] = domain.EpisodeRef{Episode: id, Season: episode.season, Number: episode.number}
@@ -272,7 +272,7 @@ func TestSeerrAvailabilityFollowsTheLibrary(t *testing.T) {
 	if dune == nil || dune.Status != dtos.SeerrMediaAvailable {
 		t.Errorf("dune = %+v, want it available", dune)
 	}
-	want := []dtos.SeerrMediaStatus{dtos.SeerrMediaUnknown, dtos.SeerrMediaAvailable, dtos.SeerrMediaPartiallyAvailable, dtos.SeerrMediaProcessing}
+	want := []dtos.SeerrMediaStatus{dtos.SeerrMediaUnknown, dtos.SeerrMediaAvailable, dtos.SeerrMediaPartiallyAvailable, dtos.SeerrMediaProcessing, dtos.SeerrMediaUnknown}
 	if severance == nil || severance.Status != dtos.SeerrMediaPartiallyAvailable || len(severance.Seasons) != len(want) {
 		t.Fatalf("severance = %+v, want it partially available", severance)
 	}
@@ -283,7 +283,31 @@ func TestSeerrAvailabilityFollowsTheLibrary(t *testing.T) {
 	}
 
 	f.send[dtos.MeResponse](f.alice, http.StatusOK, http.MethodPut, mePath+"/preferences", dtos.PreferencesRequest{OnlyOwnTitles: true})
+	me := f.alice.Get[dtos.MeResponse](mePath, nil)
+	f.send[dtos.UserResponse](f.admin, http.StatusOK, http.MethodPatch, usersPath+"/"+string(me.ID), dtos.UpdateUserRequest{UserChange: domain.UserChange{ViewOthersRequests: new(true)}})
+	f.askForDune(f.connect(otherRequesterName, otherPassword))
 	if dune, _ := standing(); dune != nil {
 		t.Errorf("dune = %+v for a user who sees only their own titles, want it free to request", dune)
 	}
+	if page := alice.Get[dtos.SeerrRequestPage](seerrPath+"/request", nil); page.PageInfo.Results != 1 {
+		t.Errorf("requests = %+v, want bob's", page)
+	}
+}
+
+func TestSeerrTitleIsFreeAgainAfterItsRemoval(t *testing.T) {
+	f := newSeerrFlow(t)
+	alice := f.connect(requesterName, requesterPassword)
+	f.askForDune(alice)
+	f.approve(f.admin.Get[dtos.RequestListResponse](requestsPath, nil).Items[0].ID)
+	title := f.titleAdded(duneTmdb)
+	f.Settle()
+
+	if rec := f.admin.Do(http.MethodDelete, "/api/catalog/titles/"+string(title), nil); rec.Code != http.StatusOK {
+		t.Fatalf("remove the title = %d: %s", rec.Code, rec.Body)
+	}
+	f.Settle()
+	if dune := alice.Get[seerrCards](seerrPath+"/discover/trending", nil).Results[0]; dune.MediaInfo != nil {
+		t.Errorf("dune = %+v, want it free to request", dune.MediaInfo)
+	}
+	f.askForDune(alice)
 }
