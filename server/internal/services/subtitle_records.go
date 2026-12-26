@@ -8,7 +8,6 @@ import (
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/events"
-	"magpie/internal/repositories"
 
 	"github.com/bwees/gusset/apperr"
 )
@@ -55,8 +54,9 @@ func (s *SubtitleService) recordImport(ctx context.Context, e events.FileImporte
 		return err
 	}
 	now := s.clock.Now()
-	file := models.FileRow{MediaFileID: e.MediaFile, TitleID: e.Title, EpisodeIDs: subtitleEpisodeIDs(e.Episodes), ImportedAt: now}
-	if err := repositories.InsertFile(s.db.Conn(ctx), file); err != nil {
+	file := models.FileRow{MediaFileID: e.MediaFile, TitleID: e.Title, ImportedAt: now}
+	file.EpisodeIDs.V = subtitleEpisodeIDs(e.Episodes)
+	if err := s.subtitles.InsertFile(ctx, file); err != nil {
 		return err
 	}
 	subs := embeddedRows(e.MediaFile, e.MediaInfo, now)
@@ -66,10 +66,8 @@ func (s *SubtitleService) recordImport(ctx context.Context, e events.FileImporte
 			Source: domain.SourceRelease, Path: sc.Path, AddedAt: now,
 		})
 	}
-	for _, sub := range subs {
-		if err := repositories.SaveSubtitle(s.db.Conn(ctx), sub); err != nil {
-			return err
-		}
+	if err := s.subtitles.InsertSubtitles(ctx, subs...); err != nil {
+		return err
 	}
 	return s.applyWanted(ctx, e.MediaFile, nil, list, subs, domain.PriorityImport)
 }
@@ -77,10 +75,10 @@ func (s *SubtitleService) recordImport(ctx context.Context, e events.FileImporte
 // applyWanted saves the reconciled wanted rows, books a search when a track is open, and settles the file.
 func (s *SubtitleService) applyWanted(ctx context.Context, file domain.MediaFileID, existing []models.WantedRow, list []domain.WantedLanguage, subs []models.SubtitleRow, priority domain.WantedPriority) error {
 	keep, drop := reconcile(file, existing, list, subs, priority, s.clock.Now())
-	if err := repositories.DeleteWanted(s.db.Conn(ctx), drop); err != nil {
+	if err := s.subtitles.DeleteWanted(ctx, drop); err != nil {
 		return err
 	}
-	if err := repositories.SaveWanted(s.db.Conn(ctx), keep); err != nil {
+	if err := s.subtitles.SaveWanted(ctx, keep...); err != nil {
 		return err
 	}
 	if hasOpenTrack(keep) {
@@ -93,7 +91,7 @@ func (s *SubtitleService) applyWanted(ctx context.Context, file domain.MediaFile
 
 // recordTranscode re-reads the embedded tracks after a transcode, which may have dropped some.
 func (s *SubtitleService) recordTranscode(ctx context.Context, e events.FileTranscoded) error {
-	st, known, err := repositories.LoadState(s.db.Conn(ctx), e.MediaFile)
+	st, known, err := s.subtitles.State(ctx, e.MediaFile)
 	if err != nil || !known {
 		return err
 	}
@@ -117,14 +115,12 @@ func (s *SubtitleService) recordTranscode(ctx context.Context, e events.FileTran
 			subs = append(subs, sub)
 		}
 	}
-	if err := repositories.DeleteSubtitles(s.db.Conn(ctx), stale); err != nil {
+	if err := s.subtitles.DeleteSubtitles(ctx, stale...); err != nil {
 		return err
 	}
 	embedded := embeddedRows(e.MediaFile, file.MediaInfo, s.clock.Now())
-	for _, sub := range embedded {
-		if err := repositories.SaveSubtitle(s.db.Conn(ctx), sub); err != nil {
-			return err
-		}
+	if err := s.subtitles.InsertSubtitles(ctx, embedded...); err != nil {
+		return err
 	}
 	return s.applyWanted(ctx, e.MediaFile, st.Wanted, list, append(subs, embedded...), domain.PriorityImport)
 }
@@ -132,7 +128,7 @@ func (s *SubtitleService) recordTranscode(ctx context.Context, e events.FileTran
 // forgetFile drops a deleted file's rows and books the removal of its sidecars. A file that Library only
 // stopped tracking keeps its sidecars on disk.
 func (s *SubtitleService) forgetFile(ctx context.Context, e events.FileDeleted) error {
-	paths, err := repositories.DeleteFile(s.db.Conn(ctx), e.MediaFile)
+	paths, err := s.subtitles.DeleteFile(ctx, e.MediaFile)
 	if err != nil || len(paths) == 0 || e.Reason == events.DeleteRootFolderRemoved {
 		return err
 	}
@@ -141,10 +137,10 @@ func (s *SubtitleService) forgetFile(ctx context.Context, e events.FileDeleted) 
 
 // followRename points the file's stored sidecars at the paths Library moved them to.
 func (s *SubtitleService) followRename(ctx context.Context, e events.FileRenamed) error {
-	if err := repositories.SetFileEpisodes(s.db.Conn(ctx), e.MediaFile, subtitleEpisodeIDs(e.Episodes)); err != nil {
+	if err := s.subtitles.SetFileEpisodes(ctx, e.MediaFile, subtitleEpisodeIDs(e.Episodes)); err != nil {
 		return err
 	}
-	return repositories.MoveSidecars(s.db.Conn(ctx), e.MediaFile, e.Sidecars)
+	return s.subtitles.MoveSidecars(ctx, e.MediaFile, e.Sidecars)
 }
 
 func subtitleEpisodeIDs(refs []domain.EpisodeRef) []domain.EpisodeID {
@@ -189,7 +185,7 @@ func (s *SubtitleService) issueFiles(ctx context.Context, e events.IssueActionRe
 }
 
 func (s *SubtitleService) rerunFile(ctx context.Context, file domain.MediaFileID) error {
-	st, known, err := repositories.LoadState(s.db.Conn(ctx), file)
+	st, known, err := s.subtitles.State(ctx, file)
 	if err != nil || !known {
 		return err
 	}
@@ -208,12 +204,12 @@ func (s *SubtitleService) rerunFile(ctx context.Context, file domain.MediaFileID
 		dropped = append(dropped, sub.ID)
 		paths = append(paths, sub.Path)
 		if sub.ProviderFileID != nil {
-			if err := repositories.Block(s.db.Conn(ctx), file, *sub.ProviderFileID); err != nil {
+			if err := s.subtitles.Block(ctx, file, *sub.ProviderFileID); err != nil {
 				return err
 			}
 		}
 	}
-	if err := repositories.DeleteSubtitles(s.db.Conn(ctx), dropped); err != nil {
+	if err := s.subtitles.DeleteSubtitles(ctx, dropped...); err != nil {
 		return err
 	}
 	if len(paths) > 0 {
@@ -226,7 +222,7 @@ func (s *SubtitleService) rerunFile(ctx context.Context, file domain.MediaFileID
 
 // recompute brings one batch of files in line with their current wanted languages and books the next batch.
 func (s *SubtitleService) recompute(ctx context.Context, job RecomputeWanted) error {
-	files, err := repositories.FilesAfter(s.db.Conn(ctx), job.Title, job.After, recomputeBatch)
+	files, err := s.subtitles.FilesAfter(ctx, job.Title, job.After, recomputeBatch)
 	if err != nil {
 		return err
 	}
@@ -253,7 +249,7 @@ func (s *SubtitleService) recomputeFile(ctx context.Context, file domain.MediaFi
 	unlock := s.lockFile(file)
 	defer unlock()
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		st, known, err := repositories.LoadState(s.db.Conn(ctx), file)
+		st, known, err := s.subtitles.State(ctx, file)
 		if err != nil || !known {
 			return err
 		}
@@ -266,7 +262,7 @@ func (s *SubtitleService) recomputeFile(ctx context.Context, file domain.MediaFi
 func (s *SubtitleService) removeSidecars(ctx context.Context, job RemoveSidecars) error {
 	for _, path := range job.Paths {
 		err := s.db.Write(ctx, func(ctx context.Context) error {
-			used, err := repositories.PathInUse(s.db.Conn(ctx), path)
+			used, err := s.subtitles.PathInUse(ctx, path)
 			if err != nil || used {
 				return err
 			}

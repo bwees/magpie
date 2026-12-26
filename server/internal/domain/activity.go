@@ -235,8 +235,6 @@ func (p Page) EffectiveLimit() int {
 const (
 	MovieEpisode  = ""
 	EmptyJSONList = "[]"
-	// UnreadCondition selects unread notifications. A notice whose problem cleared is not unread.
-	UnreadCondition = "read_at IS NULL AND resolved_at IS NULL"
 )
 
 type RefKind string

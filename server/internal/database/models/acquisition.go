@@ -6,17 +6,19 @@ import (
 	"time"
 
 	"magpie/internal/domain"
+
+	"github.com/skudra-go/ant"
 )
 
 type FileScoreRow struct {
-	MediaFileID domain.MediaFileID `gorm:"primaryKey"`
+	MediaFileID domain.MediaFileID
 	TitleID     domain.TitleID
 	EpisodeIDs  string
 	Quality     string
 	ReleaseName string
 	Path        string
 	SizeBytes   int64
-	CFScore     int `gorm:"column:cf_score"`
+	CFScore     int
 	ProfileID   domain.ProfileID
 	CutoffMet   bool
 	Transcoded  bool
@@ -24,7 +26,12 @@ type FileScoreRow struct {
 	EvaluatedAt time.Time
 }
 
-func (FileScoreRow) TableName() string { return "acquisition_file_scores" }
+func (FileScoreRow) Configure(b *ant.ModelBuilder[FileScoreRow]) {
+	b.Table("acquisition_file_scores")
+	b.Key(&FileScores.MediaFileID)
+	b.Index(&FileScores.ProfileID).Name("acquisition_file_scores_profile")
+	b.Index(&FileScores.TitleID).Name("acquisition_file_scores_title")
+}
 
 func (row FileScoreRow) Score() (domain.FileScore, error) {
 	var episodes []domain.EpisodeID
@@ -43,7 +50,7 @@ func (row FileScoreRow) Score() (domain.FileScore, error) {
 }
 
 type DownloadRow struct {
-	ID          domain.DownloadID `gorm:"primaryKey"`
+	ID          domain.DownloadID
 	TitleID     domain.TitleID
 	EpisodeIDs  string
 	SearchID    *domain.SearchID
@@ -54,7 +61,7 @@ type DownloadRow struct {
 	InfoHash    string
 	QbitHash    string
 	Quality     string
-	CFScore     int `gorm:"column:cf_score"`
+	CFScore     int
 	SizeBytes   int64
 	State       domain.DownloadState
 	Progress    float64
@@ -67,7 +74,11 @@ type DownloadRow struct {
 	RemovedAt   *time.Time
 }
 
-func (DownloadRow) TableName() string { return "acquisition_downloads" }
+func (DownloadRow) Configure(b *ant.ModelBuilder[DownloadRow]) {
+	b.Table("acquisition_downloads")
+	b.Index(&Downloads.RemovedAt).And(&Downloads.GrabbedAt).Name("acquisition_downloads_active")
+	b.Index(&Downloads.TitleID).And(&Downloads.GrabbedAt).Name("acquisition_downloads_title")
+}
 
 func (row DownloadRow) Download() (domain.TrackedDownload, error) {
 	var episodes []domain.EpisodeID
@@ -91,23 +102,30 @@ func (row DownloadRow) Download() (domain.TrackedDownload, error) {
 }
 
 type DownloadMarkRow struct {
-	DownloadID domain.DownloadID `gorm:"primaryKey"`
+	DownloadID domain.DownloadID
 	Progress   float64
 	At         time.Time
 }
 
-func (DownloadMarkRow) TableName() string { return "acquisition_download_marks" }
+func (DownloadMarkRow) Configure(b *ant.ModelBuilder[DownloadMarkRow]) {
+	b.Table("acquisition_download_marks")
+	b.Key(&DownloadMarks.DownloadID)
+}
 
 type AcquisitionImportSourceRow struct {
-	SourceKey domain.SourceKey `gorm:"primaryKey"`
+	SourceKey domain.SourceKey
 	Kind      domain.ImportSourceKind
 	TargetID  string
 }
 
-func (AcquisitionImportSourceRow) TableName() string { return "acquisition_import_sources" }
+func (AcquisitionImportSourceRow) Configure(b *ant.ModelBuilder[AcquisitionImportSourceRow]) {
+	b.Table("acquisition_import_sources")
+	b.Key(&AcquisitionImportSources.SourceKey)
+	b.Check("acquisition_import_sources_kind_check", "kind IN ('CUSTOM_FORMAT', 'QUALITY_PROFILE', 'BLOCKLIST')")
+}
 
 type PendingRow struct {
-	ID         string `gorm:"primaryKey"`
+	ID         string
 	TitleID    domain.TitleID
 	EpisodeIDs string
 	ReleaseKey string
@@ -119,14 +137,20 @@ type PendingRow struct {
 	AddedAt    time.Time
 }
 
-func (PendingRow) TableName() string { return "acquisition_pending_releases" }
+func (PendingRow) Configure(b *ant.ModelBuilder[PendingRow]) {
+	b.Table("acquisition_pending_releases")
+	b.Index(&PendingReleases.TitleID).And(&PendingReleases.ReleaseKey).Unique().Name("acquisition_pending_releases_key")
+}
 
 type SearchJobRow struct {
-	Key      string `gorm:"primaryKey"`
+	Key      string
 	QueuedAt time.Time
 }
 
-func (SearchJobRow) TableName() string { return "acquisition_search_jobs" }
+func (SearchJobRow) Configure(b *ant.ModelBuilder[SearchJobRow]) {
+	b.Table("acquisition_search_jobs")
+	b.Key(&SearchJobs.Key)
+}
 
 func (row PendingRow) Pending() (domain.PendingRelease, error) {
 	p := domain.PendingRelease{
@@ -143,7 +167,7 @@ func (row PendingRow) Pending() (domain.PendingRelease, error) {
 }
 
 type ProfileRow struct {
-	ID                    domain.ProfileID `gorm:"primaryKey"`
+	ID                    domain.ProfileID
 	Name                  string
 	UpgradeAllowed        bool
 	CutoffItemID          int
@@ -158,71 +182,106 @@ type ProfileRow struct {
 	UpdatedAt             time.Time
 }
 
-func (ProfileRow) TableName() string { return "acquisition_quality_profiles" }
-
-type QualityGroupRow struct {
-	ProfileID  domain.ProfileID `gorm:"primaryKey"`
-	ID         int              `gorm:"primaryKey;autoIncrement:false"`
-	Name       string
-	QualityIDs []int `gorm:"serializer:json"`
+func (ProfileRow) Configure(b *ant.ModelBuilder[ProfileRow]) {
+	b.Table("acquisition_quality_profiles")
+	b.NoTimestamps()
+	b.Column(&Profiles.Name).Collation("NOCASE")
+	b.Column(&Profiles.Name).Unique()
 }
 
-func (QualityGroupRow) TableName() string { return "acquisition_quality_groups" }
+type QualityGroupRow struct {
+	ProfileID  domain.ProfileID
+	ID         int
+	Name       string
+	QualityIDs ant.JSON[[]int]
+}
+
+func (QualityGroupRow) Configure(b *ant.ModelBuilder[QualityGroupRow]) {
+	b.Table("acquisition_quality_groups")
+	b.CompositeKey(ant.F(&QualityGroups.ProfileID), ant.F(&QualityGroups.ID))
+	b.ForeignKey(ant.F(&QualityGroups.ProfileID)).References(ant.F(&Profiles.ID)).OnDelete(ant.Cascade).NoIndex()
+	b.Check("acquisition_quality_groups_id_check", "id >= 1000")
+}
 
 type ProfileItemRow struct {
-	ProfileID         domain.ProfileID `gorm:"primaryKey"`
-	Position          int              `gorm:"primaryKey;autoIncrement:false"`
+	ProfileID         domain.ProfileID
+	Position          int
 	QualityID         *int
 	GroupID           *int
 	Allowed           bool
-	MinMBPerMin       float64 `gorm:"column:min_mb_per_min"`
-	PreferredMBPerMin float64 `gorm:"column:preferred_mb_per_min"`
-	MaxMBPerMin       float64 `gorm:"column:max_mb_per_min"`
+	MinMBPerMin       float64
+	PreferredMBPerMin float64
+	MaxMBPerMin       float64
 }
 
-func (ProfileItemRow) TableName() string { return "acquisition_quality_profile_items" }
+func (ProfileItemRow) Configure(b *ant.ModelBuilder[ProfileItemRow]) {
+	b.Table("acquisition_quality_profile_items")
+	b.CompositeKey(ant.F(&ProfileItems.ProfileID), ant.F(&ProfileItems.Position))
+	b.ForeignKey(ant.F(&ProfileItems.ProfileID), ant.F(&ProfileItems.GroupID)).References(ant.F(&QualityGroups.ProfileID), ant.F(&QualityGroups.ID)).OnDelete(ant.Cascade).NoIndex()
+	b.ForeignKey(ant.F(&ProfileItems.QualityID)).References(ant.F(&Qualities.ID)).NoIndex()
+	b.ForeignKey(ant.F(&ProfileItems.ProfileID)).References(ant.F(&Profiles.ID)).OnDelete(ant.Cascade).NoIndex()
+	b.Check("acquisition_quality_profile_items_values_check", "(quality_id IS NULL) <> (group_id IS NULL)")
+	b.Check("acquisition_quality_profile_items_values_check2", "min_mb_per_min >= 0 AND min_mb_per_min <= preferred_mb_per_min AND preferred_mb_per_min <= max_mb_per_min")
+}
 
 type CustomFormatRow struct {
-	ID                  domain.CustomFormatID `gorm:"primaryKey"`
+	ID                  domain.CustomFormatID
 	Name                string
 	TrashID             *string
-	TrashScores         map[string]int `gorm:"serializer:json"`
+	TrashScores         ant.JSON[map[string]int]
 	IncludeWhenRenaming bool
-	Specs               []domain.FormatSpec `gorm:"serializer:json"`
+	Specs               ant.JSON[[]domain.FormatSpec]
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
 }
 
-func (CustomFormatRow) TableName() string { return "acquisition_custom_formats" }
+func (CustomFormatRow) Configure(b *ant.ModelBuilder[CustomFormatRow]) {
+	b.Table("acquisition_custom_formats")
+	b.NoTimestamps()
+	b.Column(&CustomFormats.Name).Collation("NOCASE")
+	b.Column(&CustomFormats.Name).Unique()
+	b.Column(&CustomFormats.TrashID).Unique()
+}
 
 type FormatScoreRow struct {
-	ProfileID    domain.ProfileID      `gorm:"primaryKey"`
-	FormatID     domain.CustomFormatID `gorm:"primaryKey"`
+	ProfileID    domain.ProfileID
+	FormatID     domain.CustomFormatID
 	Score        int
 	UserOverride bool
 }
 
-func (FormatScoreRow) TableName() string { return "acquisition_profile_format_scores" }
+func (FormatScoreRow) Configure(b *ant.ModelBuilder[FormatScoreRow]) {
+	b.Table("acquisition_profile_format_scores")
+	b.CompositeKey(ant.F(&FormatScores.ProfileID), ant.F(&FormatScores.FormatID))
+	b.ForeignKey(ant.F(&FormatScores.FormatID)).References(ant.F(&CustomFormats.ID)).OnDelete(ant.Cascade).NoIndex()
+	b.ForeignKey(ant.F(&FormatScores.ProfileID)).References(ant.F(&Profiles.ID)).OnDelete(ant.Cascade).NoIndex()
+}
 
 type TrashProfileRow struct {
-	TrashID  string `gorm:"primaryKey"`
+	TrashID  string
 	App      domain.TrashApp
 	Name     string
-	Profile  domain.TrashQualityProfile `gorm:"serializer:json"`
+	Profile  ant.JSON[domain.TrashQualityProfile]
 	SyncedAt time.Time
 }
 
-func (TrashProfileRow) TableName() string { return "acquisition_trash_profiles" }
+func (TrashProfileRow) Configure(b *ant.ModelBuilder[TrashProfileRow]) {
+	b.Table("acquisition_trash_profiles")
+	b.Key(&TrashProfiles.TrashID)
+}
 
 type IssueRegrabRow struct {
-	IssueID   domain.IssueID `gorm:"primaryKey"`
+	IssueID   domain.IssueID
 	HandledAt time.Time
 }
 
-func (IssueRegrabRow) TableName() string { return "acquisition_issue_regrabs" }
+func (IssueRegrabRow) Configure(b *ant.ModelBuilder[IssueRegrabRow]) {
+	b.Table("acquisition_issue_regrabs")
+	b.Key(&IssueRegrabs.IssueID)
+}
 
 type IndexerRow struct {
-	ProwlarrID          int `gorm:"primaryKey;autoIncrement:false"`
+	ProwlarrID          int
 	Name                string
 	Privacy             domain.IndexerPrivacy
 	Caps                string
@@ -230,7 +289,7 @@ type IndexerRow struct {
 	LastError           string
 	FailingSince        *time.Time
 	AverageResponseMs   int64
-	LastOKAt            *time.Time `gorm:"column:last_ok_at"`
+	LastOKAt            *time.Time
 	SyncedAt            time.Time
 	Priority            int
 	MinSeeders          int
@@ -239,7 +298,10 @@ type IndexerRow struct {
 	SeedDays            *int
 }
 
-func (IndexerRow) TableName() string { return "acquisition_indexers" }
+func (IndexerRow) Configure(b *ant.ModelBuilder[IndexerRow]) {
+	b.Table("acquisition_indexers")
+	b.Key(&Indexers.ProwlarrID).NotGenerated()
+}
 
 func (row IndexerRow) Indexer() (domain.Indexer, error) {
 	var caps domain.TorznabCaps
@@ -268,7 +330,7 @@ func (row IndexerRow) Indexer() (domain.Indexer, error) {
 }
 
 type SearchRow struct {
-	ID          domain.SearchID `gorm:"primaryKey"`
+	ID          domain.SearchID
 	TitleID     domain.TitleID
 	EpisodeIDs  string
 	Trigger     domain.SearchTrigger
@@ -278,10 +340,13 @@ type SearchRow struct {
 	Total       int
 }
 
-func (SearchRow) TableName() string { return "acquisition_searches" }
+func (SearchRow) Configure(b *ant.ModelBuilder[SearchRow]) {
+	b.Table("acquisition_searches")
+	b.Index(&Searches.TitleID).And(&Searches.StartedAt).Name("acquisition_searches_title")
+}
 
 type BlocklistRow struct {
-	ID          string `gorm:"primaryKey"`
+	ID          string
 	TitleID     domain.TitleID
 	InfoHash    string
 	ReleaseName string
@@ -291,11 +356,29 @@ type BlocklistRow struct {
 	ExpiresAt   *time.Time
 }
 
-func (BlocklistRow) TableName() string { return "acquisition_blocklist" }
+func (BlocklistRow) Configure(b *ant.ModelBuilder[BlocklistRow]) {
+	b.Table("acquisition_blocklist")
+	b.Index(&BlocklistEntries.TitleID).And(&BlocklistEntries.At).Name("acquisition_blocklist_title")
+}
 
 func (row BlocklistRow) Entry() domain.BlocklistEntry {
 	return domain.BlocklistEntry{
 		ID: row.ID, Title: row.TitleID, InfoHash: row.InfoHash, ReleaseName: row.ReleaseName,
 		Indexer: row.Indexer, Reason: row.Reason, At: row.At, ExpiresAt: row.ExpiresAt,
 	}
+}
+
+// QualityRow is one of the qualities that a profile can allow. The first migration stores all of them.
+type QualityRow struct {
+	ID         int
+	Name       string
+	Source     string
+	Resolution int
+	Modifier   string
+}
+
+func (QualityRow) Configure(b *ant.ModelBuilder[QualityRow]) {
+	b.Table("acquisition_qualities")
+	b.Key(&Qualities.ID).NotGenerated()
+	b.Column(&Qualities.Name).Unique()
 }

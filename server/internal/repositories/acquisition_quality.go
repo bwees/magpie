@@ -15,16 +15,8 @@ import (
 	"magpie/internal/utils/parse"
 
 	"github.com/bwees/gusset/apperr"
-	"gorm.io/gorm"
+	"github.com/skudra-go/ant"
 )
-
-// scoredFormat is a format score joined with its format's name.
-type scoredFormat struct {
-	FormatID     domain.CustomFormatID
-	Name         string
-	Score        int
-	UserOverride bool
-}
 
 // QualityRepository stores qualities, profiles, custom formats and the TRaSH guide profiles.
 type QualityRepository struct {
@@ -37,12 +29,37 @@ func NewQualityRepository(d *database.DB, store *settings.Store) *QualityReposit
 }
 
 func (r *QualityRepository) Profile(ctx context.Context, id domain.ProfileID) (domain.Profile, error) {
-	return LoadProfile(r.db.Conn(ctx), id)
+	tables := database.Tables(ctx, r.db)
+	row, err := one(tables.Profiles.Find(ctx, id))
+	if errors.Is(err, apperr.ErrNotFound) {
+		return domain.Profile{}, domain.ErrProfileNotFound
+	}
+	if err != nil {
+		return domain.Profile{}, err
+	}
+	items, err := tables.ProfileItems.Where(ant.Eq(&models.ProfileItems.ProfileID, id)).OrderBy(&models.ProfileItems.Position).All(ctx)
+	if err != nil {
+		return domain.Profile{}, err
+	}
+	groups, err := tables.QualityGroups.Where(ant.Eq(&models.QualityGroups.ProfileID, id)).All(ctx)
+	if err != nil {
+		return domain.Profile{}, err
+	}
+	scores, err := tables.FormatScores.JoinOn[models.CustomFormatRow](ant.EqCol(&models.CustomFormats.ID, &models.FormatScores.FormatID)).
+		Where(ant.Eq(&models.FormatScores.ProfileID, id)).
+		Order(ant.Col(&models.CustomFormats.Name).Asc(), ant.Col(&models.CustomFormats.ID).Asc()).
+		Select(func(s *models.FormatScoreRow, f *models.CustomFormatRow) domain.FormatScore {
+			return domain.FormatScore{Format: s.FormatID, Name: f.Name, Score: s.Score, UserOverride: s.UserOverride}
+		}).All(ctx)
+	if err != nil {
+		return domain.Profile{}, err
+	}
+	return profileFromRows(row, items, groups, scores)
 }
 
 func (r *QualityRepository) Profiles(ctx context.Context) ([]domain.ProfileSummary, error) {
-	var rows []models.ProfileRow
-	if err := r.db.Conn(ctx).Order("name COLLATE NOCASE, id").Find(&rows).Error; err != nil {
+	rows, err := database.Tables(ctx, r.db).Profiles.OrderBy(&models.Profiles.Name).ThenBy(&models.Profiles.ID).All(ctx)
+	if err != nil {
 		return nil, err
 	}
 	summaries := make([]domain.ProfileSummary, 0, len(rows))
@@ -64,37 +81,11 @@ func (r *QualityRepository) DefaultProfile(ctx context.Context) (domain.ProfileI
 
 // ScoringProfile loads a profile with every custom format compiled, ready for Evaluate.
 func (r *QualityRepository) ScoringProfile(ctx context.Context, id domain.ProfileID) (decision.ScoringProfile, error) {
-	return loadScoringProfile(r.db.Conn(ctx), id)
-}
-
-// TitleProfile is the profile a title is searched and scored under: the default profile for a title without
-// one, or whose profile is gone.
-func (r *QualityRepository) TitleProfile(ctx context.Context, title domain.Title) (decision.ScoringProfile, error) {
-	conn := r.db.Conn(ctx)
-	if title.Profile != "" {
-		profile, err := loadScoringProfile(conn, title.Profile)
-		if !errors.Is(err, apperr.ErrNotFound) {
-			return profile, err
-		}
-		slog.WarnContext(ctx, "the title's quality profile is gone; using the default profile", "title", title.ID, "profile", title.Profile)
-	}
-	fallback, err := DefaultProfileKey.Get(ctx, r.store)
+	p, err := r.Profile(ctx, id)
 	if err != nil {
 		return decision.ScoringProfile{}, err
 	}
-	profile, err := loadScoringProfile(conn, fallback)
-	if errors.Is(err, apperr.ErrNotFound) {
-		return decision.ScoringProfile{}, domain.ErrProfileNotFound.With("The title's quality profile is gone and so is the default profile; pick a default profile in Settings → Quality")
-	}
-	return profile, err
-}
-
-func loadScoringProfile(conn *gorm.DB, id domain.ProfileID) (decision.ScoringProfile, error) {
-	p, err := LoadProfile(conn, id)
-	if err != nil {
-		return decision.ScoringProfile{}, err
-	}
-	formats, err := LoadFormats(conn)
+	formats, err := r.Formats(ctx)
 	if err != nil {
 		return decision.ScoringProfile{}, err
 	}
@@ -109,76 +100,71 @@ func loadScoringProfile(conn *gorm.DB, id domain.ProfileID) (decision.ScoringPro
 	return decision.NewScoringProfile(p, compiled), nil
 }
 
+// TitleProfile is the profile a title is searched and scored under: the default profile for a title without
+// one, or whose profile is gone.
+func (r *QualityRepository) TitleProfile(ctx context.Context, title domain.Title) (decision.ScoringProfile, error) {
+	if title.Profile != "" {
+		profile, err := r.ScoringProfile(ctx, title.Profile)
+		if !errors.Is(err, apperr.ErrNotFound) {
+			return profile, err
+		}
+		slog.WarnContext(ctx, "the title's quality profile is gone; using the default profile", "title", title.ID, "profile", title.Profile)
+	}
+	fallback, err := DefaultProfileKey.Get(ctx, r.store)
+	if err != nil {
+		return decision.ScoringProfile{}, err
+	}
+	profile, err := r.ScoringProfile(ctx, fallback)
+	if errors.Is(err, apperr.ErrNotFound) {
+		return decision.ScoringProfile{}, domain.ErrProfileNotFound.With("The title's quality profile is gone and so is the default profile; pick a default profile in Settings → Quality")
+	}
+	return profile, err
+}
+
 // Formats lists every custom format ordered by name.
 func (r *QualityRepository) Formats(ctx context.Context) ([]decision.CustomFormat, error) {
-	return LoadFormats(r.db.Conn(ctx))
+	rows, err := database.Tables(ctx, r.db).CustomFormats.OrderBy(&models.CustomFormats.Name).ThenBy(&models.CustomFormats.ID).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	formats := make([]decision.CustomFormat, 0, len(rows))
+	for _, row := range rows {
+		formats = append(formats, formatFromRow(*row))
+	}
+	return formats, nil
 }
 
 func (r *QualityRepository) Format(ctx context.Context, id domain.CustomFormatID) (decision.CustomFormat, error) {
-	return loadFormat(r.db.Conn(ctx), id)
-}
-
-// TrashProfiles lists the guide profiles of the last TRaSH sync, by app then name.
-func (r *QualityRepository) TrashProfiles(ctx context.Context) ([]TrashGuideProfile, error) {
-	return loadTrashProfiles(r.db.Conn(ctx))
-}
-
-func ProfileIDs(conn *gorm.DB) ([]domain.ProfileID, error) {
-	var ids []domain.ProfileID
-	return ids, conn.Model(&models.ProfileRow{}).Order("id").Pluck("id", &ids).Error
-}
-
-func ProfileExists(conn *gorm.DB, id domain.ProfileID) (bool, error) {
-	var found int64
-	err := conn.Model(&models.ProfileRow{}).Where("id = ?", id).Count(&found).Error
-	return found > 0, err
-}
-
-func ProfileNameTaken(conn *gorm.DB, name string, except domain.ProfileID) (bool, error) {
-	var found int64
-	err := conn.Model(&models.ProfileRow{}).Where("name = ? AND id <> ?", name, except).Count(&found).Error
-	return found > 0, err
-}
-
-func FormatNameTaken(conn *gorm.DB, name string, except domain.CustomFormatID) (bool, error) {
-	var found int64
-	err := conn.Model(&models.CustomFormatRow{}).Where("name = ? AND id <> ?", name, except).Count(&found).Error
-	return found > 0, err
-}
-
-func LoadProfile(conn *gorm.DB, id domain.ProfileID) (domain.Profile, error) {
-	var rows []models.ProfileRow
-	if err := conn.Where("id = ?", id).Limit(1).Find(&rows).Error; err != nil {
-		return domain.Profile{}, err
+	row, err := one(database.Tables(ctx, r.db).CustomFormats.Find(ctx, id))
+	if errors.Is(err, apperr.ErrNotFound) {
+		return decision.CustomFormat{}, decision.ErrFormatNotFound
 	}
-	if len(rows) == 0 {
-		return domain.Profile{}, domain.ErrProfileNotFound
-	}
-	row := rows[0]
-
-	var items []models.ProfileItemRow
-	if err := conn.Where("profile_id = ?", id).Order("position").Find(&items).Error; err != nil {
-		return domain.Profile{}, err
-	}
-	var groups []models.QualityGroupRow
-	if err := conn.Where("profile_id = ?", id).Find(&groups).Error; err != nil {
-		return domain.Profile{}, err
-	}
-	var scores []scoredFormat
-	err := conn.Table("acquisition_profile_format_scores AS s").
-		Select("s.format_id, f.name, s.score, s.user_override").
-		Joins("JOIN acquisition_custom_formats AS f ON f.id = s.format_id").
-		Where("s.profile_id = ?", id).
-		Order("f.name COLLATE NOCASE, f.id").
-		Find(&scores).Error
-	if err != nil {
-		return domain.Profile{}, err
-	}
-	return profileFromRows(row, items, groups, scores)
+	return formatFromRow(row), err
 }
 
-func profileFromRows(row models.ProfileRow, items []models.ProfileItemRow, groups []models.QualityGroupRow, scores []scoredFormat) (domain.Profile, error) {
-	groupsByID := make(map[int]models.QualityGroupRow, len(groups))
+func (r *QualityRepository) ProfileIDs(ctx context.Context) ([]domain.ProfileID, error) {
+	return ant.Pluck(ctx, database.Tables(ctx, r.db).Profiles.OrderBy(&models.Profiles.ID), &models.Profiles.ID)
+}
+
+func (r *QualityRepository) ProfileExists(ctx context.Context, id domain.ProfileID) (bool, error) {
+	return database.Tables(ctx, r.db).Profiles.Where(ant.Eq(&models.Profiles.ID, id)).Exists(ctx)
+}
+
+// ProfileNamed returns the profile with the name, or "" when there is none. It ignores case, as the name column does.
+func (r *QualityRepository) ProfileNamed(ctx context.Context, name string) (domain.ProfileID, error) {
+	row, err := one(database.Tables(ctx, r.db).Profiles.Where(ant.Eq(&models.Profiles.Name, name)).First(ctx))
+	if errors.Is(err, apperr.ErrNotFound) {
+		return "", nil
+	}
+	return row.ID, err
+}
+
+func (r *QualityRepository) FormatNameTaken(ctx context.Context, name string, except domain.CustomFormatID) (bool, error) {
+	return database.Tables(ctx, r.db).CustomFormats.Where(ant.Eq(&models.CustomFormats.Name, name), ant.Ne(&models.CustomFormats.ID, except)).Exists(ctx)
+}
+
+func profileFromRows(row models.ProfileRow, items []*models.ProfileItemRow, groups []*models.QualityGroupRow, scores []domain.FormatScore) (domain.Profile, error) {
+	groupsByID := make(map[int]*models.QualityGroupRow, len(groups))
 	for _, g := range groups {
 		groupsByID[g.ID] = g
 	}
@@ -193,7 +179,7 @@ func profileFromRows(row models.ProfileRow, items []models.ProfileItemRow, group
 		CutoffFormatScore:     row.CutoffFormatScore,
 		MinUpgradeFormatScore: row.MinUpgradeFormatScore,
 		PropersMode:           row.PropersMode,
-		FormatScores:          make([]domain.FormatScore, 0, len(scores)),
+		FormatScores:          scores,
 		TrashProfileID:        deref(row.TrashProfileID),
 		TrashScoreSet:         deref(row.TrashScoreSet),
 	}
@@ -209,7 +195,7 @@ func profileFromRows(row models.ProfileRow, items []models.ProfileItemRow, group
 				return domain.Profile{}, fmt.Errorf("profile %s: item %d names missing group %d", row.ID, item.Position, *item.GroupID)
 			}
 			profileItem.Group = &domain.QualityGroup{ID: g.ID, Name: g.Name}
-			ids = g.QualityIDs
+			ids = g.QualityIDs.V
 			if g.ID == row.CutoffItemID {
 				p.Cutoff = index
 			}
@@ -228,9 +214,6 @@ func profileFromRows(row models.ProfileRow, items []models.ProfileItemRow, group
 		}
 		p.Items = append(p.Items, profileItem)
 	}
-	for _, s := range scores {
-		p.FormatScores = append(p.FormatScores, domain.FormatScore{Format: s.FormatID, Name: s.Name, Score: s.Score, UserOverride: s.UserOverride})
-	}
 	return p, nil
 }
 
@@ -244,17 +227,15 @@ func catalogueQuality(id int) (domain.Quality, error) {
 
 // SaveProfile inserts or replaces a profile with its items, groups and format scores.
 // Group IDs are numbered from 1000 in item order.
-func SaveProfile(tx *gorm.DB, p domain.Profile, now time.Time) error {
+func (r *QualityRepository) SaveProfile(ctx context.Context, p domain.Profile, now time.Time) error {
+	tables := database.Tables(ctx, r.db)
 	createdAt := now
-	var existing []models.ProfileRow
-	if err := tx.Where("id = ?", p.ID).Limit(1).Find(&existing).Error; err != nil {
+	replaced, err := tables.Profiles.Where(ant.Eq(&models.Profiles.ID, p.ID)).DeleteReturning(ctx)
+	if err != nil {
 		return err
 	}
-	if len(existing) > 0 {
-		createdAt = existing[0].CreatedAt
-	}
-	if err := tx.Where("id = ?", p.ID).Delete(&models.ProfileRow{}).Error; err != nil {
-		return err
+	if len(replaced) > 0 {
+		createdAt = replaced[0].CreatedAt
 	}
 	row := models.ProfileRow{
 		ID:                    p.ID,
@@ -271,11 +252,11 @@ func SaveProfile(tx *gorm.DB, p domain.Profile, now time.Time) error {
 		UpdatedAt:             now,
 	}
 
-	var groups []models.QualityGroupRow
-	items := make([]models.ProfileItemRow, 0, len(p.Items))
+	var groups []*models.QualityGroupRow
+	items := make([]*models.ProfileItemRow, 0, len(p.Items))
 	nextGroupID := domain.FirstGroupID
 	for position, item := range p.Items {
-		itemRow := models.ProfileItemRow{
+		itemRow := &models.ProfileItemRow{
 			ProfileID:         p.ID,
 			Position:          position,
 			Allowed:           item.Allowed,
@@ -291,7 +272,7 @@ func SaveProfile(tx *gorm.DB, p domain.Profile, now time.Time) error {
 			}
 			groupID := nextGroupID
 			nextGroupID++
-			groups = append(groups, models.QualityGroupRow{ProfileID: p.ID, ID: groupID, Name: item.Group.Name, QualityIDs: ids})
+			groups = append(groups, &models.QualityGroupRow{ProfileID: p.ID, ID: groupID, Name: item.Group.Name, QualityIDs: ant.JSON[[]int]{V: ids}})
 			itemRow.GroupID = &groupID
 			itemID = groupID
 		} else {
@@ -305,66 +286,41 @@ func SaveProfile(tx *gorm.DB, p domain.Profile, now time.Time) error {
 		items = append(items, itemRow)
 	}
 
-	if err := tx.Create(&row).Error; err != nil {
+	if err := tables.Profiles.Insert(ctx, &row); err != nil {
 		return err
 	}
-	if len(groups) > 0 {
-		if err := tx.Create(&groups).Error; err != nil {
-			return err
-		}
+	if _, err := tables.QualityGroups.InsertMany(ctx, groups); err != nil {
+		return err
 	}
-	if len(items) > 0 {
-		if err := tx.Create(&items).Error; err != nil {
-			return err
-		}
+	if _, err := tables.ProfileItems.InsertMany(ctx, items); err != nil {
+		return err
 	}
-	scores := make([]models.FormatScoreRow, 0, len(p.FormatScores))
+	scores := make([]*models.FormatScoreRow, 0, len(p.FormatScores))
 	for _, s := range p.FormatScores {
-		scores = append(scores, models.FormatScoreRow{ProfileID: p.ID, FormatID: s.Format, Score: s.Score, UserOverride: s.UserOverride})
+		scores = append(scores, &models.FormatScoreRow{ProfileID: p.ID, FormatID: s.Format, Score: s.Score, UserOverride: s.UserOverride})
 	}
-	if len(scores) > 0 {
-		return tx.Create(&scores).Error
-	}
-	return nil
+	return only(tables.FormatScores.InsertMany(ctx, scores))
 }
 
-func DeleteProfile(tx *gorm.DB, id domain.ProfileID) error {
-	result := tx.Where("id = ?", id).Delete(&models.ProfileRow{})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
+func (r *QualityRepository) DeleteProfile(ctx context.Context, id domain.ProfileID) error {
+	deleted, err := database.Tables(ctx, r.db).Profiles.Where(ant.Eq(&models.Profiles.ID, id)).Delete(ctx)
+	if err == nil && deleted == 0 {
 		return domain.ErrProfileNotFound
 	}
-	return nil
+	return err
 }
 
-// UpsertFormatScore sets one profile's score for one format.
-func UpsertFormatScore(tx *gorm.DB, s models.FormatScoreRow) error {
-	return tx.Save(&s).Error
-}
-
-func LoadFormats(conn *gorm.DB) ([]decision.CustomFormat, error) {
-	var rows []models.CustomFormatRow
-	if err := conn.Order("name COLLATE NOCASE, id").Find(&rows).Error; err != nil {
-		return nil, err
+// ScoreInEveryProfile gives a format that no profile scores yet the same score in every profile.
+func (r *QualityRepository) ScoreInEveryProfile(ctx context.Context, format domain.CustomFormatID, score int) error {
+	profiles, err := r.ProfileIDs(ctx)
+	if err != nil {
+		return err
 	}
-	formats := make([]decision.CustomFormat, 0, len(rows))
-	for _, row := range rows {
-		formats = append(formats, formatFromRow(row))
+	scores := make([]*models.FormatScoreRow, 0, len(profiles))
+	for _, id := range profiles {
+		scores = append(scores, &models.FormatScoreRow{ProfileID: id, FormatID: format, Score: score})
 	}
-	return formats, nil
-}
-
-func loadFormat(conn *gorm.DB, id domain.CustomFormatID) (decision.CustomFormat, error) {
-	var rows []models.CustomFormatRow
-	if err := conn.Where("id = ?", id).Limit(1).Find(&rows).Error; err != nil {
-		return decision.CustomFormat{}, err
-	}
-	if len(rows) == 0 {
-		return decision.CustomFormat{}, decision.ErrFormatNotFound
-	}
-	return formatFromRow(rows[0]), nil
+	return only(database.Tables(ctx, r.db).FormatScores.InsertMany(ctx, scores))
 }
 
 func formatFromRow(row models.CustomFormatRow) decision.CustomFormat {
@@ -372,14 +328,14 @@ func formatFromRow(row models.CustomFormatRow) decision.CustomFormat {
 		ID:                  row.ID,
 		Name:                row.Name,
 		TrashID:             deref(row.TrashID),
-		TrashScores:         row.TrashScores,
+		TrashScores:         row.TrashScores.V,
 		IncludeWhenRenaming: row.IncludeWhenRenaming,
-		Specs:               row.Specs,
+		Specs:               row.Specs.V,
 	}
 }
 
 // SaveFormat inserts or updates a format, keeping its creation time.
-func SaveFormat(tx *gorm.DB, f decision.CustomFormat, now time.Time) error {
+func (r *QualityRepository) SaveFormat(ctx context.Context, f decision.CustomFormat, now time.Time) error {
 	trashScores := f.TrashScores
 	if trashScores == nil {
 		trashScores = map[string]int{}
@@ -392,30 +348,24 @@ func SaveFormat(tx *gorm.DB, f decision.CustomFormat, now time.Time) error {
 		ID:                  f.ID,
 		Name:                f.Name,
 		TrashID:             nonZero(f.TrashID),
-		TrashScores:         trashScores,
+		TrashScores:         ant.JSON[map[string]int]{V: trashScores},
 		IncludeWhenRenaming: f.IncludeWhenRenaming,
-		Specs:               specs,
+		Specs:               ant.JSON[[]domain.FormatSpec]{V: specs},
 		CreatedAt:           now,
 		UpdatedAt:           now,
 	}
-	result := tx.Model(&models.CustomFormatRow{}).Where("id = ?", f.ID).
-		Select("name", "trash_id", "trash_scores", "include_when_renaming", "specs", "updated_at").
-		Updates(&row)
-	if result.Error != nil || result.RowsAffected > 0 {
-		return result.Error
-	}
-	return tx.Create(&row).Error
+	return only(database.Tables(ctx, r.db).CustomFormats.Upsert(ctx, &row, ant.OnConflict(&models.CustomFormats.ID).DoUpdate(
+		ant.F(&models.CustomFormats.Name), ant.F(&models.CustomFormats.TrashID), ant.F(&models.CustomFormats.TrashScores),
+		ant.F(&models.CustomFormats.IncludeWhenRenaming), ant.F(&models.CustomFormats.Specs), ant.F(&models.CustomFormats.UpdatedAt),
+	)))
 }
 
-func DeleteFormat(tx *gorm.DB, id domain.CustomFormatID) error {
-	result := tx.Where("id = ?", id).Delete(&models.CustomFormatRow{})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
+func (r *QualityRepository) DeleteFormat(ctx context.Context, id domain.CustomFormatID) error {
+	deleted, err := database.Tables(ctx, r.db).CustomFormats.Where(ant.Eq(&models.CustomFormats.ID, id)).Delete(ctx)
+	if err == nil && deleted == 0 {
 		return decision.ErrFormatNotFound
 	}
-	return nil
+	return err
 }
 
 // TrashGuideProfile is a TRaSH guide profile as of the last sync.
@@ -425,35 +375,34 @@ type TrashGuideProfile struct {
 	SyncedAt time.Time
 }
 
-func loadTrashProfiles(conn *gorm.DB) ([]TrashGuideProfile, error) {
-	var rows []models.TrashProfileRow
-	if err := conn.Order("app, name COLLATE NOCASE").Find(&rows).Error; err != nil {
+// TrashProfiles lists the guide profiles of the last TRaSH sync, by app then name.
+func (r *QualityRepository) TrashProfiles(ctx context.Context) ([]TrashGuideProfile, error) {
+	rows, err := database.Tables(ctx, r.db).TrashProfiles.Order(ant.Col(&models.TrashProfiles.App).Asc(), ant.Collate(&models.TrashProfiles.Name, ignoreCase).Asc()).All(ctx)
+	if err != nil {
 		return nil, err
 	}
 	profiles := make([]TrashGuideProfile, 0, len(rows))
 	for _, row := range rows {
-		profiles = append(profiles, TrashGuideProfile{App: row.App, Profile: row.Profile, SyncedAt: row.SyncedAt})
+		profiles = append(profiles, TrashGuideProfile{App: row.App, Profile: row.Profile.V, SyncedAt: row.SyncedAt})
 	}
 	return profiles, nil
 }
 
-func ReplaceTrashProfiles(tx *gorm.DB, profiles []TrashGuideProfile) error {
-	if err := tx.Where("1 = 1").Delete(&models.TrashProfileRow{}).Error; err != nil {
+func (r *QualityRepository) ReplaceTrashProfiles(ctx context.Context, profiles []TrashGuideProfile) error {
+	table := &database.Tables(ctx, r.db).TrashProfiles
+	if _, err := table.AllRows().Delete(ctx); err != nil {
 		return err
 	}
-	rows := make([]models.TrashProfileRow, 0, len(profiles))
+	rows := make([]*models.TrashProfileRow, 0, len(profiles))
 	seen := map[string]bool{}
 	for _, p := range profiles {
 		if seen[p.Profile.TrashID] {
 			continue
 		}
 		seen[p.Profile.TrashID] = true
-		rows = append(rows, models.TrashProfileRow{TrashID: p.Profile.TrashID, App: p.App, Name: p.Profile.Name, Profile: p.Profile, SyncedAt: p.SyncedAt})
+		rows = append(rows, &models.TrashProfileRow{TrashID: p.Profile.TrashID, App: p.App, Name: p.Profile.Name, Profile: ant.JSON[domain.TrashQualityProfile]{V: p.Profile}, SyncedAt: p.SyncedAt})
 	}
-	if len(rows) == 0 {
-		return nil
-	}
-	return tx.Create(&rows).Error
+	return only(table.InsertMany(ctx, rows))
 }
 
 func deref[T any](p *T) T {

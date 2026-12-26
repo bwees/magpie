@@ -11,7 +11,6 @@ import (
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/events"
-	"magpie/internal/repositories"
 
 	"github.com/bwees/gusset/apperr"
 )
@@ -57,7 +56,7 @@ type QuotaView struct {
 }
 
 func (s *SubtitleService) Quota(ctx context.Context) (QuotaView, error) {
-	sess, err := repositories.Session(s.db.Conn(ctx))
+	sess, err := s.subtitles.Session(ctx)
 	if err != nil {
 		return QuotaView{}, err
 	}
@@ -94,7 +93,7 @@ func (s *SubtitleService) FileTitle(ctx context.Context, file domain.MediaFileID
 
 // SubtitleTitle returns the title of the media file a subtitle belongs to.
 func (s *SubtitleService) SubtitleTitle(ctx context.Context, id domain.SubtitleID) (domain.TitleID, error) {
-	sub, err := repositories.Subtitle(s.db.Conn(ctx), id)
+	sub, err := s.subtitles.Subtitle(ctx, id)
 	if err != nil {
 		return "", err
 	}
@@ -111,14 +110,13 @@ func subtitleNonNil[T any](list []T) []T {
 // settle records whether a file still has work in progress and then publishes the events, with CoverageSettled
 // after them when the last in-progress track finished. A handler of an event thus sees all rows.
 func (s *SubtitleService) settle(ctx context.Context, file domain.MediaFileID, messages ...domain.Message) error {
-	st, known, err := repositories.LoadState(s.db.Conn(ctx), file)
+	st, known, err := s.subtitles.State(ctx, file)
 	if err != nil {
 		return err
 	}
 	inProgress := slices.ContainsFunc(st.Wanted, func(row models.WantedRow) bool { return row.Status.InProgress() })
 	if known && st.File.Settled == inProgress {
-		st.File.Settled = !inProgress
-		if err := repositories.SaveFile(s.db.Conn(ctx), st.File); err != nil {
+		if err := s.subtitles.SetSettled(ctx, file, !inProgress); err != nil {
 			return err
 		}
 		if !inProgress {

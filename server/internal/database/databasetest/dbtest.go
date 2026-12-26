@@ -11,7 +11,7 @@ import (
 // Open migrates a fresh database and closes it after the test.
 func Open(t testing.TB) *database.DB {
 	t.Helper()
-	d, err := database.Open(context.Background(), t.TempDir(), database.Migrations()...)
+	d, err := database.Open(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatalf("open test database: %v", err)
 	}

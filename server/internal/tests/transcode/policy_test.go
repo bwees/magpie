@@ -8,10 +8,13 @@ import (
 	"time"
 
 	"magpie/internal/agentproto"
+	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/events"
 	"magpie/internal/repositories"
 	"magpie/internal/services"
+
+	"github.com/skudra-go/ant"
 )
 
 const (
@@ -255,13 +258,7 @@ func TestATranscodedFileIsANoOpUnderTheSamePolicy(t *testing.T) {
 	file := f.addFile(h264Movie(0))
 	f.cutoff(file, domain.OriginDownload)
 	job := f.onlyJob(file)
-	err := f.db.Write(context.Background(), func(ctx context.Context) error {
-		_, err := repositories.MoveJob(f.db.Conn(ctx), job.ID, []domain.JobState{domain.JobStateQueued}, map[string]any{"state": domain.JobStateSwapped})
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	f.updateJobs(ant.Eq(&models.Jobs.ID, job.ID), ant.Set(&models.Jobs.State, domain.JobStateSwapped))
 
 	f.cutoff(file, domain.OriginDownload)
 

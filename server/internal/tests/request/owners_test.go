@@ -26,7 +26,7 @@ func availableMovie(t *testing.T, h *harness) (domain.TitleID, dtos.RequestRespo
 	first := h.create(h.admin, movie(duneTmdb))
 	title := h.movieTitle(duneTmdb, true)
 	h.deliver(events.TitleAdded{Title: title, Kind: domain.MediaKindMovie, RequestID: &first.ID, Origin: domain.OriginRequest})
-	h.library.Put(domain.MediaFile{ID: domain.NewID[domain.MediaFileID](), Title: title, Path: "/media/movies/Dune/Dune.mkv", Available: true}, "")
+	h.library.Put(domain.MediaFile{ID: domain.NewID[domain.MediaFileID](), Title: title, RootFolder: "/media/movies", Path: "/media/movies/Dune/Dune.mkv", Available: true}, "")
 	h.deliver(events.ItemAvailable{Title: title})
 	return title, first
 }
@@ -54,7 +54,7 @@ func TestAJoinedSeriesCountsTheEpisodesAlreadyInTheLibrary(t *testing.T) {
 	h := newHarness(t)
 	title, episodes := h.series(severanceTmdb, [2]int{1, 1}, [2]int{1, 2})
 	h.library.Put(domain.MediaFile{
-		ID: domain.NewID[domain.MediaFileID](), Title: title, Path: "/media/tv/Severance/S01E01.mkv", Available: true,
+		ID: domain.NewID[domain.MediaFileID](), Title: title, RootFolder: "/media/tv", Path: "/media/tv/Severance/S01E01.mkv", Available: true,
 		Episodes: []domain.EpisodeRef{{Episode: episodes[0], Season: 1, Number: 1}},
 	}, "")
 	h.own(title, h.admin.User)
@@ -166,7 +166,7 @@ func TestTitleOwnersAreForAdmins(t *testing.T) {
 func TestAChangedFileTagsItsTitleAgain(t *testing.T) {
 	h := newHarness(t)
 	title := h.movieTitle(duneTmdb, true)
-	file := domain.MediaFile{ID: domain.NewID[domain.MediaFileID](), Title: title, Path: "/media/movies/Dune/Dune.mkv"}
+	file := domain.MediaFile{ID: domain.NewID[domain.MediaFileID](), Title: title, RootFolder: "/media/movies", Path: "/media/movies/Dune/Dune.mkv"}
 	h.library.Put(file, "")
 
 	h.deliver(events.FileImported{MediaFile: file.ID, Title: title})

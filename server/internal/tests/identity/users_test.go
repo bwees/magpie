@@ -7,10 +7,14 @@ import (
 	"testing"
 
 	"magpie/internal/clients"
+	"magpie/internal/database"
+	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/dtos"
 	"magpie/internal/events"
 	"magpie/internal/services"
+
+	"github.com/skudra-go/ant"
 )
 
 const (
@@ -180,7 +184,8 @@ func TestASessionOfADisabledUserDoesNotWork(t *testing.T) {
 	e := newEnv(t)
 	user, cookie := e.requester(alice, alicePassword)
 	err := e.db.Write(context.Background(), func(ctx context.Context) error {
-		return e.db.Conn(ctx).Table(identityUsersTable).Where("id = ?", user.ID).Update("disabled", true).Error
+		_, err := database.Tables(ctx, e.db).Users.Where(ant.Eq(&models.Users.ID, user.ID)).Update(ctx, ant.Set(&models.Users.Disabled, true))
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)

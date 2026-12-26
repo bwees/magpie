@@ -1,15 +1,6 @@
 package domain
 
-import (
-	"slices"
-	"strings"
-)
-
-// LikePattern matches text anywhere in a column, with LIKE's wildcards escaped.
-func LikePattern(text string) string {
-	escaped := strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(strings.ToLower(text))
-	return "%" + escaped + "%"
-}
+import "slices"
 
 // SeverityAtLeast is the severities from minSeverity up, or nil for every severity.
 func SeverityAtLeast(minSeverity Severity) []Severity {

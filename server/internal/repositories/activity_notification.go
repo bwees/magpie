@@ -5,53 +5,87 @@ import (
 	"errors"
 	"time"
 
+	"magpie/internal/database"
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
 
-	"gorm.io/gorm"
+	"github.com/bwees/gusset/apperr"
+	"github.com/skudra-go/ant"
 )
 
+// unread notifications are not read, and their problem has not cleared.
+var unread = ant.And(ant.IsNull(&models.Notifications.ReadAt), ant.IsNull(&models.Notifications.ResolvedAt))
+
+func (r *ActivityRepository) Notifications(ctx context.Context, user domain.UserID, unreadOnly bool, p domain.Page) ([]domain.Notification, error) {
+	q := database.Tables(ctx, r.db).Notifications.Where(ant.Eq(&models.Notifications.UserID, string(user)))
+	if unreadOnly {
+		q = q.Where(unread)
+	}
+	rows, err := all(paged(q, &models.Notifications.CreatedAt, &models.Notifications.ID, p).All(ctx))
+	if err != nil {
+		return nil, err
+	}
+	return Convert(rows, func(n models.NotificationRow) (domain.Notification, error) { return n.Notification(), nil })
+}
+
+func (r *ActivityRepository) UnreadCount(ctx context.Context, user domain.UserID) (int, error) {
+	count, err := database.Tables(ctx, r.db).Notifications.Where(ant.Eq(&models.Notifications.UserID, string(user)), unread).Count(ctx)
+	return int(count), err
+}
+
 func (r *ActivityRepository) AddNotification(ctx context.Context, row *models.NotificationRow) error {
-	return r.db.Conn(ctx).Create(row).Error
+	return database.Tables(ctx, r.db).Notifications.Insert(ctx, row)
 }
 
 // MarkRead marks one of the user's notifications read. ErrNotificationNotFound if it isn't theirs.
 func (r *ActivityRepository) MarkRead(ctx context.Context, user domain.UserID, id string, at time.Time) error {
 	return r.db.Write(ctx, func(ctx context.Context) error {
-		var count int64
-		if err := r.db.Conn(ctx).Model(&models.NotificationRow{}).Where("id = ? AND user_id = ?", id, user).Count(&count).Error; err != nil {
+		notification := database.Tables(ctx, r.db).Notifications.Where(ant.Eq(&models.Notifications.ID, id), ant.Eq(&models.Notifications.UserID, string(user)))
+		if found, err := notification.Exists(ctx); err != nil {
 			return err
-		}
-		if count == 0 {
+		} else if !found {
 			return domain.ErrNotificationNotFound
 		}
-		return r.db.Conn(ctx).Model(&models.NotificationRow{}).Where("id = ? AND read_at IS NULL", id).Update("read_at", at.UTC()).Error
+		return markRead(ctx, notification, at)
 	})
 }
 
 func (r *ActivityRepository) MarkAllRead(ctx context.Context, user domain.UserID, at time.Time) error {
 	return r.db.Write(ctx, func(ctx context.Context) error {
-		return r.db.Conn(ctx).Model(&models.NotificationRow{}).Where("user_id = ? AND read_at IS NULL", user).Update("read_at", at.UTC()).Error
+		return markRead(ctx, database.Tables(ctx, r.db).Notifications.Where(ant.Eq(&models.Notifications.UserID, string(user))), at)
 	})
+}
+
+func markRead(ctx context.Context, notifications *ant.Query[models.NotificationRow], at time.Time) error {
+	at = at.UTC()
+	return only(notifications.Where(ant.IsNull(&models.Notifications.ReadAt)).Update(ctx, ant.Set(&models.Notifications.ReadAt, &at)))
 }
 
 // PruneNotifications deletes in-app notifications created before cutoff.
 func (r *ActivityRepository) PruneNotifications(ctx context.Context, cutoff time.Time) error {
 	return r.db.Write(ctx, func(ctx context.Context) error {
-		return r.db.Conn(ctx).Where("created_at < ?", cutoff.UTC()).Delete(&models.NotificationRow{}).Error
+		return only(database.Tables(ctx, r.db).Notifications.Where(ant.Lt(&models.Notifications.CreatedAt, cutoff.UTC())).Delete(ctx))
 	})
 }
 
 func (r *ActivityRepository) NotificationURLs(ctx context.Context, user domain.UserID) ([]models.NotificationURLRow, error) {
-	var rows []models.NotificationURLRow
-	return rows, r.db.Conn(ctx).Where("user_id = ?", user).Order("created_at, id").Find(&rows).Error
+	return r.notificationURLs(ctx, ant.Eq(&models.NotificationURLs.UserID, string(user)))
+}
+
+// UrlsSubscribedTo returns every URL whose kinds include kind.
+func (r *ActivityRepository) UrlsSubscribedTo(ctx context.Context, kind string) ([]models.NotificationURLRow, error) {
+	return r.notificationURLs(ctx, ant.JSONContains(&models.NotificationURLs.Kinds, []string{kind}))
+}
+
+func (r *ActivityRepository) notificationURLs(ctx context.Context, which ant.Cond) ([]models.NotificationURLRow, error) {
+	return all(database.Tables(ctx, r.db).NotificationURLs.Where(which).
+		OrderBy(&models.NotificationURLs.CreatedAt).ThenBy(&models.NotificationURLs.ID).All(ctx))
 }
 
 // NotificationURL returns a URL by ID. ErrURLNotFound if there is none.
 func (r *ActivityRepository) NotificationURL(ctx context.Context, id string) (models.NotificationURLRow, error) {
-	var row models.NotificationURLRow
-	err := r.db.Conn(ctx).Where("id = ?", id).Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	row, err := one(database.Tables(ctx, r.db).NotificationURLs.Find(ctx, id))
+	if errors.Is(err, apperr.ErrNotFound) {
 		return row, domain.ErrURLNotFound
 	}
 	return row, err
@@ -60,44 +94,40 @@ func (r *ActivityRepository) NotificationURL(ctx context.Context, id string) (mo
 // AddNotificationURL stores row unless the user already has limit URLs.
 func (r *ActivityRepository) AddNotificationURL(ctx context.Context, row *models.NotificationURLRow, limit int) error {
 	return r.db.Write(ctx, func(ctx context.Context) error {
-		var count int64
-		if err := r.db.Conn(ctx).Model(&models.NotificationURLRow{}).Where("user_id = ?", row.UserID).Count(&count).Error; err != nil {
+		urls := &database.Tables(ctx, r.db).NotificationURLs
+		if count, err := urls.Where(ant.Eq(&models.NotificationURLs.UserID, row.UserID)).Count(ctx); err != nil {
 			return err
-		}
-		if count >= int64(limit) {
+		} else if count >= int64(limit) {
 			return domain.ErrTooManyURLs
 		}
-		return r.db.Conn(ctx).Create(row).Error
+		return urls.Insert(ctx, row)
 	})
 }
 
 func (r *ActivityRepository) SaveNotificationURL(ctx context.Context, row *models.NotificationURLRow) error {
-	return r.db.Write(ctx, func(ctx context.Context) error { return r.db.Conn(ctx).Save(row).Error })
+	return r.db.Write(ctx, func(ctx context.Context) error {
+		return only(database.Tables(ctx, r.db).NotificationURLs.Upsert(ctx, row, ant.OnConflict(&models.NotificationURLs.ID)))
+	})
 }
 
 func (r *ActivityRepository) DeleteNotificationURL(ctx context.Context, id string) error {
 	return r.db.Write(ctx, func(ctx context.Context) error {
-		return r.db.Conn(ctx).Delete(&models.NotificationURLRow{ID: id}).Error
+		return only(database.Tables(ctx, r.db).NotificationURLs.Where(ant.Eq(&models.NotificationURLs.ID, id)).Delete(ctx))
 	})
-}
-
-// UrlsSubscribedTo returns every URL whose kinds include kind.
-func (r *ActivityRepository) UrlsSubscribedTo(ctx context.Context, kind string) ([]models.NotificationURLRow, error) {
-	var rows []models.NotificationURLRow
-	err := r.db.Conn(ctx).Where("EXISTS (SELECT 1 FROM json_each(kinds) WHERE json_each.value = ?)", kind).Order("created_at, id").Find(&rows).Error
-	return rows, err
 }
 
 // RecordSent clears the URL's last error after a delivery.
 func (r *ActivityRepository) RecordSent(ctx context.Context, id string, at time.Time) error {
-	return r.db.Write(ctx, func(ctx context.Context) error {
-		return r.db.Conn(ctx).Model(&models.NotificationURLRow{}).Where("id = ?", id).
-			Updates(map[string]any{"last_sent_at": at.UTC(), "last_error": ""}).Error
-	})
+	at = at.UTC()
+	return r.updateNotificationURL(ctx, id, ant.Set(&models.NotificationURLs.LastSentAt, &at), ant.Set(&models.NotificationURLs.LastError, ""))
 }
 
 func (r *ActivityRepository) RecordFailure(ctx context.Context, id string, reason string) error {
+	return r.updateNotificationURL(ctx, id, ant.Set(&models.NotificationURLs.LastError, reason))
+}
+
+func (r *ActivityRepository) updateNotificationURL(ctx context.Context, id string, changes ...ant.Assignment) error {
 	return r.db.Write(ctx, func(ctx context.Context) error {
-		return r.db.Conn(ctx).Model(&models.NotificationURLRow{}).Where("id = ?", id).Update("last_error", reason).Error
+		return only(database.Tables(ctx, r.db).NotificationURLs.Where(ant.Eq(&models.NotificationURLs.ID, id)).Update(ctx, changes...))
 	})
 }

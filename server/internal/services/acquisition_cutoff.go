@@ -6,7 +6,6 @@ import (
 
 	"magpie/internal/domain"
 	"magpie/internal/events"
-	"magpie/internal/repositories"
 	"magpie/internal/utils"
 	"magpie/internal/utils/decision"
 
@@ -55,8 +54,8 @@ func (s *CutoffService) RecordImport(ctx context.Context, e events.FileImported)
 	if err != nil || !found {
 		return err
 	}
-	before, _, err := repositories.LoadFileScore(s.db.Conn(ctx), e.MediaFile)
-	if err != nil {
+	before, err := s.acquisition.FileScore(ctx, e.MediaFile)
+	if err != nil && !errors.Is(err, apperr.ErrNotFound) {
 		return err
 	}
 	episodes := make([]domain.EpisodeID, 0, len(e.Episodes))
@@ -72,18 +71,18 @@ func (s *CutoffService) RecordImport(ctx context.Context, e events.FileImported)
 
 // RecordTranscode stops upgrades for a transcoded file. Its score stays the original's.
 func (s *CutoffService) RecordTranscode(ctx context.Context, e events.FileTranscoded) error {
-	return repositories.MarkFileTranscoded(s.db.Conn(ctx), e.MediaFile)
+	return s.acquisition.MarkFileTranscoded(ctx, e.MediaFile)
 }
 
 // Forget drops a deleted file's score, whatever the reason.
 func (s *CutoffService) Forget(ctx context.Context, e events.FileDeleted) error {
-	return repositories.DeleteFileScore(s.db.Conn(ctx), e.MediaFile)
+	return s.acquisition.DeleteFileScore(ctx, e.MediaFile)
 }
 
 // RescoreTitle evaluates a title's files against its current profile, publishing CutoffMet for files that
 // newly meet it.
 func (s *CutoffService) RescoreTitle(ctx context.Context, title domain.TitleID) error {
-	scores, err := repositories.TitleFileScores(s.db.Conn(ctx), title)
+	scores, err := s.acquisition.TitleFileScores(ctx, title)
 	if err != nil || len(scores) == 0 {
 		return err
 	}
@@ -101,7 +100,7 @@ func (s *CutoffService) RescoreTitle(ctx context.Context, title domain.TitleID) 
 // Rescore evaluates again every file scored under the profile, or every file without one, one title per
 // transaction.
 func (s *CutoffService) Rescore(ctx context.Context, job RescoreFiles) error {
-	titles, err := repositories.ScoredTitles(s.db.Conn(ctx), job.Profile)
+	titles, err := s.acquisition.ScoredTitles(ctx, job.Profile)
 	if err != nil {
 		return err
 	}
@@ -123,7 +122,7 @@ type scoreChange struct{ before, after domain.FileScore }
 // was transcoded, which only happens after it met the cutoff.
 func (s *CutoffService) save(ctx context.Context, changes ...scoreChange) error {
 	for _, c := range changes {
-		if err := repositories.SaveFileScore(s.db.Conn(ctx), c.after, s.clock.Now().UTC()); err != nil {
+		if err := s.acquisition.SaveFileScore(ctx, c.after, s.clock.Now().UTC()); err != nil {
 			return err
 		}
 	}

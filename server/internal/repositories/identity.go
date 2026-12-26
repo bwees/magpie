@@ -2,15 +2,13 @@ package repositories
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"magpie/internal/database"
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
 
-	"github.com/bwees/gusset/apperr"
-	"gorm.io/gorm"
+	"github.com/skudra-go/ant"
 )
 
 // RowFromUser stores u's Permissions as its toggles.
@@ -32,17 +30,6 @@ func RowFromUser(u domain.User) models.UserRow {
 	}
 }
 
-const (
-	byID            = "id = ?"
-	byIDs           = "id IN ?"
-	byUsername      = "username = ?"
-	byJellyfinID    = "jellyfin_user_id = ?"
-	byRole          = "role = ?"
-	byEnabled       = "NOT disabled"
-	byLocalAdmin    = "is_local_admin"
-	orderByUsername = "username"
-)
-
 // UserRepository stores users and sessions.
 type UserRepository struct {
 	db *database.DB
@@ -53,11 +40,7 @@ func NewUserRepository(d *database.DB) *UserRepository {
 }
 
 func (r *UserRepository) User(ctx context.Context, id domain.UserID) (domain.User, error) {
-	var row models.UserRow
-	err := r.db.Conn(ctx).Where(byID, id).Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return domain.User{}, apperr.ErrNotFound
-	}
+	row, err := r.UserRow(ctx, id)
 	if err != nil {
 		return domain.User{}, err
 	}
@@ -65,8 +48,8 @@ func (r *UserRepository) User(ctx context.Context, id domain.UserID) (domain.Use
 }
 
 func (r *UserRepository) Users(ctx context.Context, ids []domain.UserID) ([]domain.User, error) {
-	var rows []models.UserRow
-	if err := r.db.Conn(ctx).Where(byIDs, ids).Find(&rows).Error; err != nil {
+	rows, err := database.Tables(ctx, r.db).Users.Where(ant.In(&models.Users.ID, ids...)).All(ctx)
+	if err != nil {
 		return nil, err
 	}
 	found := make(map[domain.UserID]domain.User, len(rows))
@@ -82,17 +65,11 @@ func (r *UserRepository) Users(ctx context.Context, ids []domain.UserID) ([]doma
 	return users, nil
 }
 
+var enabledAdmin = []ant.Cond{ant.Eq(&models.Users.Role, domain.RoleAdmin), ant.Eq(&models.Users.Disabled, false)}
+
 func (r *UserRepository) Admins(ctx context.Context) ([]domain.User, error) {
-	return r.list(r.db.Conn(ctx).Where(byRole, domain.RoleAdmin).Where(byEnabled))
-}
-
-func (r *UserRepository) All(ctx context.Context) ([]domain.User, error) {
-	return r.list(r.db.Conn(ctx))
-}
-
-func (r *UserRepository) list(query *gorm.DB) ([]domain.User, error) {
-	var rows []models.UserRow
-	if err := query.Order(orderByUsername).Find(&rows).Error; err != nil {
+	rows, err := database.Tables(ctx, r.db).Users.Where(enabledAdmin...).OrderBy(&models.Users.Username).All(ctx)
+	if err != nil {
 		return nil, err
 	}
 	users := make([]domain.User, 0, len(rows))
@@ -103,83 +80,68 @@ func (r *UserRepository) list(query *gorm.DB) ([]domain.User, error) {
 }
 
 func (r *UserRepository) AdminExists(ctx context.Context) (bool, error) {
-	var rows []models.UserRow
-	if err := r.db.Conn(ctx).Where(byRole, domain.RoleAdmin).Limit(1).Find(&rows).Error; err != nil {
-		return false, err
-	}
-	return len(rows) > 0, nil
+	return database.Tables(ctx, r.db).Users.Where(ant.Eq(&models.Users.Role, domain.RoleAdmin)).Exists(ctx)
 }
 
 // LocalAdminByUsername matches case-insensitively, as the username column does.
 func (r *UserRepository) LocalAdminByUsername(ctx context.Context, username string) (models.UserRow, error) {
-	var row models.UserRow
-	err := r.db.Conn(ctx).Where(byLocalAdmin).Where(byUsername, username).Take(&row).Error
-	return row, err
+	return one(database.Tables(ctx, r.db).Users.Where(ant.Eq(&models.Users.IsLocalAdmin, true), ant.Eq(&models.Users.Username, username)).First(ctx))
 }
 
 func (r *UserRepository) UserRow(ctx context.Context, id domain.UserID) (models.UserRow, error) {
-	var row models.UserRow
-	err := r.db.Conn(ctx).Where(byID, id).Take(&row).Error
-	return row, err
+	return one(database.Tables(ctx, r.db).Users.Find(ctx, id))
 }
 
 func (r *UserRepository) InsertUser(ctx context.Context, row models.UserRow) error {
-	return r.db.Conn(ctx).Create(&row).Error
+	return database.Tables(ctx, r.db).Users.Insert(ctx, &row)
 }
 
 func (r *UserRepository) SetPasswordHash(ctx context.Context, id domain.UserID, hash string) error {
-	return r.db.Conn(ctx).Model(&models.UserRow{}).Where(byID, id).Update("password_hash", hash).Error
+	return r.update(ctx, id, ant.Set(&models.Users.PasswordHash, &hash))
 }
 
 func (r *UserRepository) SetLastLogin(ctx context.Context, id domain.UserID, at time.Time) error {
-	return r.db.Conn(ctx).Model(&models.UserRow{}).Where(byID, id).Update("last_login_at", at).Error
+	return r.update(ctx, id, ant.Set(&models.Users.LastLoginAt, &at))
 }
 
 func (r *UserRepository) UserByJellyfinID(ctx context.Context, jellyfinID string) (models.UserRow, error) {
-	var row models.UserRow
-	err := r.db.Conn(ctx).Where(byJellyfinID, jellyfinID).Take(&row).Error
-	return row, err
+	return one(database.Tables(ctx, r.db).Users.Where(ant.Eq(&models.Users.JellyfinUserID, &jellyfinID)).First(ctx))
 }
 
 // UsernameTaken matches case-insensitively, as the username column does.
 func (r *UserRepository) UsernameTaken(ctx context.Context, username string) (bool, error) {
-	var rows []models.UserRow
-	if err := r.db.Conn(ctx).Where(byUsername, username).Limit(1).Find(&rows).Error; err != nil {
-		return false, err
-	}
-	return len(rows) > 0, nil
+	return database.Tables(ctx, r.db).Users.Where(ant.Eq(&models.Users.Username, username)).Exists(ctx)
 }
 
 func (r *UserRepository) AllRows(ctx context.Context) ([]models.UserRow, error) {
-	var rows []models.UserRow
-	err := r.db.Conn(ctx).Order(orderByUsername).Find(&rows).Error
-	return rows, err
+	return all(database.Tables(ctx, r.db).Users.OrderBy(&models.Users.Username).All(ctx))
 }
 
 func (r *UserRepository) EnabledAdminCount(ctx context.Context) (int64, error) {
-	var n int64
-	err := r.db.Conn(ctx).Model(&models.UserRow{}).Where(byRole, domain.RoleAdmin).Where(byEnabled).Count(&n).Error
-	return n, err
+	return database.Tables(ctx, r.db).Users.Where(enabledAdmin...).Count(ctx)
 }
 
 func (r *UserRepository) RecordLogin(ctx context.Context, id domain.UserID, displayName string, at time.Time) error {
-	return r.db.Conn(ctx).Model(&models.UserRow{}).Where(byID, id).
-		Updates(map[string]any{"display_name": displayName, "last_login_at": at}).Error
+	return r.update(ctx, id, ant.Set(&models.Users.DisplayName, displayName), ant.Set(&models.Users.LastLoginAt, &at))
 }
 
 // SaveAccess writes the role, permission toggles and disabled flag of row.
 func (r *UserRepository) SaveAccess(ctx context.Context, row models.UserRow) error {
-	return r.db.Conn(ctx).Model(&models.UserRow{}).Where(byID, row.ID).Updates(map[string]any{
-		"role":                 row.Role,
-		"auto_approve_movies":  row.AutoApproveMovies,
-		"auto_approve_tv":      row.AutoApproveTV,
-		"view_others_requests": row.ViewOthersRequests,
-		"report_issues":        row.ReportIssues,
-		"manage_files":         row.ManageFiles,
-		"disabled":             row.Disabled,
-	}).Error
+	return r.update(ctx, row.ID,
+		ant.Set(&models.Users.Role, row.Role),
+		ant.Set(&models.Users.AutoApproveMovies, row.AutoApproveMovies),
+		ant.Set(&models.Users.AutoApproveTV, row.AutoApproveTV),
+		ant.Set(&models.Users.ViewOthersRequests, row.ViewOthersRequests),
+		ant.Set(&models.Users.ReportIssues, row.ReportIssues),
+		ant.Set(&models.Users.ManageFiles, row.ManageFiles),
+		ant.Set(&models.Users.Disabled, row.Disabled),
+	)
 }
 
 func (r *UserRepository) SetOnlyOwnTitles(ctx context.Context, id domain.UserID, on bool) error {
-	return r.db.Conn(ctx).Model(&models.UserRow{}).Where(byID, id).Update("only_own_titles", on).Error
+	return r.update(ctx, id, ant.Set(&models.Users.OnlyOwnTitles, on))
+}
+
+func (r *UserRepository) update(ctx context.Context, id domain.UserID, changes ...ant.Assignment) error {
+	return only(database.Tables(ctx, r.db).Users.Where(ant.Eq(&models.Users.ID, id)).Update(ctx, changes...))
 }

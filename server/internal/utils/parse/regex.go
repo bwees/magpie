@@ -252,10 +252,6 @@ func (m *match) endIndex(name string) int {
 	return m.index(name) + m.length(name)
 }
 
-func (m *match) String() string {
-	return m.m.String()
-}
-
 func captureEnd(c regexp2.Capture) int {
 	return c.RuneIndex + c.RuneLength
 }

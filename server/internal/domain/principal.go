@@ -1,9 +1,5 @@
 package domain
 
-import (
-	"context"
-)
-
 type Permissions struct {
 	AutoApproveMovies  bool `json:"autoApproveMovies"`
 	AutoApproveTV      bool `json:"autoApproveTv"`
@@ -19,16 +15,4 @@ type Principal struct {
 	Session     string      `json:"session"`
 	Admin       bool        `json:"admin"`
 	Permissions Permissions `json:"permissions"`
-}
-
-type principalKey struct{}
-
-// WithPrincipal returns ctx carrying p. Only Identity's middleware and tests call it.
-func WithPrincipal(ctx context.Context, p Principal) context.Context {
-	return context.WithValue(ctx, principalKey{}, p)
-}
-
-func PrincipalFrom(ctx context.Context) (Principal, bool) {
-	p, ok := ctx.Value(principalKey{}).(Principal)
-	return p, ok
 }

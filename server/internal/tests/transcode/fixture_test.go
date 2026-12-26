@@ -38,6 +38,7 @@ import (
 
 	"github.com/bwees/gusset"
 	"github.com/coder/websocket"
+	"github.com/skudra-go/ant"
 )
 
 func (f *fixture) dial(id domain.AgentID, secret string) (*websocket.Conn, *http.Response, error) {
@@ -58,8 +59,8 @@ func (f *fixture) eventuallyAgent(id domain.AgentID, what string, ok func(domain
 
 func (f *fixture) agentRows() int64 {
 	f.t.Helper()
-	var n int64
-	if err := f.db.Conn(context.Background()).Table(models.AgentsTable).Count(&n).Error; err != nil {
+	n, err := database.Tables(context.Background(), f.db).Agents.Count(context.Background())
+	if err != nil {
 		f.t.Fatal(err)
 	}
 	return n
@@ -100,16 +101,22 @@ func (f *fixture) do(user domain.Principal, method, path string, in any) *httpte
 }
 
 // touchUnseen moves the jobs not yet listed to the newest update time, as progress or a retry does.
-func (f *fixture) touchUnseen(seen []string) {
+func (f *fixture) touchUnseen(seen []domain.JobID) {
 	f.t.Helper()
-	err := f.db.Write(context.Background(), func(ctx context.Context) error {
-		q := f.db.Conn(ctx).Model(&models.JobRow{})
-		if len(seen) > 0 {
-			q = q.Where("id NOT IN ?", seen)
-		}
-		return q.Update("updated_at", f.app.Now().Add(time.Hour)).Error
+	f.updateJobs(ant.NotIn(&models.Jobs.ID, seen...), ant.Set(&models.Jobs.UpdatedAt, f.app.Now().Add(time.Hour)))
+}
+
+func (f *fixture) updateJobs(which ant.Cond, change ant.Assignment) {
+	f.t.Helper()
+	f.write(func(ctx context.Context) error {
+		_, err := database.Tables(ctx, f.db).Jobs.Where(which).Update(ctx, change)
+		return err
 	})
-	if err != nil {
+}
+
+func (f *fixture) write(fn func(ctx context.Context) error) {
+	f.t.Helper()
+	if err := f.db.Write(context.Background(), fn); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -247,9 +254,9 @@ func (p *testProber) VideoEnd(ctx context.Context, path string) (time.Duration, 
 func (f *fixture) knownEncoder(c domain.Capability) {
 	f.t.Helper()
 	row := models.PassedCapabilityRow{Capability: c, AgentID: domain.NewID[domain.AgentID](), PassedAt: testStart}
-	if err := f.db.Write(context.Background(), func(ctx context.Context) error { return f.db.Conn(ctx).Create(&row).Error }); err != nil {
-		f.t.Fatal(err)
-	}
+	f.write(func(ctx context.Context) error {
+		return database.Tables(ctx, f.db).PassedCapabilities.Insert(ctx, &row)
+	})
 }
 
 // setPolicy changes the stored policy, as Settings → Transcode would.
@@ -342,19 +349,16 @@ func (f *fixture) deliver(m domain.Message) {
 
 func (f *fixture) onlyJob(file sourceFile) models.JobRow {
 	f.t.Helper()
-	var rows []models.JobRow
-	if err := f.db.Conn(context.Background()).Where("media_file_id = ?", file.ID).Find(&rows).Error; err != nil {
-		f.t.Fatal(err)
-	}
+	rows := f.jobsOf(file)
 	if len(rows) != 1 {
 		f.t.Fatalf("file %s has %d jobs, want 1", file.ID, len(rows))
 	}
-	return rows[0]
+	return *rows[0]
 }
 
 func (f *fixture) job(id domain.JobID) models.JobRow {
 	f.t.Helper()
-	row, err := repositories.JobIn(f.db.Conn(context.Background()), id)
+	row, err := f.app.Get[*repositories.TranscodeRepository]().JobRow(context.Background(), id)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -503,12 +507,7 @@ func exists(path string) bool {
 
 func (f *fixture) setPrefetch(id domain.JobID, prefetch bool) {
 	f.t.Helper()
-	err := f.db.Write(context.Background(), func(ctx context.Context) error {
-		return f.db.Conn(ctx).Model(&models.JobRow{}).Where("id = ?", id).Update("prefetch", prefetch).Error
-	})
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	f.updateJobs(ant.Eq(&models.Jobs.ID, id), ant.Set(&models.Jobs.Prefetch, prefetch))
 }
 
 // progress waits for the nth JobProgressed, which the server publishes after the commit.
@@ -543,14 +542,12 @@ func (f *fixture) offeredToAny(agents []*testAgent) agentproto.JobOffer {
 }
 
 func (f *fixture) firstOffered() *models.JobRow {
-	var rows []models.JobRow
-	if err := f.db.Conn(context.Background()).Where("state = ?", domain.JobStateOffered).Find(&rows).Error; err != nil {
-		f.t.Fatal(err)
-	}
+	f.t.Helper()
+	rows := f.jobsWhere(ant.Eq(&models.Jobs.State, domain.JobStateOffered))
 	if len(rows) == 0 {
 		return nil
 	}
-	return &rows[0]
+	return rows[0]
 }
 
 func (f *fixture) agentNamed(agents []*testAgent, offer agentproto.JobOffer) *testAgent {
@@ -635,10 +632,16 @@ func (f *fixture) transferEnds() {
 	}
 }
 
-func (f *fixture) jobsOf(file sourceFile) []models.JobRow {
+func (f *fixture) jobsOf(file sourceFile) []*models.JobRow {
 	f.t.Helper()
-	var rows []models.JobRow
-	if err := f.db.Conn(context.Background()).Where("media_file_id = ?", file.ID).Order("queued_at, id").Find(&rows).Error; err != nil {
+	return f.jobsWhere(ant.Eq(&models.Jobs.MediaFileID, file.ID))
+}
+
+func (f *fixture) jobsWhere(which ant.Cond) []*models.JobRow {
+	f.t.Helper()
+	ctx := context.Background()
+	rows, err := database.Tables(ctx, f.db).Jobs.Where(which).OrderBy(&models.Jobs.QueuedAt).ThenBy(&models.Jobs.ID).All(ctx)
+	if err != nil {
 		f.t.Fatal(err)
 	}
 	return rows
@@ -660,9 +663,7 @@ func (f *fixture) stagedJob(dir string, kind domain.JobKind, state domain.JobSta
 		Origin: domain.OriginDownload, State: state, Attempt: 1, ExcludedAgents: "[]", StagingPath: path,
 		QueuedAt: testStart, UpdatedAt: testStart,
 	}
-	if err := f.db.Write(context.Background(), func(ctx context.Context) error { return f.db.Conn(ctx).Create(&row).Error }); err != nil {
-		f.t.Fatal(err)
-	}
+	f.write(func(ctx context.Context) error { return database.Tables(ctx, f.db).Jobs.Insert(ctx, &row) })
 	if onDisk {
 		f.writeStaged(path)
 	}

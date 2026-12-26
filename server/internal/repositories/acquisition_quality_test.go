@@ -6,7 +6,9 @@ import (
 	"slices"
 	"testing"
 
+	"magpie/internal/database"
 	"magpie/internal/database/databasetest"
+	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/repositories"
 	"magpie/internal/seeds"
@@ -89,18 +91,10 @@ func TestDefaultProfileIsEmptyUntilOneIsSet(t *testing.T) {
 	}
 }
 
-type qualityTableRow struct {
-	ID         int
-	Name       string
-	Source     string
-	Resolution int
-	Modifier   string
-}
-
 func TestQualitiesTableHoldsRadarrsThirtyIDs(t *testing.T) {
 	d := databasetest.Open(t)
-	var rows []qualityTableRow
-	if err := d.Conn(context.Background()).Table("acquisition_qualities").Order("id").Find(&rows).Error; err != nil {
+	rows, err := database.Tables(context.Background(), d).Qualities.OrderBy(&models.Qualities.ID).All(context.Background())
+	if err != nil {
 		t.Fatal(err)
 	}
 	catalogue := parse.Qualities()
@@ -108,9 +102,9 @@ func TestQualitiesTableHoldsRadarrsThirtyIDs(t *testing.T) {
 		t.Fatalf("%d qualities, want %d", len(rows), len(catalogue))
 	}
 	for i, q := range catalogue {
-		want := qualityTableRow{int(q.ID), q.Name, string(q.Source), int(q.Resolution), string(q.Modifier)}
-		if rows[i] != want {
-			t.Errorf("row %d = %+v, want %+v", i, rows[i], want)
+		want := models.QualityRow{ID: int(q.ID), Name: q.Name, Source: string(q.Source), Resolution: int(q.Resolution), Modifier: string(q.Modifier)}
+		if *rows[i] != want {
+			t.Errorf("row %d = %+v, want %+v", i, *rows[i], want)
 		}
 	}
 }

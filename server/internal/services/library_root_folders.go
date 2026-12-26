@@ -6,10 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 
-	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/events"
-	"magpie/internal/repositories"
 
 	"github.com/bwees/gusset/apperr"
 )
@@ -69,7 +67,7 @@ func (s *LibraryService) AddRootFolder(ctx context.Context, kind domain.MediaKin
 	}
 	folder := domain.RootFolder{ID: domain.NewID[string](), Kind: kind, Path: path, Device: info.Device}
 	err = s.db.Write(ctx, func(ctx context.Context) error {
-		return repositories.InsertRootFolder(s.db.Conn(ctx), folder, s.clock.Now().UTC())
+		return s.library.InsertRootFolder(ctx, folder, s.clock.Now().UTC())
 	})
 	if err != nil {
 		return FolderLink{}, err
@@ -82,22 +80,15 @@ func (s *LibraryService) AddRootFolder(ctx context.Context, kind domain.MediaKin
 // for each. The files stay on disk.
 func (s *LibraryService) RemoveRootFolder(ctx context.Context, id string) error {
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		files, err := repositories.FilesIn(s.db.Conn(ctx), "root_folder_id = ?", id)
+		files, err := s.library.FilesInRootFolder(ctx, id)
 		if err != nil {
 			return err
 		}
-		events, err := s.forget(ctx, repositories.PublicFiles(files), events.DeleteRootFolderRemoved)
+		events, err := s.forget(ctx, files, events.DeleteRootFolderRemoved)
 		if err != nil {
 			return err
 		}
-		result := s.db.Conn(ctx).Where("id = ?", id).Delete(&models.RootFolderRow{})
-		if result.Error == nil && result.RowsAffected == 0 {
-			return repositories.ErrRootFolderNotFound
-		}
-		if result.Error != nil {
-			return result.Error
-		}
-		if err := s.db.Conn(ctx).Where("root_folder_id = ?", id).Delete(&models.ScanFolderRow{}).Error; err != nil {
+		if err := s.library.DeleteRootFolder(ctx, id); err != nil {
 			return err
 		}
 		return s.publish(ctx, events...)

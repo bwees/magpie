@@ -7,7 +7,6 @@ import (
 
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
-	"magpie/internal/repositories"
 )
 
 // sweepTimes repeats the sweep on the upgrade-check interval (6 h by default).
@@ -25,7 +24,7 @@ func (s *SubtitleService) Sweep(ctx context.Context) error {
 	if err := s.upgradeAll(ctx); err != nil {
 		return err
 	}
-	due, err := repositories.DueFiles(s.db.Conn(ctx), s.clock.Now())
+	due, err := s.subtitles.DueFiles(ctx, s.clock.Now())
 	if err != nil {
 		return err
 	}
@@ -41,7 +40,7 @@ func (s *SubtitleService) Sweep(ctx context.Context) error {
 func (s *SubtitleService) drainDownloads(ctx context.Context) error {
 	s.drainLock.Lock()
 	defer s.drainLock.Unlock()
-	rows, err := repositories.WaitingDownloads(s.db.Conn(ctx), s.clock.Now())
+	rows, err := s.subtitles.WaitingDownloads(ctx, s.clock.Now())
 	if err != nil {
 		return err
 	}
@@ -85,14 +84,14 @@ func (s *SubtitleService) drainOne(ctx context.Context, row models.WantedRow, cf
 func (s *SubtitleService) postponeDownloads(ctx context.Context, rows []models.WantedRow, until time.Time) error {
 	return s.db.Write(ctx, func(ctx context.Context) error {
 		for _, row := range rows {
-			current, err := repositories.WantedOf(s.db.Conn(ctx), row.MediaFileID)
+			current, err := s.subtitles.Wanted(ctx, row.MediaFileID)
 			if err != nil {
 				return err
 			}
 			for _, r := range current {
 				if r.Language == row.Language && r.Forced == row.Forced && r.Candidate != nil {
 					r.NextAttemptAt = &until
-					if err := repositories.SaveWanted(s.db.Conn(ctx), []models.WantedRow{r}); err != nil {
+					if err := s.subtitles.SaveWanted(ctx, r); err != nil {
 						return err
 					}
 				}
@@ -105,7 +104,7 @@ func (s *SubtitleService) postponeDownloads(ctx context.Context, rows []models.W
 // upgradeAll re-searches provider subtitles inside their upgrade window and replaces one only with a
 // candidate at least one point better.
 func (s *SubtitleService) upgradeAll(ctx context.Context) error {
-	subs, err := repositories.Upgradable(s.db.Conn(ctx), s.clock.Now())
+	subs, err := s.subtitles.Upgradable(ctx, s.clock.Now())
 	if err != nil {
 		return err
 	}

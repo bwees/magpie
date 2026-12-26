@@ -1,0 +1,4077 @@
+{
+  "format": 1,
+  "dialect": "sqlite",
+  "latest": "20261225223802_initial",
+  "tables": [
+    {
+      "name": "acquisition_blocklist",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "info_hash",
+          "type": "text"
+        },
+        {
+          "name": "release_name",
+          "type": "text"
+        },
+        {
+          "name": "indexer",
+          "type": "text"
+        },
+        {
+          "name": "reason",
+          "type": "text"
+        },
+        {
+          "name": "at",
+          "type": "datetime"
+        },
+        {
+          "name": "expires_at",
+          "type": "datetime",
+          "nullable": true
+        }
+      ],
+      "primaryKey": {
+        "name": "acquisition_blocklist_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "indexes": [
+        {
+          "name": "acquisition_blocklist_title",
+          "parts": [
+            {
+              "column": "title_id"
+            },
+            {
+              "column": "at"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "acquisition_custom_formats",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "collation": "NOCASE"
+        },
+        {
+          "name": "trash_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "trash_scores",
+          "type": "text"
+        },
+        {
+          "name": "include_when_renaming",
+          "type": "boolean"
+        },
+        {
+          "name": "specs",
+          "type": "text"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime"
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "acquisition_custom_formats_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "uniques": [
+        {
+          "name": "acquisition_custom_formats_name_key",
+          "columns": [
+            "name"
+          ]
+        },
+        {
+          "name": "acquisition_custom_formats_trash_id_key",
+          "columns": [
+            "trash_id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "acquisition_download_marks",
+      "columns": [
+        {
+          "name": "download_id",
+          "type": "text"
+        },
+        {
+          "name": "progress",
+          "type": "real"
+        },
+        {
+          "name": "at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "acquisition_download_marks_pkey",
+        "columns": [
+          "download_id"
+        ]
+      }
+    },
+    {
+      "name": "acquisition_downloads",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "episode_ids",
+          "type": "text"
+        },
+        {
+          "name": "search_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "release_id",
+          "type": "text"
+        },
+        {
+          "name": "release_name",
+          "type": "text"
+        },
+        {
+          "name": "indexer_id",
+          "type": "integer"
+        },
+        {
+          "name": "indexer",
+          "type": "text"
+        },
+        {
+          "name": "info_hash",
+          "type": "text"
+        },
+        {
+          "name": "qbit_hash",
+          "type": "text"
+        },
+        {
+          "name": "quality",
+          "type": "text"
+        },
+        {
+          "name": "cf_score",
+          "type": "integer"
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer"
+        },
+        {
+          "name": "state",
+          "type": "text"
+        },
+        {
+          "name": "progress",
+          "type": "real"
+        },
+        {
+          "name": "seeding_mode",
+          "type": "text"
+        },
+        {
+          "name": "trigger",
+          "type": "text"
+        },
+        {
+          "name": "override",
+          "type": "boolean"
+        },
+        {
+          "name": "failure",
+          "type": "text"
+        },
+        {
+          "name": "grabbed_at",
+          "type": "datetime"
+        },
+        {
+          "name": "completed_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "removed_at",
+          "type": "datetime",
+          "nullable": true
+        }
+      ],
+      "primaryKey": {
+        "name": "acquisition_downloads_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "indexes": [
+        {
+          "name": "acquisition_downloads_active",
+          "parts": [
+            {
+              "column": "removed_at"
+            },
+            {
+              "column": "grabbed_at"
+            }
+          ]
+        },
+        {
+          "name": "acquisition_downloads_title",
+          "parts": [
+            {
+              "column": "title_id"
+            },
+            {
+              "column": "grabbed_at"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "acquisition_file_scores",
+      "columns": [
+        {
+          "name": "media_file_id",
+          "type": "text"
+        },
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "episode_ids",
+          "type": "text"
+        },
+        {
+          "name": "quality",
+          "type": "text"
+        },
+        {
+          "name": "release_name",
+          "type": "text"
+        },
+        {
+          "name": "path",
+          "type": "text"
+        },
+        {
+          "name": "size_bytes",
+          "type": "integer"
+        },
+        {
+          "name": "cf_score",
+          "type": "integer"
+        },
+        {
+          "name": "profile_id",
+          "type": "text"
+        },
+        {
+          "name": "cutoff_met",
+          "type": "boolean"
+        },
+        {
+          "name": "transcoded",
+          "type": "boolean"
+        },
+        {
+          "name": "origin",
+          "type": "text"
+        },
+        {
+          "name": "evaluated_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "acquisition_file_scores_pkey",
+        "columns": [
+          "media_file_id"
+        ]
+      },
+      "indexes": [
+        {
+          "name": "acquisition_file_scores_profile",
+          "parts": [
+            {
+              "column": "profile_id"
+            }
+          ]
+        },
+        {
+          "name": "acquisition_file_scores_title",
+          "parts": [
+            {
+              "column": "title_id"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "acquisition_import_sources",
+      "columns": [
+        {
+          "name": "source_key",
+          "type": "text"
+        },
+        {
+          "name": "kind",
+          "type": "text"
+        },
+        {
+          "name": "target_id",
+          "type": "text"
+        }
+      ],
+      "primaryKey": {
+        "name": "acquisition_import_sources_pkey",
+        "columns": [
+          "source_key"
+        ]
+      },
+      "checks": [
+        {
+          "name": "acquisition_import_sources_kind_check",
+          "expr": "kind IN ('CUSTOM_FORMAT', 'QUALITY_PROFILE', 'BLOCKLIST')"
+        }
+      ]
+    },
+    {
+      "name": "acquisition_indexers",
+      "columns": [
+        {
+          "name": "prowlarr_id",
+          "type": "integer"
+        },
+        {
+          "name": "name",
+          "type": "text"
+        },
+        {
+          "name": "privacy",
+          "type": "text"
+        },
+        {
+          "name": "caps",
+          "type": "text"
+        },
+        {
+          "name": "status",
+          "type": "text"
+        },
+        {
+          "name": "last_error",
+          "type": "text"
+        },
+        {
+          "name": "failing_since",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "average_response_ms",
+          "type": "integer"
+        },
+        {
+          "name": "last_ok_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "synced_at",
+          "type": "datetime"
+        },
+        {
+          "name": "priority",
+          "type": "integer"
+        },
+        {
+          "name": "min_seeders",
+          "type": "integer"
+        },
+        {
+          "name": "seeding_mode_override",
+          "type": "text"
+        },
+        {
+          "name": "seed_ratio",
+          "type": "real",
+          "nullable": true
+        },
+        {
+          "name": "seed_days",
+          "type": "integer",
+          "nullable": true
+        }
+      ],
+      "primaryKey": {
+        "name": "acquisition_indexers_pkey",
+        "columns": [
+          "prowlarr_id"
+        ]
+      }
+    },
+    {
+      "name": "acquisition_issue_regrabs",
+      "columns": [
+        {
+          "name": "issue_id",
+          "type": "text"
+        },
+        {
+          "name": "handled_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "acquisition_issue_regrabs_pkey",
+        "columns": [
+          "issue_id"
+        ]
+      }
+    },
+    {
+      "name": "acquisition_pending_releases",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "episode_ids",
+          "type": "text"
+        },
+        {
+          "name": "release_key",
+          "type": "text"
+        },
+        {
+          "name": "indexer_id",
+          "type": "integer"
+        },
+        {
+          "name": "release",
+          "type": "text"
+        },
+        {
+          "name": "trigger",
+          "type": "text"
+        },
+        {
+          "name": "reason",
+          "type": "text"
+        },
+        {
+          "name": "publish_at",
+          "type": "datetime"
+        },
+        {
+          "name": "added_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "acquisition_pending_releases_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "indexes": [
+        {
+          "name": "acquisition_pending_releases_key",
+          "parts": [
+            {
+              "column": "title_id"
+            },
+            {
+              "column": "release_key"
+            }
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "acquisition_profile_format_scores",
+      "columns": [
+        {
+          "name": "profile_id",
+          "type": "text"
+        },
+        {
+          "name": "format_id",
+          "type": "text"
+        },
+        {
+          "name": "score",
+          "type": "integer"
+        },
+        {
+          "name": "user_override",
+          "type": "boolean"
+        }
+      ],
+      "primaryKey": {
+        "name": "acquisition_profile_format_scores_pkey",
+        "columns": [
+          "profile_id",
+          "format_id"
+        ]
+      },
+      "foreignKeys": [
+        {
+          "name": "acquisition_profile_format_scores_format_id_fkey",
+          "columns": [
+            "format_id"
+          ],
+          "refTable": "acquisition_custom_formats",
+          "refColumns": [
+            "id"
+          ],
+          "onDelete": "CASCADE"
+        },
+        {
+          "name": "acquisition_profile_format_scores_profile_id_fkey",
+          "columns": [
+            "profile_id"
+          ],
+          "refTable": "acquisition_quality_profiles",
+          "refColumns": [
+            "id"
+          ],
+          "onDelete": "CASCADE"
+        }
+      ]
+    },
+    {
+      "name": "acquisition_qualities",
+      "columns": [
+        {
+          "name": "id",
+          "type": "integer"
+        },
+        {
+          "name": "name",
+          "type": "text"
+        },
+        {
+          "name": "source",
+          "type": "text"
+        },
+        {
+          "name": "resolution",
+          "type": "integer"
+        },
+        {
+          "name": "modifier",
+          "type": "text"
+        }
+      ],
+      "primaryKey": {
+        "name": "acquisition_qualities_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "uniques": [
+        {
+          "name": "acquisition_qualities_name_key",
+          "columns": [
+            "name"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "acquisition_quality_groups",
+      "columns": [
+        {
+          "name": "profile_id",
+          "type": "text"
+        },
+        {
+          "name": "id",
+          "type": "integer"
+        },
+        {
+          "name": "name",
+          "type": "text"
+        },
+        {
+          "name": "quality_ids",
+          "type": "text"
+        }
+      ],
+      "primaryKey": {
+        "name": "acquisition_quality_groups_pkey",
+        "columns": [
+          "profile_id",
+          "id"
+        ]
+      },
+      "checks": [
+        {
+          "name": "acquisition_quality_groups_id_check",
+          "expr": "id >= 1000"
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "acquisition_quality_groups_profile_id_fkey",
+          "columns": [
+            "profile_id"
+          ],
+          "refTable": "acquisition_quality_profiles",
+          "refColumns": [
+            "id"
+          ],
+          "onDelete": "CASCADE"
+        }
+      ]
+    },
+    {
+      "name": "acquisition_quality_profile_items",
+      "columns": [
+        {
+          "name": "profile_id",
+          "type": "text"
+        },
+        {
+          "name": "position",
+          "type": "integer"
+        },
+        {
+          "name": "quality_id",
+          "type": "integer",
+          "nullable": true
+        },
+        {
+          "name": "group_id",
+          "type": "integer",
+          "nullable": true
+        },
+        {
+          "name": "allowed",
+          "type": "boolean"
+        },
+        {
+          "name": "min_mb_per_min",
+          "type": "real"
+        },
+        {
+          "name": "preferred_mb_per_min",
+          "type": "real"
+        },
+        {
+          "name": "max_mb_per_min",
+          "type": "real"
+        }
+      ],
+      "primaryKey": {
+        "name": "acquisition_quality_profile_items_pkey",
+        "columns": [
+          "profile_id",
+          "position"
+        ]
+      },
+      "checks": [
+        {
+          "name": "acquisition_quality_profile_items_values_check",
+          "expr": "(quality_id IS NULL) <> (group_id IS NULL)"
+        },
+        {
+          "name": "acquisition_quality_profile_items_values_check2",
+          "expr": "min_mb_per_min >= 0 AND min_mb_per_min <= preferred_mb_per_min AND preferred_mb_per_min <= max_mb_per_min"
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "acquisition_quality_profile_items_profile_id_fkey",
+          "columns": [
+            "profile_id"
+          ],
+          "refTable": "acquisition_quality_profiles",
+          "refColumns": [
+            "id"
+          ],
+          "onDelete": "CASCADE"
+        },
+        {
+          "name": "acquisition_quality_profile_items_profile_id_group_id_fkey",
+          "columns": [
+            "profile_id",
+            "group_id"
+          ],
+          "refTable": "acquisition_quality_groups",
+          "refColumns": [
+            "profile_id",
+            "id"
+          ],
+          "onDelete": "CASCADE"
+        },
+        {
+          "name": "acquisition_quality_profile_items_quality_id_fkey",
+          "columns": [
+            "quality_id"
+          ],
+          "refTable": "acquisition_qualities",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "acquisition_quality_profiles",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "collation": "NOCASE"
+        },
+        {
+          "name": "upgrade_allowed",
+          "type": "boolean"
+        },
+        {
+          "name": "cutoff_item_id",
+          "type": "integer"
+        },
+        {
+          "name": "min_format_score",
+          "type": "integer"
+        },
+        {
+          "name": "cutoff_format_score",
+          "type": "integer"
+        },
+        {
+          "name": "min_upgrade_format_score",
+          "type": "integer"
+        },
+        {
+          "name": "propers_mode",
+          "type": "text"
+        },
+        {
+          "name": "preset",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "trash_profile_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "trash_score_set",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "datetime"
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "acquisition_quality_profiles_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "uniques": [
+        {
+          "name": "acquisition_quality_profiles_name_key",
+          "columns": [
+            "name"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "acquisition_search_jobs",
+      "columns": [
+        {
+          "name": "key",
+          "type": "text"
+        },
+        {
+          "name": "queued_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "acquisition_search_jobs_pkey",
+        "columns": [
+          "key"
+        ]
+      }
+    },
+    {
+      "name": "acquisition_searches",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "episode_ids",
+          "type": "text"
+        },
+        {
+          "name": "trigger",
+          "type": "text"
+        },
+        {
+          "name": "started_at",
+          "type": "datetime"
+        },
+        {
+          "name": "completed_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "accepted",
+          "type": "integer"
+        },
+        {
+          "name": "total",
+          "type": "integer"
+        }
+      ],
+      "primaryKey": {
+        "name": "acquisition_searches_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "indexes": [
+        {
+          "name": "acquisition_searches_title",
+          "parts": [
+            {
+              "column": "title_id"
+            },
+            {
+              "column": "started_at"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "acquisition_trash_profiles",
+      "columns": [
+        {
+          "name": "trash_id",
+          "type": "text"
+        },
+        {
+          "name": "app",
+          "type": "text"
+        },
+        {
+          "name": "name",
+          "type": "text"
+        },
+        {
+          "name": "profile",
+          "type": "text"
+        },
+        {
+          "name": "synced_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "acquisition_trash_profiles_pkey",
+        "columns": [
+          "trash_id"
+        ]
+      }
+    },
+    {
+      "name": "activity_attention",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "kind",
+          "type": "text"
+        },
+        {
+          "name": "ref",
+          "type": "text"
+        },
+        {
+          "name": "title_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "text",
+          "type": "text"
+        },
+        {
+          "name": "action",
+          "type": "text"
+        },
+        {
+          "name": "cause",
+          "type": "text"
+        },
+        {
+          "name": "scope",
+          "type": "text"
+        },
+        {
+          "name": "subject",
+          "type": "text"
+        },
+        {
+          "name": "job_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "opened_at",
+          "type": "datetime"
+        },
+        {
+          "name": "opened_event_id",
+          "type": "text"
+        },
+        {
+          "name": "cleared_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "cleared_event_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "snoozed_until",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "dismissed_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "problem_cleared_at",
+          "type": "datetime",
+          "nullable": true
+        }
+      ],
+      "primaryKey": {
+        "name": "activity_attention_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "indexes": [
+        {
+          "name": "activity_attention_cleared_by",
+          "parts": [
+            {
+              "column": "kind"
+            },
+            {
+              "column": "cleared_event_id"
+            }
+          ],
+          "unique": true
+        },
+        {
+          "name": "activity_attention_open",
+          "parts": [
+            {
+              "column": "kind"
+            },
+            {
+              "column": "ref"
+            }
+          ],
+          "unique": true,
+          "where": "cleared_at IS NULL"
+        },
+        {
+          "name": "activity_attention_opened_by",
+          "parts": [
+            {
+              "column": "kind"
+            },
+            {
+              "column": "opened_event_id"
+            }
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "activity_attention_mutes",
+      "columns": [
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "muted_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "activity_attention_mutes_pkey",
+        "columns": [
+          "title_id"
+        ]
+      }
+    },
+    {
+      "name": "activity_history",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "event_id",
+          "type": "text"
+        },
+        {
+          "name": "type",
+          "type": "text"
+        },
+        {
+          "name": "severity",
+          "type": "text"
+        },
+        {
+          "name": "title_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "title_name",
+          "type": "text"
+        },
+        {
+          "name": "topic",
+          "type": "text"
+        },
+        {
+          "name": "topic_name",
+          "type": "text"
+        },
+        {
+          "name": "episode_ids",
+          "type": "text"
+        },
+        {
+          "name": "summary",
+          "type": "text"
+        },
+        {
+          "name": "detail",
+          "type": "text"
+        },
+        {
+          "name": "at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "activity_history_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "uniques": [
+        {
+          "name": "activity_history_event_id_key",
+          "columns": [
+            "event_id"
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "name": "activity_history_episode_ids_check",
+          "expr": "json_valid(episode_ids)"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "activity_history_at",
+          "parts": [
+            {
+              "column": "at"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "activity_notification_urls",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "user_id",
+          "type": "text"
+        },
+        {
+          "name": "label",
+          "type": "text"
+        },
+        {
+          "name": "url",
+          "type": "text"
+        },
+        {
+          "name": "kinds",
+          "type": "text"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime"
+        },
+        {
+          "name": "last_sent_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "last_error",
+          "type": "text"
+        }
+      ],
+      "primaryKey": {
+        "name": "activity_notification_urls_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "checks": [
+        {
+          "name": "activity_notification_urls_kinds_check",
+          "expr": "json_valid(kinds)"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "activity_notification_urls_user",
+          "parts": [
+            {
+              "column": "user_id"
+            },
+            {
+              "column": "created_at"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "activity_notifications",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "user_id",
+          "type": "text"
+        },
+        {
+          "name": "event_id",
+          "type": "text"
+        },
+        {
+          "name": "kind",
+          "type": "text"
+        },
+        {
+          "name": "title",
+          "type": "text"
+        },
+        {
+          "name": "body",
+          "type": "text"
+        },
+        {
+          "name": "link",
+          "type": "text"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime"
+        },
+        {
+          "name": "read_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "attention_kind",
+          "type": "text"
+        },
+        {
+          "name": "attention_ref",
+          "type": "text"
+        },
+        {
+          "name": "resolved_at",
+          "type": "datetime",
+          "nullable": true
+        }
+      ],
+      "primaryKey": {
+        "name": "activity_notifications_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "indexes": [
+        {
+          "name": "activity_notifications_attention",
+          "parts": [
+            {
+              "column": "attention_kind"
+            },
+            {
+              "column": "attention_ref"
+            }
+          ]
+        },
+        {
+          "name": "activity_notifications_user_created",
+          "parts": [
+            {
+              "column": "user_id"
+            },
+            {
+              "column": "created_at"
+            }
+          ]
+        },
+        {
+          "name": "activity_notifications_user_id_event_id_kind_key",
+          "parts": [
+            {
+              "column": "user_id"
+            },
+            {
+              "column": "event_id"
+            },
+            {
+              "column": "kind"
+            }
+          ],
+          "unique": true
+        }
+      ]
+    },
+    {
+      "name": "activity_pipeline",
+      "columns": [
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "episode_id",
+          "type": "text"
+        },
+        {
+          "name": "season",
+          "type": "integer"
+        },
+        {
+          "name": "number",
+          "type": "integer"
+        },
+        {
+          "name": "wanted",
+          "type": "boolean"
+        },
+        {
+          "name": "search",
+          "type": "text"
+        },
+        {
+          "name": "download",
+          "type": "text"
+        },
+        {
+          "name": "download_id",
+          "type": "text"
+        },
+        {
+          "name": "file",
+          "type": "text"
+        },
+        {
+          "name": "media_file_id",
+          "type": "text"
+        },
+        {
+          "name": "jellyfin",
+          "type": "boolean"
+        },
+        {
+          "name": "note",
+          "type": "text"
+        },
+        {
+          "name": "stage",
+          "type": "text"
+        },
+        {
+          "name": "failed",
+          "type": "boolean"
+        },
+        {
+          "name": "detail",
+          "type": "text"
+        },
+        {
+          "name": "subs_chip",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "steps",
+          "type": "text"
+        },
+        {
+          "name": "last_event_id",
+          "type": "text"
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "activity_pipeline_pkey",
+        "columns": [
+          "title_id",
+          "episode_id"
+        ]
+      },
+      "checks": [
+        {
+          "name": "activity_pipeline_steps_check",
+          "expr": "json_valid(steps)"
+        },
+        {
+          "name": "activity_pipeline_subs_chip_check",
+          "expr": "subs_chip IS NULL OR json_valid(subs_chip)"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "activity_pipeline_media_file",
+          "parts": [
+            {
+              "column": "media_file_id"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "activity_refs",
+      "columns": [
+        {
+          "name": "kind",
+          "type": "text"
+        },
+        {
+          "name": "ref",
+          "type": "text"
+        },
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "episode_ids",
+          "type": "text"
+        }
+      ],
+      "primaryKey": {
+        "name": "activity_refs_pkey",
+        "columns": [
+          "kind",
+          "ref"
+        ]
+      },
+      "checks": [
+        {
+          "name": "activity_refs_episode_ids_check",
+          "expr": "json_valid(episode_ids)"
+        }
+      ]
+    },
+    {
+      "name": "activity_removed_titles",
+      "columns": [
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "removed_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "activity_removed_titles_pkey",
+        "columns": [
+          "title_id"
+        ]
+      }
+    },
+    {
+      "name": "activity_timeline",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "event_id",
+          "type": "text"
+        },
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "episode_ids",
+          "type": "text"
+        },
+        {
+          "name": "type",
+          "type": "text"
+        },
+        {
+          "name": "severity",
+          "type": "text"
+        },
+        {
+          "name": "text",
+          "type": "text"
+        },
+        {
+          "name": "detail",
+          "type": "text"
+        },
+        {
+          "name": "at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "activity_timeline_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "uniques": [
+        {
+          "name": "activity_timeline_event_id_key",
+          "columns": [
+            "event_id"
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "name": "activity_timeline_episode_ids_check",
+          "expr": "json_valid(episode_ids)"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "activity_timeline_title_at",
+          "parts": [
+            {
+              "column": "title_id"
+            },
+            {
+              "column": "at"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "catalog_episodes",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "tmdb_episode_id",
+          "type": "integer"
+        },
+        {
+          "name": "season_number",
+          "type": "integer"
+        },
+        {
+          "name": "episode_number",
+          "type": "integer"
+        },
+        {
+          "name": "aired_season",
+          "type": "integer"
+        },
+        {
+          "name": "aired_number",
+          "type": "integer"
+        },
+        {
+          "name": "name",
+          "type": "text"
+        },
+        {
+          "name": "air_date",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "runtime_minutes",
+          "type": "integer"
+        },
+        {
+          "name": "monitored",
+          "type": "boolean"
+        },
+        {
+          "name": "released",
+          "type": "boolean"
+        },
+        {
+          "name": "released_at",
+          "type": "datetime",
+          "nullable": true
+        }
+      ],
+      "primaryKey": {
+        "name": "catalog_episodes_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "uniques": [
+        {
+          "name": "catalog_episodes_tmdb_episode_id_key",
+          "columns": [
+            "tmdb_episode_id"
+          ]
+        }
+      ],
+      "indexes": [
+        {
+          "name": "catalog_episodes_title_numbering",
+          "parts": [
+            {
+              "column": "title_id"
+            },
+            {
+              "column": "season_number"
+            },
+            {
+              "column": "episode_number"
+            }
+          ]
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "catalog_episodes_title_id_fkey",
+          "columns": [
+            "title_id"
+          ],
+          "refTable": "catalog_titles",
+          "refColumns": [
+            "id"
+          ],
+          "onDelete": "CASCADE"
+        }
+      ]
+    },
+    {
+      "name": "catalog_images",
+      "columns": [
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "kind",
+          "type": "text"
+        },
+        {
+          "name": "tmdb_path",
+          "type": "text"
+        },
+        {
+          "name": "local_path",
+          "type": "text"
+        },
+        {
+          "name": "fetched_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "catalog_images_pkey",
+        "columns": [
+          "title_id",
+          "kind"
+        ]
+      },
+      "checks": [
+        {
+          "name": "catalog_images_kind_check",
+          "expr": "kind IN ('POSTER', 'BACKDROP', 'LOGO')"
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "catalog_images_title_id_fkey",
+          "columns": [
+            "title_id"
+          ],
+          "refTable": "catalog_titles",
+          "refColumns": [
+            "id"
+          ],
+          "onDelete": "CASCADE"
+        }
+      ]
+    },
+    {
+      "name": "catalog_import_sources",
+      "columns": [
+        {
+          "name": "source_key",
+          "type": "text"
+        },
+        {
+          "name": "kind",
+          "type": "text"
+        },
+        {
+          "name": "target_id",
+          "type": "text"
+        }
+      ],
+      "primaryKey": {
+        "name": "catalog_import_sources_pkey",
+        "columns": [
+          "source_key"
+        ]
+      },
+      "checks": [
+        {
+          "name": "catalog_import_sources_kind_check",
+          "expr": "kind IN ('TITLE', 'EPISODE')"
+        }
+      ]
+    },
+    {
+      "name": "catalog_languages",
+      "columns": [
+        {
+          "name": "position",
+          "type": "integer"
+        },
+        {
+          "name": "language",
+          "type": "text"
+        },
+        {
+          "name": "forced",
+          "type": "boolean"
+        },
+        {
+          "name": "hearing_impaired",
+          "type": "boolean"
+        }
+      ],
+      "primaryKey": {
+        "name": "catalog_languages_pkey",
+        "columns": [
+          "position"
+        ]
+      },
+      "uniques": [
+        {
+          "name": "catalog_languages_language_key",
+          "columns": [
+            "language"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "catalog_scan_review",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "folder_path",
+          "type": "text"
+        },
+        {
+          "name": "kind",
+          "type": "text"
+        },
+        {
+          "name": "parsed_title",
+          "type": "text"
+        },
+        {
+          "name": "parsed_year",
+          "type": "integer",
+          "nullable": true
+        },
+        {
+          "name": "tmdb_hint",
+          "type": "integer",
+          "nullable": true
+        },
+        {
+          "name": "candidates",
+          "type": "text"
+        },
+        {
+          "name": "state",
+          "type": "text"
+        },
+        {
+          "name": "title_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "datetime"
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "catalog_scan_review_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "uniques": [
+        {
+          "name": "catalog_scan_review_folder_path_key",
+          "columns": [
+            "folder_path"
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "name": "catalog_scan_review_kind_check",
+          "expr": "kind IN ('MOVIE', 'SERIES')"
+        },
+        {
+          "name": "catalog_scan_review_state_check",
+          "expr": "state IN ('PENDING', 'MATCHED', 'IGNORED')"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "catalog_scan_review_state",
+          "parts": [
+            {
+              "column": "state"
+            },
+            {
+              "column": "created_at"
+            }
+          ]
+        },
+        {
+          "name": "catalog_scan_review_title",
+          "parts": [
+            {
+              "column": "title_id"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "catalog_seasons",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "number",
+          "type": "integer"
+        },
+        {
+          "name": "monitored",
+          "type": "boolean"
+        }
+      ],
+      "primaryKey": {
+        "name": "catalog_seasons_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "indexes": [
+        {
+          "name": "catalog_seasons_title_id_number_key",
+          "parts": [
+            {
+              "column": "title_id"
+            },
+            {
+              "column": "number"
+            }
+          ],
+          "unique": true
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "catalog_seasons_title_id_fkey",
+          "columns": [
+            "title_id"
+          ],
+          "refTable": "catalog_titles",
+          "refColumns": [
+            "id"
+          ],
+          "onDelete": "CASCADE"
+        }
+      ]
+    },
+    {
+      "name": "catalog_titles",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "kind",
+          "type": "text"
+        },
+        {
+          "name": "tmdb_id",
+          "type": "integer"
+        },
+        {
+          "name": "tvdb_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "imdb_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "external_id_source",
+          "type": "text"
+        },
+        {
+          "name": "name",
+          "type": "text"
+        },
+        {
+          "name": "original_name",
+          "type": "text"
+        },
+        {
+          "name": "aliases",
+          "type": "text"
+        },
+        {
+          "name": "imported_aliases",
+          "type": "text"
+        },
+        {
+          "name": "year",
+          "type": "integer"
+        },
+        {
+          "name": "overview",
+          "type": "text"
+        },
+        {
+          "name": "original_language",
+          "type": "text"
+        },
+        {
+          "name": "runtime_minutes",
+          "type": "integer"
+        },
+        {
+          "name": "series_status",
+          "type": "text"
+        },
+        {
+          "name": "profile_id",
+          "type": "text"
+        },
+        {
+          "name": "monitored",
+          "type": "boolean"
+        },
+        {
+          "name": "monitor_future_seasons",
+          "type": "boolean"
+        },
+        {
+          "name": "allow_upgrades",
+          "type": "boolean"
+        },
+        {
+          "name": "episode_group_id",
+          "type": "text"
+        },
+        {
+          "name": "languages_override",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "origin",
+          "type": "text"
+        },
+        {
+          "name": "requested_by",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "request_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "added_at",
+          "type": "datetime"
+        },
+        {
+          "name": "metadata_refreshed_at",
+          "type": "datetime"
+        },
+        {
+          "name": "release_theatrical_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "release_digital_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "release_physical_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "released",
+          "type": "boolean"
+        },
+        {
+          "name": "released_at",
+          "type": "datetime",
+          "nullable": true
+        }
+      ],
+      "primaryKey": {
+        "name": "catalog_titles_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "checks": [
+        {
+          "name": "catalog_titles_aliases_check",
+          "expr": "json_valid(aliases)"
+        },
+        {
+          "name": "catalog_titles_external_id_source_check",
+          "expr": "external_id_source IN ('TMDB', 'IMPORT')"
+        },
+        {
+          "name": "catalog_titles_kind_check",
+          "expr": "kind IN ('MOVIE', 'SERIES')"
+        },
+        {
+          "name": "catalog_titles_languages_override_check",
+          "expr": "languages_override IS NULL OR json_valid(languages_override)"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "catalog_titles_kind_tmdb_id_key",
+          "parts": [
+            {
+              "column": "kind"
+            },
+            {
+              "column": "tmdb_id"
+            }
+          ],
+          "unique": true
+        },
+        {
+          "name": "catalog_titles_name_year",
+          "parts": [
+            {
+              "expr": "name COLLATE NOCASE"
+            },
+            {
+              "column": "year"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "identity_sessions",
+      "columns": [
+        {
+          "name": "token_hash",
+          "type": "text"
+        },
+        {
+          "name": "started_at",
+          "type": "datetime"
+        },
+        {
+          "name": "used_at",
+          "type": "datetime"
+        },
+        {
+          "name": "user_id",
+          "type": "text"
+        },
+        {
+          "name": "user_agent",
+          "type": "text"
+        }
+      ],
+      "primaryKey": {
+        "name": "identity_sessions_pkey",
+        "columns": [
+          "token_hash"
+        ]
+      },
+      "indexes": [
+        {
+          "name": "identity_sessions_user",
+          "parts": [
+            {
+              "column": "user_id"
+            }
+          ]
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "identity_sessions_user_id_fkey",
+          "columns": [
+            "user_id"
+          ],
+          "refTable": "identity_users",
+          "refColumns": [
+            "id"
+          ],
+          "onDelete": "CASCADE"
+        }
+      ]
+    },
+    {
+      "name": "identity_users",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "username",
+          "type": "text",
+          "collation": "NOCASE"
+        },
+        {
+          "name": "display_name",
+          "type": "text"
+        },
+        {
+          "name": "role",
+          "type": "text"
+        },
+        {
+          "name": "jellyfin_user_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "is_local_admin",
+          "type": "boolean"
+        },
+        {
+          "name": "password_hash",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "auto_approve_movies",
+          "type": "boolean"
+        },
+        {
+          "name": "auto_approve_tv",
+          "type": "boolean"
+        },
+        {
+          "name": "view_others_requests",
+          "type": "boolean"
+        },
+        {
+          "name": "report_issues",
+          "type": "boolean"
+        },
+        {
+          "name": "manage_files",
+          "type": "boolean"
+        },
+        {
+          "name": "only_own_titles",
+          "type": "boolean"
+        },
+        {
+          "name": "disabled",
+          "type": "boolean"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime"
+        },
+        {
+          "name": "last_login_at",
+          "type": "datetime",
+          "nullable": true
+        }
+      ],
+      "primaryKey": {
+        "name": "identity_users_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "uniques": [
+        {
+          "name": "identity_users_jellyfin_user_id_key",
+          "columns": [
+            "jellyfin_user_id"
+          ]
+        },
+        {
+          "name": "identity_users_username_key",
+          "columns": [
+            "username"
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "name": "identity_users_role_check",
+          "expr": "role IN ('ADMIN', 'REQUESTER')"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "identity_users_single_local_admin",
+          "parts": [
+            {
+              "column": "is_local_admin"
+            }
+          ],
+          "unique": true,
+          "where": "is_local_admin"
+        }
+      ]
+    },
+    {
+      "name": "issue_comments",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "issue_id",
+          "type": "text"
+        },
+        {
+          "name": "user_id",
+          "type": "text"
+        },
+        {
+          "name": "body",
+          "type": "text"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "issue_comments_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "indexes": [
+        {
+          "name": "issue_comments_issue",
+          "parts": [
+            {
+              "column": "issue_id"
+            },
+            {
+              "column": "created_at"
+            }
+          ]
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "issue_comments_issue_id_fkey",
+          "columns": [
+            "issue_id"
+          ],
+          "refTable": "issues",
+          "refColumns": [
+            "id"
+          ],
+          "onDelete": "CASCADE"
+        }
+      ]
+    },
+    {
+      "name": "issues",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "user_id",
+          "type": "text"
+        },
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "episode_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "kind",
+          "type": "text"
+        },
+        {
+          "name": "text",
+          "type": "text"
+        },
+        {
+          "name": "status",
+          "type": "text"
+        },
+        {
+          "name": "pending_action",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "datetime"
+        },
+        {
+          "name": "resolved_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "resolved_by",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "primaryKey": {
+        "name": "issues_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "checks": [
+        {
+          "name": "issues_kind_check",
+          "expr": "kind IN ('VIDEO', 'AUDIO', 'SUBTITLE', 'OTHER')"
+        },
+        {
+          "name": "issues_pending_action_check",
+          "expr": "pending_action IN ('REGRAB', 'RERUN_SUBTITLES')"
+        },
+        {
+          "name": "issues_status_check",
+          "expr": "status IN ('OPEN', 'ACTION_PENDING', 'RESOLVED')"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "issues_status",
+          "parts": [
+            {
+              "column": "status"
+            },
+            {
+              "column": "created_at"
+            }
+          ]
+        },
+        {
+          "name": "issues_title",
+          "parts": [
+            {
+              "column": "title_id"
+            },
+            {
+              "column": "status"
+            }
+          ]
+        },
+        {
+          "name": "issues_user",
+          "parts": [
+            {
+              "column": "user_id"
+            },
+            {
+              "column": "created_at"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "library_import_sources",
+      "columns": [
+        {
+          "name": "source_key",
+          "type": "text"
+        },
+        {
+          "name": "media_file_id",
+          "type": "text"
+        }
+      ],
+      "primaryKey": {
+        "name": "library_import_sources_pkey",
+        "columns": [
+          "source_key"
+        ]
+      }
+    },
+    {
+      "name": "library_imports",
+      "columns": [
+        {
+          "name": "download_id",
+          "type": "text"
+        },
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "release_name",
+          "type": "text"
+        },
+        {
+          "name": "status",
+          "type": "text"
+        },
+        {
+          "name": "attempts",
+          "type": "integer"
+        },
+        {
+          "name": "last_error",
+          "type": "text"
+        },
+        {
+          "name": "payload",
+          "type": "text"
+        },
+        {
+          "name": "files",
+          "type": "text"
+        },
+        {
+          "name": "mapping",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "datetime"
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "library_imports_pkey",
+        "columns": [
+          "download_id"
+        ]
+      },
+      "indexes": [
+        {
+          "name": "library_imports_status",
+          "parts": [
+            {
+              "column": "status"
+            },
+            {
+              "column": "updated_at"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "library_media_file_episodes",
+      "columns": [
+        {
+          "name": "media_file_id",
+          "type": "text"
+        },
+        {
+          "name": "episode_id",
+          "type": "text"
+        },
+        {
+          "name": "season",
+          "type": "integer"
+        },
+        {
+          "name": "number",
+          "type": "integer"
+        }
+      ],
+      "primaryKey": {
+        "name": "library_media_file_episodes_pkey",
+        "columns": [
+          "media_file_id",
+          "episode_id"
+        ]
+      },
+      "indexes": [
+        {
+          "name": "library_media_file_episodes_episode",
+          "parts": [
+            {
+              "column": "episode_id"
+            }
+          ]
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "library_media_file_episodes_media_file_id_fkey",
+          "columns": [
+            "media_file_id"
+          ],
+          "refTable": "library_media_files",
+          "refColumns": [
+            "id"
+          ],
+          "onDelete": "CASCADE"
+        }
+      ]
+    },
+    {
+      "name": "library_media_files",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "root_folder_id",
+          "type": "text"
+        },
+        {
+          "name": "path",
+          "type": "text"
+        },
+        {
+          "name": "size",
+          "type": "integer"
+        },
+        {
+          "name": "quality",
+          "type": "text"
+        },
+        {
+          "name": "release_name",
+          "type": "text"
+        },
+        {
+          "name": "os_hash",
+          "type": "text"
+        },
+        {
+          "name": "media_info",
+          "type": "text"
+        },
+        {
+          "name": "etag",
+          "type": "text"
+        },
+        {
+          "name": "origin",
+          "type": "text"
+        },
+        {
+          "name": "imported_at",
+          "type": "datetime"
+        },
+        {
+          "name": "download_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "info_hash",
+          "type": "text"
+        },
+        {
+          "name": "transcoded",
+          "type": "boolean"
+        },
+        {
+          "name": "transcoded_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "original_size",
+          "type": "integer",
+          "nullable": true
+        },
+        {
+          "name": "available_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "rename_problem",
+          "type": "text"
+        }
+      ],
+      "primaryKey": {
+        "name": "library_media_files_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "indexes": [
+        {
+          "name": "library_media_files_download",
+          "parts": [
+            {
+              "column": "download_id"
+            }
+          ]
+        },
+        {
+          "name": "library_media_files_title",
+          "parts": [
+            {
+              "column": "title_id"
+            },
+            {
+              "column": "imported_at"
+            }
+          ]
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "library_media_files_root_folder_id_fkey",
+          "columns": [
+            "root_folder_id"
+          ],
+          "refTable": "library_root_folders",
+          "refColumns": [
+            "id"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "library_root_folders",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "kind",
+          "type": "text"
+        },
+        {
+          "name": "path",
+          "type": "text"
+        },
+        {
+          "name": "device_id",
+          "type": "integer"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "library_root_folders_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "uniques": [
+        {
+          "name": "library_root_folders_path_key",
+          "columns": [
+            "path"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "library_scan_folders",
+      "columns": [
+        {
+          "name": "path",
+          "type": "text"
+        },
+        {
+          "name": "root_folder_id",
+          "type": "text"
+        },
+        {
+          "name": "kind",
+          "type": "text"
+        },
+        {
+          "name": "status",
+          "type": "text"
+        },
+        {
+          "name": "title_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "found_at",
+          "type": "datetime"
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "library_scan_folders_pkey",
+        "columns": [
+          "path"
+        ]
+      },
+      "checks": [
+        {
+          "name": "library_scan_folders_status_check",
+          "expr": "status IN ('FOUND', 'LINKED', 'IGNORED')"
+        }
+      ]
+    },
+    {
+      "name": "library_storage_keeps",
+      "columns": [
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "season",
+          "type": "integer"
+        },
+        {
+          "name": "kept_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "library_storage_keeps_pkey",
+        "columns": [
+          "title_id",
+          "season"
+        ]
+      }
+    },
+    {
+      "name": "library_watch_history",
+      "columns": [
+        {
+          "name": "media_file_id",
+          "type": "text"
+        },
+        {
+          "name": "user_id",
+          "type": "text"
+        },
+        {
+          "name": "played",
+          "type": "boolean"
+        },
+        {
+          "name": "play_count",
+          "type": "integer"
+        },
+        {
+          "name": "last_played_at",
+          "type": "datetime",
+          "nullable": true
+        }
+      ],
+      "primaryKey": {
+        "name": "library_watch_history_pkey",
+        "columns": [
+          "media_file_id",
+          "user_id"
+        ]
+      },
+      "foreignKeys": [
+        {
+          "name": "library_watch_history_media_file_id_fkey",
+          "columns": [
+            "media_file_id"
+          ],
+          "refTable": "library_media_files",
+          "refColumns": [
+            "id"
+          ],
+          "onDelete": "CASCADE"
+        }
+      ]
+    },
+    {
+      "name": "platform_migration",
+      "columns": [
+        {
+          "name": "id",
+          "type": "integer"
+        },
+        {
+          "name": "session",
+          "type": "text"
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "platform_migration_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "checks": [
+        {
+          "name": "platform_migration_id_check",
+          "expr": "id = 1"
+        },
+        {
+          "name": "platform_migration_session_check",
+          "expr": "json_valid(session)"
+        }
+      ]
+    },
+    {
+      "name": "platform_settings",
+      "columns": [
+        {
+          "name": "key",
+          "type": "text"
+        },
+        {
+          "name": "value",
+          "type": "text"
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "platform_settings_pkey",
+        "columns": [
+          "key"
+        ]
+      },
+      "checks": [
+        {
+          "name": "platform_settings_value_check",
+          "expr": "json_valid(value)"
+        }
+      ]
+    },
+    {
+      "name": "requests_owners",
+      "columns": [
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "user_id",
+          "type": "text"
+        }
+      ],
+      "primaryKey": {
+        "name": "requests_owners_pkey",
+        "columns": [
+          "title_id",
+          "user_id"
+        ]
+      }
+    },
+    {
+      "name": "requests_request_items",
+      "columns": [
+        {
+          "name": "request_id",
+          "type": "text"
+        },
+        {
+          "name": "episode_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "available_at",
+          "type": "datetime",
+          "nullable": true
+        }
+      ],
+      "indexes": [
+        {
+          "name": "requests_request_items_key",
+          "parts": [
+            {
+              "column": "request_id"
+            },
+            {
+              "expr": "COALESCE(episode_id, '')"
+            }
+          ],
+          "unique": true
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "requests_request_items_request_id_fkey",
+          "columns": [
+            "request_id"
+          ],
+          "refTable": "requests_requests",
+          "refColumns": [
+            "id"
+          ],
+          "onDelete": "CASCADE"
+        }
+      ]
+    },
+    {
+      "name": "requests_requests",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "user_id",
+          "type": "text"
+        },
+        {
+          "name": "kind",
+          "type": "text"
+        },
+        {
+          "name": "tmdb_id",
+          "type": "integer"
+        },
+        {
+          "name": "title_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "scope",
+          "type": "text"
+        },
+        {
+          "name": "seasons",
+          "type": "text"
+        },
+        {
+          "name": "profile_id",
+          "type": "text"
+        },
+        {
+          "name": "status",
+          "type": "text"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime"
+        },
+        {
+          "name": "decided_by",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "decided_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "decline_reason",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "failure_reason",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "available_at",
+          "type": "datetime",
+          "nullable": true
+        }
+      ],
+      "primaryKey": {
+        "name": "requests_requests_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "checks": [
+        {
+          "name": "requests_requests_kind_check",
+          "expr": "kind IN ('MOVIE', 'SERIES')"
+        },
+        {
+          "name": "requests_requests_scope_check",
+          "expr": "scope IN ('MOVIE', 'ALL_SEASONS', 'SEASONS')"
+        },
+        {
+          "name": "requests_requests_seasons_check",
+          "expr": "json_valid(seasons)"
+        },
+        {
+          "name": "requests_requests_status_check",
+          "expr": "status IN ('PENDING', 'APPROVED', 'PROCESSING', 'PARTIALLY_AVAILABLE', 'AVAILABLE', 'DECLINED', 'FAILED')"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "requests_requests_status",
+          "parts": [
+            {
+              "column": "status"
+            }
+          ]
+        },
+        {
+          "name": "requests_requests_title",
+          "parts": [
+            {
+              "column": "title_id"
+            }
+          ]
+        },
+        {
+          "name": "requests_requests_tmdb",
+          "parts": [
+            {
+              "column": "kind"
+            },
+            {
+              "column": "tmdb_id"
+            }
+          ]
+        },
+        {
+          "name": "requests_requests_user",
+          "parts": [
+            {
+              "column": "user_id"
+            },
+            {
+              "column": "created_at"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "subtitles_blocklist",
+      "columns": [
+        {
+          "name": "media_file_id",
+          "type": "text"
+        },
+        {
+          "name": "provider_file_id",
+          "type": "integer"
+        }
+      ],
+      "primaryKey": {
+        "name": "subtitles_blocklist_pkey",
+        "columns": [
+          "media_file_id",
+          "provider_file_id"
+        ]
+      }
+    },
+    {
+      "name": "subtitles_files",
+      "columns": [
+        {
+          "name": "media_file_id",
+          "type": "text"
+        },
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "episode_ids",
+          "type": "text"
+        },
+        {
+          "name": "settled",
+          "type": "boolean"
+        },
+        {
+          "name": "imported_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "subtitles_files_pkey",
+        "columns": [
+          "media_file_id"
+        ]
+      },
+      "checks": [
+        {
+          "name": "subtitles_files_episode_ids_check",
+          "expr": "json_valid(episode_ids)"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "subtitles_files_title",
+          "parts": [
+            {
+              "column": "title_id"
+            },
+            {
+              "column": "media_file_id"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "subtitles_opensubtitles_session",
+      "columns": [
+        {
+          "name": "id",
+          "type": "integer"
+        },
+        {
+          "name": "downloads_remaining",
+          "type": "integer",
+          "nullable": true
+        },
+        {
+          "name": "reset_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "vip",
+          "type": "boolean"
+        },
+        {
+          "name": "token_expires_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "paused_until",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "problem",
+          "type": "text"
+        }
+      ],
+      "primaryKey": {
+        "name": "subtitles_opensubtitles_session_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "checks": [
+        {
+          "name": "subtitles_opensubtitles_session_id_check",
+          "expr": "id = 1"
+        }
+      ]
+    },
+    {
+      "name": "subtitles_subtitles",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "media_file_id",
+          "type": "text"
+        },
+        {
+          "name": "language",
+          "type": "text"
+        },
+        {
+          "name": "forced",
+          "type": "boolean"
+        },
+        {
+          "name": "sdh",
+          "type": "boolean"
+        },
+        {
+          "name": "source",
+          "type": "text"
+        },
+        {
+          "name": "stream_index",
+          "type": "integer",
+          "nullable": true
+        },
+        {
+          "name": "provider_file_id",
+          "type": "integer",
+          "nullable": true
+        },
+        {
+          "name": "release_name",
+          "type": "text"
+        },
+        {
+          "name": "score",
+          "type": "integer",
+          "nullable": true
+        },
+        {
+          "name": "max_score",
+          "type": "integer",
+          "nullable": true
+        },
+        {
+          "name": "synced",
+          "type": "boolean"
+        },
+        {
+          "name": "sync_offset_ms",
+          "type": "integer",
+          "nullable": true
+        },
+        {
+          "name": "path",
+          "type": "text"
+        },
+        {
+          "name": "added_at",
+          "type": "datetime"
+        },
+        {
+          "name": "upgrade_until",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "job_id",
+          "type": "text",
+          "nullable": true
+        }
+      ],
+      "primaryKey": {
+        "name": "subtitles_subtitles_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "indexes": [
+        {
+          "name": "subtitles_subtitles_file",
+          "parts": [
+            {
+              "column": "media_file_id"
+            }
+          ]
+        },
+        {
+          "name": "subtitles_subtitles_job",
+          "parts": [
+            {
+              "column": "job_id"
+            }
+          ]
+        },
+        {
+          "name": "subtitles_subtitles_path",
+          "parts": [
+            {
+              "column": "path"
+            }
+          ]
+        },
+        {
+          "name": "subtitles_subtitles_upgrade",
+          "parts": [
+            {
+              "column": "upgrade_until"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "subtitles_wanted",
+      "columns": [
+        {
+          "name": "media_file_id",
+          "type": "text"
+        },
+        {
+          "name": "language",
+          "type": "text"
+        },
+        {
+          "name": "forced",
+          "type": "boolean"
+        },
+        {
+          "name": "hearing_impaired",
+          "type": "boolean"
+        },
+        {
+          "name": "position",
+          "type": "integer"
+        },
+        {
+          "name": "status",
+          "type": "text"
+        },
+        {
+          "name": "source",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "reason",
+          "type": "text"
+        },
+        {
+          "name": "priority",
+          "type": "text"
+        },
+        {
+          "name": "next_attempt_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "candidate",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "created_at",
+          "type": "datetime"
+        },
+        {
+          "name": "whisper_attempts",
+          "type": "integer"
+        }
+      ],
+      "primaryKey": {
+        "name": "subtitles_wanted_pkey",
+        "columns": [
+          "media_file_id",
+          "language",
+          "forced"
+        ]
+      },
+      "indexes": [
+        {
+          "name": "subtitles_wanted_due",
+          "parts": [
+            {
+              "column": "status"
+            },
+            {
+              "column": "next_attempt_at"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "transcode_agent_devices",
+      "columns": [
+        {
+          "name": "agent_id",
+          "type": "text"
+        },
+        {
+          "name": "device_id",
+          "type": "text"
+        },
+        {
+          "name": "vendor",
+          "type": "text"
+        },
+        {
+          "name": "name",
+          "type": "text"
+        },
+        {
+          "name": "driver",
+          "type": "text"
+        },
+        {
+          "name": "max_sessions",
+          "type": "integer"
+        },
+        {
+          "name": "healthy",
+          "type": "boolean"
+        },
+        {
+          "name": "retest_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "tested_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "transcode_agent_devices_pkey",
+        "columns": [
+          "agent_id",
+          "device_id"
+        ]
+      },
+      "foreignKeys": [
+        {
+          "name": "transcode_agent_devices_agent_id_fkey",
+          "columns": [
+            "agent_id"
+          ],
+          "refTable": "transcode_agents",
+          "refColumns": [
+            "id"
+          ],
+          "onDelete": "CASCADE"
+        }
+      ]
+    },
+    {
+      "name": "transcode_agents",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "hostname",
+          "type": "text"
+        },
+        {
+          "name": "version",
+          "type": "text"
+        },
+        {
+          "name": "ffmpeg_version",
+          "type": "text"
+        },
+        {
+          "name": "reported_mode",
+          "type": "text"
+        },
+        {
+          "name": "mode_override",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "slots_override",
+          "type": "integer",
+          "nullable": true
+        },
+        {
+          "name": "online",
+          "type": "boolean"
+        },
+        {
+          "name": "draining",
+          "type": "boolean"
+        },
+        {
+          "name": "last_seen_at",
+          "type": "datetime"
+        },
+        {
+          "name": "scratch_free_bytes",
+          "type": "integer"
+        },
+        {
+          "name": "throughput_bps",
+          "type": "integer"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "transcode_agents_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "indexes": [
+        {
+          "name": "transcode_agents_online_last_seen",
+          "parts": [
+            {
+              "column": "online"
+            },
+            {
+              "column": "last_seen_at"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "transcode_device_capabilities",
+      "columns": [
+        {
+          "name": "agent_id",
+          "type": "text"
+        },
+        {
+          "name": "device_id",
+          "type": "text"
+        },
+        {
+          "name": "capability",
+          "type": "text"
+        },
+        {
+          "name": "ok",
+          "type": "boolean"
+        },
+        {
+          "name": "error",
+          "type": "text"
+        },
+        {
+          "name": "tested_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "transcode_device_capabilities_pkey",
+        "columns": [
+          "agent_id",
+          "device_id",
+          "capability"
+        ]
+      },
+      "foreignKeys": [
+        {
+          "name": "transcode_device_capabilities_agent_id_device_id_fkey",
+          "columns": [
+            "agent_id",
+            "device_id"
+          ],
+          "refTable": "transcode_agent_devices",
+          "refColumns": [
+            "agent_id",
+            "device_id"
+          ],
+          "onDelete": "CASCADE"
+        }
+      ]
+    },
+    {
+      "name": "transcode_eligible_files",
+      "columns": [
+        {
+          "name": "media_file_id",
+          "type": "text"
+        },
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "origin",
+          "type": "text"
+        },
+        {
+          "name": "cutoff_met_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "transcode_eligible_files_pkey",
+        "columns": [
+          "media_file_id"
+        ]
+      },
+      "indexes": [
+        {
+          "name": "transcode_eligible_files_title",
+          "parts": [
+            {
+              "column": "title_id"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "transcode_exclusions",
+      "columns": [
+        {
+          "name": "scope",
+          "type": "text"
+        },
+        {
+          "name": "ref",
+          "type": "text"
+        }
+      ],
+      "primaryKey": {
+        "name": "transcode_exclusions_pkey",
+        "columns": [
+          "scope",
+          "ref"
+        ]
+      }
+    },
+    {
+      "name": "transcode_job_attempts",
+      "columns": [
+        {
+          "name": "job_id",
+          "type": "text"
+        },
+        {
+          "name": "attempt",
+          "type": "integer"
+        },
+        {
+          "name": "agent_id",
+          "type": "text"
+        },
+        {
+          "name": "outcome",
+          "type": "text"
+        },
+        {
+          "name": "error",
+          "type": "text"
+        },
+        {
+          "name": "started_at",
+          "type": "datetime"
+        },
+        {
+          "name": "ended_at",
+          "type": "datetime",
+          "nullable": true
+        }
+      ],
+      "primaryKey": {
+        "name": "transcode_job_attempts_pkey",
+        "columns": [
+          "job_id",
+          "attempt"
+        ]
+      },
+      "foreignKeys": [
+        {
+          "name": "transcode_job_attempts_job_id_fkey",
+          "columns": [
+            "job_id"
+          ],
+          "refTable": "transcode_jobs",
+          "refColumns": [
+            "id"
+          ],
+          "onDelete": "CASCADE"
+        }
+      ]
+    },
+    {
+      "name": "transcode_jobs",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "kind",
+          "type": "text"
+        },
+        {
+          "name": "media_file_id",
+          "type": "text"
+        },
+        {
+          "name": "title_id",
+          "type": "text"
+        },
+        {
+          "name": "origin",
+          "type": "text"
+        },
+        {
+          "name": "state",
+          "type": "text"
+        },
+        {
+          "name": "priority",
+          "type": "integer"
+        },
+        {
+          "name": "attempt",
+          "type": "integer"
+        },
+        {
+          "name": "not_before",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "target_codec",
+          "type": "text"
+        },
+        {
+          "name": "max_rate_kbps",
+          "type": "integer"
+        },
+        {
+          "name": "hdr10",
+          "type": "boolean"
+        },
+        {
+          "name": "policy_hash",
+          "type": "text"
+        },
+        {
+          "name": "language",
+          "type": "text"
+        },
+        {
+          "name": "whisper_model",
+          "type": "text"
+        },
+        {
+          "name": "agent_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "device_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "offered_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "lease_expires_at",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "prefetch",
+          "type": "boolean"
+        },
+        {
+          "name": "last_agent_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "avoid_agent_id",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "avoid_until",
+          "type": "datetime",
+          "nullable": true
+        },
+        {
+          "name": "excluded_agents",
+          "type": "text"
+        },
+        {
+          "name": "source_etag",
+          "type": "text"
+        },
+        {
+          "name": "transfer_etag",
+          "type": "text"
+        },
+        {
+          "name": "source_size",
+          "type": "integer"
+        },
+        {
+          "name": "staging_path",
+          "type": "text"
+        },
+        {
+          "name": "spec",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "result",
+          "type": "text",
+          "nullable": true
+        },
+        {
+          "name": "output_sha256",
+          "type": "text"
+        },
+        {
+          "name": "output_size",
+          "type": "integer"
+        },
+        {
+          "name": "progress",
+          "type": "real"
+        },
+        {
+          "name": "error",
+          "type": "text"
+        },
+        {
+          "name": "queued_at",
+          "type": "datetime"
+        },
+        {
+          "name": "updated_at",
+          "type": "datetime"
+        },
+        {
+          "name": "finished_at",
+          "type": "datetime",
+          "nullable": true
+        }
+      ],
+      "primaryKey": {
+        "name": "transcode_jobs_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "checks": [
+        {
+          "name": "transcode_jobs_excluded_agents_check",
+          "expr": "json_valid(excluded_agents)"
+        },
+        {
+          "name": "transcode_jobs_result_check",
+          "expr": "result IS NULL OR json_valid(result)"
+        },
+        {
+          "name": "transcode_jobs_spec_check",
+          "expr": "spec IS NULL OR json_valid(spec)"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "transcode_jobs_agent",
+          "parts": [
+            {
+              "column": "agent_id"
+            }
+          ]
+        },
+        {
+          "name": "transcode_jobs_media_file",
+          "parts": [
+            {
+              "column": "media_file_id"
+            },
+            {
+              "column": "queued_at"
+            }
+          ]
+        },
+        {
+          "name": "transcode_jobs_state",
+          "parts": [
+            {
+              "column": "state"
+            },
+            {
+              "column": "priority"
+            },
+            {
+              "column": "queued_at"
+            }
+          ]
+        },
+        {
+          "name": "transcode_jobs_title",
+          "parts": [
+            {
+              "column": "title_id"
+            }
+          ]
+        },
+        {
+          "name": "transcode_jobs_whisper",
+          "parts": [
+            {
+              "column": "media_file_id"
+            },
+            {
+              "column": "kind"
+            },
+            {
+              "column": "language"
+            },
+            {
+              "column": "state"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "transcode_passed_capabilities",
+      "columns": [
+        {
+          "name": "capability",
+          "type": "text"
+        },
+        {
+          "name": "agent_id",
+          "type": "text"
+        },
+        {
+          "name": "passed_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "transcode_passed_capabilities_pkey",
+        "columns": [
+          "capability"
+        ]
+      }
+    },
+    {
+      "name": "transcode_skips",
+      "columns": [
+        {
+          "name": "media_file_id",
+          "type": "text"
+        },
+        {
+          "name": "reason",
+          "type": "text"
+        },
+        {
+          "name": "detail",
+          "type": "text"
+        },
+        {
+          "name": "policy_hash",
+          "type": "text"
+        },
+        {
+          "name": "skipped_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "transcode_skips_pkey",
+        "columns": [
+          "media_file_id"
+        ]
+      },
+      "indexes": [
+        {
+          "name": "transcode_skips_reason",
+          "parts": [
+            {
+              "column": "reason"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

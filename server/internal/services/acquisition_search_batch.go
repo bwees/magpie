@@ -43,7 +43,7 @@ func (s *SearchService) decideBatch(ctx context.Context, req domain.SearchReques
 
 	started := events.SearchStarted{Search: st.ID, Title: req.Title, Episodes: utils.NonNil(req.Episodes), Trigger: req.Trigger, Indexers: names}
 	if err := s.db.Write(ctx, func(ctx context.Context) error {
-		return repositories.InsertSearch(s.db.Conn(ctx), started, st.StartedAt)
+		return s.acquisition.InsertSearch(ctx, started, st.StartedAt)
 	}); err != nil {
 		st.Cancel()
 		return err
@@ -97,7 +97,7 @@ func (s *SearchService) grabPending(ctx context.Context, title domain.TitleID, b
 	for _, p := range batch {
 		ids = append(ids, p.ID)
 	}
-	if err := s.db.Write(ctx, func(ctx context.Context) error { return repositories.DeletePending(s.db.Conn(ctx), ids) }); err != nil {
+	if err := s.db.Write(ctx, func(ctx context.Context) error { return s.acquisition.DeletePending(ctx, ids) }); err != nil {
 		return err
 	}
 	req := domain.SearchRequest{Title: title, Trigger: batch[0].Trigger}

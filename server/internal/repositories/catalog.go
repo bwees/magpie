@@ -11,25 +11,20 @@ import (
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
 
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
+	"github.com/bwees/gusset/apperr"
+	"github.com/skudra-go/ant"
 )
 
 const (
 	ExternalIDSourceTMDB   = "TMDB"
 	ExternalIDSourceImport = "IMPORT"
 
-	orderByName  = "name COLLATE NOCASE, year, id"
-	orderByAdded = "added_at DESC, id"
-	orderByYear  = "year DESC, name COLLATE NOCASE, id"
-	// orderByNextAiring puts the title with the soonest announced, unreleased episode first; titles
-	// without one follow by name.
-	orderByNextAiring = "(SELECT MIN(e.air_date) FROM catalog_episodes e WHERE e.title_id = catalog_titles.id " +
-		"AND NOT e.released AND e.air_date IS NOT NULL) ASC NULLS LAST, " + orderByName
-	orderEpisodes  = "season_number, episode_number"
-	likeWildcard   = "%"
-	likeEscape     = `\`
 	emptyJSONArray = "[]"
+)
+
+var (
+	announcedEpisode = ant.And(ant.Eq(&models.Episodes.Released, false), ant.IsNotNull(&models.Episodes.AirDate))
+	wantedEpisode    = ant.And(ant.Eq(&models.Episodes.Monitored, true), ant.Eq(&models.Episodes.Released, true))
 )
 
 // CatalogRepository stores the titles, episodes and images. Each query joins the transaction of ctx, so
@@ -75,11 +70,10 @@ func (r *CatalogRepository) Titles(ctx context.Context, f domain.TitleFilter) ([
 }
 
 func (r *CatalogRepository) Episodes(ctx context.Context, title domain.TitleID) ([]domain.Episode, error) {
-	conn := r.db.Conn(ctx)
 	if _, err := r.TitleRow(ctx, title); err != nil {
 		return nil, err
 	}
-	rows, err := r.episodeRows(conn.Where("title_id = ?", title))
+	rows, err := r.TitleEpisodes(ctx, title)
 	if err != nil {
 		return nil, err
 	}
@@ -87,24 +81,11 @@ func (r *CatalogRepository) Episodes(ctx context.Context, title domain.TitleID) 
 }
 
 func (r *CatalogRepository) Episode(ctx context.Context, id domain.EpisodeID) (domain.Episode, error) {
-	var row models.EpisodeRow
-	if err := first(r.db.Conn(ctx).Where("id = ?", id), &row, domain.ErrEpisodeNotFound); err != nil {
-		return domain.Episode{}, err
-	}
-	return row.ToAPI(), nil
-}
-
-func (r *CatalogRepository) EpisodeByNumber(ctx context.Context, title domain.TitleID, season, number int) (domain.Episode, error) {
-	var row models.EpisodeRow
-	query := r.db.Conn(ctx).Where("title_id = ? AND season_number = ? AND episode_number = ?", title, season, number)
-	if err := first(query, &row, domain.ErrEpisodeNotFound); err != nil {
-		return domain.Episode{}, err
-	}
-	return row.ToAPI(), nil
+	row, err := one(database.Tables(ctx, r.db).Episodes.Find(ctx, string(id)))
+	return row.ToAPI(), named(err, domain.ErrEpisodeNotFound)
 }
 
 func (r *CatalogRepository) Wanted(ctx context.Context, title domain.TitleID) ([]domain.Episode, bool, error) {
-	conn := r.db.Conn(ctx)
 	row, err := r.TitleRow(ctx, title)
 	if err != nil {
 		return nil, false, err
@@ -115,7 +96,7 @@ func (r *CatalogRepository) Wanted(ctx context.Context, title domain.TitleID) ([
 	if !row.Monitored {
 		return []domain.Episode{}, false, nil
 	}
-	rows, err := r.episodeRows(conn.Where("title_id = ? AND monitored AND released", title))
+	rows, err := r.episodeRows(ctx, wantedEpisode, ant.Eq(&models.Episodes.TitleID, string(title)))
 	if err != nil {
 		return nil, false, err
 	}
@@ -123,30 +104,29 @@ func (r *CatalogRepository) Wanted(ctx context.Context, title domain.TitleID) ([
 }
 
 func (r *CatalogRepository) WantedEpisodeIDs(ctx context.Context, scopes []domain.WantedScope) (map[domain.TitleID][]domain.EpisodeID, error) {
-	wanted := map[domain.TitleID][]domain.EpisodeID{}
+	found := map[domain.TitleID][]domain.EpisodeID{}
 	if len(scopes) == 0 {
-		return wanted, nil
+		return found, nil
 	}
-	ids := make([]domain.TitleID, 0, len(scopes))
+	ids := make([]string, 0, len(scopes))
 	for _, scope := range scopes {
-		ids = append(ids, scope.Title)
+		ids = append(ids, string(scope.Title))
 	}
-	conn := r.db.Conn(ctx)
-	var titles []models.TitleRow
-	if err := conn.Where("id IN ?", ids).Find(&titles).Error; err != nil {
+	titles, err := database.Tables(ctx, r.db).Titles.Where(ant.In(&models.Titles.ID, ids...)).All(ctx)
+	if err != nil {
 		return nil, err
 	}
 	var monitoredSeries []string
 	for _, t := range titles {
-		wanted[domain.TitleID(t.ID)] = []domain.EpisodeID{}
+		found[domain.TitleID(t.ID)] = []domain.EpisodeID{}
 		if domain.MediaKind(t.Kind) == domain.MediaKindSeries && t.Monitored {
 			monitoredSeries = append(monitoredSeries, t.ID)
 		}
 	}
 	if len(monitoredSeries) == 0 {
-		return wanted, nil
+		return found, nil
 	}
-	rows, err := r.episodeRows(conn.Where("title_id IN ? AND monitored AND released", monitoredSeries))
+	rows, err := r.episodeRows(ctx, wantedEpisode, ant.In(&models.Episodes.TitleID, monitoredSeries...))
 	if err != nil {
 		return nil, err
 	}
@@ -159,17 +139,14 @@ func (r *CatalogRepository) WantedEpisodeIDs(ctx context.Context, scopes []domai
 		if kept := seasons[title]; len(kept) > 0 && !slices.Contains(kept, row.SeasonNumber) {
 			continue
 		}
-		wanted[title] = append(wanted[title], domain.EpisodeID(row.ID))
+		found[title] = append(found[title], domain.EpisodeID(row.ID))
 	}
-	return wanted, nil
+	return found, nil
 }
 
 func (r *CatalogRepository) ImagePath(ctx context.Context, title domain.TitleID, kind string) (string, error) {
-	var row models.ImageRow
-	if err := first(r.db.Conn(ctx).Where("title_id = ? AND kind = ?", title, kind), &row, domain.ErrImageNotFound); err != nil {
-		return "", err
-	}
-	return row.LocalPath, nil
+	row, err := one(database.Tables(ctx, r.db).Images.FindKey(ctx, string(title), kind))
+	return row.LocalPath, named(err, domain.ErrImageNotFound)
 }
 
 func (r *CatalogRepository) WantedLanguages(ctx context.Context, title domain.TitleID) ([]domain.WantedLanguage, error) {
@@ -181,16 +158,12 @@ func (r *CatalogRepository) WantedLanguages(ctx context.Context, title domain.Ti
 	if err != nil || override != nil {
 		return override, err
 	}
-	return r.GlobalLanguagesRow(ctx)
+	return r.GlobalLanguages(ctx)
 }
 
 func (r *CatalogRepository) GlobalLanguages(ctx context.Context) ([]domain.WantedLanguage, error) {
-	return r.GlobalLanguagesRow(ctx)
-}
-
-func (r *CatalogRepository) GlobalLanguagesRow(ctx context.Context) ([]domain.WantedLanguage, error) {
-	var rows []models.LanguageRow
-	if err := r.db.Conn(ctx).Order("position").Find(&rows).Error; err != nil {
+	rows, err := database.Tables(ctx, r.db).Languages.OrderBy(&models.Languages.Position).All(ctx)
+	if err != nil {
 		return nil, err
 	}
 	langs := make([]domain.WantedLanguage, 0, len(rows))
@@ -210,30 +183,35 @@ type SeriesSummary struct {
 	Next *domain.Episode
 }
 
+type episodeCount struct {
+	TitleID string
+	Seasons int64
+	Wanted  int64
+}
+
+var episodeCounts = ant.Fields[episodeCount]()
+
 // SeriesSummaries summarises the listed series. Titles without episodes are absent.
 func (r *CatalogRepository) SeriesSummaries(ctx context.Context, titles []domain.TitleID) (map[domain.TitleID]SeriesSummary, error) {
 	summaries := map[domain.TitleID]SeriesSummary{}
 	if len(titles) == 0 {
 		return summaries, nil
 	}
-	var counts []struct {
-		TitleID domain.TitleID
-		Seasons int
-		Wanted  int
-	}
-	err := r.db.Conn(ctx).Model(&models.EpisodeRow{}).
-		Select("title_id, COUNT(DISTINCT CASE WHEN season_number <> ? THEN season_number END) AS seasons, "+
-			"SUM(CASE WHEN monitored AND released THEN 1 ELSE 0 END) AS wanted", domain.SpecialsSeason).
-		Where("title_id IN ?", titles).Group("title_id").Scan(&counts).Error
+	ofTitles := ant.In(&models.Episodes.TitleID, texts[string](titles)...)
+	episodes := database.Tables(ctx, r.db).Episodes.Where(ofTitles)
+	counts, err := ant.Project[episodeCount](episodes.GroupBy(&models.Episodes.TitleID),
+		ant.Into(&episodeCounts.TitleID, &models.Episodes.TitleID),
+		ant.IntoExpr(&episodeCounts.Seasons, ant.CountDistinct(&models.Episodes.SeasonNumber).Filter(ant.Ne(&models.Episodes.SeasonNumber, domain.SpecialsSeason))),
+		ant.IntoExpr(&episodeCounts.Wanted, ant.Count().Filter(wantedEpisode)),
+	).All(ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, c := range counts {
-		summaries[c.TitleID] = SeriesSummary{Seasons: c.Seasons, WantedEpisodes: c.Wanted}
+		summaries[domain.TitleID(c.TitleID)] = SeriesSummary{Seasons: int(c.Seasons), WantedEpisodes: int(c.Wanted)}
 	}
-	var upcoming []models.EpisodeRow
-	err = r.db.Conn(ctx).Where("title_id IN ? AND NOT released AND air_date IS NOT NULL", titles).
-		Order("title_id, air_date, " + orderEpisodes).Find(&upcoming).Error
+	upcoming, err := episodes.Where(announcedEpisode).OrderBy(&models.Episodes.TitleID).ThenBy(&models.Episodes.AirDate).
+		ThenBy(&models.Episodes.SeasonNumber).ThenBy(&models.Episodes.EpisodeNumber).All(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -260,142 +238,131 @@ type TitleQuery struct {
 }
 
 func (r *CatalogRepository) TitleRow(ctx context.Context, id domain.TitleID) (models.TitleRow, error) {
-	var row models.TitleRow
-	err := first(r.db.Conn(ctx).Where("id = ?", id), &row, domain.ErrTitleNotFound)
-	return row, err
+	row, err := one(database.Tables(ctx, r.db).Titles.Find(ctx, string(id)))
+	return row, named(err, domain.ErrTitleNotFound)
 }
 
 func (r *CatalogRepository) TitleByTmdbRow(ctx context.Context, kind domain.MediaKind, id domain.TmdbID) (models.TitleRow, error) {
-	var row models.TitleRow
-	err := first(r.db.Conn(ctx).Where("kind = ? AND tmdb_id = ?", kind, id), &row, domain.ErrTitleNotFound)
-	return row, err
+	row, err := one(database.Tables(ctx, r.db).Titles.Where(ant.Eq(&models.Titles.Kind, string(kind)), ant.Eq(&models.Titles.TmdbID, int64(id))).First(ctx))
+	return row, named(err, domain.ErrTitleNotFound)
 }
 
 func (r *CatalogRepository) TitleRows(ctx context.Context, q TitleQuery) ([]models.TitleRow, error) {
-	query := r.db.Conn(ctx).Model(&models.TitleRow{})
+	query := database.Tables(ctx, r.db).Titles.Query()
 	if q.Filter.Kind != nil {
-		query = query.Where("kind = ?", *q.Filter.Kind)
+		query = query.Where(ant.Eq(&models.Titles.Kind, string(*q.Filter.Kind)))
 	}
 	if q.Filter.Monitored != nil {
-		query = query.Where("monitored = ?", *q.Filter.Monitored)
+		query = query.Where(ant.Eq(&models.Titles.Monitored, *q.Filter.Monitored))
 	}
 	if q.Filter.Released != nil {
-		query = query.Where("released = ?", *q.Filter.Released)
+		query = query.Where(ant.Eq(&models.Titles.Released, *q.Filter.Released))
 	}
 	if len(q.Filter.IDs) > 0 {
-		query = query.Where("id IN ?", q.Filter.IDs)
+		query = query.Where(ant.In(&models.Titles.ID, texts[string](q.Filter.IDs)...))
 	}
 	if q.SeriesStatus != "" {
-		query = query.Where("series_status = ?", q.SeriesStatus)
+		query = query.Where(ant.Eq(&models.Titles.SeriesStatus, q.SeriesStatus))
 	}
 	if search := strings.TrimSpace(q.Search); search != "" {
-		pattern := likeWildcard + escapeLike(search) + likeWildcard
-		query = query.Where(
-			"name LIKE ? ESCAPE ? OR original_name LIKE ? ESCAPE ? OR aliases LIKE ? ESCAPE ?",
-			pattern, likeEscape, pattern, likeEscape, pattern, likeEscape,
-		)
+		query = query.Where(ant.Or(
+			ant.Contains(&models.Titles.Name, search),
+			ant.Contains(&models.Titles.OriginalName, search),
+			ant.Contains(&models.Titles.Aliases, search),
+		))
 	}
-	order := orderByName
-	switch q.Sort {
-	case domain.TitleSortAdded:
-		order = orderByAdded
-	case domain.TitleSortYear:
-		order = orderByYear
-	case domain.TitleSortNextAiring:
-		order = orderByNextAiring
-	}
-	var rows []models.TitleRow
-	err := query.Order(order).Find(&rows).Error
-	return rows, err
+	return all(query.Order(r.titleOrder(ctx, q.Sort)...).All(ctx))
 }
 
-func (r *CatalogRepository) episodeRows(query *gorm.DB) ([]models.EpisodeRow, error) {
-	var rows []models.EpisodeRow
-	err := query.Order(orderEpisodes).Find(&rows).Error
-	return rows, err
+func (r *CatalogRepository) titleOrder(ctx context.Context, sort domain.TitleSort) []ant.Sort {
+	name, year, id := ant.Collate(&models.Titles.Name, ignoreCase).Asc(), ant.F(&models.Titles.Year), ant.F(&models.Titles.ID).Asc()
+	switch sort {
+	case domain.TitleSortAdded:
+		return []ant.Sort{ant.F(&models.Titles.AddedAt).Desc(), id}
+	case domain.TitleSortYear:
+		return []ant.Sort{year.Desc(), name, id}
+	case domain.TitleSortNextAiring:
+		// The title with the soonest announced episode is first. Titles without one follow by name.
+		episodes := database.Tables(ctx, r.db).Episodes.Where(announcedEpisode, ant.EqCol(&models.Episodes.TitleID, &models.Titles.ID))
+		next := ant.SubExpr(episodes, ant.Min(&models.Episodes.AirDate)).Expr()
+		return []ant.Sort{next.Asc().NullsLast(), name, year.Asc(), id}
+	}
+	return []ant.Sort{name, year.Asc(), id}
+}
+
+func (r *CatalogRepository) episodeRows(ctx context.Context, conditions ...ant.Cond) ([]models.EpisodeRow, error) {
+	return all(database.Tables(ctx, r.db).Episodes.Where(conditions...).OrderBy(&models.Episodes.SeasonNumber).ThenBy(&models.Episodes.EpisodeNumber).All(ctx))
 }
 
 func (r *CatalogRepository) TitleEpisodes(ctx context.Context, title domain.TitleID) ([]models.EpisodeRow, error) {
-	return r.episodeRows(r.db.Conn(ctx).Where("title_id = ?", title))
+	return r.episodeRows(ctx, ant.Eq(&models.Episodes.TitleID, string(title)))
 }
 
 func (r *CatalogRepository) EpisodeRow(ctx context.Context, title domain.TitleID, id domain.EpisodeID) (models.EpisodeRow, error) {
-	var row models.EpisodeRow
-	err := first(r.db.Conn(ctx).Where("title_id = ? AND id = ?", title, id), &row, domain.ErrEpisodeNotFound)
-	return row, err
+	row, err := one(database.Tables(ctx, r.db).Episodes.Where(ant.Eq(&models.Episodes.TitleID, string(title)), ant.Eq(&models.Episodes.ID, string(id))).First(ctx))
+	return row, named(err, domain.ErrEpisodeNotFound)
 }
 
 // AiredUnreleased lists episodes with an air date that the release clock hasn't released yet.
 func (r *CatalogRepository) AiredUnreleased(ctx context.Context) ([]models.EpisodeRow, error) {
-	var rows []models.EpisodeRow
-	err := r.db.Conn(ctx).Where("NOT released AND air_date IS NOT NULL").Order("title_id, " + orderEpisodes).Find(&rows).Error
-	return rows, err
+	return all(database.Tables(ctx, r.db).Episodes.Where(announcedEpisode).OrderBy(&models.Episodes.TitleID).
+		ThenBy(&models.Episodes.SeasonNumber).ThenBy(&models.Episodes.EpisodeNumber).All(ctx))
 }
 
 func (r *CatalogRepository) SaveEpisodes(ctx context.Context, rows []models.EpisodeRow) error {
-	for _, row := range rows {
-		if err := r.db.Conn(ctx).Save(&row).Error; err != nil {
-			return err
-		}
-	}
-	return nil
+	return only(database.Tables(ctx, r.db).Episodes.InsertMany(ctx, ant.Pointers(rows), ant.WithConflict(ant.OnConflict(&models.Episodes.ID))))
 }
 
 func (r *CatalogRepository) SeasonRows(ctx context.Context, title domain.TitleID) ([]models.SeasonRow, error) {
-	var rows []models.SeasonRow
-	err := r.db.Conn(ctx).Where("title_id = ?", title).Order("number").Find(&rows).Error
-	return rows, err
+	return all(database.Tables(ctx, r.db).Seasons.Where(ant.Eq(&models.Seasons.TitleID, string(title))).OrderBy(&models.Seasons.Number).All(ctx))
 }
 
 func (r *CatalogRepository) Season(ctx context.Context, title domain.TitleID, number int) (models.SeasonRow, error) {
-	var row models.SeasonRow
-	err := first(r.db.Conn(ctx).Where("title_id = ? AND number = ?", title, number), &row, domain.ErrSeasonNotFound)
-	return row, err
+	row, err := one(database.Tables(ctx, r.db).Seasons.Where(ant.Eq(&models.Seasons.TitleID, string(title)), ant.Eq(&models.Seasons.Number, number)).First(ctx))
+	return row, named(err, domain.ErrSeasonNotFound)
 }
 
 func (r *CatalogRepository) SaveSeason(ctx context.Context, row models.SeasonRow) error {
-	return r.db.Conn(ctx).Save(&row).Error
+	return only(database.Tables(ctx, r.db).Seasons.Upsert(ctx, &row, ant.OnConflict(&models.Seasons.ID)))
 }
 
 // ReplaceSeasons swaps a Title's season rows for rows.
 func (r *CatalogRepository) ReplaceSeasons(ctx context.Context, title domain.TitleID, rows []models.SeasonRow) error {
-	if err := r.db.Conn(ctx).Where("title_id = ?", title).Delete(&models.SeasonRow{}).Error; err != nil {
+	seasons := &database.Tables(ctx, r.db).Seasons
+	if _, err := seasons.Where(ant.Eq(&models.Seasons.TitleID, string(title))).Delete(ctx); err != nil {
 		return err
 	}
-	if len(rows) == 0 {
-		return nil
-	}
-	return r.db.Conn(ctx).Create(&rows).Error
+	return only(seasons.InsertMany(ctx, ant.Pointers(rows)))
 }
 
 // ReplaceGlobalLanguages stores langs as the global list, in order.
 func (r *CatalogRepository) ReplaceGlobalLanguages(ctx context.Context, langs []domain.WantedLanguage) error {
-	if err := r.db.Conn(ctx).Where("1 = 1").Delete(&models.LanguageRow{}).Error; err != nil {
+	languages := &database.Tables(ctx, r.db).Languages
+	if _, err := languages.AllRows().Delete(ctx); err != nil {
 		return err
 	}
-	rows := make([]models.LanguageRow, 0, len(langs))
+	rows := make([]*models.LanguageRow, 0, len(langs))
 	for position, lang := range langs {
-		rows = append(rows, models.LanguageRow{Position: position, Language: string(lang.Language), Forced: lang.Forced, HearingImpaired: lang.HearingImpaired})
+		rows = append(rows, &models.LanguageRow{Position: position, Language: string(lang.Language), Forced: lang.Forced, HearingImpaired: lang.HearingImpaired})
 	}
-	return r.db.Conn(ctx).Create(&rows).Error
+	return only(languages.InsertMany(ctx, rows))
 }
 
 func (r *CatalogRepository) ImageRows(ctx context.Context, title domain.TitleID) ([]models.ImageRow, error) {
-	var rows []models.ImageRow
-	err := r.db.Conn(ctx).Where("title_id = ?", title).Find(&rows).Error
-	return rows, err
+	return all(database.Tables(ctx, r.db).Images.Where(ant.Eq(&models.Images.TitleID, string(title))).All(ctx))
 }
 
 // Tracked finds which TMDB items are already Titles.
 func (r *CatalogRepository) Tracked(ctx context.Context, kind domain.MediaKind, ids []domain.TmdbID) (map[domain.TmdbID]domain.TitleID, error) {
-	found := map[domain.TmdbID]domain.TitleID{}
-	if len(ids) == 0 {
-		return found, nil
+	tmdb := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		tmdb = append(tmdb, int64(id))
 	}
-	var rows []models.TitleRow
-	if err := r.db.Conn(ctx).Select("id", "tmdb_id").Where("kind = ? AND tmdb_id IN ?", kind, ids).Find(&rows).Error; err != nil {
+	rows, err := database.Tables(ctx, r.db).Titles.Where(ant.Eq(&models.Titles.Kind, string(kind)), ant.In(&models.Titles.TmdbID, tmdb...)).All(ctx)
+	if err != nil {
 		return nil, err
 	}
+	found := make(map[domain.TmdbID]domain.TitleID, len(rows))
 	for _, row := range rows {
 		found[domain.TmdbID(row.TmdbID)] = domain.TitleID(row.ID)
 	}
@@ -403,43 +370,61 @@ func (r *CatalogRepository) Tracked(ctx context.Context, kind domain.MediaKind, 
 }
 
 func (r *CatalogRepository) CreateTitle(ctx context.Context, row models.TitleRow) error {
-	return r.db.Conn(ctx).Create(&row).Error
+	return database.Tables(ctx, r.db).Titles.Insert(ctx, &row)
 }
 
 func (r *CatalogRepository) TitlesOnProfile(ctx context.Context, profile domain.ProfileID) ([]domain.TitleID, error) {
-	var ids []domain.TitleID
-	err := r.db.Conn(ctx).Model(&models.TitleRow{}).Where("profile_id = ?", profile).Order("id").Pluck("id", &ids).Error
-	return ids, err
+	ids, err := ant.Pluck(ctx, database.Tables(ctx, r.db).Titles.Where(ant.Eq(&models.Titles.ProfileID, string(profile))).OrderBy(&models.Titles.ID), &models.Titles.ID)
+	return texts[domain.TitleID](ids), err
 }
 
 func (r *CatalogRepository) SaveTitle(ctx context.Context, row models.TitleRow) error {
-	return r.db.Conn(ctx).Save(&row).Error
+	return only(database.Tables(ctx, r.db).Titles.Upsert(ctx, &row, ant.OnConflict(&models.Titles.ID)))
 }
 
 func (r *CatalogRepository) DeleteTitle(ctx context.Context, id domain.TitleID) error {
-	return r.db.Conn(ctx).Where("id = ?", id).Delete(&models.TitleRow{}).Error
+	return only(database.Tables(ctx, r.db).Titles.Where(ant.Eq(&models.Titles.ID, string(id))).Delete(ctx))
 }
 
 func (r *CatalogRepository) SaveImage(ctx context.Context, row models.ImageRow) error {
-	return r.db.Conn(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
+	return only(database.Tables(ctx, r.db).Images.Upsert(ctx, &row, ant.OnConflict(&models.Images.TitleID).And(ant.F(&models.Images.Kind))))
 }
 
 func (r *CatalogRepository) DeleteImage(ctx context.Context, title domain.TitleID, kind string) error {
-	return r.db.Conn(ctx).Where("title_id = ? AND kind = ?", title, kind).Delete(&models.ImageRow{}).Error
+	return only(database.Tables(ctx, r.db).Images.Where(ant.Eq(&models.Images.TitleID, string(title)), ant.Eq(&models.Images.Kind, kind)).Delete(ctx))
 }
 
-// first reads one row, or returns missing.
-func first(query *gorm.DB, dest any, missing error) error {
-	err := query.Take(dest).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+// ImportTargets maps the known sources to the ID of their title or episode.
+func (r *CatalogRepository) ImportTargets(ctx context.Context, kind domain.ImportSourceKind, sources ...domain.SourceKey) (map[domain.SourceKey]string, error) {
+	rows, err := database.Tables(ctx, r.db).ImportSources.Where(ant.In(&models.ImportSources.SourceKey, sources...), ant.Eq(&models.ImportSources.Kind, kind)).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	targets := make(map[domain.SourceKey]string, len(rows))
+	for _, row := range rows {
+		targets[row.SourceKey] = row.TargetID
+	}
+	return targets, nil
+}
+
+func (r *CatalogRepository) SaveImportSource(ctx context.Context, row models.ImportSourceRow) error {
+	return only(database.Tables(ctx, r.db).ImportSources.Upsert(ctx, &row, ant.OnConflict(&models.ImportSources.SourceKey)))
+}
+
+// named gives missing for a row that is not there, and other errors as they are.
+func named(err, missing error) error {
+	if errors.Is(err, apperr.ErrNotFound) {
 		return missing
 	}
 	return err
 }
 
-func escapeLike(s string) string {
-	replacer := strings.NewReplacer(likeEscape, likeEscape+likeEscape, likeWildcard, likeEscape+likeWildcard, "_", likeEscape+"_")
-	return replacer.Replace(s)
+func texts[To, From ~string](values []From) []To {
+	converted := make([]To, len(values))
+	for i, value := range values {
+		converted[i] = To(value)
+	}
+	return converted
 }
 
 func episodesToAPI(rows []models.EpisodeRow) []domain.Episode {

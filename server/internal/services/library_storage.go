@@ -135,7 +135,7 @@ func (s *LibraryService) Storage(ctx context.Context) (StorageOverview, error) {
 	if err != nil {
 		return StorageOverview{}, err
 	}
-	files, err := s.library.Files(ctx, repositories.AllRows)
+	files, err := s.library.Files(ctx)
 	if err != nil {
 		return StorageOverview{}, err
 	}
@@ -356,11 +356,11 @@ func (s *LibraryService) SetKept(ctx context.Context, scope domain.StorageScope,
 	if scope.Whole() {
 		return s.db.Write(ctx, func(ctx context.Context) error {
 			if !kept {
-				if err := repositories.ClearKeeps(s.db.Conn(ctx), scope.Title); err != nil {
+				if err := s.library.ClearKeeps(ctx, scope.Title); err != nil {
 					return err
 				}
 			}
-			return repositories.SetKeep(s.db.Conn(ctx), repositories.KeepKey{Title: scope.Title, Season: wholeTitle}, kept, now)
+			return s.library.SetKeep(ctx, repositories.KeepKey{Title: scope.Title, Season: wholeTitle}, kept, now)
 		})
 	}
 	others, err := s.otherSeasons(ctx, scope)
@@ -368,22 +368,22 @@ func (s *LibraryService) SetKept(ctx context.Context, scope domain.StorageScope,
 		return err
 	}
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		seriesKept, err := repositories.IsKept(s.db.Conn(ctx), repositories.KeepKey{Title: scope.Title, Season: wholeTitle})
+		seriesKept, err := s.library.IsKept(ctx, repositories.KeepKey{Title: scope.Title, Season: wholeTitle})
 		if err != nil {
 			return err
 		}
 		if !kept && seriesKept {
-			if err := repositories.SetKeep(s.db.Conn(ctx), repositories.KeepKey{Title: scope.Title, Season: wholeTitle}, false, now); err != nil {
+			if err := s.library.SetKeep(ctx, repositories.KeepKey{Title: scope.Title, Season: wholeTitle}, false, now); err != nil {
 				return err
 			}
 			for _, season := range others {
-				if err := repositories.SetKeep(s.db.Conn(ctx), repositories.KeepKey{Title: scope.Title, Season: season}, true, now); err != nil {
+				if err := s.library.SetKeep(ctx, repositories.KeepKey{Title: scope.Title, Season: season}, true, now); err != nil {
 					return err
 				}
 			}
 		}
 		for _, season := range scope.Seasons {
-			if err := repositories.SetKeep(s.db.Conn(ctx), repositories.KeepKey{Title: scope.Title, Season: season}, kept, now); err != nil {
+			if err := s.library.SetKeep(ctx, repositories.KeepKey{Title: scope.Title, Season: season}, kept, now); err != nil {
 				return err
 			}
 		}
@@ -401,7 +401,7 @@ func (s *LibraryService) otherSeasons(ctx context.Context, scope domain.StorageS
 	for _, e := range episodes {
 		seasons[e.Season] = true
 	}
-	files, err := s.library.Files(ctx, repositories.KeepTitle, scope.Title)
+	files, err := s.library.StoredFilesForTitle(ctx, scope.Title)
 	if err != nil {
 		return nil, err
 	}
@@ -516,7 +516,7 @@ func (s *LibraryService) copyWatchHistory(ctx context.Context, state WatchSync) 
 	state.SyncedAt, state.Error = &now, ""
 	state.PlayedPaths, state.MatchedPaths = len(played), len(matched)
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		if err := repositories.ReplaceWatchHistory(s.db.Conn(ctx), slices.Collect(maps.Values(rows))); err != nil {
+		if err := s.library.ReplaceWatchHistory(ctx, slices.Collect(maps.Values(rows))); err != nil {
 			return err
 		}
 		return watchSyncKey.Set(ctx, s.settings, state)

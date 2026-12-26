@@ -211,7 +211,7 @@ func (h *harness) row(title domain.TitleID) domain.PipelineRow {
 
 func (h *harness) timeline(title domain.TitleID) []domain.TimelineEntry {
 	h.t.Helper()
-	entries, err := h.repo.Timeline(context.Background(), title, domain.Page{})
+	entries, err := h.repo.Timeline(context.Background(), title, false, domain.Page{})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -335,17 +335,21 @@ func (h *harness) setEpisode(title domain.TitleID, episode domain.EpisodeID, n [
 
 func (h *harness) putAgent(id domain.AgentID, hostname string) {
 	h.t.Helper()
-	h.save(&models.AgentRow{ID: string(id), Hostname: hostname})
+	h.write(func(ctx context.Context) error {
+		return database.Tables(ctx, h.db).Agents.Insert(ctx, &models.AgentRow{ID: string(id), Hostname: hostname})
+	})
 }
 
 func (h *harness) putJob(id domain.JobID, state domain.JobState) {
 	h.t.Helper()
-	h.save(&models.JobRow{ID: id, Kind: domain.JobKindTranscode, State: state, ExcludedAgents: "[]"})
+	h.write(func(ctx context.Context) error {
+		return database.Tables(ctx, h.db).Jobs.Insert(ctx, &models.JobRow{ID: id, Kind: domain.JobKindTranscode, State: state, ExcludedAgents: "[]"})
+	})
 }
 
-func (h *harness) save(row any) {
+func (h *harness) write(change func(ctx context.Context) error) {
 	h.t.Helper()
-	if err := h.db.Write(context.Background(), func(ctx context.Context) error { return h.db.Conn(ctx).Create(row).Error }); err != nil {
+	if err := h.db.Write(context.Background(), change); err != nil {
 		h.t.Fatal(err)
 	}
 }

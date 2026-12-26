@@ -7,10 +7,12 @@ import (
 
 	"magpie/internal/domain"
 	"magpie/internal/events"
+
+	"github.com/skudra-go/ant"
 )
 
 type ImportRow struct {
-	DownloadID  domain.DownloadID `gorm:"primaryKey"`
+	DownloadID  domain.DownloadID
 	TitleID     domain.TitleID
 	ReleaseName string
 	Status      domain.ImportStatus
@@ -23,7 +25,12 @@ type ImportRow struct {
 	UpdatedAt   time.Time
 }
 
-func (ImportRow) TableName() string { return "library_imports" }
+func (ImportRow) Configure(b *ant.ModelBuilder[ImportRow]) {
+	b.Table("library_imports")
+	b.Key(&Imports.DownloadID)
+	b.NoTimestamps()
+	b.Index(&Imports.Status).And(&Imports.UpdatedAt).Name("library_imports_status")
+}
 
 func (row ImportRow) Imp() (events.Import, error) {
 	imp := events.Import{
@@ -45,33 +52,40 @@ func (row ImportRow) Imp() (events.Import, error) {
 }
 
 type LibraryImportSourceRow struct {
-	SourceKey domain.SourceKey   `gorm:"primaryKey"`
-	MediaFile domain.MediaFileID `gorm:"column:media_file_id"`
+	SourceKey domain.SourceKey
+	MediaFile domain.MediaFileID `ant:"column=media_file_id"`
 }
 
-func (LibraryImportSourceRow) TableName() string { return "library_import_sources" }
+func (LibraryImportSourceRow) Configure(b *ant.ModelBuilder[LibraryImportSourceRow]) {
+	b.Table("library_import_sources")
+	b.Key(&LibraryImportSources.SourceKey)
+}
 
 type RootFolderRow struct {
-	ID        string `gorm:"primaryKey"`
+	ID        string
 	Kind      domain.MediaKind
 	Path      string
 	DeviceID  uint64
 	CreatedAt time.Time
 }
 
-func (RootFolderRow) TableName() string { return "library_root_folders" }
+func (RootFolderRow) Configure(b *ant.ModelBuilder[RootFolderRow]) {
+	b.Table("library_root_folders")
+	b.NoTimestamps()
+	b.Column(&RootFolders.Path).Unique()
+}
 
 type MediaFileRow struct {
-	ID           domain.MediaFileID `gorm:"primaryKey"`
+	ID           domain.MediaFileID
 	TitleID      domain.TitleID
 	RootFolderID string
 	Path         string
 	Size         int64
 	Quality      string
 	ReleaseName  string
-	OSHash       string `gorm:"column:os_hash"`
+	OSHash       string
 	MediaInfo    string
-	ETag         string `gorm:"column:etag"`
+	ETag         string `ant:"column=etag"`
 	Origin       domain.Origin
 	ImportedAt   time.Time
 	DownloadID   *domain.DownloadID
@@ -80,18 +94,30 @@ type MediaFileRow struct {
 	TranscodedAt *time.Time
 	OriginalSize *int64
 	AvailableAt  *time.Time
+	// RenameProblem says why the last rename of the file did not work.
+	RenameProblem string
 }
 
-func (MediaFileRow) TableName() string { return "library_media_files" }
+func (MediaFileRow) Configure(b *ant.ModelBuilder[MediaFileRow]) {
+	b.Table("library_media_files")
+	b.Index(&MediaFiles.DownloadID).Name("library_media_files_download")
+	b.Index(&MediaFiles.TitleID).And(&MediaFiles.ImportedAt).Name("library_media_files_title")
+	b.ForeignKey(ant.F(&MediaFiles.RootFolderID)).References(ant.F(&RootFolders.ID)).NoIndex()
+}
 
 type MediaFileEpisodeRow struct {
-	MediaFileID domain.MediaFileID `gorm:"primaryKey"`
-	EpisodeID   domain.EpisodeID   `gorm:"primaryKey"`
+	MediaFileID domain.MediaFileID
+	EpisodeID   domain.EpisodeID
 	Season      int
 	Number      int
 }
 
-func (MediaFileEpisodeRow) TableName() string { return "library_media_file_episodes" }
+func (MediaFileEpisodeRow) Configure(b *ant.ModelBuilder[MediaFileEpisodeRow]) {
+	b.Table("library_media_file_episodes")
+	b.CompositeKey(ant.F(&MediaFileEpisodes.MediaFileID), ant.F(&MediaFileEpisodes.EpisodeID))
+	b.Index(&MediaFileEpisodes.EpisodeID).Name("library_media_file_episodes_episode")
+	b.ForeignKey(ant.F(&MediaFileEpisodes.MediaFileID)).References(ant.F(&MediaFiles.ID)).OnDelete(ant.Cascade).NoIndex()
+}
 
 // FileRecord is one media file row with its root folder's path.
 type FileRecord struct {
@@ -125,7 +151,7 @@ func (row RootFolderRow) Folder() domain.RootFolder {
 }
 
 type ScanFolderRow struct {
-	Path         string `gorm:"primaryKey"`
+	Path         string
 	RootFolderID string
 	Kind         domain.MediaKind
 	Status       domain.ScanFolderStatus
@@ -134,7 +160,12 @@ type ScanFolderRow struct {
 	UpdatedAt    time.Time
 }
 
-func (ScanFolderRow) TableName() string { return "library_scan_folders" }
+func (ScanFolderRow) Configure(b *ant.ModelBuilder[ScanFolderRow]) {
+	b.Table("library_scan_folders")
+	b.Key(&ScanFolders.Path)
+	b.NoTimestamps()
+	b.Check("library_scan_folders_status_check", "status IN ('FOUND', 'LINKED', 'IGNORED')")
+}
 
 // Merge combines two Jellyfin items with the same file, as when two libraries hold one folder. An undated
 // play stays undated: it may be newer than the dated one.
@@ -154,19 +185,26 @@ func (w WatchRow) Merge(other WatchRow) WatchRow {
 }
 
 type WatchRow struct {
-	MediaFileID  domain.MediaFileID `gorm:"primaryKey"`
-	UserID       string             `gorm:"primaryKey"`
+	MediaFileID  domain.MediaFileID
+	UserID       string
 	Played       bool
 	PlayCount    int
 	LastPlayedAt *time.Time
 }
 
-func (WatchRow) TableName() string { return "library_watch_history" }
+func (WatchRow) Configure(b *ant.ModelBuilder[WatchRow]) {
+	b.Table("library_watch_history")
+	b.CompositeKey(ant.F(&WatchHistory.MediaFileID), ant.F(&WatchHistory.UserID))
+	b.ForeignKey(ant.F(&WatchHistory.MediaFileID)).References(ant.F(&MediaFiles.ID)).OnDelete(ant.Cascade).NoIndex()
+}
 
 type KeepRow struct {
-	TitleID domain.TitleID `gorm:"primaryKey"`
-	Season  int            `gorm:"primaryKey"`
+	TitleID domain.TitleID
+	Season  int
 	KeptAt  time.Time
 }
 
-func (KeepRow) TableName() string { return "library_storage_keeps" }
+func (KeepRow) Configure(b *ant.ModelBuilder[KeepRow]) {
+	b.Table("library_storage_keeps")
+	b.CompositeKey(ant.F(&StorageKeeps.TitleID), ant.F(&StorageKeeps.Season))
+}

@@ -1,99 +1,92 @@
 package database
 
 import (
-	"cmp"
 	"context"
-	"database/sql"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"path/filepath"
-	"slices"
 	"time"
 
-	"magpie/internal/owner"
+	"magpie/internal/database/legacy"
+	"magpie/internal/database/migrations"
+	"magpie/internal/database/models"
 
-	"github.com/pressly/goose/v3"
+	"github.com/skudra-go/ant"
+	"github.com/skudra-go/ant/dialect/sqlite"
+	"github.com/skudra-go/ant/migrate"
 )
 
-const versionTableSuffix = "_goose_db_version"
+// baseline is the last migration that describes what a database of goose already has.
+const baseline = "20261225223900"
 
-// OrderMigrations sorts sets into owner.All order and rejects unknown or repeated owners.
-func OrderMigrations(sets []MigrationSet) ([]MigrationSet, error) {
-	seen := make(map[owner.Name]bool, len(sets))
-	for _, set := range sets {
-		if !set.Owner.Known() {
-			return nil, fmt.Errorf("migrations for unknown owner %q", set.Owner)
-		}
-		if seen[set.Owner] {
-			return nil, fmt.Errorf("migrations for %q registered twice", set.Owner)
-		}
-		seen[set.Owner] = true
-	}
-	ordered := slices.Clone(sets)
-	slices.SortFunc(ordered, func(a, b MigrationSet) int {
-		return cmp.Compare(slices.Index(owner.All, a.Owner), slices.Index(owner.All, b.Owner))
-	})
-	return ordered, nil
-}
+var ErrSchemaAhead = errors.New("the database is from a newer version of Magpie")
 
-// Migrate backs up a database with pending migrations, and then runs them in owner order.
+// Migrate backs up a used database with pending migrations, and then runs them.
 func (d *DB) Migrate(ctx context.Context) error {
-	ordered, err := OrderMigrations(d.migrations)
+	tables, err := ant.Wrap[models.Tables](sqlite.Dialect, d.writer)
 	if err != nil {
 		return err
 	}
-	var used bool
-	if err := d.writer.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name LIKE '%"+versionTableSuffix+"')").Scan(&used); err != nil {
+	fromGoose, err := legacy.Used(ctx, d.writer)
+	if err != nil {
 		return err
 	}
-
-	providers := make([]*goose.Provider, 0, len(ordered))
-	pending := false
-	for _, set := range ordered {
-		provider, err := newProvider(d.writer, set)
-		if err != nil {
-			return fmt.Errorf("%s migrations: %w", set.Owner, err)
-		}
-		hasPending, err := provider.HasPending(ctx)
-		if err != nil {
-			return fmt.Errorf("%s migrations: %w", set.Owner, err)
-		}
-		pending = pending || hasPending
-		providers = append(providers, provider)
+	used, pending, err := status(ctx, tables)
+	if err != nil {
+		return err
 	}
-
-	if pending && used {
+	if fromGoose || used && len(pending) > 0 {
 		backup, err := d.Snapshot(ctx, BackupDir(filepath.Dir(d.path)), BackupKindPreMigration, time.Now())
 		if err != nil {
 			return fmt.Errorf("pre-migration backup: %w", err)
 		}
 		slog.InfoContext(ctx, "pre-migration backup taken", "backup", backup.Name)
 	}
-
-	for i, provider := range providers {
-		results, err := provider.Up(ctx)
-		for _, result := range results {
-			slog.InfoContext(ctx, "applied migration", "owner", ordered[i].Owner, "source", result.Source.Path, "duration", result.Duration)
+	if fromGoose {
+		if err := d.leaveGoose(ctx); err != nil {
+			return fmt.Errorf("move the database from goose to ant: %w", err)
 		}
-		if err != nil {
-			return fmt.Errorf("%s migrations: %w", ordered[i].Owner, err)
-		}
+	}
+	if err := migrate.Up(ctx, tables, migrations.Config()); err != nil {
+		return fmt.Errorf("apply the migrations: %w", err)
+	}
+	for _, id := range pending {
+		slog.InfoContext(ctx, "applied migration", "migration", id)
 	}
 	return nil
 }
 
-// SchemaVersion returns the highest applied migration version of one owner.
-func (d *DB) SchemaVersion(ctx context.Context, set MigrationSet) (int64, error) {
-	provider, err := newProvider(d.writer, set)
-	if err != nil {
-		return 0, err
+// status says if ant migrated the database before, and what it must apply now.
+func status(ctx context.Context, tables *models.Tables) (used bool, pending []string, err error) {
+	entries, err := migrate.Status(ctx, tables, migrations.Config())
+	for _, entry := range entries {
+		switch entry.State {
+		case migrate.Pending:
+			pending = append(pending, entry.ID)
+		case migrate.Missing:
+			return false, nil, fmt.Errorf("%w: this version does not know migration %s. Install the newer version, or restore a PRE_MIGRATION backup", ErrSchemaAhead, entry.ID)
+		default:
+			used = true
+		}
 	}
-	return provider.GetDBVersion(ctx)
+	return used, pending, err
 }
 
-func newProvider(sqlDB *sql.DB, set MigrationSet) (*goose.Provider, error) {
-	return goose.NewProvider(goose.DialectSQLite3, sqlDB, set.FS,
-		goose.WithTableName(string(set.Owner)+versionTableSuffix),
-		goose.WithDisableGlobalRegistry(true),
-	)
+// leaveGoose can start again after each step, because the last step removes the history of goose.
+func (d *DB) leaveGoose(ctx context.Context) error {
+	schema, err := migrations.Initial()
+	if err != nil {
+		return err
+	}
+	if err := legacy.Rebuild(ctx, d.writer, schema); err != nil {
+		return err
+	}
+	config := migrations.Config()
+	config.Out = io.Discard
+	if err := migrate.Run[models.Tables](ctx, sqlite.Dialect, []string{"baseline", baseline, "--dsn", writerDSN(d.path)}, config); err != nil {
+		return err
+	}
+	return legacy.Forget(ctx, d.writer)
 }

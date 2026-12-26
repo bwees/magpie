@@ -76,19 +76,20 @@ func TestTheBlocklistIsOfOneTitleOrOfAllNewestFirst(t *testing.T) {
 func TestAProfileThatRefusesUpgradesStopsThemForItsFiles(t *testing.T) {
 	ctx := context.Background()
 	d := databasetest.Open(t)
+	repo := repositories.NewAcquisitionRepository(d)
 	locked := domain.Profile{ID: domain.NewID[domain.ProfileID](), Name: "archive"}
 	seeds.NewAcquisition(t, d).PutProfile(locked)
 	score := domain.FileScore{
 		File: domain.NewID[domain.MediaFileID](), Title: domain.NewID[domain.TitleID](), Profile: locked.ID,
 		Quality: domain.Quality{ID: 3, Name: "WEBDL-1080p", Source: "WEBDL", Resolution: 1080}, CFScore: 1700, CutoffMet: true, Origin: domain.OriginDownload,
 	}
-	if err := d.Write(ctx, func(ctx context.Context) error { return repositories.SaveFileScore(d.Conn(ctx), score, grabbedAt) }); err != nil {
+	if err := d.Write(ctx, func(ctx context.Context) error { return repo.SaveFileScore(ctx, score, grabbedAt) }); err != nil {
 		t.Fatal(err)
 	}
 
-	got, err := repositories.NewAcquisitionRepository(d).CutoffStatus(ctx, score.File)
-	want := domain.CutoffStatus{File: score.File, Quality: score.Quality, CFScore: score.CFScore, CutoffMet: true, UpgradesAllowed: false}
-	if err != nil || got != want {
-		t.Errorf("CutoffStatus = %+v, %v, want %+v", got, err, want)
+	got, err := repo.CutoffStatuses(ctx, score.Title)
+	want := []domain.CutoffStatus{{File: score.File, Quality: score.Quality, CFScore: score.CFScore, CutoffMet: true, UpgradesAllowed: false}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("CutoffStatuses = %+v, %v, want %+v", got, err, want)
 	}
 }

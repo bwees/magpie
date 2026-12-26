@@ -433,6 +433,7 @@ var (
 // user's review decisions.
 type ArrImportWorkflow struct {
 	db        *database.DB
+	sessions  *repositories.ArrImportRepository
 	events    *gusset.Events
 	jobs      *gusset.Jobs
 	clock     *gusset.Clock
@@ -453,10 +454,10 @@ func NewImporters(
 }
 
 func NewArrImportWorkflow(
-	d *database.DB, events *gusset.Events, jobs *gusset.Jobs, clock *gusset.Clock, arr arrimport.Arr, tmdb arrimport.TMDB, disk arrimport.Disk,
-	importers Importers,
+	d *database.DB, sessions *repositories.ArrImportRepository, events *gusset.Events, jobs *gusset.Jobs, clock *gusset.Clock,
+	arr arrimport.Arr, tmdb arrimport.TMDB, disk arrimport.Disk, importers Importers,
 ) *ArrImportWorkflow {
-	return &ArrImportWorkflow{db: d, events: events, jobs: jobs, clock: clock, arr: arr, tmdb: tmdb, disk: disk, importers: importers}
+	return &ArrImportWorkflow{db: d, sessions: sessions, events: events, jobs: jobs, clock: clock, arr: arr, tmdb: tmdb, disk: disk, importers: importers}
 }
 
 // RegisterHandlers gives a run one attempt: a failed run shows in the wizard, and the user starts it again.
@@ -466,7 +467,7 @@ func (s *ArrImportWorkflow) RegisterHandlers(h *gusset.Handlers) {
 
 // State is the stored session with the running job's latest progress.
 func (s *ArrImportWorkflow) State(ctx context.Context) (arrimport.Session, error) {
-	session, err := repositories.LoadSession(s.db.Conn(ctx))
+	session, err := s.sessions.Session(ctx)
 	if live := s.live.Load(); err == nil && session.Running() && live != nil {
 		session.Progress = *live
 	}
@@ -479,7 +480,7 @@ func (s *ArrImportWorkflow) update(ctx context.Context, allowRunning bool, chang
 	defer s.mu.Unlock()
 	var out arrimport.Session
 	err := s.db.Write(ctx, func(ctx context.Context) error {
-		session, err := repositories.LoadSession(s.db.Conn(ctx))
+		session, err := s.sessions.Session(ctx)
 		if err != nil {
 			return err
 		}
@@ -490,7 +491,7 @@ func (s *ArrImportWorkflow) update(ctx context.Context, allowRunning bool, chang
 			return err
 		}
 		out = session
-		return repositories.ArrImportSaveSession(s.db.Conn(ctx), session, s.clock.Now().UTC())
+		return s.sessions.SaveSession(ctx, session, s.clock.Now().UTC())
 	})
 	return out, err
 }
@@ -644,14 +645,14 @@ func (s *ArrImportWorkflow) Reset(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		session, err := repositories.LoadSession(s.db.Conn(ctx))
+		session, err := s.sessions.Session(ctx)
 		if err != nil {
 			return err
 		}
 		if session.Running() {
 			return ErrBusy
 		}
-		return repositories.DeleteSession(s.db.Conn(ctx))
+		return s.sessions.DeleteSession(ctx)
 	})
 }
 

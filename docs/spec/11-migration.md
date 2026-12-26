@@ -13,20 +13,20 @@ Out of scope:
 
 ## Shape
 
-- The import is a **platform job** (`internal/platform/migrate`), not a context. It reads Sonarr/Radarr through their v3 APIs (read-only, `X-Api-Key`) and TMDB through the Catalog TMDB port.
-- It writes **only** through each context's import entrypoint below, never to another context's tables. This is the single sanctioned exception to "no cross-context writes" ([00-context-map.md](00-context-map.md#package-rules)).
+- The import is a **workflow** (`internal/workflows/arrimport.go`), because it uses more than one service. The plan is in `internal/arrimport`. It reads Sonarr/Radarr through their v3 APIs (read-only, `X-Api-Key`) and reads TMDB.
+- It writes **only** through the import methods of the services below.
 - It runs in two phases:
-  1. **Dry run:** read everything, build the mapping in memory or scratch tables, show the report. Nothing is written.
-  2. **Commit:** call each context's import entrypoint in the order of the table below. Acquisition CFs and profiles go first, because titles reference profiles. Each call is one transaction inside its context. A failure stops the job; already-committed contexts stay, and the job can be resumed from the failed step.
-- Imported records carry `Origin: MIGRATION` so downstream handlers can tell them apart (see "Effects after commit").
+  1. **Dry run:** read everything, build the mapping in memory or scratch tables, show the report. Nothing is imported.
+  2. **Commit:** call the import methods in the order of the table below. Acquisition CFs and profiles go first, because titles reference profiles. Each call is one transaction. A failure stops the job; the committed calls stay, and the job can be resumed from the failed step.
+- Imported records carry `Origin: MIGRATION` so the handlers can tell them apart (see "Effects after commit").
 
-## Import entrypoints (contract)
+## Import methods
 
-Each context exposes an `api.Importer` that the migration job calls. Entrypoints are idempotent on a source key (`domain.SourceKey`: `"sonarr:{id}"`, `"radarr:{id}"`), so a resumed run doesn't duplicate. `SourceKey` below means `domain.SourceKey`.
+The interfaces are in `internal/workflows/arrimport_importers.go`, and the services implement them. The methods are idempotent on a source key (`domain.SourceKey`: `"sonarr:{id}"`, `"radarr:{id}"`), so a resumed run doesn't duplicate. All input types are in `internal/domain`.
 
 ```go
-// internal/catalog/api
-type Importer interface {
+// Catalog
+type TitleImporter interface {
     ImportTitles(ctx context.Context, in []ImportTitle) (ImportedTitles, error)
 }
 // ImportedTitles maps source keys to Magpie IDs: titles by their Source, episodes by theirs.
@@ -50,18 +50,16 @@ type ImportTitle struct {
 }
 type ImportEpisode struct { Source SourceKey; Season, Number int; Monitored bool }
 
-// internal/acquisition/api
-type Importer interface {
+// Acquisition
+type QualityImporter interface {
     ImportCustomFormats(ctx context.Context, in []ImportCustomFormat) (map[SourceKey]CustomFormatID, error)
     ImportQualityProfiles(ctx context.Context, in []ImportQualityProfile) (map[SourceKey]domain.ProfileID, error)
     ImportDelayProfiles(ctx context.Context, in []ImportDelayProfile) error
     ImportBlocklist(ctx context.Context, in []ImportBlockedRelease) error
 }
-// Input types (CustomFormatID, ImportCustomFormat, FormatSpec, ImportProfileItem, ImportQualityProfile,
-// ImportDelayProfile, ImportBlockedRelease) are spelled out in server/internal/acquisition/api/importer.go.
 
-// internal/library/api
-type Importer interface {
+// Library
+type FileImporter interface {
     ImportRootFolders(ctx context.Context, in []ImportRootFolder) error
     ImportMediaFiles(ctx context.Context, in []ImportMediaFile) (map[SourceKey]domain.MediaFileID, error)
 }
@@ -80,8 +78,8 @@ type ImportMediaFile struct {
     Rename      bool              // move to the fixed naming with its sidecars (the "rename folders" option)
 }
 
-// internal/activity/api
-type Importer interface {
+// Activity
+type TimelineImporter interface {
     ImportTimeline(ctx context.Context, in []ImportTimelineEvent) error // history rows → timeline/history
 }
 type ImportKind string // GRABBED | IMPORTED | DOWNLOAD_FAILED | FILE_DELETED (history table below)
@@ -96,7 +94,7 @@ type ImportTimelineEvent struct {
 }
 ```
 
-| Context | Entrypoint | Receives | Behaviour and guarantees |
+| Area | Method | Receives | Behaviour and guarantees |
 |---|---|---|---|
 | Acquisition | `ImportCustomFormats` | CFs from both apps, specs translated | Same name and same specs → one CF. Same name and different specs → the user picked one in the wizard diff. A name already stored (e.g. a TRaSH-synced CF) is reused as it is, so TRaSH sync keeps owning it; other TRaSH names are linked by the next sync. Runs first (profiles reference CFs). |
 | Acquisition | `ImportQualityProfiles` | Profiles with quality IDs remapped, CF IDs remapped, sizes copied in | One shared pool for movies and TV. Same name → merged per the user's diff choice; a name already stored is reused. Propers mode `PREFER_AND_UPGRADE`. |
@@ -107,7 +105,7 @@ type ImportTimelineEvent struct {
 | Acquisition | `ImportBlocklist` | Blocklist rows with recovered hashes | Rows without a hash match by title + indexer. Usenet rows skipped. |
 | Activity | `ImportTimeline` | All grab/import/fail/delete history rows | Written with their original timestamps. Doesn't create notifications or attention items. |
 
-Identity, Requests, Subtitles and Transcode have no import entrypoint:
+Identity, Requests, Subtitles and Transcode have no import method:
 - Users sign in with Jellyfin.
 - Requests start fresh.
 - Subtitles discovers existing sidecars from `FileImported`.
@@ -145,8 +143,8 @@ The wizard is the optional last first-run step and a card in Settings → Genera
 ### Job and HTTP
 
 - One migration per install, stored as one document (`platform_migration`). Phases: `SETUP` → `DRY_RUN_RUNNING` → `REVIEW` (or `DRY_RUN_FAILED`) → `COMMIT_RUNNING` → `DONE` (or `COMMIT_FAILED`). The dry run may run again until the commit starts; it replaces the plan and its decisions.
-- Both runs are backlite jobs (`platform.migration`, one attempt). They honour cancellation: a shutdown marks the run failed with "start it again"; a crash is marked the same at the next boot.
-- A resumed commit runs every step again. Each Importer is idempotent on source keys, so finished steps change nothing and return the IDs later steps need.
+- Both runs are the job `RunMigration` with one attempt. A run that a shutdown or a crash stopped is marked failed with "start it again" at the next boot.
+- A resumed commit runs every step again. Each method is idempotent on source keys, so finished steps change nothing and return the IDs later steps need.
 - Source keys: titles `sonarr:{id}` / `radarr:{id}`, a split series' parts `sonarr:{id}/tmdb:{tmdbId}`, other records `{app}:{record}:{id}` (`episode`, `episodefile`, `moviefile`, `customformat`, `qualityprofile`, `delayprofile`, `rootfolder`, `blocklist`, `history`), and derived formats `…:releaseprofile:{id}:ignored|required`, `…:qualityprofile:{id}:language`.
 - Root folders are imported only when an imported title lies under them, so an unused, unmounted *arr root doesn't fail the commit.
 - Skipping a queue settles its open items: unmatched titles and daily/anime series are skipped, numbering keeps the preselected group (or aired order), clashing items are kept under both names with ` (TV)` / ` (Movies)` suffixes, untranslated specs are dropped.
@@ -154,19 +152,19 @@ The wizard is the optional last first-run step and a card in Settings → Genera
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/platform/migration` | Phase, connections (no API keys), paths with access, options, progress, report, review queues, summary |
-| DELETE | `/api/platform/migration` | Forget the migration (204); committed records stay. 409 `migration-busy` while a run is going |
-| PUT | `/api/platform/migration/connections` | `{app, url, apiKey, skip}`: checks the version (400 `unsupported-version` for Sonarr < 4.0; 502 `arr-unreachable`) and reads the root folders |
+| DELETE | `/api/platform/migration` | Forget the migration (204); committed records stay. 409 `migration_busy` while a run is going |
+| PUT | `/api/platform/migration/connections` | `{app, url, apiKey, skip}`: checks the version (422 `unsupported_version` for Sonarr < 4.0; 503 `arr_unreachable`) and reads the root folders |
 | PUT | `/api/platform/migration/paths` | `{paths: [{app, from, to}]}` |
 | POST | `/api/platform/migration/paths/check` | `{path}` → `{path, access}`: `OK` \| `MISSING` \| `NOT_A_FOLDER` \| `NOT_WRITABLE` \| `NOT_ABSOLUTE` |
 | PUT | `/api/platform/migration/cutover` | `{confirmed}` |
 | PUT | `/api/platform/migration/options` | `{renameFolders, importAliases}` |
-| POST | `/api/platform/migration/dry-run` | 202; 409 `migration-not-ready` with no app connected or after the commit started |
-| POST | `/api/platform/migration/reviews` | `{queue, id, …decision}` settles one item; 400 `invalid-decision`, 404 for an unknown item |
+| POST | `/api/platform/migration/dry-run` | 202; 409 `migration_not_ready` with no app connected or after the commit started |
+| POST | `/api/platform/migration/reviews` | `{queue, id, …decision}` settles one item; 422 `invalid_decision`, 404 for an unknown item |
 | POST | `/api/platform/migration/reviews/skip` | `{queue}` settles the rest of a queue with its default |
 | GET | `/api/platform/migration/search?kind=&q=` | TMDB candidates for an unmatched title |
-| POST | `/api/platform/migration/commit` | 202; starts or resumes the commit. 409 `migration-not-ready` until the queues are settled and the cutover is confirmed |
+| POST | `/api/platform/migration/commit` | 202; starts or resumes the commit. 409 `migration_not_ready` until the queues are settled and the cutover is confirmed |
 
-Progress goes to admins as the ephemeral `platform.MigrationProgressed{phase, step, done, total}`; the wizard refetches when the phase changes.
+Progress goes to admins live as `platform.MigrationProgressed{phase, step, done, total}`; the wizard refetches when the phase changes.
 
 ## Mapping rules
 
@@ -255,4 +253,4 @@ Renamed, ignored and unknown types are dropped.
 - Given a blocklist row and a `grabbed` history row with the same series and source title, then the imported blocklist entry has the history row's info hash.
 - Given an imported file that meets cutoff, then Transcode queues it at backlog priority and a freshly downloaded file queued later starts first.
 - Given the cutover checkbox is unticked, then Commit is disabled.
-- Given the job fails during `Library.ImportMediaFiles`, when it is resumed, then Catalog and Acquisition entrypoints are no-ops (idempotent on source keys) and Library continues.
+- Given the job fails during `Library.ImportMediaFiles`, when it is resumed, then the Catalog and Acquisition methods change nothing (idempotent on source keys) and Library continues.

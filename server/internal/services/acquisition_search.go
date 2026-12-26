@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"magpie/internal/clients"
-	"magpie/internal/database"
 	"magpie/internal/domain"
 	"magpie/internal/events"
 	"magpie/internal/providers"
@@ -20,7 +19,6 @@ import (
 	"magpie/internal/utils/decision"
 	"magpie/internal/utils/parse"
 
-	"github.com/bwees/gusset"
 	"github.com/bwees/gusset/apperr"
 )
 
@@ -150,7 +148,7 @@ func (s *SearchService) Start(ctx context.Context, req domain.SearchRequest) (pr
 		Indexers:    names,
 	}
 	err = s.db.Write(ctx, func(ctx context.Context) error {
-		if err := repositories.InsertSearch(s.db.Conn(ctx), started, st.StartedAt); err != nil {
+		if err := s.acquisition.InsertSearch(ctx, started, st.StartedAt); err != nil {
 			return err
 		}
 		return s.events.Publish(ctx, started)
@@ -440,18 +438,18 @@ func (s *SearchService) recordHealth(ix domain.Indexer, failure string) {
 }
 
 func (s *SearchService) publishCompleted(st *providers.ActiveSearch, done events.SearchCompleted) {
-	if err := recordCompletion(context.WithoutCancel(s.life), s.db, s.events, st, done, s.clock.Now().UTC()); err != nil {
+	if err := s.recordCompletion(context.WithoutCancel(s.life), st, done); err != nil {
 		slog.Error("publishing SearchCompleted", "search", done.Search, "error", err)
 	}
 }
 
 // recordCompletion stores a search's counts and publishes SearchCompleted, unless the search is quiet.
-func recordCompletion(ctx context.Context, d *database.DB, events *gusset.Events, st *providers.ActiveSearch, done events.SearchCompleted, at time.Time) error {
-	return d.Write(ctx, func(ctx context.Context) error {
-		if err := repositories.CompleteSearch(d.Conn(ctx), done, at); err != nil || st.Quiet {
+func (b *Base) recordCompletion(ctx context.Context, st *providers.ActiveSearch, done events.SearchCompleted) error {
+	return b.db.Write(ctx, func(ctx context.Context) error {
+		if err := b.acquisition.CompleteSearch(ctx, done, b.clock.Now().UTC()); err != nil || st.Quiet {
 			return err
 		}
-		return events.Publish(ctx, done)
+		return b.events.Publish(ctx, done)
 	})
 }
 

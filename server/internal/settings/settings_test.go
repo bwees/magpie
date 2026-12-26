@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"magpie/internal/database"
 	"magpie/internal/database/databasetest"
 	"magpie/internal/owner"
 )
@@ -109,12 +110,9 @@ func TestDurationStoresAsText(t *testing.T) {
 	if err := key.Set(ctx, store, Duration(20*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	var raw string
-	if err := store.db.Conn(ctx).Table("platform_settings").Where("key = ?", key.String()).Pluck("value", &raw).Error; err != nil {
-		t.Fatal(err)
-	}
-	if raw != `"20m0s"` {
-		t.Errorf("stored %s, want \"20m0s\"", raw)
+	row, err := database.Tables(ctx, store.db).Settings.Find(ctx, key.String())
+	if err != nil || row.Value != `"20m0s"` {
+		t.Errorf("stored %+v, %v, want \"20m0s\"", row, err)
 	}
 	got, err := key.Get(ctx, store)
 	if err != nil || got.Std() != 20*time.Minute {

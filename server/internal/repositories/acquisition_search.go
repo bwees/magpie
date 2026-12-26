@@ -5,45 +5,33 @@ import (
 	"encoding/json"
 	"time"
 
+	"magpie/internal/database"
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/events"
 	"magpie/internal/utils"
 
 	"github.com/bwees/gusset/apperr"
-	"gorm.io/gorm"
+	"github.com/skudra-go/ant"
 )
 
 type blocklistID string
 
 // InsertSearch records a started search; results stay in memory.
-func InsertSearch(tx *gorm.DB, s events.SearchStarted, at time.Time) error {
+func (r *AcquisitionRepository) InsertSearch(ctx context.Context, s events.SearchStarted, at time.Time) error {
 	episodes, err := json.Marshal(utils.NonNil(s.Episodes))
 	if err != nil {
 		return err
 	}
-	return tx.Create(&models.SearchRow{ID: s.Search, TitleID: s.Title, EpisodeIDs: string(episodes), Trigger: s.Trigger, StartedAt: at}).Error
+	return database.Tables(ctx, r.db).Searches.Insert(ctx, &models.SearchRow{ID: s.Search, TitleID: s.Title, EpisodeIDs: string(episodes), Trigger: s.Trigger, StartedAt: at})
 }
 
-func CompleteSearch(tx *gorm.DB, c events.SearchCompleted, at time.Time) error {
-	return tx.Model(&models.SearchRow{}).Where("id = ?", c.Search).Updates(map[string]any{
-		"completed_at": at,
-		"accepted":     c.Accepted,
-		"total":        c.Total,
-	}).Error
-}
-
-// SearchCompletedAt returns when a search completed, or nil while it runs. Returns api.ErrNotFound for an unknown search.
-func (r *AcquisitionRepository) SearchCompletedAt(ctx context.Context, id domain.SearchID) (*time.Time, error) {
-	var row models.SearchRow
-	result := r.DB.Conn(ctx).Where("id = ?", id).Limit(1).Find(&row)
-	if result.Error != nil {
-		return nil, result.Error
-	}
-	if result.RowsAffected == 0 {
-		return nil, apperr.ErrNotFound
-	}
-	return row.CompletedAt, nil
+func (r *AcquisitionRepository) CompleteSearch(ctx context.Context, c events.SearchCompleted, at time.Time) error {
+	return only(database.Tables(ctx, r.db).Searches.Where(ant.Eq(&models.Searches.ID, c.Search)).Update(ctx,
+		ant.Set(&models.Searches.CompletedAt, &at),
+		ant.Set(&models.Searches.Accepted, c.Accepted),
+		ant.Set(&models.Searches.Total, c.Total),
+	))
 }
 
 // ErrBlocklistEntryNotFound is an unknown blocklist entry ID.
@@ -52,12 +40,12 @@ var ErrBlocklistEntryNotFound = apperr.New(apperr.KindNotFound, "blocklist_entry
 // Blocklist lists a title's entries, or every entry for an empty title, newest first, expired
 // temporary entries included.
 func (r *AcquisitionRepository) Blocklist(ctx context.Context, title domain.TitleID) ([]domain.BlocklistEntry, error) {
-	query := r.DB.Conn(ctx).Order("at DESC, id DESC")
+	query := database.Tables(ctx, r.db).BlocklistEntries.OrderByDesc(&models.BlocklistEntries.At).ThenByDesc(&models.BlocklistEntries.ID)
 	if title != "" {
-		query = query.Where("title_id = ?", title)
+		query = query.Where(ant.Eq(&models.BlocklistEntries.TitleID, title))
 	}
-	var rows []models.BlocklistRow
-	if err := query.Find(&rows).Error; err != nil {
+	rows, err := query.All(ctx)
+	if err != nil {
 		return nil, err
 	}
 	entries := make([]domain.BlocklistEntry, 0, len(rows))
@@ -69,15 +57,6 @@ func (r *AcquisitionRepository) Blocklist(ctx context.Context, title domain.Titl
 
 // AddToBlocklist stores an entry and returns it, with a new ID unless it has one.
 func (r *AcquisitionRepository) AddToBlocklist(ctx context.Context, e domain.BlocklistEntry) (domain.BlocklistEntry, error) {
-	err := r.DB.Write(ctx, func(ctx context.Context) error {
-		var err error
-		e, err = InsertBlocklistEntry(r.DB.Conn(ctx), e)
-		return err
-	})
-	return e, err
-}
-
-func InsertBlocklistEntry(tx *gorm.DB, e domain.BlocklistEntry) (domain.BlocklistEntry, error) {
 	if e.ID == "" {
 		e.ID = string(domain.NewID[blocklistID]())
 	}
@@ -85,22 +64,38 @@ func InsertBlocklistEntry(tx *gorm.DB, e domain.BlocklistEntry) (domain.Blocklis
 		ID: e.ID, TitleID: e.Title, InfoHash: e.InfoHash, ReleaseName: e.ReleaseName,
 		Indexer: e.Indexer, Reason: e.Reason, At: e.At, ExpiresAt: e.ExpiresAt,
 	}
-	return e, tx.Create(&row).Error
+	return e, r.db.Write(ctx, func(ctx context.Context) error { return database.Tables(ctx, r.db).BlocklistEntries.Insert(ctx, &row) })
+}
+
+// IsBlocklisted reports whether the release of e has an entry already, for the same title and the same reason.
+func (r *AcquisitionRepository) IsBlocklisted(ctx context.Context, e domain.BlocklistEntry) (bool, error) {
+	return database.Tables(ctx, r.db).BlocklistEntries.Where(
+		ant.Eq(&models.BlocklistEntries.TitleID, e.Title),
+		ant.Eq(&models.BlocklistEntries.Reason, e.Reason),
+		ant.Eq(&models.BlocklistEntries.InfoHash, e.InfoHash),
+		ant.Eq(&models.BlocklistEntries.ReleaseName, e.ReleaseName),
+		ant.Eq(&models.BlocklistEntries.Indexer, e.Indexer),
+	).Exists(ctx)
+}
+
+// ClaimRegrab records the REGRAB of an issue and reports false when it already ran.
+func (r *AcquisitionRepository) ClaimRegrab(ctx context.Context, issue domain.IssueID, at time.Time) (bool, error) {
+	return database.Tables(ctx, r.db).IssueRegrabs.Upsert(ctx, &models.IssueRegrabRow{IssueID: issue, HandledAt: at}, ant.OnConflict(&models.IssueRegrabs.IssueID).DoNothing())
 }
 
 // RemoveFromBlocklist deletes an entry and returns it. ErrBlocklistEntryNotFound for an unknown ID.
 func (r *AcquisitionRepository) RemoveFromBlocklist(ctx context.Context, id string) (domain.BlocklistEntry, error) {
 	var removed domain.BlocklistEntry
-	err := r.DB.Write(ctx, func(ctx context.Context) error {
-		var rows []models.BlocklistRow
-		if err := r.DB.Conn(ctx).Where("id = ?", id).Limit(1).Find(&rows).Error; err != nil {
+	err := r.db.Write(ctx, func(ctx context.Context) error {
+		rows, err := database.Tables(ctx, r.db).BlocklistEntries.Where(ant.Eq(&models.BlocklistEntries.ID, id)).DeleteReturning(ctx)
+		if err != nil {
 			return err
 		}
 		if len(rows) == 0 {
 			return ErrBlocklistEntryNotFound
 		}
 		removed = rows[0].Entry()
-		return r.DB.Conn(ctx).Delete(&models.BlocklistRow{}, "id = ?", id).Error
+		return nil
 	})
 	return removed, err
 }
@@ -108,15 +103,19 @@ func (r *AcquisitionRepository) RemoveFromBlocklist(ctx context.Context, id stri
 // RecordIndexerAnswer applies one search answer to an indexer's health, as the sync does: a failure
 // marks it failing with the error, a success clears that and moves last_ok_at. Gone indexers are left alone.
 func (r *AcquisitionRepository) RecordIndexerAnswer(ctx context.Context, prowlarrID int, failure string, at time.Time) error {
-	return r.DB.Write(ctx, func(ctx context.Context) error {
-		query := r.DB.Conn(ctx).Model(&models.IndexerRow{}).Where("prowlarr_id = ? AND status <> ?", prowlarrID, domain.IndexerGone)
+	return r.db.Write(ctx, func(ctx context.Context) error {
+		indexer := database.Tables(ctx, r.db).Indexers.Where(ant.Eq(&models.Indexers.ProwlarrID, prowlarrID), ant.Ne(&models.Indexers.Status, domain.IndexerGone))
 		if failure == "" {
-			return query.Updates(map[string]any{"status": domain.IndexerOK, "last_error": "", "failing_since": nil, "last_ok_at": at}).Error
+			return only(indexer.Update(ctx,
+				ant.Set(&models.Indexers.Status, domain.IndexerOK),
+				ant.Set(&models.Indexers.LastError, ""),
+				ant.Set(&models.Indexers.FailingSince, nil),
+				ant.Set(&models.Indexers.LastOKAt, &at),
+			))
 		}
-		if err := query.Updates(map[string]any{"status": domain.IndexerFailing, "last_error": failure}).Error; err != nil {
+		if _, err := indexer.Update(ctx, ant.Set(&models.Indexers.Status, domain.IndexerFailing), ant.Set(&models.Indexers.LastError, failure)); err != nil {
 			return err
 		}
-		return r.DB.Conn(ctx).Model(&models.IndexerRow{}).Where("prowlarr_id = ? AND failing_since IS NULL AND status = ?", prowlarrID, domain.IndexerFailing).
-			Update("failing_since", at).Error
+		return only(indexer.Where(ant.IsNull(&models.Indexers.FailingSince)).Update(ctx, ant.Set(&models.Indexers.FailingSince, &at)))
 	})
 }

@@ -216,19 +216,3 @@ func TestQualities(t *testing.T) {
 		t.Error("quality 11 is unused in Radarr and must not exist")
 	}
 }
-
-func TestSonarrToMagpieQuality(t *testing.T) {
-	cases := map[int]QualityID{
-		13: QualityBluray480p,
-		22: QualityBluray576p,
-		20: QualityRemux1080p,
-		21: QualityRemux2160p,
-		0:  QualityUnknown,
-		1:  QualitySDTV,
-		7:  QualityBluray1080p,
-		19: QualityBluray2160p,
-	}
-	for sonarr, want := range cases {
-		requireEqual(t, "magpie ID", SonarrToMagpieQuality(sonarr), want)
-	}
-}

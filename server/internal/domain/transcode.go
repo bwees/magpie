@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"slices"
 	"time"
 )
 
@@ -70,11 +69,6 @@ func (JobState) Values() []JobState {
 	}
 }
 
-var activeStates = []JobState{JobStateOffered, JobStateLeased, JobStateFetching, JobStateEncoding, JobStateChecking, JobStateUploading, JobStateVerifying}
-
-// Active reports whether s is one of OFFERED through VERIFYING, the states ActiveJobs returns.
-func (s JobState) Active() bool { return slices.Contains(activeStates, s) }
-
 type Job struct {
 	ID         JobID
 	Kind       JobKind
@@ -87,12 +81,6 @@ type Job struct {
 	Error      string
 	QueuedAt   time.Time
 	FinishedAt *time.Time
-}
-
-type QueueSummary struct {
-	Counts map[JobState]int // states with no jobs are absent
-	// EstimatedSavedBytes is the expected size reduction of every QUEUED transcode job.
-	EstimatedSavedBytes int64
 }
 
 // TransferMode is how an agent reads the source.
@@ -176,12 +164,6 @@ const (
 // Values are from the largest frame down.
 func (ResolutionClass) Values() []ResolutionClass {
 	return []ResolutionClass{Resolution2160, Resolution1080, Resolution720, ResolutionSD}
-}
-
-type TranscodeTarget struct {
-	Codec    TargetCodec
-	Preset   TranscodePreset
-	CapsMbps map[ResolutionClass]int
 }
 
 type calibrationTable struct {

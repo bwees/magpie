@@ -38,7 +38,7 @@ type verdict struct {
 // TranscodeVerified for Library to swap in. A Whisper subtitle must parse with at least one cue; it then
 // publishes WhisperCompleted and the job is done.
 func (s *TranscodeService) VerifyUpload(ctx context.Context, job VerifyUpload) error {
-	row, err := repositories.JobIn(s.db.Conn(ctx), job.Job)
+	row, err := s.transcodes.JobRow(ctx, job.Job)
 	if errors.Is(err, repositories.ErrJobNotFound) || (err == nil && row.State != domain.JobStateVerifying) {
 		return nil
 	}
@@ -53,12 +53,7 @@ func (s *TranscodeService) VerifyUpload(ctx context.Context, job VerifyUpload) e
 		if f != nil {
 			return s.failAttempt(ctx, row, *f)
 		}
-		now := s.now()
-		changes := map[string]any{"state": next.state, "progress": 1, "updated_at": now}
-		if next.state == domain.JobStateCompleted {
-			changes["finished_at"] = now
-		}
-		moved, err := repositories.MoveJob(s.db.Conn(ctx), row.ID, []domain.JobState{domain.JobStateVerifying}, changes)
+		moved, err := s.transcodes.PassJob(ctx, row.ID, next.state, s.now())
 		if err != nil || !moved {
 			return err
 		}

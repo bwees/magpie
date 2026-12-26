@@ -45,6 +45,11 @@ depends = ["openapi:export"]
 dir = "web"
 run = "pnpm openapi:generate"
 
+[tasks.schema]
+description = "Write a migration for what changed in the models: mise run schema <name>"
+dir = "server"
+run = "go run ./tools/schema diff"
+
 [tasks."build:web"]
 description = "Build the SvelteKit frontend"
 dir = "web"

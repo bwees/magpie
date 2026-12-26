@@ -67,7 +67,7 @@ func TestPutScopeMonitoring(t *testing.T) {
 func TestPatchEpisodeSetsItsMonitoring(t *testing.T) {
 	h := newHarness(t)
 	title := addSeries(t, h, seriesRequest(profileP, domain.ScopeAllSeasons), airedSeasons()...)
-	special, _ := h.repo.EpisodeByNumber(t.Context(), title.ID, specials, 1)
+	special, _ := h.episodeByNumber(t.Context(), title.ID, specials, 1)
 
 	rec := h.request(http.MethodPatch, titlePath(title.ID)+"/episodes/"+string(special.ID), dtos.UpdateEpisodeRequest{Monitored: true}, admin)
 	decodeJSON[dtos.TitleResponse](t, rec)
@@ -150,7 +150,7 @@ func TestTitleLanguagesRoute(t *testing.T) {
 func TestSeriesRoutesRefuseRequesters(t *testing.T) {
 	h := newHarness(t)
 	title := addSeries(t, h, seriesRequest(profileP, domain.ScopeAllSeasons), airedSeasons()...)
-	episode, _ := h.repo.EpisodeByNumber(t.Context(), title.ID, 1, 1)
+	episode, _ := h.episodeByNumber(t.Context(), title.ID, 1, 1)
 	path := titlePath(title.ID)
 
 	for name, status := range map[string]int{

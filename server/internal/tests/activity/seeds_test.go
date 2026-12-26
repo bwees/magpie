@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"magpie/internal/database"
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/events"
@@ -389,7 +390,7 @@ func TestPruneDropsHistoryOlderThanTheRetention(t *testing.T) {
 			{ID: string(stale), EventID: string(stale), Type: events.TypeTitleAdded, Severity: domain.SeverityInfo, Summary: "stale", EpisodeIDs: "[]", At: h.ago(staleDays * services.Day)},
 			{ID: string(fresh), EventID: string(fresh), Type: events.TypeTitleAdded, Severity: domain.SeverityInfo, Summary: "fresh", EpisodeIDs: "[]", At: h.ago(freshDays * services.Day)},
 		} {
-			if err := h.db.Conn(ctx).Create(&row).Error; err != nil {
+			if err := database.Tables(ctx, h.db).HistoryEntries.Insert(ctx, &row); err != nil {
 				return err
 			}
 		}

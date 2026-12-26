@@ -7,17 +7,26 @@ import (
 	"slices"
 	"time"
 
+	"magpie/internal/database"
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/utils"
 
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
+	"github.com/skudra-go/ant"
 )
 
 type pendingID string
 
-func pendingFrom(rows []models.PendingRow) ([]domain.PendingRelease, error) {
+// PendingReleases lists a title's held releases, or every one for an empty title, oldest publish first.
+func (r *AcquisitionRepository) PendingReleases(ctx context.Context, title domain.TitleID) ([]domain.PendingRelease, error) {
+	query := database.Tables(ctx, r.db).PendingReleases.OrderBy(&models.PendingReleases.PublishAt).ThenBy(&models.PendingReleases.ID)
+	if title != "" {
+		query = query.Where(ant.Eq(&models.PendingReleases.TitleID, title))
+	}
+	rows, err := query.All(ctx)
+	if err != nil {
+		return nil, err
+	}
 	list := make([]domain.PendingRelease, 0, len(rows))
 	for _, row := range rows {
 		p, err := row.Pending()
@@ -29,25 +38,9 @@ func pendingFrom(rows []models.PendingRow) ([]domain.PendingRelease, error) {
 	return list, nil
 }
 
-// PendingReleases lists a title's held releases, or every one for an empty title, oldest publish first.
-func (r *AcquisitionRepository) PendingReleases(ctx context.Context, title domain.TitleID) ([]domain.PendingRelease, error) {
-	return pendingReleases(r.DB.Conn(ctx), title)
-}
-
-func pendingReleases(conn *gorm.DB, title domain.TitleID) ([]domain.PendingRelease, error) {
-	query := conn.Order("publish_at, id")
-	if title != "" {
-		query = query.Where("title_id = ?", title)
-	}
-	var rows []models.PendingRow
-	if err := query.Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	return pendingFrom(rows)
-}
-
 // HoldReleases stores releases for later; one already held for the title is kept as it is.
-func HoldReleases(tx *gorm.DB, held []domain.PendingRelease) error {
+func (r *AcquisitionRepository) HoldReleases(ctx context.Context, held []domain.PendingRelease) error {
+	oneForEachRelease := ant.OnConflict(&models.PendingReleases.TitleID).And(ant.F(&models.PendingReleases.ReleaseKey)).DoNothing()
 	for _, p := range held {
 		episodes, err := json.Marshal(utils.NonNil(p.Episodes))
 		if err != nil {
@@ -62,7 +55,7 @@ func HoldReleases(tx *gorm.DB, held []domain.PendingRelease) error {
 			ReleaseKey: pendingKey(p.IndexerID, p.Release), IndexerID: p.IndexerID, Release: string(release),
 			Trigger: p.Trigger, Reason: p.Reason, PublishAt: p.PublishAt, AddedAt: p.AddedAt,
 		}
-		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row).Error; err != nil {
+		if _, err := database.Tables(ctx, r.db).PendingReleases.Upsert(ctx, &row, oneForEachRelease); err != nil {
 			return err
 		}
 	}
@@ -74,8 +67,8 @@ func pendingKey(indexerID int, item domain.TorznabItem) string {
 }
 
 // DropPending deletes a title's held releases that cover any of items; a nil items drops them all.
-func DropPending(tx *gorm.DB, title domain.TitleID, items ItemSet) error {
-	held, err := pendingReleases(tx, title)
+func (r *AcquisitionRepository) DropPending(ctx context.Context, title domain.TitleID, items ItemSet) error {
+	held, err := r.PendingReleases(ctx, title)
 	if err != nil {
 		return err
 	}
@@ -85,25 +78,24 @@ func DropPending(tx *gorm.DB, title domain.TitleID, items ItemSet) error {
 			ids = append(ids, p.ID)
 		}
 	}
-	return DeletePending(tx, ids)
+	return r.DeletePending(ctx, ids)
 }
 
-func DeletePending(tx *gorm.DB, ids []string) error {
+func (r *AcquisitionRepository) DeletePending(ctx context.Context, ids []string) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	return tx.Delete(&models.PendingRow{}, "id IN ?", ids).Error
+	return only(database.Tables(ctx, r.db).PendingReleases.Where(ant.In(&models.PendingReleases.ID, ids...)).Delete(ctx))
 }
 
 // ClaimSearchKey records a search job about to be queued. It is false when one with the key is still queued.
 func (r *AcquisitionRepository) ClaimSearchKey(ctx context.Context, key string, at time.Time) (bool, error) {
-	result := r.DB.Conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&models.SearchJobRow{Key: key, QueuedAt: at})
-	return result.RowsAffected > 0, result.Error
+	return database.Tables(ctx, r.db).SearchJobs.Upsert(ctx, &models.SearchJobRow{Key: key, QueuedAt: at}, ant.OnConflict(&models.SearchJobs.Key).DoNothing())
 }
 
 func (r *AcquisitionRepository) ReleaseSearchKey(ctx context.Context, key string) error {
-	return r.DB.Write(ctx, func(ctx context.Context) error {
-		return r.DB.Conn(ctx).Delete(&models.SearchJobRow{}, "key = ?", key).Error
+	return r.db.Write(ctx, func(ctx context.Context) error {
+		return only(database.Tables(ctx, r.db).SearchJobs.Where(ant.Eq(&models.SearchJobs.Key, key)).Delete(ctx))
 	})
 }
 

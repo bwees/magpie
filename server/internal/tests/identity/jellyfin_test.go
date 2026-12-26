@@ -61,7 +61,7 @@ func TestRepeatJellyfinSignInReusesTheUser(t *testing.T) {
 	e.jellyfin.AddUser(alice, alicePassword)
 	e.signInJellyfin(aliceName, alicePassword)
 	first := e.lastLogin(aliceJellyfinID)
-	users, events := e.rowCount(identityUsersTable), len(e.userCreated())
+	users, events := e.userCount(), len(e.userCreated())
 
 	renamed := alice
 	renamed.Name = "Alice"
@@ -69,7 +69,7 @@ func TestRepeatJellyfinSignInReusesTheUser(t *testing.T) {
 	e.jellyfin.AddUser(renamed, alicePassword)
 	e.signInJellyfin(aliceName, alicePassword)
 
-	if got := e.rowCount(identityUsersTable); got != users {
+	if got := e.userCount(); got != users {
 		t.Errorf("users = %d after the second sign-in, want %d", got, users)
 	}
 	if got := len(e.userCreated()); got != events {
@@ -121,7 +121,7 @@ func TestJellyfinDisabledAccountIsRejectedWithoutCreatingAUser(t *testing.T) {
 	disabled := alice
 	disabled.IsDisabled = true
 	e.jellyfin.AddUser(disabled, alicePassword)
-	users := e.rowCount(identityUsersTable)
+	users := e.userCount()
 
 	rec := e.do(http.MethodPost, pathLoginJellyfin, dtos.CredentialsRequest{Username: aliceName, Password: alicePassword}, nil)
 	if rec.Code != http.StatusForbidden {
@@ -130,7 +130,7 @@ func TestJellyfinDisabledAccountIsRejectedWithoutCreatingAUser(t *testing.T) {
 	if got := problemCode(t, rec); got != services.ErrJellyfinUserDisabled.Code {
 		t.Errorf("code = %q, want %q", got, services.ErrJellyfinUserDisabled.Code)
 	}
-	if got := e.rowCount(identityUsersTable); got != users {
+	if got := e.userCount(); got != users {
 		t.Errorf("users = %d, want %d", got, users)
 	}
 }

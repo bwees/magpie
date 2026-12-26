@@ -2,18 +2,16 @@ package repositories
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"magpie/internal/database"
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
-	"magpie/internal/settings"
 
 	"github.com/bwees/gusset/apperr"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
+	"github.com/skudra-go/ant"
 )
 
 // AgentHeld are the states in which an agent holds the job and must heartbeat it.
@@ -22,20 +20,9 @@ var AgentHeld = []domain.JobState{domain.JobStateLeased, domain.JobStateFetching
 // SlotStates are the states that take a device slot: offered or held by an agent.
 var SlotStates = append([]domain.JobState{domain.JobStateOffered}, AgentHeld...)
 
-func activeStates() []domain.JobState {
-	return []domain.JobState{
-		domain.JobStateOffered, domain.JobStateLeased, domain.JobStateFetching, domain.JobStateEncoding, domain.JobStateChecking, domain.JobStateUploading, domain.JobStateVerifying,
-	}
-}
+var activeStates = append(slices.Clone(SlotStates), domain.JobStateVerifying)
 
-func EncodeJSON(v any) (*string, error) {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	s := string(raw)
-	return &s, nil
-}
+var offerOrder = []ant.Sort{ant.F(&models.Jobs.Priority).Desc(), ant.F(&models.Jobs.QueuedAt).Asc(), ant.F(&models.Jobs.ID).Asc()}
 
 var ErrJobNotFound = apperr.New(apperr.KindNotFound, "job_not_found", "no such job")
 
@@ -43,72 +30,65 @@ var ErrJobNotFound = apperr.New(apperr.KindNotFound, "job_not_found", "no such j
 type TranscodeRepository struct {
 	db     *database.DB
 	agents *AgentRepository
-	store  *settings.Store
 }
 
-func NewTranscodeRepository(d *database.DB, agents *AgentRepository, store *settings.Store) *TranscodeRepository {
-	return &TranscodeRepository{db: d, agents: agents, store: store}
+func NewTranscodeRepository(d *database.DB, agents *AgentRepository) *TranscodeRepository {
+	return &TranscodeRepository{db: d, agents: agents}
 }
 
 func (r *TranscodeRepository) Job(ctx context.Context, id domain.JobID) (domain.Job, error) {
-	row, err := JobIn(r.db.Conn(ctx), id)
+	row, err := r.JobRow(ctx, id)
 	return row.Job(), err
 }
 
-func (r *TranscodeRepository) JobsForMediaFile(ctx context.Context, id domain.MediaFileID) ([]domain.Job, error) {
-	var rows []models.JobRow
-	if err := r.db.Conn(ctx).Where("media_file_id = ?", id).Order(models.NewestJobsFirst).Find(&rows).Error; err != nil {
-		return nil, err
+func (r *TranscodeRepository) JobRow(ctx context.Context, id domain.JobID) (models.JobRow, error) {
+	row, err := one(database.Tables(ctx, r.db).Jobs.Find(ctx, id))
+	if errors.Is(err, apperr.ErrNotFound) {
+		return row, ErrJobNotFound
 	}
-	return publicJobs(rows), nil
+	return row, err
 }
 
-func (r *TranscodeRepository) ActiveJobs(ctx context.Context) ([]domain.Job, error) {
-	var rows []models.JobRow
-	if err := r.db.Conn(ctx).Where("state IN ?", activeStates()).Order(models.OfferOrder).Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	return publicJobs(rows), nil
+func (r *TranscodeRepository) InsertJob(ctx context.Context, row models.JobRow) error {
+	return database.Tables(ctx, r.db).Jobs.Insert(ctx, &row)
 }
 
-// expectedSavingPct is the share of a queued file a transcode usually saves, for the queue's estimate.
-const expectedSavingPct = 40
+func (r *TranscodeRepository) DeleteJob(ctx context.Context, id domain.JobID) error {
+	return database.Tables(ctx, r.db).Jobs.DeleteByID(ctx, id)
+}
 
-func (r *TranscodeRepository) QueueSummary(ctx context.Context) (domain.QueueSummary, error) {
-	counts, err := r.Counts(ctx)
-	if err != nil {
-		return domain.QueueSummary{}, err
+// countOf is how many rows have the key.
+type countOf[K comparable] struct {
+	Key K
+	N   int64
+}
+
+var (
+	stateCounts = ant.Fields[countOf[domain.JobState]]()
+	skipCounts  = ant.Fields[countOf[domain.SkipReason]]()
+)
+
+func countBy[T any, K comparable](ctx context.Context, q *ant.Query[T], key *K, counts *countOf[K]) (map[K]int, error) {
+	rows, err := ant.Project[countOf[K]](q.GroupBy(key), ant.Into(&counts.Key, key), ant.IntoExpr(&counts.N, ant.Count())).All(ctx)
+	byKey := make(map[K]int, len(rows))
+	for _, row := range rows {
+		byKey[row.Key] = int(row.N)
 	}
-	var queuedBytes int64
-	err = r.db.Conn(ctx).Model(&models.JobRow{}).Select("COALESCE(SUM(source_size), 0)").
-		Where("state = ? AND kind = ?", domain.JobStateQueued, domain.JobKindTranscode).Scan(&queuedBytes).Error
-	return domain.QueueSummary{Counts: counts, EstimatedSavedBytes: queuedBytes * expectedSavingPct / domain.TranscodePercent}, err
+	return byKey, err
 }
 
 func (r *TranscodeRepository) Counts(ctx context.Context) (map[domain.JobState]int, error) {
-	var rows []struct {
-		State domain.JobState
-		N     int
-	}
-	if err := r.db.Conn(ctx).Model(&models.JobRow{}).Select("state, COUNT(*) AS n").Group("state").Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	counts := map[domain.JobState]int{}
-	for _, row := range rows {
-		counts[row.State] = row.N
-	}
-	return counts, nil
+	return countBy(ctx, database.Tables(ctx, r.db).Jobs.Query(), &models.Jobs.State, stateCounts)
 }
 
 // Agents lists every agent, ordered by hostname, with the jobs it holds.
 func (r *TranscodeRepository) Agents(ctx context.Context) ([]domain.Agent, error) {
-	conn := r.db.Conn(ctx)
-	agents, err := r.agents.AgentsRow(ctx, nil)
+	agents, err := r.agents.Agents(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var held []models.JobRow
-	if err := conn.Where("agent_id IS NOT NULL AND state IN ?", SlotStates).Order(models.OfferOrder).Find(&held).Error; err != nil {
+	held, err := r.JobsInSlots(ctx)
+	if err != nil {
 		return nil, err
 	}
 	byAgent := map[domain.AgentID][]domain.JobID{}
@@ -124,15 +104,9 @@ func (r *TranscodeRepository) Agents(ctx context.Context) ([]domain.Agent, error
 	return agents, nil
 }
 
-func (r *TranscodeRepository) IsExcluded(ctx context.Context, title domain.TitleID) (bool, error) {
-	var n int64
-	err := r.db.Conn(ctx).Model(&models.ExclusionRow{}).Where("scope = ? AND ref = ?", domain.ExcludeTitle, title).Count(&n).Error
-	return n > 0, err
-}
-
-func (r *TranscodeRepository) Target(ctx context.Context) (domain.TranscodeTarget, error) {
-	policy, err := PolicyKey.Get(ctx, r.store)
-	return policy.Target(), err
+// JobsInSlots lists the jobs that take a slot of an agent, in offer order.
+func (r *TranscodeRepository) JobsInSlots(ctx context.Context) ([]models.JobRow, error) {
+	return all(database.Tables(ctx, r.db).Jobs.Where(ant.IsNotNull(&models.Jobs.AgentID), ant.In(&models.Jobs.State, SlotStates...)).Order(offerOrder...).All(ctx))
 }
 
 // JobFilter narrows List. Empty fields match everything.
@@ -144,13 +118,13 @@ type JobFilter struct {
 	Offset int
 }
 
-func (r *TranscodeRepository) filtered(ctx context.Context, f JobFilter) *gorm.DB {
-	q := r.db.Conn(ctx).Model(&models.JobRow{})
+func (r *TranscodeRepository) filtered(ctx context.Context, f JobFilter) *ant.Query[models.JobRow] {
+	q := database.Tables(ctx, r.db).Jobs.Query()
 	if len(f.States) > 0 {
-		q = q.Where("state IN ?", f.States)
+		q = q.Where(ant.In(&models.Jobs.State, f.States...))
 	}
 	if f.Kind != "" {
-		q = q.Where("kind = ?", f.Kind)
+		q = q.Where(ant.Eq(&models.Jobs.Kind, f.Kind))
 	}
 	return q
 }
@@ -158,159 +132,129 @@ func (r *TranscodeRepository) filtered(ctx context.Context, f JobFilter) *gorm.D
 // List returns jobs, those an agent holds first, then queued ones in offer order, then the rest newest first.
 // Waiting jobs keep their place while they wait, so a page of the queue does not skip or repeat a job.
 func (r *TranscodeRepository) List(ctx context.Context, f JobFilter) ([]models.JobRow, error) {
-	waiting := append(activeStates(), domain.JobStateQueued)
-	order := clause.OrderBy{Expression: clause.Expr{
-		SQL: "CASE WHEN state IN (?) THEN 0 WHEN state = ? THEN 1 ELSE 2 END, " +
-			"CASE WHEN state IN (?) THEN priority END DESC, CASE WHEN state IN (?) THEN queued_at END, " +
-			"CASE WHEN state IN (?) THEN id END, updated_at DESC, id",
-		Vars:               []any{activeStates(), domain.JobStateQueued, waiting, waiting, waiting},
-		WithoutParentheses: true,
-	}}
-	var rows []models.JobRow
-	err := r.filtered(ctx, f).Order(order).Limit(f.Limit).Offset(f.Offset).Find(&rows).Error
-	return rows, err
+	active, queued := ant.In(&models.Jobs.State, activeStates...), ant.Eq(&models.Jobs.State, domain.JobStateQueued)
+	waiting := ant.Or(active, queued)
+	return all(r.filtered(ctx, f).Order(
+		ant.Case[int]().When(active, 0).When(queued, 1).Else(2).Asc(),
+		ant.Case[int]().WhenExpr(waiting, ant.Col(&models.Jobs.Priority)).End().Desc(),
+		ant.Case[time.Time]().WhenExpr(waiting, ant.Col(&models.Jobs.QueuedAt)).End().Asc(),
+		ant.Case[domain.JobID]().WhenExpr(waiting, ant.Col(&models.Jobs.ID)).End().Asc(),
+		ant.F(&models.Jobs.UpdatedAt).Desc(),
+		ant.F(&models.Jobs.ID).Asc(),
+	).Limit(f.Limit).Offset(f.Offset).All(ctx))
 }
 
 // Total counts the jobs the filter matches, on every page.
 func (r *TranscodeRepository) Total(ctx context.Context, f JobFilter) (int, error) {
-	var n int64
-	err := r.filtered(ctx, f).Count(&n).Error
+	n, err := r.filtered(ctx, f).Count(ctx)
 	return int(n), err
 }
 
-// stagedFile is where a job stages its output, and whether the job may still need the file.
-type stagedFile struct {
-	Path   string
-	Needed bool
-}
-
-// StagedFiles lists the staging path of every job that was ever offered.
-func (r *TranscodeRepository) StagedFiles(ctx context.Context) ([]stagedFile, error) {
-	var files []stagedFile
-	err := r.db.Conn(ctx).Model(&models.JobRow{}).
-		Select("staging_path AS path, state IN ? AS needed", domain.StagedNeededStates).
-		Where("staging_path != ''").Scan(&files).Error
-	return files, err
-}
-
-func publicJobs(rows []models.JobRow) []domain.Job {
-	jobs := make([]domain.Job, 0, len(rows))
+// StagedFiles has the staging path of every job that was ever offered, and whether a job may still need the file.
+func (r *TranscodeRepository) StagedFiles(ctx context.Context) (map[string]bool, error) {
+	rows, err := database.Tables(ctx, r.db).Jobs.Where(ant.Ne(&models.Jobs.StagingPath, "")).
+		Column(&models.Jobs.StagingPath).Column(&models.Jobs.State).All(ctx)
+	needed := make(map[string]bool, len(rows))
 	for _, row := range rows {
-		jobs = append(jobs, row.Job())
+		needed[row.StagingPath] = needed[row.StagingPath] || slices.Contains(domain.StagedNeededStates, row.State)
 	}
-	return jobs
+	return needed, err
 }
 
-func JobIn(conn *gorm.DB, id domain.JobID) (models.JobRow, error) {
-	var row models.JobRow
-	err := conn.Where("id = ?", id).Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return row, ErrJobNotFound
+// OfferableJobs lists the queued jobs that may start now, in offer order.
+func (r *TranscodeRepository) OfferableJobs(ctx context.Context, now time.Time, transcodes bool) ([]models.JobRow, error) {
+	q := database.Tables(ctx, r.db).Jobs.Where(ant.Eq(&models.Jobs.State, domain.JobStateQueued),
+		ant.Or(ant.IsNull(&models.Jobs.NotBefore), ant.Lte(&models.Jobs.NotBefore, &now)))
+	if !transcodes {
+		q = q.Where(ant.Ne(&models.Jobs.Kind, domain.JobKindTranscode))
 	}
-	return row, err
+	return all(q.Order(offerOrder...).All(ctx))
 }
 
-// MoveJob applies changes to a job that is in one of from, and reports whether it was.
-func MoveJob(tx *gorm.DB, id domain.JobID, from []domain.JobState, changes map[string]any) (bool, error) {
-	result := tx.Model(&models.JobRow{}).Where("id = ? AND state IN ?", id, from).Updates(changes)
-	return result.RowsAffected > 0, result.Error
+// OffersBefore lists the offers from before cutoff that no agent accepted.
+func (r *TranscodeRepository) OffersBefore(ctx context.Context, cutoff time.Time) ([]models.JobRow, error) {
+	return r.jobs(ctx, ant.Eq(&models.Jobs.State, domain.JobStateOffered), ant.Lt(&models.Jobs.OfferedAt, &cutoff))
 }
 
-// OpenJobFor returns the unfinished job of a kind for a file, if there is one.
-func OpenJobFor(tx *gorm.DB, file domain.MediaFileID, kind domain.JobKind) (models.JobRow, bool, error) {
-	var rows []models.JobRow
-	err := tx.Where("media_file_id = ? AND kind = ? AND state IN ?", file, kind, domain.OpenStates).Limit(1).Find(&rows).Error
-	if err != nil || len(rows) == 0 {
-		return models.JobRow{}, false, err
+func (r *TranscodeRepository) ExpiredLeases(ctx context.Context, now time.Time) ([]models.JobRow, error) {
+	return r.jobs(ctx, ant.In(&models.Jobs.State, AgentHeld...), ant.Lt(&models.Jobs.LeaseExpiresAt, &now))
+}
+
+func (r *TranscodeRepository) VerifiedTranscodes(ctx context.Context, file domain.MediaFileID) ([]models.JobRow, error) {
+	return r.jobs(ctx, ant.Eq(&models.Jobs.MediaFileID, file), ant.Eq(&models.Jobs.Kind, domain.JobKindTranscode),
+		ant.Eq(&models.Jobs.State, domain.JobStateVerified))
+}
+
+func (r *TranscodeRepository) OpenJobsOfFile(ctx context.Context, file domain.MediaFileID) ([]models.JobRow, error) {
+	return r.jobs(ctx, ant.Eq(&models.Jobs.MediaFileID, file), ant.In(&models.Jobs.State, domain.OpenStates...))
+}
+
+func (r *TranscodeRepository) OpenJobsOfTitle(ctx context.Context, title domain.TitleID) ([]models.JobRow, error) {
+	return r.jobs(ctx, ant.Eq(&models.Jobs.TitleID, title), ant.In(&models.Jobs.State, domain.OpenStates...))
+}
+
+func (r *TranscodeRepository) jobs(ctx context.Context, conditions ...ant.Cond) ([]models.JobRow, error) {
+	return all(database.Tables(ctx, r.db).Jobs.Where(conditions...).All(ctx))
+}
+
+// OpenTranscode returns the unfinished transcode of a file, or apperr.ErrNotFound.
+func (r *TranscodeRepository) OpenTranscode(ctx context.Context, file domain.MediaFileID) (models.JobRow, error) {
+	return one(database.Tables(ctx, r.db).Jobs.Where(ant.Eq(&models.Jobs.MediaFileID, file), ant.Eq(&models.Jobs.Kind, domain.JobKindTranscode),
+		ant.In(&models.Jobs.State, domain.OpenStates...)).First(ctx))
+}
+
+// HasOpenWhisper reports whether the file already has an unfinished Whisper job for the language.
+func (r *TranscodeRepository) HasOpenWhisper(ctx context.Context, file domain.MediaFileID, language domain.Language) (bool, error) {
+	return database.Tables(ctx, r.db).Jobs.Where(ant.Eq(&models.Jobs.MediaFileID, file), ant.Eq(&models.Jobs.Kind, domain.JobKindWhisper),
+		ant.Eq(&models.Jobs.Language, language), ant.In(&models.Jobs.State, domain.OpenStates...)).Exists(ctx)
+}
+
+// BacklogCount counts the queued transcodes of files that a library scan or a migration found.
+func (r *TranscodeRepository) BacklogCount(ctx context.Context) (int64, error) {
+	return database.Tables(ctx, r.db).Jobs.Where(ant.Eq(&models.Jobs.State, domain.JobStateQueued), ant.Eq(&models.Jobs.Kind, domain.JobKindTranscode),
+		ant.Ne(&models.Jobs.Origin, domain.OriginDownload)).Count(ctx)
+}
+
+// agentSizes are the sizes of the files that an agent transcoded.
+type agentSizes struct {
+	AgentID *domain.AgentID
+	Before  int64
+	After   int64
+}
+
+var sizes = ant.Fields[agentSizes]()
+
+// SavedBytes is what each agent's swapped transcodes saved.
+func (r *TranscodeRepository) SavedBytes(ctx context.Context) (map[domain.AgentID]int64, error) {
+	swapped := database.Tables(ctx, r.db).Jobs.Where(ant.Eq(&models.Jobs.State, domain.JobStateSwapped), ant.IsNotNull(&models.Jobs.AgentID))
+	rows, err := ant.Project[agentSizes](swapped.GroupBy(&models.Jobs.AgentID),
+		ant.Into(&sizes.AgentID, &models.Jobs.AgentID),
+		ant.IntoExpr(&sizes.Before, ant.Sum(&models.Jobs.SourceSize)),
+		ant.IntoExpr(&sizes.After, ant.Sum(&models.Jobs.OutputSize)),
+	).All(ctx)
+	saved := make(map[domain.AgentID]int64, len(rows))
+	for _, row := range rows {
+		saved[*row.AgentID] = row.Before - row.After
 	}
-	return rows[0], true, nil
+	return saved, err
 }
 
-// OpenWhisperJob reports whether the file already has an unfinished Whisper job for the language.
-func OpenWhisperJob(tx *gorm.DB, file domain.MediaFileID, language domain.Language) (bool, error) {
-	var n int64
-	err := tx.Model(&models.JobRow{}).Where("media_file_id = ? AND kind = ? AND language = ? AND state IN ?", file, domain.JobKindWhisper, language, domain.OpenStates).
-		Count(&n).Error
-	return n > 0, err
+func (r *TranscodeRepository) StartAttempt(ctx context.Context, row models.AttemptRow) error {
+	return only(database.Tables(ctx, r.db).JobAttempts.Upsert(ctx, &row, ant.OnConflict(&models.JobAttempts.JobID).And(ant.F(&models.JobAttempts.Attempt))))
 }
 
-func OpenJobsWhere(tx *gorm.DB, where string, args ...any) ([]models.JobRow, error) {
-	var rows []models.JobRow
-	err := tx.Where(where, args...).Where("state IN ?", domain.OpenStates).Find(&rows).Error
-	return rows, err
+func (r *TranscodeRepository) EndAttempt(ctx context.Context, job models.JobRow, outcome, reason string, at time.Time) error {
+	return only(database.Tables(ctx, r.db).JobAttempts.
+		Where(ant.Eq(&models.JobAttempts.JobID, job.ID), ant.Eq(&models.JobAttempts.Attempt, job.Attempt), ant.IsNull(&models.JobAttempts.EndedAt)).
+		Update(ctx, ant.Set(&models.JobAttempts.Outcome, outcome), ant.Set(&models.JobAttempts.Error, reason), ant.Set(&models.JobAttempts.EndedAt, &at)))
+}
+
+func (r *TranscodeRepository) DeleteAttempts(ctx context.Context, job domain.JobID) error {
+	return only(database.Tables(ctx, r.db).JobAttempts.Where(ant.Eq(&models.JobAttempts.JobID, job)).Delete(ctx))
 }
 
 // FailuresOn counts the failed attempts an agent made at a job.
-func FailuresOn(tx *gorm.DB, job domain.JobID, agent domain.AgentID) (int64, error) {
-	var n int64
-	err := tx.Model(&models.AttemptRow{}).Where("job_id = ? AND agent_id = ? AND outcome IN ?", job, agent, domain.FailedOutcomes).Count(&n).Error
-	return n, err
-}
-
-func EndAttempt(tx *gorm.DB, job models.JobRow, outcome, reason string, at time.Time) error {
-	return tx.Model(&models.AttemptRow{}).Where("job_id = ? AND attempt = ? AND ended_at IS NULL", job.ID, job.Attempt).
-		Updates(map[string]any{"outcome": outcome, "error": reason, "ended_at": at}).Error
-}
-
-func SkipFor(tx *gorm.DB, file domain.MediaFileID) (models.SkipRow, bool, error) {
-	var rows []models.SkipRow
-	err := tx.Where("media_file_id = ?", file).Limit(1).Find(&rows).Error
-	if err != nil || len(rows) == 0 {
-		return models.SkipRow{}, false, err
-	}
-	return rows[0], true, nil
-}
-
-func SaveSkip(tx *gorm.DB, row models.SkipRow) error {
-	return tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
-}
-
-func DeleteSkip(tx *gorm.DB, file domain.MediaFileID) error {
-	return tx.Where("media_file_id = ?", file).Delete(&models.SkipRow{}).Error
-}
-
-// DoneUnderPolicy reports whether Magpie transcoded the file, or found it not worth it, under the policy.
-func DoneUnderPolicy(tx *gorm.DB, file domain.MediaFileID, policyHash string) (bool, error) {
-	var skips int64
-	err := tx.Model(&models.SkipRow{}).Where("media_file_id = ? AND reason = ? AND policy_hash = ?", file, domain.SkipNotWorthIt, policyHash).
-		Count(&skips).Error
-	if err != nil || skips > 0 {
-		return skips > 0, err
-	}
-	var swapped int64
-	err = tx.Model(&models.JobRow{}).Where("media_file_id = ? AND kind = ? AND state = ? AND policy_hash = ?",
-		file, domain.JobKindTranscode, domain.JobStateSwapped, policyHash).Count(&swapped).Error
-	return swapped > 0, err
-}
-
-// ExcludedFile reports whether the title or the root folder holding the file is excluded.
-func ExcludedFile(tx *gorm.DB, title domain.TitleID, rootFolder string) (bool, error) {
-	var n int64
-	err := tx.Model(&models.ExclusionRow{}).
-		Where("(scope = ? AND ref = ?) OR (scope = ? AND ref = ?)", domain.ExcludeTitle, title, domain.ExcludeRootFolder, domain.CleanFolder(rootFolder)).
-		Count(&n).Error
-	return n > 0, err
-}
-
-// SkipCounts counts the skipped files that are still eligible, per reason.
-func SkipCounts(conn *gorm.DB) (map[domain.SkipReason]int, error) {
-	var rows []struct {
-		Reason domain.SkipReason
-		N      int
-	}
-	err := conn.Model(&models.SkipRow{}).Select("reason, COUNT(*) AS n").
-		Where("media_file_id IN (?)", conn.Model(&models.EligibleFileRow{}).Select("media_file_id")).
-		Group("reason").Scan(&rows).Error
-	counts := map[domain.SkipReason]int{}
-	for _, row := range rows {
-		counts[row.Reason] = row.N
-	}
-	return counts, err
-}
-
-// EverPassed reports whether any agent, online or not, has passed the capability.
-func EverPassed(tx *gorm.DB, c domain.Capability) (bool, error) {
-	var n int64
-	err := tx.Model(&models.PassedCapabilityRow{}).Where("capability = ?", c).Count(&n).Error
-	return n > 0, err
+func (r *TranscodeRepository) FailuresOn(ctx context.Context, job domain.JobID, agent domain.AgentID) (int64, error) {
+	return database.Tables(ctx, r.db).JobAttempts.Where(ant.Eq(&models.JobAttempts.JobID, job), ant.Eq(&models.JobAttempts.AgentID, agent),
+		ant.In(&models.JobAttempts.Outcome, domain.FailedOutcomes...)).Count(ctx)
 }

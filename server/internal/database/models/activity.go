@@ -6,37 +6,47 @@ import (
 	"time"
 
 	"magpie/internal/domain"
+
+	"github.com/skudra-go/ant"
 )
 
 type AttentionRow struct {
-	ID             string `gorm:"primaryKey"`
+	ID             string
 	Kind           string
 	Ref            string
-	TitleID        *string `gorm:"column:title_id"`
+	TitleID        *string
 	Text           string
 	Action         string
 	Cause          string
 	Scope          string
 	Subject        string
-	JobID          *string `gorm:"column:job_id"`
+	JobID          *string
 	OpenedAt       time.Time
-	OpenedEventID  string `gorm:"column:opened_event_id"`
+	OpenedEventID  string
 	ClearedAt      *time.Time
-	ClearedEventID *string `gorm:"column:cleared_event_id"`
+	ClearedEventID *string
 	SnoozedUntil   *time.Time
 	DismissedAt    *time.Time
 	// ProblemClearedAt tells when the problem of a dismissed item cleared.
 	ProblemClearedAt *time.Time
 }
 
-func (AttentionRow) TableName() string { return "activity_attention" }
+func (AttentionRow) Configure(b *ant.ModelBuilder[AttentionRow]) {
+	b.Table("activity_attention")
+	b.Index(&AttentionItems.Kind).And(&AttentionItems.ClearedEventID).Unique().Name("activity_attention_cleared_by")
+	b.Index(&AttentionItems.Kind).And(&AttentionItems.Ref).Unique().Where("cleared_at IS NULL").Name("activity_attention_open")
+	b.Index(&AttentionItems.Kind).And(&AttentionItems.OpenedEventID).Unique().Name("activity_attention_opened_by")
+}
 
 type AttentionMuteRow struct {
-	TitleID string `gorm:"column:title_id;primaryKey"`
+	TitleID string
 	MutedAt time.Time
 }
 
-func (AttentionMuteRow) TableName() string { return "activity_attention_mutes" }
+func (AttentionMuteRow) Configure(b *ant.ModelBuilder[AttentionMuteRow]) {
+	b.Table("activity_attention_mutes")
+	b.Key(&AttentionMutes.TitleID)
+}
 
 func (r AttentionRow) Item(muted bool) domain.AttentionItem {
 	item := domain.AttentionItem{
@@ -55,17 +65,22 @@ func (r AttentionRow) Item(muted bool) domain.AttentionItem {
 }
 
 type NotificationURLRow struct {
-	ID         string `gorm:"primaryKey"`
-	UserID     string `gorm:"column:user_id"`
+	ID         string
+	UserID     string
 	Label      string
-	URL        string `gorm:"column:url"`
+	URL        string
 	Kinds      string
 	CreatedAt  time.Time
 	LastSentAt *time.Time
 	LastError  string
 }
 
-func (NotificationURLRow) TableName() string { return "activity_notification_urls" }
+func (NotificationURLRow) Configure(b *ant.ModelBuilder[NotificationURLRow]) {
+	b.Table("activity_notification_urls")
+	b.NoTimestamps()
+	b.Index(&NotificationURLs.UserID).And(&NotificationURLs.CreatedAt).Name("activity_notification_urls_user")
+	b.Check("activity_notification_urls_kinds_check", "json_valid(kinds)")
+}
 
 func (r NotificationURLRow) KindList() ([]string, error) {
 	kinds := []string{}
@@ -86,10 +101,10 @@ func (r *NotificationURLRow) SetKinds(kinds []string) error {
 }
 
 type TimelineRow struct {
-	ID         string `gorm:"primaryKey"`
-	EventID    string `gorm:"column:event_id"`
-	TitleID    string `gorm:"column:title_id"`
-	EpisodeIDs string `gorm:"column:episode_ids"`
+	ID         string
+	EventID    string
+	TitleID    string
+	EpisodeIDs string
 	Type       string
 	Severity   domain.Severity
 	Text       string
@@ -97,54 +112,71 @@ type TimelineRow struct {
 	At         time.Time
 }
 
-func (TimelineRow) TableName() string { return "activity_timeline" }
+func (TimelineRow) Configure(b *ant.ModelBuilder[TimelineRow]) {
+	b.Table("activity_timeline")
+	b.Index(&TimelineEntries.TitleID).And(&TimelineEntries.At).Name("activity_timeline_title_at")
+	b.Column(&TimelineEntries.EventID).Unique()
+	b.Check("activity_timeline_episode_ids_check", "json_valid(episode_ids)")
+}
 
 type HistoryRow struct {
-	ID         string          `gorm:"primaryKey"`
-	EventID    string          `gorm:"column:event_id"`
-	Type       string          `gorm:"column:type"`
-	Severity   domain.Severity `gorm:"column:severity"`
-	TitleID    *string         `gorm:"column:title_id"`
-	TitleName  string          `gorm:"column:title_name"`
+	ID         string
+	EventID    string
+	Type       string
+	Severity   domain.Severity
+	TitleID    *string
+	TitleName  string
 	Topic      string
-	TopicName  string `gorm:"column:topic_name"`
-	EpisodeIDs string `gorm:"column:episode_ids"`
-	Summary    string `gorm:"column:summary"`
-	Detail     string `gorm:"column:detail"`
+	TopicName  string
+	EpisodeIDs string
+	Summary    string
+	Detail     string
 	At         time.Time
 }
 
-func (HistoryRow) TableName() string { return "activity_history" }
+func (HistoryRow) Configure(b *ant.ModelBuilder[HistoryRow]) {
+	b.Table("activity_history")
+	b.Index(&HistoryEntries.At).Name("activity_history_at")
+	b.Column(&HistoryEntries.EventID).Unique()
+	b.Check("activity_history_episode_ids_check", "json_valid(episode_ids)")
+}
 
 type PipelineRow struct {
-	TitleID     string `gorm:"column:title_id;primaryKey"`
-	EpisodeID   string `gorm:"column:episode_id;primaryKey"`
+	TitleID     string
+	EpisodeID   string
 	Season      int
 	Number      int
 	Wanted      bool
 	Search      domain.SearchFacet
 	Download    domain.DownloadFacet
-	DownloadID  string `gorm:"column:download_id"`
+	DownloadID  string
 	File        domain.FileFacet
-	MediaFileID string `gorm:"column:media_file_id"`
+	MediaFileID string
 	Jellyfin    bool
 	Note        string
 	Stage       domain.PipelineStage
 	Failed      bool
 	Detail      string
-	SubsChip    *string `gorm:"column:subs_chip"`
-	Steps       string  `gorm:"column:steps"`
-	LastEventID string  `gorm:"column:last_event_id"`
-	// UpdatedAt is the time of the last event. Without the tag, GORM replaces it with the time of the write.
-	UpdatedAt time.Time `gorm:"autoUpdateTime:false"`
+	SubsChip    *string
+	Steps       string
+	LastEventID string
+	// UpdatedAt is the time of the last event.
+	UpdatedAt time.Time
 }
 
-func (PipelineRow) TableName() string { return "activity_pipeline" }
+func (PipelineRow) Configure(b *ant.ModelBuilder[PipelineRow]) {
+	b.Table("activity_pipeline")
+	b.CompositeKey(ant.F(&PipelineRows.TitleID), ant.F(&PipelineRows.EpisodeID))
+	b.NoTimestamps()
+	b.Index(&PipelineRows.MediaFileID).Name("activity_pipeline_media_file")
+	b.Check("activity_pipeline_subs_chip_check", "subs_chip IS NULL OR json_valid(subs_chip)")
+	b.Check("activity_pipeline_steps_check", "json_valid(steps)")
+}
 
 type NotificationRow struct {
-	ID        string `gorm:"primaryKey"`
-	UserID    string `gorm:"column:user_id"`
-	EventID   string `gorm:"column:event_id"`
+	ID        string
+	UserID    string
+	EventID   string
 	Kind      string
 	Title     string
 	Body      string
@@ -152,28 +184,41 @@ type NotificationRow struct {
 	CreatedAt time.Time
 	ReadAt    *time.Time
 	// AttentionKind and AttentionRef name the attention item a problem notice reports; "" for other notices.
-	AttentionKind string `gorm:"column:attention_kind"`
-	AttentionRef  string `gorm:"column:attention_ref"`
+	AttentionKind string
+	AttentionRef  string
 	ResolvedAt    *time.Time
 }
 
-func (NotificationRow) TableName() string { return "activity_notifications" }
-
-type RefRow struct {
-	Kind       domain.RefKind `gorm:"primaryKey"`
-	Ref        string         `gorm:"primaryKey"`
-	TitleID    string         `gorm:"column:title_id"`
-	EpisodeIDs string         `gorm:"column:episode_ids"`
+func (NotificationRow) Configure(b *ant.ModelBuilder[NotificationRow]) {
+	b.Table("activity_notifications")
+	b.NoTimestamps()
+	b.Index(&Notifications.AttentionKind).And(&Notifications.AttentionRef).Name("activity_notifications_attention")
+	b.Index(&Notifications.UserID).And(&Notifications.CreatedAt).Name("activity_notifications_user_created")
+	b.Index(&Notifications.UserID).And(&Notifications.EventID).And(&Notifications.Kind).Unique().Name("activity_notifications_user_id_event_id_kind_key")
 }
 
-func (RefRow) TableName() string { return "activity_refs" }
+type RefRow struct {
+	Kind       domain.RefKind
+	Ref        string
+	TitleID    string
+	EpisodeIDs string
+}
+
+func (RefRow) Configure(b *ant.ModelBuilder[RefRow]) {
+	b.Table("activity_refs")
+	b.CompositeKey(ant.F(&EventRefs.Kind), ant.F(&EventRefs.Ref))
+	b.Check("activity_refs_episode_ids_check", "json_valid(episode_ids)")
+}
 
 type RemovedTitleRow struct {
-	TitleID   string `gorm:"column:title_id;primaryKey"`
+	TitleID   string
 	RemovedAt time.Time
 }
 
-func (RemovedTitleRow) TableName() string { return "activity_removed_titles" }
+func (RemovedTitleRow) Configure(b *ant.ModelBuilder[RemovedTitleRow]) {
+	b.Table("activity_removed_titles")
+	b.Key(&RemovedTitles.TitleID)
+}
 
 func EncodeJSON(v any) (string, error) {
 	encoded, err := json.Marshal(v)

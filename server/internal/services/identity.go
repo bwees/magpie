@@ -17,7 +17,6 @@ import (
 	"github.com/bwees/gusset/apperr"
 	"github.com/bwees/gusset/secret"
 	"github.com/bwees/gusset/session"
-	"gorm.io/gorm"
 )
 
 // MinPasswordLength counts characters, not bytes.
@@ -123,7 +122,7 @@ func (s *IdentityService) SignInLocal(ctx context.Context, clientIP, username, p
 		return domain.User{}, "", ErrTooManySignIns
 	}
 	row, err := s.users.LocalAdminByUsername(ctx, strings.TrimSpace(username))
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+	if err != nil && !errors.Is(err, apperr.ErrNotFound) {
 		return domain.User{}, "", err
 	}
 	if !row.PasswordMatches(password) {

@@ -7,18 +7,19 @@ import (
 
 	"github.com/bwees/gusset/secret"
 	"github.com/bwees/gusset/session"
+	"github.com/skudra-go/ant"
 )
 
 type UserRow struct {
-	ID                 domain.UserID `gorm:"primaryKey"`
+	ID                 domain.UserID
 	Username           string
 	DisplayName        string
 	Role               domain.Role
-	JellyfinUserID     *string `gorm:"column:jellyfin_user_id"`
+	JellyfinUserID     *string
 	IsLocalAdmin       bool
 	PasswordHash       *string
 	AutoApproveMovies  bool
-	AutoApproveTV      bool `gorm:"column:auto_approve_tv"`
+	AutoApproveTV      bool
 	ViewOthersRequests bool
 	ReportIssues       bool
 	ManageFiles        bool
@@ -28,7 +29,15 @@ type UserRow struct {
 	LastLoginAt        *time.Time
 }
 
-func (UserRow) TableName() string { return "identity_users" }
+func (UserRow) Configure(b *ant.ModelBuilder[UserRow]) {
+	b.Table("identity_users")
+	b.NoTimestamps()
+	b.Column(&Users.Username).Collation("NOCASE")
+	b.Index(&Users.IsLocalAdmin).Unique().Where("is_local_admin").Name("identity_users_single_local_admin")
+	b.Column(&Users.Username).Unique()
+	b.Column(&Users.JellyfinUserID).Unique()
+	b.Check("identity_users_role_check", "role IN ('ADMIN', 'REQUESTER')")
+}
 
 func (r UserRow) User() domain.User {
 	u := domain.User{
@@ -95,8 +104,13 @@ func (r UserRow) With(change domain.UserChange) UserRow {
 type Session struct {
 	session.Fields
 	UserID    domain.UserID
-	User      UserRow `json:"-"`
+	User      *UserRow `json:"-"`
 	UserAgent string
 }
 
-func (Session) TableName() string { return "identity_sessions" }
+func (Session) Configure(b *ant.ModelBuilder[Session]) {
+	b.Table("identity_sessions")
+	b.Key(&Sessions.TokenHash)
+	b.Index(&Sessions.UserID).Name("identity_sessions_user")
+	b.BelongsTo(&Sessions.User).OnDelete(ant.Cascade).NoIndex()
+}

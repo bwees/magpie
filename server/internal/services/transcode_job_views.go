@@ -61,7 +61,7 @@ func (s *TranscodeService) Jobs(ctx context.Context, filter repositories.JobFilt
 	if err != nil {
 		return JobList{}, err
 	}
-	agents, err := s.agents.AgentsRow(ctx, nil)
+	agents, err := s.agents.Agents(ctx)
 	if err != nil {
 		return JobList{}, err
 	}
@@ -83,7 +83,7 @@ func (s *TranscodeService) Jobs(ctx context.Context, filter repositories.JobFilt
 
 // Job returns one job as the list shows it.
 func (s *TranscodeService) Job(ctx context.Context, id domain.JobID) (JobView, error) {
-	row, err := repositories.JobIn(s.db.Conn(ctx), id)
+	row, err := s.transcodes.JobRow(ctx, id)
 	if err != nil {
 		return JobView{}, err
 	}

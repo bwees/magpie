@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -10,12 +9,9 @@ import (
 	"strings"
 
 	"magpie/internal/clients"
-	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/events"
 	"magpie/internal/repositories"
-
-	"gorm.io/gorm"
 )
 
 const (
@@ -146,17 +142,10 @@ func (s *LibraryService) commitSwap(ctx context.Context, file domain.StoredFile,
 	if err != nil {
 		return err
 	}
-	encoded, err := json.Marshal(media)
-	if err != nil {
-		return err
-	}
-	now := s.clock.Now().UTC()
+	swapped := file
+	swapped.Path, swapped.Size, swapped.MediaInfo, swapped.ETag = final, info.Size, media, etagOf(info)
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		err := s.db.Conn(ctx).Model(&models.MediaFileRow{}).Where("id = ?", file.ID).Updates(map[string]any{
-			"path": final, "size": info.Size, "media_info": string(encoded), "etag": etagOf(info),
-			"transcoded": true, "transcoded_at": now, "original_size": gorm.Expr("COALESCE(original_size, ?)", file.Size),
-		}).Error
-		if err != nil {
+		if err := s.library.SaveTranscode(ctx, swapped, file.Size, s.clock.Now().UTC()); err != nil {
 			return err
 		}
 		transcoded := events.FileTranscoded{MediaFile: file.ID, Path: final, OldSize: file.Size, NewSize: info.Size}

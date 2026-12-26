@@ -4,42 +4,41 @@ import (
 	"context"
 	"time"
 
+	"magpie/internal/database"
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
+
+	"github.com/skudra-go/ant"
 )
 
-const oldestFirst = "created_at, id"
-
 func (r *CatalogRepository) ScanReviewByPath(ctx context.Context, path string) (models.ScanReviewRow, error) {
-	var row models.ScanReviewRow
-	err := first(r.db.Conn(ctx).Where("folder_path = ?", path), &row, domain.ErrScanReviewNotFound)
-	return row, err
+	row, err := one(database.Tables(ctx, r.db).ScanReviews.Where(ant.Eq(&models.ScanReviews.FolderPath, path)).First(ctx))
+	return row, named(err, domain.ErrScanReviewNotFound)
 }
 
 func (r *CatalogRepository) ScanReview(ctx context.Context, id string) (models.ScanReviewRow, error) {
-	var row models.ScanReviewRow
-	err := first(r.db.Conn(ctx).Where("id = ?", id), &row, domain.ErrScanReviewNotFound)
-	return row, err
+	row, err := one(database.Tables(ctx, r.db).ScanReviews.Find(ctx, id))
+	return row, named(err, domain.ErrScanReviewNotFound)
 }
 
 func (r *CatalogRepository) ScanReviews(ctx context.Context, state domain.ScanReviewState) ([]models.ScanReviewRow, error) {
-	var rows []models.ScanReviewRow
-	err := r.db.Conn(ctx).Where("state = ?", state).Order(oldestFirst).Find(&rows).Error
-	return rows, err
+	return all(database.Tables(ctx, r.db).ScanReviews.Where(ant.Eq(&models.ScanReviews.State, state)).
+		OrderBy(&models.ScanReviews.CreatedAt).ThenBy(&models.ScanReviews.ID).All(ctx))
 }
 
 func (r *CatalogRepository) InsertScanReview(ctx context.Context, row models.ScanReviewRow) error {
-	return r.db.Conn(ctx).Create(&row).Error
+	return database.Tables(ctx, r.db).ScanReviews.Insert(ctx, &row)
 }
 
 // ResolveScanReview moves a pending row to state; it reports false when the row isn't pending.
 func (r *CatalogRepository) ResolveScanReview(ctx context.Context, id string, state domain.ScanReviewState, title *domain.TitleID, at time.Time) (bool, error) {
-	result := r.db.Conn(ctx).Model(&models.ScanReviewRow{}).Where("id = ? AND state = ?", id, domain.ScanReviewPending).
-		Updates(map[string]any{"state": state, "title_id": title, "updated_at": at})
-	return result.RowsAffected > 0, result.Error
+	resolved, err := database.Tables(ctx, r.db).ScanReviews.
+		Where(ant.Eq(&models.ScanReviews.ID, id), ant.Eq(&models.ScanReviews.State, domain.ScanReviewPending)).
+		Update(ctx, ant.Set(&models.ScanReviews.State, state), ant.Set(&models.ScanReviews.TitleID, title), ant.Set(&models.ScanReviews.UpdatedAt, at))
+	return resolved > 0, err
 }
 
 // ForgetScanMatches drops the folders matched to a removed Title, so a later scan can match them again.
 func (r *CatalogRepository) ForgetScanMatches(ctx context.Context, title domain.TitleID) error {
-	return r.db.Conn(ctx).Where("title_id = ?", title).Delete(&models.ScanReviewRow{}).Error
+	return only(database.Tables(ctx, r.db).ScanReviews.Where(ant.Eq(&models.ScanReviews.TitleID, &title)).Delete(ctx))
 }

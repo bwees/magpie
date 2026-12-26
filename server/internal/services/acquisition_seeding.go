@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"magpie/internal/clients"
-	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/events"
 	"magpie/internal/owner"
@@ -113,7 +112,7 @@ var importableStates = []domain.DownloadState{domain.DownloadStateCompleted, dom
 
 // AwaitUser keeps a completed download, with its data, while its import waits for the user.
 func (s *DownloadService) AwaitUser(ctx context.Context, id domain.DownloadID) error {
-	_, err := repositories.MoveDownload(s.db.Conn(ctx), id, []domain.DownloadState{domain.DownloadStateCompleted}, map[string]any{"state": domain.DownloadStateImportPendingUser})
+	_, err := s.acquisition.MoveDownload(ctx, id, []domain.DownloadState{domain.DownloadStateCompleted}, domain.DownloadStateImportPendingUser)
 	return err
 }
 
@@ -121,16 +120,13 @@ func (s *DownloadService) AwaitUser(ctx context.Context, id domain.DownloadID) e
 // and queues the removal of a don't-seed torrent. That is a job, because a call to qBittorrent can't run in the
 // transaction of the import.
 func (s *DownloadService) MarkImported(ctx context.Context, id domain.DownloadID) error {
-	moved, err := repositories.MoveDownload(s.db.Conn(ctx), id, importableStates, map[string]any{"state": domain.DownloadStateImported})
+	moved, err := s.acquisition.MoveDownload(ctx, id, importableStates, domain.DownloadStateImported)
 	if err != nil || !moved {
 		return err
 	}
-	var mode domain.SeedingMode
-	if err := s.db.Conn(ctx).Model(&models.DownloadRow{}).Where("id = ?", id).Select("seeding_mode").Scan(&mode).Error; err != nil {
+	d, err := s.acquisition.Download(ctx, id)
+	if err != nil || d.SeedingMode != domain.DontSeed {
 		return err
-	}
-	if mode != domain.DontSeed {
-		return nil
 	}
 	return s.jobs.Enqueue(ctx, ReleaseImported{Download: id})
 }
@@ -161,7 +157,7 @@ func (s *DownloadService) retire(ctx context.Context, id domain.DownloadID, stat
 		s.removeContent(ctx, d.ID, t.ContentPath)
 	}
 	err = s.db.Write(ctx, func(ctx context.Context) error {
-		moved, err := repositories.MoveDownload(s.db.Conn(ctx), id, []domain.DownloadState{domain.DownloadStateImported}, map[string]any{"removed_at": s.clock.Now().UTC()})
+		moved, err := s.acquisition.RetireDownload(ctx, id, s.clock.Now().UTC())
 		if err != nil || !moved {
 			return err
 		}

@@ -5,7 +5,6 @@ import (
 	"slices"
 	"time"
 
-	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/repositories"
 
@@ -43,12 +42,8 @@ func (s *TranscodeService) SweepBacklog(ctx context.Context, job SweepBacklog) e
 	if err != nil {
 		return err
 	}
-	q := s.db.Conn(ctx).Where("media_file_id > ?", job.After).Order("media_file_id").Limit(SweepBatch)
-	if job.Reason != "" {
-		q = q.Where("media_file_id IN (?)", s.db.Conn(ctx).Model(&models.SkipRow{}).Select("media_file_id").Where("reason = ?", job.Reason))
-	}
-	var batch []models.EligibleFileRow
-	if err := q.Find(&batch).Error; err != nil {
+	batch, err := s.transcodes.EligibleAfter(ctx, job.After, job.Reason, SweepBatch)
+	if err != nil {
 		return err
 	}
 	for _, eligible := range batch {
@@ -114,16 +109,14 @@ type BacklogSummary struct {
 }
 
 func (s *TranscodeService) Backlog(ctx context.Context) (BacklogSummary, error) {
-	conn := s.db.Conn(ctx)
-	var backlog, eligible int64
-	err := conn.Model(&models.JobRow{}).Where("state = ? AND kind = ? AND origin <> ?", domain.JobStateQueued, domain.JobKindTranscode, domain.OriginDownload).
-		Count(&backlog).Error
+	backlog, err := s.transcodes.BacklogCount(ctx)
 	if err != nil {
 		return BacklogSummary{}, err
 	}
-	if err := conn.Model(&models.EligibleFileRow{}).Count(&eligible).Error; err != nil {
+	eligible, err := s.transcodes.EligibleCount(ctx)
+	if err != nil {
 		return BacklogSummary{}, err
 	}
-	skipped, err := repositories.SkipCounts(conn)
+	skipped, err := s.transcodes.SkipCounts(ctx)
 	return BacklogSummary{Backlog: int(backlog), Eligible: int(eligible), Skipped: skipped}, err
 }

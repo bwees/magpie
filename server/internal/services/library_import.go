@@ -17,7 +17,6 @@ import (
 	"magpie/internal/utils/parse"
 
 	"github.com/bwees/gusset/apperr"
-	"gorm.io/gorm"
 )
 
 // importProblem stops an import until someone steps in: the user maps the files, retries or removes it.
@@ -69,7 +68,7 @@ type importPlan struct {
 
 // QueueImport records a finished download and queues its import, once per download.
 func (s *LibraryService) QueueImport(ctx context.Context, completed events.DownloadCompleted) error {
-	inserted, err := repositories.InsertImport(s.db.Conn(ctx), completed, s.clock.Now().UTC())
+	inserted, err := s.library.InsertImport(ctx, completed, s.clock.Now().UTC())
 	if err != nil || !inserted {
 		return err
 	}
@@ -523,10 +522,6 @@ func (s *LibraryService) transfer(ctx context.Context, src, dst string, mode dom
 // replaced file the new one landed on is already gone.
 func (s *LibraryService) commitImport(ctx context.Context, plan importPlan, placed []placedVideo) ([]string, error) {
 	now := s.clock.Now().UTC()
-	files, err := repositories.EncodeFiles(plan.files)
-	if err != nil {
-		return nil, err
-	}
 	payload := plan.imp.Payload
 	download := payload.Download
 	targets := make([]string, 0, len(placed))
@@ -535,15 +530,13 @@ func (s *LibraryService) commitImport(ctx context.Context, plan importPlan, plac
 	}
 	covered := coveredBy(plan.videos)
 	var retired []string
-	err = s.db.Write(ctx, func(ctx context.Context) error {
+	err := s.db.Write(ctx, func(ctx context.Context) error {
 		retired = nil
-		moved, err := repositories.MoveImport(s.db.Conn(ctx), download, []domain.ImportStatus{domain.ImportPending}, map[string]any{
-			"status": domain.LibraryImportImported, "last_error": "", "files": files, "updated_at": now,
-		})
+		moved, err := s.library.CompleteImport(ctx, download, plan.files, now)
 		if err != nil || !moved {
 			return err
 		}
-		existing, err := titleFiles(s.db.Conn(ctx), plan.title.ID)
+		existing, err := s.library.FilesForTitle(ctx, plan.title.ID)
 		if err != nil {
 			return err
 		}
@@ -559,7 +552,7 @@ func (s *LibraryService) commitImport(ctx context.Context, plan importPlan, plac
 				RootFolderID: plan.root.ID,
 				ETag:         v.etag,
 			}
-			if err := repositories.InsertMediaFile(s.db.Conn(ctx), file); err != nil {
+			if err := s.library.InsertMediaFile(ctx, file); err != nil {
 				return err
 			}
 			replaced := replacedBy(existing, plan.title.Kind, v.plannedVideo, covered)
@@ -600,19 +593,8 @@ func importedEvent(f domain.StoredFile, sidecars []plannedSidecar) events.FileIm
 
 // failImport stops an import with a problem the user has to look at and tells Acquisition, once.
 func (s *LibraryService) failImport(ctx context.Context, id domain.DownloadID, problem *importProblem) error {
-	changes := map[string]any{
-		"status": problem.status, "last_error": problem.reason, "attempts": gorm.Expr("attempts + 1"),
-		"updated_at": s.clock.Now().UTC(),
-	}
-	if problem.files != nil {
-		files, err := repositories.EncodeFiles(problem.files)
-		if err != nil {
-			return err
-		}
-		changes["files"] = files
-	}
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		moved, err := repositories.MoveImport(s.db.Conn(ctx), id, []domain.ImportStatus{domain.ImportPending}, changes)
+		moved, err := s.library.StopImport(ctx, id, problem.status, problem.reason, problem.files, s.clock.Now().UTC())
 		if err != nil || !moved {
 			return err
 		}

@@ -6,36 +6,37 @@ import (
 	"slices"
 	"time"
 
+	"magpie/internal/database"
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
 
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
+	"github.com/bwees/gusset/apperr"
+	"github.com/skudra-go/ant"
 )
 
 // Attention returns open attention items, oldest first, with their snooze and mute state. Activity's
 // service hides snoozed and muted items.
 func (r *ActivityRepository) Attention(ctx context.Context) ([]domain.AttentionItem, error) {
-	var rows []models.AttentionRow
-	if err := r.db.Conn(ctx).Where("cleared_at IS NULL").Order("opened_at, id").Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	return r.items(r.db.Conn(ctx), rows)
+	return r.items(ctx, database.Tables(ctx, r.db).AttentionItems.Where(ant.IsNull(&models.AttentionItems.ClearedAt)).
+		OrderBy(&models.AttentionItems.OpenedAt).ThenBy(&models.AttentionItems.ID))
 }
 
 func (r *ActivityRepository) ResolvedAttention(ctx context.Context, since time.Time) ([]domain.AttentionItem, error) {
-	var rows []models.AttentionRow
-	err := r.db.Conn(ctx).Where("cleared_event_id IS NOT NULL AND dismissed_at IS NULL AND cleared_at >= ?", since.UTC()).
-		Order("cleared_at DESC, id").Find(&rows).Error
+	since = since.UTC()
+	return r.items(ctx, database.Tables(ctx, r.db).AttentionItems.Where(
+		ant.IsNotNull(&models.AttentionItems.ClearedEventID),
+		ant.IsNull(&models.AttentionItems.DismissedAt),
+		ant.Gte(&models.AttentionItems.ClearedAt, &since),
+	).OrderByDesc(&models.AttentionItems.ClearedAt).ThenBy(&models.AttentionItems.ID))
+}
+
+func (r *ActivityRepository) items(ctx context.Context, q *ant.Query[models.AttentionRow]) ([]domain.AttentionItem, error) {
+	rows, err := q.All(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return r.items(r.db.Conn(ctx), rows)
-}
-
-func (r *ActivityRepository) items(q *gorm.DB, rows []models.AttentionRow) ([]domain.AttentionItem, error) {
-	var muted []string
-	if err := q.Model(&models.AttentionMuteRow{}).Pluck("title_id", &muted).Error; err != nil {
+	muted, err := ant.Pluck(ctx, database.Tables(ctx, r.db).AttentionMutes.Query(), &models.AttentionMutes.TitleID)
+	if err != nil {
 		return nil, err
 	}
 	items := make([]domain.AttentionItem, 0, len(rows))
@@ -46,63 +47,63 @@ func (r *ActivityRepository) items(q *gorm.DB, rows []models.AttentionRow) ([]do
 }
 
 func (r *ActivityRepository) TitleFailures(ctx context.Context, title domain.TitleID) ([]models.PipelineRow, error) {
-	var rows []models.PipelineRow
-	err := r.db.Conn(ctx).Where("title_id = ? AND failed = ?", title, true).Order("season, number, episode_id").Find(&rows).Error
-	return rows, err
+	return r.pipelineRows(ctx, ant.Eq(&models.PipelineRows.TitleID, string(title)), ant.Eq(&models.PipelineRows.Failed, true))
 }
 
 func (r *ActivityRepository) OpenAttention(ctx context.Context, kind, ref string) (*models.AttentionRow, error) {
-	var rows []models.AttentionRow
-	err := r.db.Conn(ctx).Where("kind = ? AND ref = ? AND cleared_at IS NULL", kind, ref).Limit(1).Find(&rows).Error
-	if err != nil || len(rows) == 0 {
-		return nil, err
+	open, err := database.Tables(ctx, r.db).AttentionItems.Where(
+		ant.Eq(&models.AttentionItems.Kind, kind), ant.Eq(&models.AttentionItems.Ref, ref), ant.IsNull(&models.AttentionItems.ClearedAt),
+	).First(ctx)
+	if errors.Is(err, ant.ErrNotFound) {
+		return nil, nil
 	}
-	return &rows[0], nil
+	return open, err
 }
 
 func (r *ActivityRepository) AttentionItem(ctx context.Context, id string) (models.AttentionRow, error) {
-	var row models.AttentionRow
-	err := r.db.Conn(ctx).Where("id = ?", id).Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	row, err := one(database.Tables(ctx, r.db).AttentionItems.Find(ctx, id))
+	if errors.Is(err, apperr.ErrNotFound) {
 		return row, domain.ErrAttentionNotFound
 	}
 	return row, err
 }
 
 func (r *ActivityRepository) AddAttention(ctx context.Context, row *models.AttentionRow) error {
-	return r.db.Conn(ctx).Create(row).Error
+	return database.Tables(ctx, r.db).AttentionItems.Insert(ctx, row)
 }
 
 func (r *ActivityRepository) SaveAttention(ctx context.Context, row *models.AttentionRow) error {
-	return r.db.Conn(ctx).Save(row).Error
+	return only(database.Tables(ctx, r.db).AttentionItems.Upsert(ctx, row, ant.OnConflict(&models.AttentionItems.ID)))
 }
 
 // ClearDismissed records that the problem of the dismissed items cleared, so Undo does not show them
 // again. It returns how many items it changed.
 func (r *ActivityRepository) ClearDismissed(ctx context.Context, kind, ref string, at time.Time) (int64, error) {
-	result := r.db.Conn(ctx).Model(&models.AttentionRow{}).
-		Where("kind = ? AND ref = ? AND dismissed_at IS NOT NULL AND problem_cleared_at IS NULL", kind, ref).
-		Update("problem_cleared_at", at.UTC())
-	return result.RowsAffected, result.Error
+	at = at.UTC()
+	return database.Tables(ctx, r.db).AttentionItems.Where(
+		ant.Eq(&models.AttentionItems.Kind, kind), ant.Eq(&models.AttentionItems.Ref, ref),
+		ant.IsNotNull(&models.AttentionItems.DismissedAt), ant.IsNull(&models.AttentionItems.ProblemClearedAt),
+	).Update(ctx, ant.Set(&models.AttentionItems.ProblemClearedAt, &at))
 }
 
 func (r *ActivityRepository) OpenAttentionCount(ctx context.Context) (int, error) {
-	var count int64
-	err := r.db.Conn(ctx).Model(&models.AttentionRow{}).Where("cleared_at IS NULL").Count(&count).Error
+	count, err := database.Tables(ctx, r.db).AttentionItems.Where(ant.IsNull(&models.AttentionItems.ClearedAt)).Count(ctx)
 	return int(count), err
 }
 
 func (r *ActivityRepository) Mute(ctx context.Context, title string, at time.Time) error {
-	return r.db.Conn(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&models.AttentionMuteRow{TitleID: title, MutedAt: at.UTC()}).Error
+	row := &models.AttentionMuteRow{TitleID: title, MutedAt: at.UTC()}
+	return only(database.Tables(ctx, r.db).AttentionMutes.Upsert(ctx, row, ant.OnConflict(&models.AttentionMutes.TitleID).DoNothing()))
 }
 
 func (r *ActivityRepository) Unmute(ctx context.Context, title string) error {
-	return r.db.Conn(ctx).Where("title_id = ?", title).Delete(&models.AttentionMuteRow{}).Error
+	return only(database.Tables(ctx, r.db).AttentionMutes.Where(ant.Eq(&models.AttentionMutes.TitleID, title)).Delete(ctx))
 }
 
 // ResolveNotifications marks the notifications about (kind, ref) resolved.
 func (r *ActivityRepository) ResolveNotifications(ctx context.Context, kind, ref string, at time.Time) error {
-	return r.db.Conn(ctx).Model(&models.NotificationRow{}).
-		Where("attention_kind = ? AND attention_ref = ? AND resolved_at IS NULL", kind, ref).
-		Update("resolved_at", at.UTC()).Error
+	at = at.UTC()
+	return only(database.Tables(ctx, r.db).Notifications.Where(
+		ant.Eq(&models.Notifications.AttentionKind, kind), ant.Eq(&models.Notifications.AttentionRef, ref), ant.IsNull(&models.Notifications.ResolvedAt),
+	).Update(ctx, ant.Set(&models.Notifications.ResolvedAt, &at)))
 }

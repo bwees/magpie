@@ -159,26 +159,3 @@ func mustQuality(id QualityID) QualityDefinition {
 	}
 	return d
 }
-
-// Sonarr IDs that mean a different quality in Radarr. Every other ID is shared.
-const (
-	sonarrBluray480p       = 13
-	sonarrBluray1080pRemux = 20
-	sonarrBluray2160pRemux = 21
-	sonarrBluray576p       = 22
-)
-
-// SonarrToMagpieQuality maps a Sonarr quality ID to Magpie's (Radarr's) ID.
-func SonarrToMagpieQuality(sonarrID int) QualityID {
-	switch sonarrID {
-	case sonarrBluray480p:
-		return QualityBluray480p
-	case sonarrBluray576p:
-		return QualityBluray576p
-	case sonarrBluray1080pRemux:
-		return QualityRemux1080p
-	case sonarrBluray2160pRemux:
-		return QualityRemux2160p
-	}
-	return QualityID(sonarrID)
-}

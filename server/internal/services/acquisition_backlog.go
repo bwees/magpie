@@ -5,7 +5,6 @@ import (
 	"slices"
 
 	"magpie/internal/domain"
-	"magpie/internal/repositories"
 )
 
 // wantedTitle is a monitored title with what it wants and the files it has.
@@ -40,7 +39,7 @@ func (s *SearchService) SweepCutoffUnmet(ctx context.Context) error {
 		if err != nil || !upgrades {
 			return nil, false, err
 		}
-		below, err := repositories.UpgradableFileScores(s.db.Conn(ctx), w.title.ID)
+		below, err := s.acquisition.UpgradableFileScores(ctx, w.title.ID)
 		if err != nil {
 			return nil, false, err
 		}

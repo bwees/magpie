@@ -4,22 +4,22 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"io/fs"
 	"net/http"
 	"strings"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"magpie/internal/controllers"
 	"magpie/internal/database"
+	"magpie/internal/database/legacy/legacytest"
+	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/dtos"
 	"magpie/internal/events"
-	"magpie/internal/owner"
 	"magpie/internal/services"
 
 	"github.com/bwees/gusset/gussettest"
+	"github.com/skudra-go/ant"
 )
 
 const (
@@ -42,11 +42,11 @@ const (
 func TestSetupCreatesTheLocalAdminOnce(t *testing.T) {
 	e := newEnv(t)
 
-	users, err := e.repo.All(context.Background())
+	users, err := e.repo.AllRows(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(users) != 1 || !users[0].LocalAdmin || users[0].Role != domain.RoleAdmin {
+	if len(users) != 1 || !users[0].IsLocalAdmin || users[0].Role != domain.RoleAdmin {
 		t.Fatalf("users = %+v, want one local admin", users)
 	}
 	want := events.UserCreated{User: users[0].ID, Role: domain.RoleAdmin, Source: events.UserSourceLocal}
@@ -117,11 +117,11 @@ func TestLocalAdminPasswordNeedsTwelveCharacters(t *testing.T) {
 func TestLocalAdminPasswordIsStoredWithArgon2id(t *testing.T) {
 	e := newEnv(t)
 
-	var hash string
-	if err := e.db.Conn(context.Background()).Table(identityUsersTable).Where("is_local_admin").Pluck("password_hash", &hash).Error; err != nil {
-		t.Fatal(err)
+	row, err := e.repo.LocalAdminByUsername(context.Background(), adminUsername)
+	if err != nil || row.PasswordHash == nil {
+		t.Fatalf("local admin = %+v, %v", row, err)
 	}
-	if !strings.HasPrefix(hash, argon2idPrefix) || strings.Contains(hash, adminPassword) {
+	if hash := *row.PasswordHash; !strings.HasPrefix(hash, argon2idPrefix) || strings.Contains(hash, adminPassword) {
 		t.Errorf("stored hash %q is not argon2id", hash)
 	}
 }
@@ -133,8 +133,8 @@ func TestSessionCookieIsStoredOnlyAsItsHash(t *testing.T) {
 		t.Errorf("cookie HttpOnly=%v SameSite=%v, want HttpOnly Lax", e.admin.HttpOnly, e.admin.SameSite)
 	}
 	sum := sha256.Sum256([]byte(e.admin.Value))
-	var stored []string
-	if err := e.db.Conn(context.Background()).Table(identitySessionTable).Pluck("token_hash", &stored).Error; err != nil {
+	stored, err := ant.Pluck(context.Background(), database.Tables(context.Background(), e.db).Sessions.Query(), &models.Sessions.TokenHash)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if len(stored) != 1 || stored[0] != hex.EncodeToString(sum[:]) {
@@ -221,7 +221,7 @@ func TestAnUnusedSessionIsRejectedAndDeleted(t *testing.T) {
 		t.Fatalf("me after %v without use = %d, want 401", idle, rec.Code)
 	}
 	e.app.Advance(24 * time.Hour)
-	if left := e.rowCount(identitySessionTable); left != 0 {
+	if left := e.sessionsOf(e.localAdmin().ID); left != 0 {
 		t.Errorf("%d expired sessions left in the table", left)
 	}
 }
@@ -358,35 +358,22 @@ func TestAPasswordChangeEndsTheLiveConnectionsOfTheOtherSessions(t *testing.T) {
 func TestAnOlderDatabaseKeepsThePasswordAndTheSessions(t *testing.T) {
 	const live, expired = "live-token", "expired-token"
 	dir := t.TempDir()
-	migrations := database.Migrations()
-	for i, set := range migrations {
-		if set.Owner == owner.Identity {
-			migrations[i].FS = migrationsBefore(t, set.FS, "00004")
+	old := legacytest.Release013(t, dir)
+	insert := func(row string, values ...any) {
+		t.Helper()
+		if _, err := old.ExecContext(t.Context(), row, values...); err != nil {
+			t.Fatal(err)
 		}
 	}
-	d, err := database.Open(context.Background(), dir, migrations...)
-	if err != nil {
-		t.Fatal(err)
+	admin := string(domain.NewID[domain.UserID]())
+	insert(`INSERT INTO identity_users (id, username, display_name, role, is_local_admin, password_hash, created_at)
+		VALUES (?, ?, ?, 'ADMIN', TRUE, ?, '2026-01-01 00:00:00.000')`, admin, adminUsername, adminUsername, oldPasswordHash)
+	for token, expires := range map[string]string{live: "2035-01-30 00:00:00.000", expired: "2026-01-30 00:00:00.000"} {
+		sum := sha256.Sum256([]byte(token))
+		insert(`INSERT INTO identity_sessions (token_hash, user_id, created_at, last_seen_at, expires_at)
+			VALUES (?, ?, '2034-12-01 00:00:00.000', '2034-12-31 00:00:00.000', ?)`, hex.EncodeToString(sum[:]), admin, expires)
 	}
-	admin := domain.NewID[domain.UserID]()
-	err = d.Write(context.Background(), func(ctx context.Context) error {
-		if err := d.Conn(ctx).Exec(`INSERT INTO identity_users (id, username, display_name, role, is_local_admin, password_hash, created_at)
-			VALUES (?, ?, ?, 'ADMIN', TRUE, ?, '2026-01-01 00:00:00.000')`, admin, adminUsername, adminUsername, oldPasswordHash).Error; err != nil {
-			return err
-		}
-		for token, expires := range map[string]string{live: "2035-01-30 00:00:00.000", expired: "2026-01-30 00:00:00.000"} {
-			sum := sha256.Sum256([]byte(token))
-			if err := d.Conn(ctx).Exec(`INSERT INTO identity_sessions (token_hash, user_id, created_at, last_seen_at, expires_at)
-				VALUES (?, ?, '2034-12-01 00:00:00.000', '2034-12-31 00:00:00.000', ?)`, hex.EncodeToString(sum[:]), admin, expires).Error; err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := d.Close(); err != nil {
+	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -403,25 +390,4 @@ func TestAnOlderDatabaseKeepsThePasswordAndTheSessions(t *testing.T) {
 	if rec := e.signInLocal(wrongPassword); rec.Code != http.StatusUnauthorized {
 		t.Errorf("wrong password with the old hash = %d, want 401", rec.Code)
 	}
-}
-
-// migrationsBefore has the migrations with a lower number.
-func migrationsBefore(t *testing.T, all fs.FS, number string) fs.FS {
-	t.Helper()
-	names, err := fs.Glob(all, "*.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	older := fstest.MapFS{}
-	for _, name := range names {
-		if name >= number {
-			continue
-		}
-		content, err := fs.ReadFile(all, name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		older[name] = &fstest.MapFile{Data: content}
-	}
-	return older
 }

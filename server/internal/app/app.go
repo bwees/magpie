@@ -98,6 +98,7 @@ var Storage = gusset.Module{Name: "storage", Layers: gusset.Layers{
 		repositories.NewAcquisitionRepository,
 		repositories.NewActivityRepository,
 		repositories.NewAgentRepository,
+		repositories.NewArrImportRepository,
 		repositories.NewCatalogRepository,
 		repositories.NewImageCache,
 		repositories.NewLibraryRepository,
@@ -108,7 +109,7 @@ var Storage = gusset.Module{Name: "storage", Layers: gusset.Layers{
 		repositories.NewTranscodeRepository,
 		repositories.NewUserRepository,
 	},
-	Database: {database.OpenWriter, database.Migrations, database.New, settings.NewStore},
+	Database: {database.OpenWriter, database.New, settings.NewStore},
 }}
 
 var transport = gusset.Module{Name: "transport", Layers: gusset.Layers{

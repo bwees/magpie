@@ -12,7 +12,6 @@ import (
 	"magpie/internal/repositories"
 
 	"github.com/bwees/gusset/apperr"
-	"gorm.io/gorm/clause"
 )
 
 const (
@@ -106,12 +105,12 @@ func (s *CatalogService) ImportTitles(ctx context.Context, in []domain.ImportTit
 
 // importedTitle is the Title a source or its (kind, tmdbId) already names, or nil.
 func (s *CatalogService) importedTitle(ctx context.Context, in domain.ImportTitle) (*models.TitleRow, error) {
-	var sources []models.ImportSourceRow
-	if err := s.db.Conn(ctx).Where("source_key = ? AND kind = ?", in.Source, importSourceTitle).Limit(1).Find(&sources).Error; err != nil {
+	targets, err := s.catalog.ImportTargets(ctx, importSourceTitle, in.Source)
+	if err != nil {
 		return nil, err
 	}
-	if len(sources) > 0 {
-		row, err := s.catalog.TitleRow(ctx, domain.TitleID(sources[0].TargetID))
+	if id, ok := targets[in.Source]; ok {
+		row, err := s.catalog.TitleRow(ctx, domain.TitleID(id))
 		if err == nil {
 			return &row, nil
 		}
@@ -150,7 +149,7 @@ func (s *CatalogService) importTitle(ctx context.Context, in domain.ImportTitle,
 	}
 	if known != nil {
 		id := domain.TitleID(known.ID)
-		return id, nil, s.saveImportSource(ctx, in.Source, importSourceTitle, string(id))
+		return id, nil, s.catalog.SaveImportSource(ctx, models.ImportSourceRow{SourceKey: in.Source, Kind: importSourceTitle, TargetID: known.ID})
 	}
 	var row models.TitleRow
 	var monitored []domain.EpisodeID
@@ -163,7 +162,7 @@ func (s *CatalogService) importTitle(ctx context.Context, in domain.ImportTitle,
 		return "", nil, err
 	}
 	id := domain.TitleID(row.ID)
-	if err := s.saveImportSource(ctx, in.Source, importSourceTitle, row.ID); err != nil {
+	if err := s.catalog.SaveImportSource(ctx, models.ImportSourceRow{SourceKey: in.Source, Kind: importSourceTitle, TargetID: row.ID}); err != nil {
 		return "", nil, err
 	}
 	return id, &events.TitleAdded{
@@ -281,16 +280,12 @@ func (s *CatalogService) importEpisodes(ctx context.Context, title domain.TitleI
 	for _, e := range in {
 		sources = append(sources, e.Source)
 	}
-	var known []models.ImportSourceRow
-	if err := s.db.Conn(ctx).Where("source_key IN ? AND kind = ?", sources, importSourceEpisode).Find(&known).Error; err != nil {
+	earlier, err := s.catalog.ImportTargets(ctx, importSourceEpisode, sources...)
+	if err != nil {
 		return err
 	}
-	earlier := map[domain.SourceKey]domain.EpisodeID{}
-	for _, row := range known {
-		earlier[row.SourceKey] = domain.EpisodeID(row.TargetID)
-	}
 	for _, e := range in {
-		if id, ok := earlier[e.Source]; ok && owned[id] {
+		if id := domain.EpisodeID(earlier[e.Source]); owned[id] {
 			out[e.Source] = id
 			continue
 		}
@@ -298,15 +293,10 @@ func (s *CatalogService) importEpisodes(ctx context.Context, title domain.TitleI
 		if !ok {
 			continue
 		}
-		if err := s.saveImportSource(ctx, e.Source, importSourceEpisode, string(id)); err != nil {
+		if err := s.catalog.SaveImportSource(ctx, models.ImportSourceRow{SourceKey: e.Source, Kind: importSourceEpisode, TargetID: string(id)}); err != nil {
 			return err
 		}
 		out[e.Source] = id
 	}
 	return nil
-}
-
-func (s *CatalogService) saveImportSource(ctx context.Context, source domain.SourceKey, kind domain.ImportSourceKind, target string) error {
-	row := models.ImportSourceRow{SourceKey: source, Kind: kind, TargetID: target}
-	return s.db.Conn(ctx).Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error
 }

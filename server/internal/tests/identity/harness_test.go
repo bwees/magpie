@@ -31,26 +31,25 @@ import (
 	"github.com/bwees/gusset/gussettest"
 	"github.com/bwees/gusset/session"
 	"github.com/bwees/gusset/web"
+	"github.com/skudra-go/ant"
 )
 
 const (
 	adminUsername = "admin"
 	adminPassword = "correct horse battery"
 
-	pathSetup            = "/api/identity/setup/admin"
-	pathLoginLocal       = "/api/identity/login/local"
-	pathLoginJellyfin    = "/api/identity/login/jellyfin"
-	pathLoginMethods     = "/api/identity/login/methods"
-	pathQuickConnect     = "/api/identity/login/quick-connect"
-	pathMe               = "/api/identity/me"
-	pathUsers            = "/api/identity/users"
-	pathDefaults         = "/api/identity/defaults"
-	pathSignInSettings   = "/api/identity/sign-in-settings"
-	contentTypeHeader    = "Content-Type"
-	jsonContentType      = "application/json"
-	urlPathSeparator     = "/"
-	identityUsersTable   = "identity_users"
-	identitySessionTable = "identity_sessions"
+	pathSetup          = "/api/identity/setup/admin"
+	pathLoginLocal     = "/api/identity/login/local"
+	pathLoginJellyfin  = "/api/identity/login/jellyfin"
+	pathLoginMethods   = "/api/identity/login/methods"
+	pathQuickConnect   = "/api/identity/login/quick-connect"
+	pathMe             = "/api/identity/me"
+	pathUsers          = "/api/identity/users"
+	pathDefaults       = "/api/identity/defaults"
+	pathSignInSettings = "/api/identity/sign-in-settings"
+	contentTypeHeader  = "Content-Type"
+	jsonContentType    = "application/json"
+	urlPathSeparator   = "/"
 )
 
 // env runs the identity services with gusset's sessions, and with a fake Jellyfin.
@@ -135,12 +134,12 @@ func (e *env) signInJellyfin(username, password string) *http.Cookie {
 
 func (e *env) userByJellyfinID(jellyfinID string) domain.User {
 	e.t.Helper()
-	users, err := e.repo.All(context.Background())
+	users, err := e.repo.AllRows(context.Background())
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	for _, u := range users {
-		if u.JellyfinUserID != nil && *u.JellyfinUserID == jellyfinID {
+	for _, row := range users {
+		if u := row.User(); u.JellyfinUserID != nil && *u.JellyfinUserID == jellyfinID {
 			return u
 		}
 	}
@@ -148,13 +147,13 @@ func (e *env) userByJellyfinID(jellyfinID string) domain.User {
 	return domain.User{}
 }
 
-func (e *env) rowCount(table string) int64 {
+func (e *env) userCount() int {
 	e.t.Helper()
-	var n int64
-	if err := e.db.Conn(context.Background()).Table(table).Count(&n).Error; err != nil {
+	users, err := e.repo.AllRows(context.Background())
+	if err != nil {
 		e.t.Fatal(err)
 	}
-	return n
+	return len(users)
 }
 
 func (e *env) userCreated() []events.UserCreated { return e.app.Events[events.UserCreated]() }
@@ -202,13 +201,11 @@ func (e *env) startQuickConnect() dtos.QuickConnectStartResponse {
 
 func (e *env) lastLogin(jellyfinID string) time.Time {
 	e.t.Helper()
-	var values []time.Time
-	err := e.db.Conn(context.Background()).Table(identityUsersTable).
-		Where("jellyfin_user_id = ?", jellyfinID).Pluck("last_login_at", &values).Error
-	if err != nil || len(values) != 1 {
-		e.t.Fatalf("last_login_at = %v, %v", values, err)
+	row, err := e.repo.UserByJellyfinID(context.Background(), jellyfinID)
+	if err != nil || row.LastLoginAt == nil {
+		e.t.Fatalf("last login = %v, %v", row.LastLoginAt, err)
 	}
-	return values[0]
+	return *row.LastLoginAt
 }
 
 func (e *env) setOnlyOwnTitles(on bool, cookie *http.Cookie) dtos.MeResponse {
@@ -291,8 +288,8 @@ func (e *env) listUsers() []dtos.UserResponse {
 
 func (e *env) sessionsOf(id domain.UserID) int64 {
 	e.t.Helper()
-	var n int64
-	if err := e.db.Conn(context.Background()).Table(identitySessionTable).Where("user_id = ?", id).Count(&n).Error; err != nil {
+	n, err := database.Tables(context.Background(), e.db).Sessions.Where(ant.Eq(&models.Sessions.UserID, id)).Count(context.Background())
+	if err != nil {
 		e.t.Fatal(err)
 	}
 	return n
@@ -301,7 +298,7 @@ func (e *env) sessionsOf(id domain.UserID) int64 {
 func (e *env) addRootFolder() {
 	e.t.Helper()
 	err := e.db.Write(context.Background(), func(ctx context.Context) error {
-		return repositories.InsertRootFolder(e.db.Conn(ctx), domain.RootFolder{ID: "movies", Kind: domain.MediaKindMovie, Path: "/movies"}, e.app.Now())
+		return e.app.Get[*repositories.LibraryRepository]().InsertRootFolder(ctx, domain.RootFolder{ID: "movies", Kind: domain.MediaKindMovie, Path: "/movies"}, e.app.Now())
 	})
 	if err != nil {
 		e.t.Fatal(err)

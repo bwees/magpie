@@ -40,7 +40,7 @@ func (s *SearchService) SearchMonitored(ctx context.Context, e events.Monitoring
 	if len(e.Removed) > 0 || movieUnmonitored {
 		unmonitored := repositories.ItemSet{}
 		unmonitored.Add(e.Removed)
-		if err := repositories.DropPending(s.db.Conn(ctx), e.Title, unmonitored); err != nil {
+		if err := s.acquisition.DropPending(ctx, e.Title, unmonitored); err != nil {
 			return err
 		}
 	}
@@ -55,7 +55,7 @@ func (s *SearchService) SearchMonitored(ctx context.Context, e events.Monitoring
 
 // ForgetTitle stops everything for a removed title: its searches, its held releases and its downloads.
 func (s *SearchService) ForgetTitle(ctx context.Context, e events.TitleRemoved) error {
-	if err := repositories.DropPending(s.db.Conn(ctx), e.Title, nil); err != nil {
+	if err := s.acquisition.DropPending(ctx, e.Title, nil); err != nil {
 		return err
 	}
 	gusset.AfterCommit(ctx, func() { s.running.Go(func() { s.cancelTitle(e.Title) }) })

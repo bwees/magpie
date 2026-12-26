@@ -2,30 +2,19 @@ package repositories
 
 import (
 	"context"
-	"errors"
 	"time"
 
 	"magpie/internal/database"
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
 
-	"github.com/bwees/gusset/apperr"
 	"github.com/bwees/gusset/session"
-	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
+	"github.com/skudra-go/ant"
 )
 
 // SessionWriteWait bounds how long a request waits for the writer to save that its session is in use. A busy
 // writer skips the write, and a later request tries again.
 const SessionWriteWait = 500 * time.Millisecond
-
-const (
-	byTokenHash      = "token_hash = ?"
-	byTokenHashes    = "token_hash IN ?"
-	byUserID         = "user_id = ?"
-	byOtherTokenHash = "token_hash <> ?"
-	byAge            = "used_at < ? OR started_at < ?"
-)
 
 // SessionRepository is the store of gusset's sessions.
 type SessionRepository struct {
@@ -39,23 +28,19 @@ func NewSessionRepository(d *database.DB) *SessionRepository {
 }
 
 func (r *SessionRepository) Create(ctx context.Context, s *models.Session) error {
-	return r.write(ctx, func(tx *gorm.DB) *gorm.DB { return tx.Omit(clause.Associations).Create(s) })
+	return r.db.Write(ctx, func(ctx context.Context) error { return database.Tables(ctx, r.db).Sessions.InsertOnly(ctx, s) })
 }
 
 func (r *SessionRepository) ByTokenHash(ctx context.Context, hash string) (*models.Session, error) {
-	var s models.Session
-	err := r.db.Conn(ctx).InnerJoins("User").Where(byTokenHash, hash).Take(&s).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, apperr.ErrNotFound
-	}
+	s, err := one(database.Tables(ctx, r.db).Sessions.Where(ant.Eq(&models.Sessions.TokenHash, hash)).IncludeJoined(&models.Sessions.User).First(ctx))
 	return &s, err
 }
 
 func (r *SessionRepository) Touch(ctx context.Context, hash string, usedAt time.Time) error {
 	ctx, cancel := context.WithTimeout(ctx, SessionWriteWait)
 	defer cancel()
-	return r.write(ctx, func(tx *gorm.DB) *gorm.DB {
-		return tx.Model(&models.Session{}).Where(byTokenHash, hash).Update("used_at", usedAt)
+	return r.db.Write(ctx, func(ctx context.Context) error {
+		return only(database.Tables(ctx, r.db).Sessions.Where(ant.Eq(&models.Sessions.TokenHash, hash)).Update(ctx, ant.Set(&models.Sessions.UsedAt, usedAt)))
 	})
 }
 
@@ -64,20 +49,20 @@ func (r *SessionRepository) Delete(ctx context.Context, sessions ...*models.Sess
 	for _, s := range sessions {
 		hashes = append(hashes, s.TokenHash)
 	}
-	return r.write(ctx, func(tx *gorm.DB) *gorm.DB { return tx.Where(byTokenHashes, hashes).Delete(&models.Session{}) })
+	return r.delete(ctx, ant.In(&models.Sessions.TokenHash, hashes...))
 }
 
 func (r *SessionRepository) DeleteOld(ctx context.Context, usedAt, startedAt time.Time) error {
-	return r.write(ctx, func(tx *gorm.DB) *gorm.DB { return tx.Where(byAge, usedAt, startedAt).Delete(&models.Session{}) })
+	return r.delete(ctx, ant.Or(ant.Lt(&models.Sessions.UsedAt, usedAt), ant.Lt(&models.Sessions.StartedAt, startedAt)))
 }
 
 // OfUser returns the sessions of the user, without the one with the hash except.
 func (r *SessionRepository) OfUser(ctx context.Context, user domain.UserID, except string) ([]*models.Session, error) {
-	var sessions []*models.Session
-	err := r.db.Conn(ctx).Where(byUserID, user).Where(byOtherTokenHash, except).Find(&sessions).Error
-	return sessions, err
+	return database.Tables(ctx, r.db).Sessions.Where(ant.Eq(&models.Sessions.UserID, user), ant.Ne(&models.Sessions.TokenHash, except)).All(ctx)
 }
 
-func (r *SessionRepository) write(ctx context.Context, query func(tx *gorm.DB) *gorm.DB) error {
-	return r.db.Write(ctx, func(ctx context.Context) error { return query(r.db.Conn(ctx)).Error })
+func (r *SessionRepository) delete(ctx context.Context, which ant.Cond) error {
+	return r.db.Write(ctx, func(ctx context.Context) error {
+		return only(database.Tables(ctx, r.db).Sessions.Where(which).Delete(ctx))
+	})
 }

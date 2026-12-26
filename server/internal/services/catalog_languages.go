@@ -117,7 +117,7 @@ func (s *CatalogService) SetTitleLanguages(ctx context.Context, id domain.TitleI
 		effective := langs
 		row.LanguagesOverride = nil
 		if langs == nil {
-			if effective, err = s.catalog.GlobalLanguagesRow(ctx); err != nil {
+			if effective, err = s.catalog.GlobalLanguages(ctx); err != nil {
 				return err
 			}
 		} else {

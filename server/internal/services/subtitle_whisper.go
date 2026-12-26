@@ -9,7 +9,6 @@ import (
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/events"
-	"magpie/internal/repositories"
 
 	"github.com/bwees/gusset/apperr"
 )
@@ -28,7 +27,7 @@ func (s *SubtitleService) requestWhisper(ctx context.Context, row models.WantedR
 	return s.db.Write(ctx, func(ctx context.Context) error {
 		row.Status, row.NextAttemptAt, row.Candidate = domain.WantedStatusWaitingWhisper, nil, nil
 		row.WhisperAttempts++
-		if err := repositories.SaveWanted(s.db.Conn(ctx), []models.WantedRow{row}); err != nil {
+		if err := s.subtitles.SaveWanted(ctx, row); err != nil {
 			return err
 		}
 		run := events.RunAgentJob{
@@ -43,7 +42,7 @@ func (s *SubtitleService) requestWhisper(ctx context.Context, row models.WantedR
 // gone, is dropped. The video's path is read now, so a rename that ran while Whisper worked is followed.
 func (s *SubtitleService) storeWhisper(ctx context.Context, e StoreWhisper) error {
 	return s.db.Write(ctx, func(ctx context.Context) error {
-		st, known, err := repositories.LoadState(s.db.Conn(ctx), e.MediaFile)
+		st, known, err := s.subtitles.State(ctx, e.MediaFile)
 		if err != nil {
 			return err
 		}
@@ -88,7 +87,7 @@ func (s *SubtitleService) whisperFailed(ctx context.Context, e events.JobFailed)
 // markWhisperFailed marks a track that waited for Whisper MISSING. The sweep searches it again and may ask
 // Whisper once more. SubtitleMissing goes out the first time Whisper fails it.
 func (s *SubtitleService) markWhisperFailed(ctx context.Context, file domain.MediaFileID, language domain.Language) error {
-	rows, err := repositories.WantedOf(s.db.Conn(ctx), file)
+	rows, err := s.subtitles.Wanted(ctx, file)
 	if err != nil {
 		return err
 	}
@@ -105,7 +104,7 @@ func (s *SubtitleService) markWhisperFailed(ctx context.Context, file domain.Med
 	next := nextMissingAttempt(cfg, row.CreatedAt, now)
 	failedBefore := row.Reason == events.MissingWhisperFailed
 	row.Status, row.Reason, row.NextAttemptAt = domain.WantedStatusMissing, events.MissingWhisperFailed, &next
-	if err := repositories.SaveWanted(s.db.Conn(ctx), []models.WantedRow{row}); err != nil {
+	if err := s.subtitles.SaveWanted(ctx, row); err != nil {
 		return err
 	}
 	if failedBefore {

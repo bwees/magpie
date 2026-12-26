@@ -15,7 +15,6 @@ import (
 
 	"github.com/bwees/gusset"
 	"github.com/bwees/gusset/apperr"
-	"gorm.io/gorm"
 )
 
 // takenUsernameShape keeps a Jellyfin user apart from a Magpie user who already has their name.
@@ -133,7 +132,7 @@ func (s *IdentityService) signInJellyfinAccount(ctx context.Context, account cli
 	err := s.db.Write(ctx, func(ctx context.Context) error {
 		var err error
 		row, err = s.users.UserByJellyfinID(ctx, account.ID)
-		created := errors.Is(err, gorm.ErrRecordNotFound)
+		created := errors.Is(err, apperr.ErrNotFound)
 		if created {
 			row, err = s.createJellyfinUser(ctx, account)
 		}

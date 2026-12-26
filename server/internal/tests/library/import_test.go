@@ -14,6 +14,7 @@ import (
 	"magpie/internal/clients/fakes"
 	"magpie/internal/controllers"
 	"magpie/internal/database"
+	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/events"
 	"magpie/internal/providers"
@@ -22,6 +23,7 @@ import (
 	"magpie/internal/services"
 
 	"github.com/bwees/gusset/gussettest"
+	"github.com/skudra-go/ant"
 )
 
 // importMovie imports Dune and returns its FileImported.
@@ -612,7 +614,8 @@ func (f *importFixture) removeTitle(t *testing.T, deleteFiles bool) {
 func (f *importFixture) unstampETags(t *testing.T) {
 	t.Helper()
 	err := f.db.Write(context.Background(), func(ctx context.Context) error {
-		return f.db.Conn(ctx).Exec("UPDATE library_media_files SET etag = ''").Error
+		_, err := database.Tables(ctx, f.db).MediaFiles.AllRows().Update(ctx, ant.Set(&models.MediaFiles.ETag, ""))
+		return err
 	})
 	if err != nil {
 		t.Fatal(err)

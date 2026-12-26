@@ -1,9 +1,7 @@
 package transcode_test
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,8 +13,9 @@ import (
 	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/dtos"
-	"magpie/internal/repositories"
 	"magpie/internal/services"
+
+	"github.com/skudra-go/ant"
 )
 
 // The bounds in the tags of the requests.
@@ -77,7 +76,7 @@ func TestJobListPagesTheQueueInAStableOrder(t *testing.T) {
 		f.cutoff(f.addFile(h264Movie(int64(i))), domain.OriginLibraryScan)
 	}
 
-	var seen []string
+	var seen []domain.JobID
 	for offset := 0; offset < queued; offset += pageSize {
 		path := fmt.Sprintf("/transcode/jobs?state=QUEUED&limit=%d&offset=%d", pageSize, offset)
 		list := decodeJSON[dtos.JobListResponse](t, f.do(admin, http.MethodGet, path, nil))
@@ -85,7 +84,7 @@ func TestJobListPagesTheQueueInAStableOrder(t *testing.T) {
 			t.Fatalf("offset %d: total = %d, want %d", offset, list.Total, queued)
 		}
 		for _, job := range list.Jobs {
-			seen = append(seen, job.ID)
+			seen = append(seen, domain.JobID(job.ID))
 		}
 		f.touchUnseen(seen)
 	}
@@ -243,20 +242,15 @@ func TestJobEndpointDismissesOnlyFailedJobs(t *testing.T) {
 	if rec := f.do(admin, http.MethodDelete, path, nil); rec.Code != http.StatusConflict {
 		t.Fatalf("dismiss of a queued job = %d, want 409", rec.Code)
 	}
-	err := f.db.Write(context.Background(), func(ctx context.Context) error {
-		return f.db.Conn(ctx).Model(&models.JobRow{}).Where("id = ?", job.ID).Update("state", domain.JobStateFailed).Error
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	f.updateJobs(ant.Eq(&models.Jobs.ID, job.ID), ant.Set(&models.Jobs.State, domain.JobStateFailed))
 	if rec := f.do(requester, http.MethodDelete, path, nil); rec.Code != http.StatusForbidden {
 		t.Fatalf("requester dismiss = %d, want 403", rec.Code)
 	}
 	if rec := f.do(admin, http.MethodDelete, path, nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("dismiss = %d: %s", rec.Code, rec.Body.String())
 	}
-	if _, err := repositories.JobIn(f.db.Conn(context.Background()), job.ID); !errors.Is(err, repositories.ErrJobNotFound) {
-		t.Fatalf("after dismiss err = %v, want ErrJobNotFound", err)
+	if jobs := f.jobsOf(queued); len(jobs) != 0 {
+		t.Fatalf("after dismiss jobs = %+v, want none", jobs)
 	}
 	if rec := f.do(admin, http.MethodDelete, path, nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("second dismiss = %d, want 404", rec.Code)
