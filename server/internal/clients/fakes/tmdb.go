@@ -3,7 +3,9 @@ package fakes
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +26,7 @@ const (
 	TMDBTrending      scripted.Method = "TMDB.Trending"
 	TMDBChanges       scripted.Method = "TMDB.Changes"
 	TMDBImage         scripted.Method = "TMDB.Image"
+	TMDBAnswer        scripted.Method = "TMDB.Answer"
 
 	// SearchPageSize matches TMDB's page size.
 	SearchPageSize = 20
@@ -61,6 +64,7 @@ type TMDB struct {
 	trending   []clients.TmdbSearchItem
 	changes    map[domain.MediaKind][]change
 	images     map[string][]byte
+	answers    map[string]string
 }
 
 var _ clients.TMDB = (*TMDB)(nil)
@@ -75,6 +79,7 @@ func NewTMDB() *TMDB {
 		found:    map[findKey]clients.TmdbFindResult{},
 		changes:  map[domain.MediaKind][]change{},
 		images:   map[string][]byte{},
+		answers:  map[string]string{},
 	}
 }
 
@@ -131,6 +136,13 @@ func (f *TMDB) SetTrending(items ...clients.TmdbSearchItem) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.trending = items
+}
+
+// PutAnswer sets the JSON that Answer returns for a path, with each query.
+func (f *TMDB) PutAnswer(path, body string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.answers[path] = body
 }
 
 // MarkChanged records that a movie or series changed at a time, for Changes.
@@ -236,6 +248,19 @@ func (f *TMDB) Trending(ctx context.Context, _ string) ([]clients.TmdbSearchItem
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]clients.TmdbSearchItem{}, f.trending...), nil
+}
+
+func (f *TMDB) Answer(ctx context.Context, path string, _ url.Values) (json.RawMessage, error) {
+	if err := f.Enter(ctx, TMDBAnswer); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	answer, ok := f.answers[path]
+	if !ok {
+		return nil, clients.ErrTmdbNotFound
+	}
+	return json.RawMessage(answer), nil
 }
 
 func (f *TMDB) Changes(ctx context.Context, kind domain.MediaKind, since time.Time) ([]domain.TmdbID, error) {

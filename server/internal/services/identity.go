@@ -28,6 +28,7 @@ var (
 	ErrWrongCredentials = apperr.New(apperr.KindUnauthorized, "invalid_credentials", "wrong username or password")
 	ErrTooManySignIns   = apperr.New(apperr.KindTooManyRequests, "too_many_sign_ins", "too many failed sign-ins; try again in a few minutes")
 	ErrNotLocalAdmin    = apperr.New(apperr.KindForbidden, "not_local_admin", "only the local admin has a password in Magpie")
+	ErrSignedOut        = apperr.Unauthorized("sign in first")
 	ErrUsernameRequired = apperr.InvalidField("username", "is required")
 )
 
@@ -139,6 +140,19 @@ func (s *IdentityService) SignInLocal(ctx context.Context, clientIP, username, p
 		return err
 	})
 	return row.User(), token, err
+}
+
+// Authenticate returns the user behind a session token.
+func (s *IdentityService) Authenticate(ctx context.Context, token string) (domain.Principal, error) {
+	found, err := s.sessions.Find(ctx, token)
+	if err != nil {
+		return domain.Principal{}, err
+	}
+	if found.User.Disabled {
+		return domain.Principal{}, ErrSignedOut
+	}
+	user := found.User.User()
+	return domain.Principal{User: user.ID, Session: found.TokenHash, Admin: user.IsAdmin(), Permissions: user.Permissions}, nil
 }
 
 // SignOut ends the session behind token.

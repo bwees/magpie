@@ -56,7 +56,8 @@ web/                           SvelteKit SPA
 - `mise run openapi` writes `server/openapi.json` and `web/src/lib/sdk/client.ts`. CI fails if they are not current. The document also has the schema `LiveEvents` with the data of each live event.
 - **Access:** each route says who can use it: everybody, a signed-in user, or an admin. The sign-in middleware finds the user from the session cookie. Sessions are in [identity › Behaviour](contexts/identity.md#behaviour).
 - **Agents:** the socket `/api/transcode/agents/ws` and the byte routes below `/api/transcode/agents/jobs` check the agent secret, not a session.
-- **Setup gate:** until an admin exists, each `/api` route except `identity/setup/admin`, `openapi.json` and the agent routes answers `409` with the code `setup_required`.
+- **Setup gate:** until an admin exists, each `/api` route except `identity/setup/admin`, `openapi.json`, `v1/settings/public` and the agent routes answers `409` with the code `setup_required`.
+- **Seerr:** the routes below `/api/v1` answer apps with Seerr support. They have their own cookie and errors, and are not in the OpenAPI document ([13-seerr-api.md](13-seerr-api.md)).
 - **Health:** `/livez` answers while the process runs. `/readyz` answers when the server is ready. They need no sign-in.
 - **Errors:** problem JSON (RFC 9457) with `status`, `title`, `code`, `detail`, `requestId` and, for a wrong input, `errors` for each field. A client compares the `code`, such as `title_not_found`.
 

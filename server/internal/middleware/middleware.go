@@ -6,50 +6,36 @@ import (
 	"slices"
 	"strings"
 
-	"magpie/internal/database/models"
 	"magpie/internal/domain"
 	"magpie/internal/services"
 
 	"github.com/bwees/gusset/apperr"
-	"github.com/bwees/gusset/session"
 	"github.com/bwees/gusset/web"
 )
 
-var (
-	errSetupRequired = apperr.New(apperr.KindConflict, "setup_required", "create the local admin first")
-	errDisabled      = apperr.Unauthorized("sign in first")
-)
+var errSetupRequired = apperr.New(apperr.KindConflict, "setup_required", "create the local admin first")
 
 // beforeSetup are the paths that work without an admin, each with the paths below it. The transcode agents
-// have their own secret.
+// have their own secret, and a Seerr client reads from its settings that the setup is not complete.
 var beforeSetup = []string{
 	"/api/identity/setup/admin",
 	"/api/openapi.json",
 	"/api/transcode/agents/ws",
 	"/api/transcode/agents/jobs",
+	"/api/v1/settings/public",
 }
 
 // SignIn finds the user of a request from the session cookie.
 type SignIn struct {
-	sessions *session.Sessions[models.Session]
+	service *services.IdentityService
 }
 
-func NewSignIn(sessions *session.Sessions[models.Session]) *SignIn {
-	return &SignIn{sessions: sessions}
-}
+func NewSignIn(service *services.IdentityService) *SignIn { return &SignIn{service: service} }
 
 func (s *SignIn) RegisterInputs(in *web.Inputs) { in.SignIn(s.user, web.Cookie(domain.SessionCookie)) }
 
 func (s *SignIn) user(ctx context.Context, r *http.Request) (domain.Principal, error) {
-	found, err := s.sessions.Find(ctx, web.Token(r, domain.SessionCookie))
-	if err != nil {
-		return domain.Principal{}, err
-	}
-	if found.User.Disabled {
-		return domain.Principal{}, errDisabled
-	}
-	user := found.User.User()
-	return domain.Principal{User: user.ID, Session: found.TokenHash, Admin: user.IsAdmin(), Permissions: user.Permissions}, nil
+	return s.service.Authenticate(ctx, web.Token(r, domain.SessionCookie))
 }
 
 // SetupGate refuses the API until an admin exists.

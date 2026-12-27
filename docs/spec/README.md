@@ -21,6 +21,7 @@ This spec comes out of the wayfinding map at [`.scratch/v1-spec/map.md`](../../.
 | [10-ux.md](10-ux.md) | Screens, flows, mobile, visual style, which area feeds each block |
 | [11-migration.md](11-migration.md) | One-time Sonarr/Radarr import |
 | [12-settings.md](12-settings.md) | Every setting, its owner and default |
+| [13-seerr-api.md](13-seerr-api.md) | The Seerr API for Jellyfin apps |
 | [ADR 0002](../adr/0002-flat-layers.md) | Why the server has flat layers and no package per context |
 
 Each file in `contexts/` describes one area of the product, not a package. The files have the same sections: owns / must not, data model, events published, events consumed, clients, HTTP surface, behaviour, test seeds.
