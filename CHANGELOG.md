@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/bwees/magpie/compare/v0.14.0...v0.15.0) (2026-12-27)
+
+
+### Features
+
+* **server:** basic seerr api compatibility support ([#39](https://github.com/bwees/magpie/issues/39)) ([d1c8e70](https://github.com/bwees/magpie/commit/d1c8e702f76294f2d88ddc60872b808fbcac9d03))
+
 ## [0.14.0](https://github.com/bwees/magpie/compare/v0.13.0...v0.14.0) (2026-12-26)
 
 
