@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/bwees/magpie/compare/v0.16.0...v0.17.0) (2026-12-28)
+
+
+### Features
+
+* **web:** reorganize the settings ([#45](https://github.com/bwees/magpie/issues/45)) ([9c54326](https://github.com/bwees/magpie/commit/9c54326a3e97b73bab2453922aadb442718cd335))
+
 ## [0.16.0](https://github.com/bwees/magpie/compare/v0.15.0...v0.16.0) (2026-12-28)
 
 
