@@ -100,6 +100,27 @@ func (r UserRow) With(change domain.UserChange) UserRow {
 	return r
 }
 
+// APIKeyRow has only the hash of the key, so a backup has no usable key.
+type APIKeyRow struct {
+	ID        domain.APIKeyID
+	UserID    domain.UserID
+	User      *UserRow `json:"-"`
+	Name      string
+	TokenHash string
+	CreatedAt time.Time
+}
+
+func (APIKeyRow) Configure(b *ant.ModelBuilder[APIKeyRow]) {
+	b.Table("identity_api_keys")
+	b.NoTimestamps()
+	b.Column(&APIKeys.TokenHash).Unique()
+	b.BelongsTo(&APIKeys.User).OnDelete(ant.Cascade)
+}
+
+func (r APIKeyRow) Key() domain.APIKey {
+	return domain.APIKey{ID: r.ID, Name: r.Name, Owner: r.User.DisplayName, CreatedAt: r.CreatedAt}
+}
+
 // Session is one device that is signed in.
 type Session struct {
 	session.Fields

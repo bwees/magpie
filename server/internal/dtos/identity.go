@@ -90,6 +90,28 @@ type UserResponse struct {
 	LastLoginAt *time.Time         `json:"lastLoginAt,omitzero"`
 }
 
+type APIKeyResponse struct {
+	ID        domain.APIKeyID `json:"id"`
+	Name      string          `json:"name"`
+	Owner     string          `json:"owner"`
+	CreatedAt time.Time       `json:"createdAt"`
+}
+
+type CreateAPIKeyRequest struct {
+	Name string `json:"name" minLength:"1" maxLength:"100"`
+	User domain.Principal
+}
+
+// CreatedAPIKeyResponse is the only answer that has the text of the key.
+type CreatedAPIKeyResponse struct {
+	APIKeyResponse
+	Key string `json:"key"`
+}
+
+type APIKeyByID struct {
+	ID domain.APIKeyID `path:"id"`
+}
+
 // UpdateUserRequest changes only the fields that are set.
 type UpdateUserRequest struct {
 	ID domain.UserID `path:"id" doc:"User ID"`

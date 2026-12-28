@@ -18,6 +18,7 @@ type (
 	AgentID     string
 	JobID       string
 	ProfileID   string
+	APIKeyID    string
 )
 
 // ID is any of the ULID-backed identifiers.

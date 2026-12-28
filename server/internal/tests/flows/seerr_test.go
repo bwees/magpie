@@ -15,6 +15,7 @@ import (
 	"magpie/internal/dtos"
 	"magpie/internal/events"
 	"magpie/internal/seeds"
+	"magpie/internal/services"
 
 	"github.com/bwees/gusset/gussettest"
 )
@@ -399,5 +400,61 @@ func TestSeerrSeasonDownloadIsListedForEachEpisode(t *testing.T) {
 	want := []dtos.SeerrEpisode{{SeasonNumber: 1, EpisodeNumber: 1, Title: "Good News About Hell"}, {SeasonNumber: 1, EpisodeNumber: 2, Title: "Half Loop"}}
 	if !slices.Equal(listed, want) {
 		t.Errorf("episodes = %+v, want %+v", listed, want)
+	}
+}
+
+// The Everyfin plugin holds one key, and asks for each Jellyfin user with their number.
+func TestSeerrKeyActsForAJellyfinUser(t *testing.T) {
+	f := newSeerrFlow(t)
+	const (
+		carolID, davidID = "a1b2c3d4e5f60718293a4b5c6d7e8f90", "b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0"
+		userHeader       = "X-API-User"
+		// largestNumber is the limit of the plugin.
+		largestNumber = 1<<31 - 1
+	)
+	f.jellyfinAuth.AddUser(clients.JellyfinUser{ID: carolID, Name: "carol"}, "carol jellyfin password")
+	created := f.send[dtos.CreatedAPIKeyResponse](f.admin, http.StatusCreated, http.MethodPost, "/api/identity/api-keys", dtos.CreateAPIKeyRequest{Name: "Everyfin"})
+	key := f.browser().With("X-API-Key", created.Key)
+
+	if server := key.Get[dtos.SeerrJellyfinSettings](seerrPath+"/settings/jellyfin", nil); server.ServerID != fakes.JellyfinServerID {
+		t.Errorf("Jellyfin server = %+v", server)
+	}
+	f.refuse(key, http.StatusBadRequest, http.MethodGet, "/user/jellyfin/nobody", nil)
+	f.refuse(key, http.StatusNotFound, http.MethodGet, "/user/jellyfin/"+carolID, nil)
+	f.refuse(key, http.StatusInternalServerError, http.MethodPost, "/user/import-from-jellyfin", dtos.SeerrImportRequest{JellyfinUserIDs: []string{davidID}})
+	for range 2 {
+		f.send[[]dtos.SeerrUser](key, http.StatusCreated, http.MethodPost, seerrPath+"/user/import-from-jellyfin", dtos.SeerrImportRequest{JellyfinUserIDs: []string{carolID}})
+	}
+	carol := key.Get[dtos.SeerrUser](seerrPath+"/user/jellyfin/"+carolID, nil)
+	if carol.ID <= 0 || carol.ID > largestNumber || *carol.JellyfinUserID != carolID || carol.Permissions&dtos.SeerrAdmin != 0 {
+		t.Fatalf("carol = %+v, want a requester with a 32-bit number", carol)
+	}
+
+	asCarol := key.With(userHeader, fmt.Sprint(carol.ID))
+	asked := f.askForDune(asCarol)
+	if asked.RequestedBy.ID != carol.ID || asked.Status != dtos.SeerrRequestPending || asked.ID > largestNumber {
+		t.Errorf("asked = %+v, want carol's pending request", asked)
+	}
+	f.refuse(asCarol, http.StatusForbidden, http.MethodPost, fmt.Sprintf("/request/%d/approve", asked.ID), nil)
+	f.refuse(asCarol, http.StatusForbidden, http.MethodGet, "/settings/jellyfin", nil)
+	for _, wrong := range []string{"", "0", "nobody", fmt.Sprint(carol.ID + 1)} {
+		f.refuse(key.With(userHeader, wrong), http.StatusForbidden, http.MethodGet, "/auth/me", nil)
+	}
+	f.send[dtos.SeerrRequest](key, http.StatusOK, http.MethodPost, fmt.Sprintf("%s/request/%d/approve", seerrPath, asked.ID), nil)
+
+	users := f.admin.Get[[]dtos.UserResponse](usersPath, nil)
+	carolUser := users[slices.IndexFunc(users, func(u dtos.UserResponse) bool { return u.Username == "carol" })].ID
+	f.send[dtos.UserResponse](f.admin, http.StatusOK, http.MethodPatch, usersPath+"/"+string(carolUser), dtos.UpdateUserRequest{UserChange: domain.UserChange{Disabled: new(true)}})
+	f.refuse(asCarol, http.StatusForbidden, http.MethodGet, "/auth/me", nil)
+
+	alice := f.browser().With(userHeader, fmt.Sprint(carol.ID))
+	f.send[dtos.SeerrUser](alice, http.StatusOK, http.MethodPost, seerrPath+"/auth/jellyfin", dtos.SeerrSignInRequest{Username: requesterName, Password: requesterPassword})
+	if me := alice.Get[dtos.SeerrUser](seerrPath+"/auth/me", nil); me.ID == carol.ID {
+		t.Error("a session acts for a different user")
+	}
+
+	f.send[services.SignInSettings](f.admin, http.StatusOK, http.MethodPut, "/api/identity/sign-in-settings", services.SignInSettings{AllowJellyfin: false})
+	if settings := key.Get[dtos.SeerrPublicSettings](seerrPath+"/settings/public", nil); settings.NewPlexLogin {
+		t.Error("new users can sign in while Jellyfin sign-in is off")
 	}
 }

@@ -131,12 +131,7 @@ func (s *IdentityService) signInJellyfinAccount(ctx context.Context, account cli
 	)
 	err := s.db.Write(ctx, func(ctx context.Context) error {
 		var err error
-		row, err = s.users.UserByJellyfinID(ctx, account.ID)
-		created := errors.Is(err, apperr.ErrNotFound)
-		if created {
-			row, err = s.createJellyfinUser(ctx, account)
-		}
-		if err != nil {
+		if row, err = s.jellyfinUser(ctx, account); err != nil {
 			return err
 		}
 		if row.Disabled {
@@ -148,15 +143,42 @@ func (s *IdentityService) signInJellyfinAccount(ctx context.Context, account cli
 		if err := s.users.RecordLogin(ctx, row.ID, row.DisplayName, now); err != nil {
 			return err
 		}
-		if token, err = s.sessions.Start(ctx, &models.Session{UserID: row.ID, UserAgent: userAgent}); err != nil || !created {
-			return err
-		}
-		return s.events.Publish(ctx, events.UserCreated{User: row.ID, Role: row.Role, Source: events.UserSourceJellyfin})
+		token, err = s.sessions.Start(ctx, &models.Session{UserID: row.ID, UserAgent: userAgent})
+		return err
 	})
 	if err != nil {
 		return domain.User{}, "", err
 	}
 	return row.User(), token, nil
+}
+
+// ImportJellyfinUser creates the Magpie user of a Jellyfin account before their first sign-in.
+func (s *IdentityService) ImportJellyfinUser(ctx context.Context, id string) (domain.User, error) {
+	if err := s.requireJellyfinAllowed(ctx); err != nil {
+		return domain.User{}, err
+	}
+	account, err := s.server.User(ctx, id)
+	if err != nil {
+		return domain.User{}, err
+	}
+	if account.IsDisabled {
+		return domain.User{}, ErrJellyfinUserDisabled
+	}
+	var row models.UserRow
+	err = s.db.Write(ctx, func(ctx context.Context) error {
+		row, err = s.jellyfinUser(ctx, account)
+		return err
+	})
+	return row.User(), err
+}
+
+// jellyfinUser finds the Magpie user of a Jellyfin account, or creates one.
+func (s *IdentityService) jellyfinUser(ctx context.Context, account clients.JellyfinUser) (models.UserRow, error) {
+	row, err := s.users.UserByJellyfinID(ctx, account.ID)
+	if errors.Is(err, apperr.ErrNotFound) {
+		return s.createJellyfinUser(ctx, account)
+	}
+	return row, err
 }
 
 func (s *IdentityService) createJellyfinUser(ctx context.Context, account clients.JellyfinUser) (models.UserRow, error) {
@@ -182,7 +204,10 @@ func (s *IdentityService) createJellyfinUser(ctx context.Context, account client
 		JellyfinUserID: &jellyfinID,
 	})
 	row.CreatedAt = s.clock.Now()
-	return row, s.users.InsertUser(ctx, row)
+	if err := s.users.InsertUser(ctx, row); err != nil {
+		return models.UserRow{}, err
+	}
+	return row, s.events.Publish(ctx, events.UserCreated{User: row.ID, Role: row.Role, Source: events.UserSourceJellyfin})
 }
 
 func (s *IdentityService) jellyfinAllowed(ctx context.Context) (bool, error) {

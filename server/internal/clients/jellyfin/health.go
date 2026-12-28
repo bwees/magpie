@@ -24,6 +24,7 @@ var minServerVersion = []int{12}
 type systemInfo struct {
 	Version    string `json:"Version"`
 	ServerName string `json:"ServerName"`
+	ID         string `json:"Id"`
 }
 
 // HealthProbe checks the API key and that the server runs Jellyfin 12 or newer.

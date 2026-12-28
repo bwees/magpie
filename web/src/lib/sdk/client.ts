@@ -700,6 +700,22 @@ export type RefreshTitleResponse = {
 export type UpdateSeasonRequest = {
     monitored?: boolean;
 };
+export type ApiKeyResponse = {
+    createdAt: string;
+    id: string;
+    name: string;
+    owner: string;
+};
+export type CreateApiKeyRequest = {
+    name: string;
+};
+export type CreatedApiKeyResponse = {
+    createdAt: string;
+    id: string;
+    key: string;
+    name: string;
+    owner: string;
+};
 export type Permissions = {
     autoApproveMovies: boolean;
     autoApproveTv: boolean;
@@ -3269,6 +3285,50 @@ export function updateSeason(id: string, n: number, updateSeasonRequest?: Update
         method: "PATCH",
         body: updateSeasonRequest
     })));
+}
+/**
+ * Every API key ordered by name, without its text (admin)
+ */
+export function listApiKeys(opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: ApiKeyResponse[];
+    } | {
+        status: number;
+        data: Problem;
+    }>("/api/identity/api-keys", {
+        ...opts
+    }));
+}
+/**
+ * Create an API key that acts as the signed-in admin; only this answer has its text (admin)
+ */
+export function createApiKey(createApiKeyRequest: CreateApiKeyRequest, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 201;
+        data: CreatedApiKeyResponse;
+    } | {
+        status: number;
+        data: Problem;
+    }>("/api/identity/api-keys", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: createApiKeyRequest
+    })));
+}
+/**
+ * Delete an API key, which stops working at once (admin)
+ */
+export function deleteApiKey(id: string, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 204;
+    } | {
+        status: number;
+        data: Problem;
+    }>(`/api/identity/api-keys/${encodeURIComponent(id)}`, {
+        ...opts,
+        method: "DELETE"
+    }));
 }
 /**
  * Permissions new Jellyfin users start with (admin)

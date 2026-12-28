@@ -22,10 +22,12 @@ type SeerrService struct {
 	*Base
 	tmdb clients.TMDB
 	live *providers.LiveProgress
+	// jellyfin is the server that the users come from.
+	jellyfin clients.JellyfinServer
 }
 
-func NewSeerrService(base *Base, tmdb clients.TMDB, live *providers.LiveProgress) *SeerrService {
-	return &SeerrService{Base: base, tmdb: tmdb, live: live}
+func NewSeerrService(base *Base, tmdb clients.TMDB, live *providers.LiveProgress, jellyfin clients.JellyfinServer) *SeerrService {
+	return &SeerrService{Base: base, tmdb: tmdb, live: live, jellyfin: jellyfin}
 }
 
 var seerrRequestStatuses = map[domain.RequestStatus]dtos.SeerrRequestStatus{
@@ -57,8 +59,8 @@ func SeerrKind(media dtos.SeerrMediaType) (kind domain.MediaKind, ok bool) {
 	}
 }
 
-// numberBits is the size of the largest integer that every JSON client reads exactly.
-const numberBits = 53
+// numberBits is the size of the largest number that the Everyfin plugin reads, which is a signed 32-bit integer.
+const numberBits = 31
 
 // seerrNumber gives a ULID the integer that Seerr clients need. The same ID always has the same number.
 func seerrNumber[T domain.ID](id T) int64 {
