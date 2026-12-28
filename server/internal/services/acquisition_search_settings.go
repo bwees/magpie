@@ -13,7 +13,7 @@ import (
 
 var ErrInvalidSchedules = apperr.New(apperr.KindInvalid, "invalid_schedules", "the schedules are not valid")
 
-// Schedules are the Settings → General → Schedules rows Acquisition owns.
+// Schedules are the Settings → Automatic search rows Acquisition owns.
 type Schedules struct {
 	RSSInterval          settings.Duration `json:"rssInterval"`
 	MissingSweepInterval settings.Duration `json:"missingSweepInterval"`
@@ -26,7 +26,7 @@ var SchedulesKey = settings.NewKey(owner.Acquisition, "schedules", Schedules{
 	CutoffSweepInterval:  settings.Duration(domain.DefaultCutoffSweepInterval),
 })
 
-// SearchOnAddKey is Settings → Downloads "Search when a title is added".
+// SearchOnAddKey is Settings → Automatic search "Search when a title is added".
 var SearchOnAddKey = settings.NewKey(owner.Acquisition, "searchOnAdd", true)
 
 func (s *SearchService) Schedules(ctx context.Context) (Schedules, error) {

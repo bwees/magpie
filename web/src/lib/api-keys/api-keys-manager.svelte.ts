@@ -8,7 +8,7 @@ import {
 	type ApiKeyResponse
 } from '$lib/sdk';
 
-/** Settings → General: the API keys, the dialog for a new one, and the confirm for a removal. */
+/** Settings → API keys: the API keys, the dialog for a new one, and the confirm for a removal. */
 export class ApiKeysManager {
 	status = $state(LoadStatus.LOADING);
 	error = $state('');

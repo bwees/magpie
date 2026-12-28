@@ -9,11 +9,12 @@
 	import * as Alert from '$lib/components/ui/alert';
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
-	import { Input } from '$lib/components/ui/input';
-	import { Label } from '$lib/components/ui/label';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import * as Table from '$lib/components/ui/table';
 	import { trackUnsaved } from '$lib/settings/form/settings-form.svelte';
+	import NumberField from '$lib/settings/ui/NumberField.svelte';
+	import SettingRow from '$lib/settings/ui/SettingRow.svelte';
+	import SettingsGroup from '$lib/settings/ui/SettingsGroup.svelte';
 	import IndexerTableRow from './IndexerTableRow.svelte';
 	import { LIMITS } from './indexer-settings';
 	import { IndexersManager, LoadState } from './indexers-manager.svelte';
@@ -42,20 +43,14 @@
 	});
 </script>
 
-<div class="grid gap-6">
-	<div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-		<div>
-			<h2 class="text-xl font-semibold">Indexers</h2>
-			<p class="text-sm text-muted-foreground">
-				Indexers are managed in Prowlarr. Magpie queries each one directly.
-			</p>
+<div class="grid gap-8">
+	<div class="-mb-5 flex flex-wrap items-center justify-between gap-3">
+		<p class="type-meta">
 			{#if manager.lastSyncedAt}
-				<p class="mt-1 text-xs text-muted-foreground">
-					{manager.syncError ? 'Last attempt' : 'Last synced'}
-					<RelativeTime at={manager.lastSyncedAt} />
-				</p>
+				{manager.syncError ? 'Last attempt' : 'Last synced'}
+				<RelativeTime at={manager.lastSyncedAt} />
 			{/if}
-		</div>
+		</p>
 		<div class="flex shrink-0 gap-2">
 			<Button
 				variant="outline"
@@ -132,61 +127,39 @@
 	{/if}
 
 	{#if manager.options}
-		<form
-			class="grid gap-4"
-			onsubmit={(event) => {
-				event.preventDefault();
-				void manager.save();
-			}}
-		>
-			<h3 class="text-sm font-semibold">All indexers</h3>
-			<div class="grid gap-4 sm:grid-cols-3">
-				<div class="grid gap-1.5">
-					<Label for="search-timeout">Search timeout</Label>
-					<div class="flex items-center gap-2">
-						<Input
-							id="search-timeout"
-							type="number"
-							class="w-24"
-							min={LIMITS.SEARCH_TIMEOUT_SECONDS.MIN}
-							max={LIMITS.SEARCH_TIMEOUT_SECONDS.MAX}
-							bind:value={manager.options.searchTimeoutSeconds}
-						/>
-						<span class="text-sm text-muted-foreground">seconds</span>
-					</div>
-				</div>
-				<div class="grid gap-1.5">
-					<Label for="result-cache">Result cache</Label>
-					<div class="flex items-center gap-2">
-						<Input
-							id="result-cache"
-							type="number"
-							class="w-24"
-							min={LIMITS.RESULT_CACHE_MINUTES.MIN}
-							max={LIMITS.RESULT_CACHE_MINUTES.MAX}
-							bind:value={manager.options.resultCacheMinutes}
-						/>
-						<span class="text-sm text-muted-foreground">minutes</span>
-					</div>
-				</div>
-				<div class="grid gap-1.5">
-					<Label for="sync-interval">Sync from Prowlarr every</Label>
-					<div class="flex items-center gap-2">
-						<Input
-							id="sync-interval"
-							type="number"
-							class="w-24"
-							min={LIMITS.SYNC_INTERVAL_MINUTES.MIN}
-							max={LIMITS.SYNC_INTERVAL_MINUTES.MAX}
-							bind:value={manager.options.syncIntervalMinutes}
-						/>
-						<span class="text-sm text-muted-foreground">minutes</span>
-					</div>
-				</div>
-			</div>
-			{#if manager.optionsError}
-				<span class="text-sm text-destructive" role="alert">{manager.optionsError}</span>
-			{/if}
-		</form>
+		<SettingsGroup title="All indexers">
+			<SettingRow id="sync-interval" inline label="Sync from Prowlarr every">
+				<NumberField
+					id="sync-interval"
+					unit="min"
+					min={LIMITS.SYNC_INTERVAL_MINUTES.MIN}
+					max={LIMITS.SYNC_INTERVAL_MINUTES.MAX}
+					bind:value={manager.options.syncIntervalMinutes}
+				/>
+			</SettingRow>
+			<SettingRow id="search-timeout" inline label="Search timeout">
+				<NumberField
+					id="search-timeout"
+					unit="sec"
+					min={LIMITS.SEARCH_TIMEOUT_SECONDS.MIN}
+					max={LIMITS.SEARCH_TIMEOUT_SECONDS.MAX}
+					bind:value={manager.options.searchTimeoutSeconds}
+				/>
+			</SettingRow>
+			<SettingRow id="result-cache" inline label="Keep results for">
+				<NumberField
+					id="result-cache"
+					unit="min"
+					min={LIMITS.RESULT_CACHE_MINUTES.MIN}
+					max={LIMITS.RESULT_CACHE_MINUTES.MAX}
+					bind:value={manager.options.resultCacheMinutes}
+				/>
+				{#snippet below()}
+					{#if manager.optionsError}
+						<p class="text-sm text-destructive" role="alert">{manager.optionsError}</p>
+					{/if}
+				{/snippet}
+			</SettingRow>
+		</SettingsGroup>
 	{/if}
 </div>

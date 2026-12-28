@@ -148,8 +148,7 @@ export const STEP_LABELS: Record<string, string> = {
 
 export const MIGRATION_PROGRESSED_EVENT = 'platform.MigrationProgressed';
 
-/** The wizard's page under Settings → General. */
-export const MIGRATION_PATH = '/settings/general/import';
+export const MIGRATION_PATH = '/settings/library/import';
 
 const FULL_PERCENT = 100;
 

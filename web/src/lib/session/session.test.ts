@@ -30,7 +30,7 @@ function adminMe(setupInProgress: boolean): MeResponse {
 }
 
 const HOME = '/';
-const SETTINGS = '/settings/general';
+const SETTINGS = '/settings/quality';
 const NOTIFICATIONS = '/settings/notifications';
 const ADMIN = NavRole.ADMIN;
 const REQUESTER = NavRole.REQUESTER;

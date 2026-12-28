@@ -101,11 +101,11 @@ Only these are set on the containers. Everything else is in the UI.
 
 Magpie answers the Seerr API that [Everyfin](https://github.com/zackpollard/everyfin) uses. In the app, enter the Magpie URL as the Seerr address and sign in with your Jellyfin account. The local admin can't sign in there.
 
-The Everyfin plugin for Jellyfin signs all users in by itself. In its settings, enter the Magpie URL and an API key from Settings → General. Details: [Seerr API](docs/spec/13-seerr-api.md).
+The Everyfin plugin for Jellyfin signs all users in by itself. In its settings, enter the Magpie URL and an API key from Settings → API keys. Details: [Seerr API](docs/spec/13-seerr-api.md).
 
 ## API keys
 
-An admin creates keys in Settings → General. Send the key in the header `X-Api-Key`. It works on every route and has the rights of the admin who created it. The routes are in `/api/openapi.json`.
+An admin creates keys in Settings → API keys. Send the key in the header `X-Api-Key`. It works on every route and has the rights of the admin who created it. The routes are in `/api/openapi.json`.
 
 ```sh
 curl -H "X-Api-Key: <key>" http://magpie.lan:3000/api/requests
@@ -138,7 +138,7 @@ docker run -d --name magpie-agent --restart unless-stopped \
   ghcr.io/bwees/magpie-agent:latest
 ```
 
-On start the agent test-encodes on every GPU it sees and reports what passed. Settings → Agents shows each device's results.
+On start the agent test-encodes on every GPU it sees and reports what passed. Activity → Agents shows each device's results.
 
 ### GPUs
 
@@ -148,8 +148,8 @@ On start the agent test-encodes on every GPU it sees and reports what passed. Se
 
 ## Backups and upgrades
 
-- A snapshot of the database goes to `<data>/backups` every day (03:00, keep 7, both changeable in Settings → General) and before every migration.
-- Settings → General can back up now, list snapshots and restore one. The server restarts after a restore.
+- A snapshot of the database goes to `<data>/backups` every day (03:00, keep 7) and before every migration.
+- Settings → Backups can back up now, list snapshots and restore one. The server restarts after a restore.
 - Upgrading is pulling a newer image. Migrations run at startup after a snapshot. If one fails, the server doesn't start and the snapshot stays.
 
 ## Development

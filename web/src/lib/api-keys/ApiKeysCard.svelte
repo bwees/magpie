@@ -4,12 +4,12 @@
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import { Button } from '$lib/components/ui/button';
-	import * as Card from '$lib/components/ui/card';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { LoadStatus } from '$lib/load-status';
+	import SettingsGroup from '$lib/settings/ui/SettingsGroup.svelte';
 	import { ApiKeysManager } from './api-keys-manager.svelte';
 
 	const MAX_NAME_LENGTH = 100;
@@ -26,54 +26,49 @@
 	}
 </script>
 
-<Card.Root>
-	<Card.Header>
-		<Card.Title>API keys</Card.Title>
-		<Card.Action>
-			<Button
-				size="sm"
-				variant="outline"
-				disabled={manager.status !== LoadStatus.READY}
-				onclick={() => manager.openDialog()}
-			>
-				New key
-			</Button>
-		</Card.Action>
-	</Card.Header>
-	<Card.Content>
-		{#if manager.status === LoadStatus.LOADING}
-			<Skeleton class="h-10 w-full" />
-		{:else if manager.status === LoadStatus.ERROR}
-			<div class="flex flex-wrap items-center gap-3">
-				<p class="text-sm text-destructive">{manager.error}</p>
-				<Button size="sm" variant="outline" onclick={() => manager.load()}>Retry</Button>
-			</div>
-		{:else if manager.keys.length === 0}
-			<p class="text-sm text-muted-foreground">No API keys yet.</p>
-		{:else}
-			<ul class="divide-y rounded-lg border text-sm">
-				{#each manager.keys as key (key.id)}
-					<li class="flex items-center gap-3 px-3 py-2">
-						<span class="min-w-0 flex-1">
-							<span class="block truncate">{key.name}</span>
-							<span class="block truncate text-xs text-muted-foreground">
-								{key.owner} · <RelativeTime at={key.createdAt} />
-							</span>
+<SettingsGroup>
+	{#snippet action()}
+		<Button
+			size="sm"
+			variant="outline"
+			disabled={manager.status !== LoadStatus.READY}
+			onclick={() => manager.openDialog()}
+		>
+			New key
+		</Button>
+	{/snippet}
+	{#if manager.status === LoadStatus.LOADING}
+		<Skeleton class="h-10 w-full" />
+	{:else if manager.status === LoadStatus.ERROR}
+		<div class="flex flex-wrap items-center gap-3 px-4 py-4 sm:px-5">
+			<p class="text-sm text-destructive">{manager.error}</p>
+			<Button size="sm" variant="outline" onclick={() => manager.load()}>Retry</Button>
+		</div>
+	{:else if manager.keys.length === 0}
+		<p class="px-4 py-4 text-sm text-muted-foreground sm:px-5">No API keys yet.</p>
+	{:else}
+		<ul class="divide-y text-sm">
+			{#each manager.keys as key (key.id)}
+				<li class="flex items-center gap-3 px-4 py-2.5 sm:px-5">
+					<span class="min-w-0 flex-1">
+						<span class="block truncate">{key.name}</span>
+						<span class="block truncate text-xs text-muted-foreground">
+							{key.owner} · <RelativeTime at={key.createdAt} />
 						</span>
-						<Button
-							size="sm"
-							variant="ghost"
-							aria-label={`Delete ${key.name}`}
-							onclick={() => (manager.confirming = key)}
-						>
-							Delete
-						</Button>
-					</li>
-				{/each}
-			</ul>
-		{/if}
-	</Card.Content>
-</Card.Root>
+					</span>
+					<Button
+						size="sm"
+						variant="ghost"
+						aria-label={`Delete ${key.name}`}
+						onclick={() => (manager.confirming = key)}
+					>
+						Delete
+					</Button>
+				</li>
+			{/each}
+		</ul>
+	{/if}
+</SettingsGroup>
 
 <Dialog.Root bind:open={() => manager.dialogOpen, (open) => manager.setDialogOpen(open)}>
 	<Dialog.Content>

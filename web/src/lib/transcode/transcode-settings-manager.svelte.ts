@@ -44,7 +44,7 @@ type Override = number | null;
 
 const EMPTY_BACKLOG: BacklogResponse = { backlog: 0, eligible: 0, skipped: {} };
 
-/** State and actions behind Settings → Transcode. */
+/** State and actions behind Settings → Transcoding. */
 export class TranscodeSettingsManager implements UnsavedSection {
 	status = $state(LoadStatus.LOADING);
 	error = $state('');

@@ -138,7 +138,7 @@ Identity, Requests, Subtitles and Transcode have no import method:
    - Import Sonarr alternate titles as aliases.
 7. **Commit**, then a summary with links to the review leftovers and the library scan for unmapped files.
 
-The wizard is the optional last first-run step and a card in Settings → General.
+The wizard is the optional last first-run step and a row in Settings → Library.
 
 ### Job and HTTP
 

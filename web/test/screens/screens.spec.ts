@@ -109,6 +109,7 @@ async function openSeasonRequest(page: Page): Promise<void> {
 }
 
 /** Settings and setup screens. */
+const SETTINGS_PATH = '/settings';
 const DOWNLOADS_PATH = '/settings/downloads';
 const UNSAVED_SEED_RATIO = '0';
 
@@ -174,8 +175,7 @@ const SCREENS: Screen[] = [
 	{ name: 'agents', path: '/activity/agents' },
 	{ name: 'bell', path: '/', open: openBell },
 	{ name: 'needs-you-menu', path: '/activity', open: openProblemMenu },
-	{ name: 'settings', path: '/settings/indexers' },
-	{ name: 'settings-transcode', path: '/settings/transcode' },
+	{ name: 'settings', path: SETTINGS_PATH },
 	...SETTINGS_SCREENS,
 	{
 		name: 'interactive-search',
@@ -300,6 +300,59 @@ test('no screen scrolls sideways at 360 px', async ({ page }, info) => {
 		);
 		expect(overflow, screen.name).toBe(0);
 	}
+});
+
+/** Together these letters match each setting. */
+const SEARCH_LETTERS = ['a', 'e', 'i', 'o'];
+
+test('each settings page fits a phone and has the settings that the search finds', async ({
+	page
+}, info) => {
+	test.skip(!isPhone(info), 'phone layout only');
+	test.slow();
+	await visit(page, SETTINGS_PATH);
+	const nav = page.getByRole('navigation', { name: 'Settings sections' });
+	const found = new Map<string, Set<string>>();
+	for (const letter of SEARCH_LETTERS) {
+		await nav.getByRole('searchbox').fill(letter);
+		for (const link of await nav.getByRole('link').all()) {
+			const [path, id] = ((await link.getAttribute('href')) ?? '').split('#');
+			const ids = found.get(path) ?? new Set();
+			found.set(path, id ? ids.add(id) : ids);
+		}
+	}
+	expect(found.size).toBeGreaterThan(1);
+	for (const [path, ids] of found) {
+		await visit(page, path);
+		for (const id of ids) await expect(page.locator(`[id="${id}"]`), `${path}#${id}`).toBeVisible();
+		const overflow = await page.evaluate(
+			() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+		);
+		expect(overflow, path).toBe(0);
+	}
+});
+
+test('the settings search opens a setting on its page', async ({ page }) => {
+	await visit(page, SETTINGS_PATH);
+	await page.getByRole('searchbox', { name: 'Search settings' }).fill('unwatched');
+	await page.getByRole('link', { name: 'Storage suggestions' }).click();
+	await expect(page).toHaveURL('/settings/library#storage-suggestions');
+	await expect(page.getByRole('heading', { name: 'Storage suggestions' })).toBeInViewport();
+});
+
+test('a requester sees only the personal settings, and the old links still work', async ({
+	page
+}) => {
+	api.signIn(true);
+	await visit(page, SETTINGS_PATH);
+	const nav = page.getByRole('navigation', { name: 'Settings sections' });
+	await expect(nav.getByRole('link')).toHaveText(['Account', 'Notifications']);
+
+	api.signIn(false);
+	await visit(page, '/settings/general');
+	await expect(page).toHaveURL(SETTINGS_PATH);
+	await visit(page, '/settings/general/import');
+	await expect(page).toHaveURL('/settings/library/import');
 });
 
 test('nav tabs, primary actions and grab buttons are touch sized', async ({ page }, info) => {

@@ -53,7 +53,7 @@ export function restoreSummary(backup: BackupResponse, timeZone?: string): strin
 	return `${kind} backup from ${formatFullDate(backup.createdAt, timeZone)} · ${formatSize(backup.size)}`;
 }
 
-/** Settings → General: the backup list, "Back up now" and Restore. */
+/** Settings → Backups: the backup list, "Back up now" and Restore. */
 export class BackupsState {
 	status = $state(LoadStatus.LOADING);
 	error = $state('');

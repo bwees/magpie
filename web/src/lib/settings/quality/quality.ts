@@ -1,6 +1,4 @@
 import type {
-	AcquisitionSettingsRequest,
-	AcquisitionSettingsResponse,
 	FormatScoreResponse,
 	ProfileItemResponse,
 	ProfileRequest,
@@ -39,57 +37,11 @@ export const PRESETS: PresetSpec[] = [
 	{ preset: QualityPreset.P2160, label: '2160p', description: '4K for big screens.' }
 ];
 
-/** Ranges from 12-settings › Quality; the server checks the same ones. */
-export const LIMITS = {
-	DELAY_MINUTES: { MIN: 0, MAX: 1440 },
-	SETTLE_SECONDS: { MIN: 5, MAX: 120 }
-} as const;
-
 /** TRaSH's "never grab" score, which "Block term" gives its format. */
 export const BLOCK_SCORE = -10000;
 
 /** A number input's value: Svelte binds an empty number input to null. */
 type NumberField = number | null;
-
-export interface SettingsDraft {
-	defaultProfileId: string;
-	defaultDelayMinutes: NumberField;
-	settleWindowSeconds: NumberField;
-	trashSyncEnabled: boolean;
-	upgradesEnabled: boolean;
-}
-
-export function settingsDraft(settings: AcquisitionSettingsResponse): SettingsDraft {
-	return { ...settings };
-}
-
-function outside(value: NumberField, range: { MIN: number; MAX: number }): boolean {
-	return value === null || Number.isNaN(value) || value < range.MIN || value > range.MAX;
-}
-
-export function settingsDraftError(draft: SettingsDraft): string | undefined {
-	if (!draft.defaultProfileId) {
-		return 'Pick a default profile';
-	}
-	if (outside(draft.defaultDelayMinutes, LIMITS.DELAY_MINUTES)) {
-		return `Delay must be ${LIMITS.DELAY_MINUTES.MIN}–${LIMITS.DELAY_MINUTES.MAX} minutes`;
-	}
-	if (outside(draft.settleWindowSeconds, LIMITS.SETTLE_SECONDS)) {
-		return `Settle window must be ${LIMITS.SETTLE_SECONDS.MIN}–${LIMITS.SETTLE_SECONDS.MAX} seconds`;
-	}
-	return undefined;
-}
-
-/** Only call with a draft that has no error. */
-export function settingsRequest(draft: SettingsDraft): AcquisitionSettingsRequest {
-	return {
-		defaultProfileId: draft.defaultProfileId,
-		defaultDelayMinutes: draft.defaultDelayMinutes ?? LIMITS.DELAY_MINUTES.MIN,
-		settleWindowSeconds: draft.settleWindowSeconds ?? LIMITS.SETTLE_SECONDS.MIN,
-		trashSyncEnabled: draft.trashSyncEnabled,
-		upgradesEnabled: draft.upgradesEnabled
-	};
-}
 
 export function presetProfile(
 	profiles: ProfileSummaryResponse[],

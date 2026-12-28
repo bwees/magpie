@@ -1,20 +1,32 @@
 // Fake data for the Settings and setup screens. Kept apart from fake-data.ts to limit merge conflicts.
 import type {
+	AcquisitionSettingsResponse,
+	AgentSecretResponse,
+	ApiKeyResponse,
+	BackupResponse,
 	ConnectionsResponse,
+	CustomFormatResponse,
 	DownloadOptionsResponse,
 	HardlinkCheckResponse,
 	LibraryScanResponse,
 	MeResponse,
+	MigrationResponse,
+	QuotaResponse,
+	SchedulesResponse,
 	SearchOptionsResponse,
 	ServiceHealthResponse,
 	SetupProgressResponse,
-	StorageThresholdsResponse
+	SignInSettings,
+	StorageThresholdsResponse,
+	SubtitleSettingsBody,
+	TrashStatusResponse,
+	UserResponse
 } from '../../src/lib/sdk';
 import { HealthStatus, SECRET_MASK, Service } from '../../src/lib/connections/services';
 import { SeedingMode } from '../../src/lib/downloads/downloads';
 import { LinkMode, MediaKind } from '../../src/lib/library/library';
 import { StepOutcome, WIZARD_STEPS, WizardStep } from '../../src/lib/setup/steps';
-import { ME } from './fake-data';
+import { ME, PROFILES } from './fake-data';
 
 const HOUR_MINUTES = 60;
 const TESTED_AT = '2026-10-11T11:57:00Z';
@@ -127,6 +139,110 @@ export const STORAGE_THRESHOLDS: StorageThresholdsResponse = {
 	staleDays: 365,
 	finishedSeasonDays: 180,
 	largeGbPerHour: 8
+};
+
+export const QUALITY_SETTINGS: AcquisitionSettingsResponse = {
+	defaultProfileId: PROFILES[0].id,
+	defaultDelayMinutes: 0,
+	settleWindowSeconds: 30,
+	trashSyncEnabled: true,
+	upgradesEnabled: true
+};
+
+export const TRASH_STATUS: TrashStatusResponse = {
+	enabled: true,
+	lastAttemptAt: TESTED_AT,
+	lastSyncedAt: TESTED_AT
+};
+
+export const CUSTOM_FORMATS: CustomFormatResponse[] = [
+	'WEB Tier 01',
+	'WEB Tier 02',
+	'Repack/Proper',
+	'Block: HC.Subs'
+].map((name, index) => ({
+	id: `F${index}`,
+	name,
+	includeWhenRenaming: false,
+	specs: [],
+	trashId: name.startsWith('Block') ? undefined : `T${index}`
+}));
+
+export const SCHEDULES: SchedulesResponse = {
+	rssIntervalMinutes: 15,
+	missingSweepDays: 1,
+	cutoffSweepDays: 7,
+	pendingCheckMinutes: 1
+};
+
+export const SUBTITLE_SETTINGS: SubtitleSettingsBody = {
+	autoSync: true,
+	minScoreEpisode: 90,
+	minScoreMovie: 70,
+	upgradeCheckHours: 6,
+	upgradeWindowDays: 7,
+	whisperEnabled: false,
+	whisperModel: 'large-v3-turbo'
+};
+
+export const SUBTITLE_QUOTA: QuotaResponse = {
+	pausedUntil: null,
+	problem: '',
+	remaining: 14,
+	resetAt: null,
+	vip: false
+};
+
+export const AGENT_SECRET: AgentSecretResponse = {
+	configured: true,
+	masked: SECRET_MASK,
+	secret: 'fake-agent-secret'
+};
+
+export const USER_DEFAULTS: UserResponse['permissions'] = {
+	autoApproveMovies: false,
+	autoApproveTv: false,
+	manageFiles: false,
+	reportIssues: true,
+	viewOthersRequests: false
+};
+
+export const USERS: UserResponse[] = [
+	{ ...ME, source: 'LOCAL', createdAt: TESTED_AT, disabled: false },
+	...['Maya Lin', 'Theo Grant'].map((displayName, index) => ({
+		id: `U${index + 2}`,
+		displayName,
+		username: displayName.split(' ')[0].toLowerCase(),
+		localAdmin: false,
+		role: 'REQUESTER' as const,
+		permissions: USER_DEFAULTS,
+		source: 'JELLYFIN',
+		createdAt: TESTED_AT,
+		disabled: false
+	}))
+];
+
+export const SIGN_IN_SETTINGS: SignInSettings = { allowJellyfin: true };
+
+export const API_KEYS: ApiKeyResponse[] = [
+	{ id: 'K1', name: 'Everyfin', owner: ME.displayName, createdAt: TESTED_AT }
+];
+
+export const BACKUPS: BackupResponse[] = [
+	{ name: 'magpie-2026-10-11.db', kind: 'DAILY', size: 48_200_000, createdAt: TESTED_AT },
+	{ name: 'magpie-2026-10-10.db', kind: 'DAILY', size: 47_900_000, createdAt: TESTED_AT }
+];
+
+export const MIGRATION: MigrationResponse = {
+	phase: 'SETUP',
+	sources: [],
+	paths: [],
+	cutoverConfirmed: false,
+	options: { renameFolders: false, importAliases: false },
+	progress: { step: '', done: 0, total: 0 },
+	error: '',
+	failedStep: '',
+	canCommit: false
 };
 
 /** The admin right after a reload in the middle of setup. */

@@ -14,8 +14,8 @@
 </svelte:head>
 
 <div class="grid gap-3">
-	<Button variant="ghost" size="sm" class="w-fit" href={settingsPath(SettingsSection.GENERAL)}>
-		<ArrowLeft class="size-4" /> General
+	<Button variant="ghost" size="sm" class="w-fit" href={settingsPath(SettingsSection.LIBRARY)}>
+		<ArrowLeft class="size-4" /> Library
 	</Button>
 	<Card.Root class="min-w-0">
 		<Card.Header>

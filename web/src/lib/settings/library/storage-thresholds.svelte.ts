@@ -27,10 +27,10 @@ const sdkApi: StorageThresholdsApi = {
 export type ThresholdField = keyof StorageThresholdsRequest;
 
 export const THRESHOLD_FIELDS: { field: ThresholdField; label: string; unit: string }[] = [
-	{ field: 'neverWatchedDays', label: 'Never watched after', unit: 'days in the library' },
+	{ field: 'neverWatchedDays', label: 'Never watched after', unit: 'days' },
 	{ field: 'staleDays', label: 'Not watched for', unit: 'days' },
 	{ field: 'finishedSeasonDays', label: 'Finished season idle for', unit: 'days' },
-	{ field: 'largeGbPerHour', label: 'Large above', unit: 'GB per hour' }
+	{ field: 'largeGbPerHour', label: 'Large above', unit: 'GB/h' }
 ];
 
 /** Empty inputs bind as null. */

@@ -2,12 +2,12 @@
 	import Search from '@lucide/svelte/icons/search';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
-	import * as Card from '$lib/components/ui/card';
 	import { Input } from '$lib/components/ui/input';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import PosterImage from '$lib/catalog/PosterImage.svelte';
 	import { KIND_LABELS } from '$lib/library/library';
 	import { LoadStatus } from '$lib/load-status';
+	import SettingsGroup from '$lib/settings/ui/SettingsGroup.svelte';
 	import { formatScore, type ScanReviewManager } from './scan-review.svelte';
 
 	let { review }: { review: ScanReviewManager } = $props();
@@ -15,15 +15,12 @@
 	const SKELETON_ROWS = 2;
 </script>
 
-<Card.Root>
-	<Card.Header>
-		<Card.Title>Review matches</Card.Title>
-		<Card.Description>
-			Folders the scan couldn't match with certainty. Pick the title, search TMDB for another, or
-			ignore the folder.
-		</Card.Description>
-	</Card.Header>
-	<Card.Content class="grid gap-3">
+<SettingsGroup
+	id="scan-review"
+	title="Review matches"
+	description="Folders the scan couldn't match with certainty. Pick the title, search TMDB for another, or ignore the folder."
+>
+	<div class="grid gap-3 px-4 py-4 sm:px-5">
 		{#if review.status === LoadStatus.LOADING}
 			<div class="grid gap-2" aria-busy="true" aria-label="Loading folders to review">
 				{#each { length: SKELETON_ROWS }, i (i)}
@@ -134,5 +131,5 @@
 				{/each}
 			</ul>
 		{/if}
-	</Card.Content>
-</Card.Root>
+	</div>
+</SettingsGroup>

@@ -8,7 +8,12 @@ import Activity from '@lucide/svelte/icons/activity';
 import Settings from '@lucide/svelte/icons/settings';
 import Search from '@lucide/svelte/icons/search';
 import { StatusTone } from '$lib/components/status';
-import { SettingsSection, settingsPath } from '$lib/settings/sections';
+import {
+	SETTINGS_BASE,
+	SETTINGS_SECTIONS,
+	SettingsSection,
+	settingsPath
+} from '$lib/settings/sections';
 
 export enum Route {
 	HOME = '/',
@@ -126,8 +131,14 @@ const BOTTOM_TABS_BY_ROLE: Record<NavRole, BottomTab[]> = {
 	[NavRole.REQUESTER]: REQUESTER_BOTTOM_TABS
 };
 
-/** Settings → Notifications is the one settings page every user has. */
+export const ACCOUNT_PATH = settingsPath(SettingsSection.ACCOUNT);
 export const NOTIFICATION_SETTINGS_PATH = settingsPath(SettingsSection.NOTIFICATIONS);
+
+/** The settings pages every user has, and the list that opens them. */
+const PERSONAL_PATHS: string[] = [
+	SETTINGS_BASE,
+	...SETTINGS_SECTIONS.filter((spec) => spec.everyone).map((spec) => settingsPath(spec.section))
+];
 
 const ADMIN_ONLY_ITEMS: NavItem[] = [
 	NAV_ITEMS.MOVIES,
@@ -147,7 +158,7 @@ export function bottomTabsFor(role: NavRole): BottomTab[] {
 
 /** Whether only admins may open pathname. */
 export function isAdminOnly(pathname: string): boolean {
-	if (pathname === NOTIFICATION_SETTINGS_PATH) {
+	if (PERSONAL_PATHS.includes(pathname)) {
 		return false;
 	}
 	return ADMIN_ONLY_ITEMS.some((item) => ownsPath(item, pathname));

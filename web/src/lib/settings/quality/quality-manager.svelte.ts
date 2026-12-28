@@ -11,22 +11,15 @@ import {
 	listProfiles,
 	syncTrash,
 	updateAcquisitionSettings,
+	type AcquisitionSettingsResponse,
 	type CustomFormatResponse,
 	type ProfileSummaryResponse,
 	type TrashStatusResponse
 } from '$lib/sdk';
 import { SvelteMap } from 'svelte/reactivity';
 import { LoadStatus } from '$lib/load-status';
-import { countChanges, type UnsavedSection } from '$lib/settings/form/settings-form.svelte';
 import { ProfileEditor } from './profile-editor.svelte';
-import {
-	presetProfile,
-	settingsDraft,
-	settingsDraftError,
-	settingsRequest,
-	type QualityPreset,
-	type SettingsDraft
-} from './quality';
+import { presetProfile, type QualityPreset } from './quality';
 
 /** How long "Sync now" waits for the queued sync to report back, and how often it asks. */
 export const SYNC_WAIT_MS = 120_000;
@@ -36,17 +29,16 @@ export type Sleep = (ms: number) => Promise<void>;
 
 const sleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** State for Settings → Quality: presets, defaults, TRaSH sync, block terms and the Advanced matrix. */
-export class QualitySettingsManager implements UnsavedSection {
+/** State for Settings → Quality: presets, defaults, TRaSH sync, block terms, profiles and custom formats. */
+export class QualitySettingsManager {
 	status = $state(LoadStatus.LOADING);
 	error = $state<string>();
 
 	profiles = $state<ProfileSummaryResponse[]>([]);
 	formats = $state<CustomFormatResponse[]>([]);
 
-	settings = $state<SettingsDraft>();
-	/** The stored defaults. A switch saves against these, so it does not send unsaved edits. */
-	savedSettings = $state<SettingsDraft>();
+	/** Each choice saves at once. */
+	settings = $state<AcquisitionSettingsResponse>();
 	settingsError = $state<string>();
 	savingSettings = $state(false);
 
@@ -68,7 +60,6 @@ export class QualitySettingsManager implements UnsavedSection {
 	pendingProfile = $state<ProfileSummaryResponse>();
 
 	formatQuery = $state('');
-	advancedOpen = $state(false);
 	editor = $state<ProfileEditor>();
 	editorLoading = $state(false);
 	editorError = $state<string>();
@@ -105,7 +96,7 @@ export class QualitySettingsManager implements UnsavedSection {
 				listCustomFormats()
 			]);
 			this.profiles = profiles;
-			this.#applySettings(settingsDraft(settings));
+			this.settings = settings;
 			this.trash = trash;
 			this.formats = formats;
 			this.error = undefined;
@@ -131,77 +122,42 @@ export class QualitySettingsManager implements UnsavedSection {
 	}
 
 	async makeDefault(profileId: string) {
-		await this.#saveOne({ defaultProfileId: profileId });
+		await this.#change({ defaultProfileId: profileId });
 	}
 
 	async setTrashSync(enabled: boolean) {
-		if (await this.#saveOne({ trashSyncEnabled: enabled })) {
+		if (await this.#change({ trashSyncEnabled: enabled })) {
 			this.trash = await getTrashStatus();
 		}
 	}
 
 	async setUpgrades(enabled: boolean) {
-		await this.#saveOne({ upgradesEnabled: enabled });
+		await this.#change({ upgradesEnabled: enabled });
 	}
 
-	/** The defaults that differ from the stored ones. The switches save at once and never count. */
-	get dirtyCount(): number {
-		if (!this.settings || !this.savedSettings) return 0;
-		return countChanges(this.settings, this.savedSettings);
-	}
-
-	discard(): void {
-		if (this.savedSettings) this.settings = { ...this.savedSettings };
-		this.settingsError = undefined;
-	}
-
-	/** Saves the edited defaults. Returns false and keeps them when a value is out of range. */
-	async save(): Promise<boolean> {
-		if (!this.settings) {
+	/**
+	 * Shows the change at once. It puts the old value back on failure. The Automatic search page edits the
+	 * same record, so the change goes on top of the values that the server has now.
+	 */
+	async #change(change: Partial<AcquisitionSettingsResponse>): Promise<boolean> {
+		const previous = this.settings;
+		if (!previous) {
 			return false;
 		}
-		this.settingsError = settingsDraftError(this.settings);
-		if (this.settingsError) {
-			return false;
-		}
-		if (!(await this.#store(this.settings))) return false;
-		this.#notify('Quality settings saved');
-		return true;
-	}
-
-	/** Saves one switch or choice at once, without the unsaved edits. It puts the value back on failure. */
-	async #saveOne(change: Partial<SettingsDraft>): Promise<boolean> {
-		if (!this.savedSettings || !this.settings) {
-			return false;
-		}
-		const previous = { ...this.settings };
-		this.settings = { ...this.settings, ...change };
-		const draft = this.settings;
-		if (await this.#store({ ...this.savedSettings, ...change }, draft)) return true;
-		this.settings = previous;
-		return false;
-	}
-
-	/** Stores the request. The draft keeps the edits that were not part of it. */
-	async #store(request: SettingsDraft, draft: SettingsDraft = request): Promise<boolean> {
+		this.settings = { ...previous, ...change };
 		this.savingSettings = true;
 		this.settingsError = undefined;
 		try {
-			const stored = settingsDraft(await updateAcquisitionSettings(settingsRequest(request)));
-			this.savedSettings = stored;
-			this.settings = draft === request ? { ...stored } : draft;
+			const stored = await getAcquisitionSettings();
+			this.settings = await updateAcquisitionSettings({ ...stored, ...change });
 			return true;
 		} catch (error) {
+			this.settings = previous;
 			this.settingsError = apiErrorMessage(error, 'Could not save.');
 			return false;
 		} finally {
 			this.savingSettings = false;
 		}
-	}
-
-	#applySettings(settings: SettingsDraft): void {
-		this.savedSettings = { ...settings };
-		this.settings = { ...settings };
 	}
 
 	/** Queues a sync, then waits until the server records an attempt newer than the one it had. */
