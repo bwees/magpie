@@ -75,11 +75,13 @@ func (c *SeerrController) RegisterRoutes(r *web.Router) {
 		r.Handle(seerrPattern(pattern), handle, route)
 	}
 	for pattern, handle := range map[string]seerrViewerHandler{
-		"GET /auth/me":            c.me,
-		"GET /settings/discover":  c.sliders,
-		"GET /backdrops":          c.backdrops,
-		"GET /user/{id}/requests": c.userRequests,
-		"GET /user/{id}/quota":    c.quota,
+		"GET /auth/me":           c.me,
+		"GET /settings/discover": c.sliders,
+		"GET /backdrops":         c.backdrops,
+
+		"GET /settings/jellyfin":          c.adminOnly(c.jellyfinSettings),
+		"GET /user/{id}/{part}":           c.aboutUser,
+		"POST /user/import-from-jellyfin": c.adminOnly(c.importUsers),
 
 		"GET /search":                       c.list(services.SeerrSearch),
 		"GET /discover/trending":            c.list(services.SeerrTrendingList),
@@ -166,7 +168,7 @@ func (c *SeerrController) signedIn(handle seerrViewerHandler) seerrHandler {
 }
 
 func (c *SeerrController) viewer(r *http.Request) (services.SeerrViewer, error) {
-	principal, err := c.identity.Authenticate(r.Context(), web.Token(r, seerrCookie))
+	principal, err := c.principal(r)
 	if errors.Is(err, apperr.ErrUnauthorized) {
 		return services.SeerrViewer{}, errSeerrSignedOut
 	}
@@ -182,11 +184,16 @@ func (c *SeerrController) viewer(r *http.Request) (services.SeerrViewer, error) 
 
 func (c *SeerrController) publicSettings(_ http.ResponseWriter, r *http.Request) (int, any, error) {
 	required, err := c.identity.SetupRequired(r.Context())
+	if err != nil {
+		return 0, nil, err
+	}
+	signIn, err := c.identity.SignInSettings(r.Context())
 	return http.StatusOK, dtos.SeerrPublicSettings{
 		Initialized:            !required,
 		ApplicationTitle:       seerrTitle,
 		MediaServerType:        dtos.SeerrMediaServerJellyfin,
 		MediaServerLogin:       true,
+		NewPlexLogin:           signIn.AllowJellyfin,
 		PartialRequestsEnabled: true,
 		EnableSpecialEpisodes:  true,
 	}, err
@@ -384,10 +391,7 @@ func (c *SeerrController) decline(ctx context.Context, admin domain.UserID, id d
 }
 
 func (c *SeerrController) decide(decision seerrDecision) seerrViewerHandler {
-	return func(r *http.Request, viewer services.SeerrViewer) (int, any, error) {
-		if !viewer.IsAdmin() {
-			return 0, nil, errSeerrSignedOut
-		}
+	return c.adminOnly(func(r *http.Request, viewer services.SeerrViewer) (int, any, error) {
 		request, err := seerrRequestOf(r, viewer)
 		if err != nil {
 			return 0, nil, err
@@ -398,7 +402,7 @@ func (c *SeerrController) decide(decision seerrDecision) seerrViewerHandler {
 		}
 		answer, err := c.service.Request(r.Context(), viewer, decided)
 		return http.StatusOK, answer, err
-	}
+	})
 }
 
 func seerrRequestOf(r *http.Request, viewer services.SeerrViewer) (services.RequestView, error) {

@@ -52,6 +52,7 @@ type Access struct {
 var (
 	_ clients.JellyfinTags   = (*Access)(nil)
 	_ clients.JellyfinFilter = (*Access)(nil)
+	_ clients.JellyfinServer = (*Access)(nil)
 )
 
 func NewAccess(store *settings.Store) *Access {
@@ -79,11 +80,25 @@ type titleItems struct {
 	Items []titleItem `json:"Items"`
 }
 
-type userEntry struct {
-	ID     string `json:"Id"`
-	Policy struct {
-		IsAdministrator bool `json:"IsAdministrator"`
-	} `json:"Policy"`
+func (a *Access) ServerID(ctx context.Context) (string, error) {
+	info, err := read[systemInfo](ctx, a, pathSystemInfo)
+	return info.ID, err
+}
+
+func (a *Access) User(ctx context.Context, id string) (clients.JellyfinUser, error) {
+	entry, err := read[userEntry](ctx, a, pathUser+id)
+	return entry.user(), err
+}
+
+func read[T any](ctx context.Context, a *Access, path string) (answer T, err error) {
+	conn, err := settings.Jellyfin.Get(ctx, a.store)
+	if err != nil {
+		return answer, err
+	}
+	if err := a.call(ctx, conn, http.MethodGet, path, nil, nil, &answer); err != nil {
+		return answer, fmt.Errorf("%w: %w", clients.ErrIdentityJellyfinUnavailable, err)
+	}
+	return answer, nil
 }
 
 func (a *Access) ShowOnlyOwnTitles(ctx context.Context, jellyfinUser string, user domain.UserID, on bool) error {

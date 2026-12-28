@@ -1,7 +1,7 @@
 {
   "format": 1,
   "dialect": "sqlite",
-  "latest": "20261225223802_initial",
+  "latest": "20261228192542_api_keys",
   "tables": [
     {
       "name": "acquisition_blocklist",
@@ -2128,6 +2128,68 @@
               "column": "year"
             }
           ]
+        }
+      ]
+    },
+    {
+      "name": "identity_api_keys",
+      "columns": [
+        {
+          "name": "id",
+          "type": "text"
+        },
+        {
+          "name": "user_id",
+          "type": "text"
+        },
+        {
+          "name": "name",
+          "type": "text"
+        },
+        {
+          "name": "token_hash",
+          "type": "text"
+        },
+        {
+          "name": "created_at",
+          "type": "datetime"
+        }
+      ],
+      "primaryKey": {
+        "name": "identity_api_keys_pkey",
+        "columns": [
+          "id"
+        ]
+      },
+      "uniques": [
+        {
+          "name": "identity_api_keys_token_hash_key",
+          "columns": [
+            "token_hash"
+          ]
+        }
+      ],
+      "indexes": [
+        {
+          "name": "identity_api_keys_user_id_idx",
+          "parts": [
+            {
+              "column": "user_id"
+            }
+          ]
+        }
+      ],
+      "foreignKeys": [
+        {
+          "name": "identity_api_keys_user_id_fkey",
+          "columns": [
+            "user_id"
+          ],
+          "refTable": "identity_users",
+          "refColumns": [
+            "id"
+          ],
+          "onDelete": "CASCADE"
         }
       ]
     },

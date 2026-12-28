@@ -38,6 +38,7 @@ type IdentityService struct {
 	sessions      *session.Sessions[models.Session]
 	jellyfin      clients.JellyfinAuth
 	filter        clients.JellyfinFilter
+	server        clients.JellyfinServer
 	limiter       *signInLimiter
 	quickConnects *quickConnects
 	// adminExists only ever turns true: the last admin can't be removed.
@@ -46,9 +47,10 @@ type IdentityService struct {
 
 func NewIdentityService(
 	base *Base, sessions *session.Sessions[models.Session], jellyfin clients.JellyfinAuth, filter clients.JellyfinFilter,
+	server clients.JellyfinServer,
 ) *IdentityService {
 	return &IdentityService{
-		Base: base, sessions: sessions, jellyfin: jellyfin, filter: filter,
+		Base: base, sessions: sessions, jellyfin: jellyfin, filter: filter, server: server,
 		limiter: newSignInLimiter(base.clock), quickConnects: newQuickConnects(base.clock),
 	}
 }
@@ -151,8 +153,9 @@ func (s *IdentityService) Authenticate(ctx context.Context, token string) (domai
 	if found.User.Disabled {
 		return domain.Principal{}, ErrSignedOut
 	}
-	user := found.User.User()
-	return domain.Principal{User: user.ID, Session: found.TokenHash, Admin: user.IsAdmin(), Permissions: user.Permissions}, nil
+	principal := found.User.User().Principal()
+	principal.Session = found.TokenHash
+	return principal, nil
 }
 
 // SignOut ends the session behind token.

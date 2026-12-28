@@ -50,15 +50,17 @@ const (
 const SeerrMediaServerJellyfin = 2
 
 type SeerrPublicSettings struct {
-	Initialized            bool   `json:"initialized"`
-	ApplicationTitle       string `json:"applicationTitle"`
-	MediaServerType        int    `json:"mediaServerType"`
-	MediaServerLogin       bool   `json:"mediaServerLogin"`
-	LocalLogin             bool   `json:"localLogin"`
-	Movie4KEnabled         bool   `json:"movie4kEnabled"`
-	Series4KEnabled        bool   `json:"series4kEnabled"`
-	PartialRequestsEnabled bool   `json:"partialRequestsEnabled"`
-	EnableSpecialEpisodes  bool   `json:"enableSpecialEpisodes"`
+	Initialized      bool   `json:"initialized"`
+	ApplicationTitle string `json:"applicationTitle"`
+	MediaServerType  int    `json:"mediaServerType"`
+	MediaServerLogin bool   `json:"mediaServerLogin"`
+	LocalLogin       bool   `json:"localLogin"`
+	// NewPlexLogin says that new Jellyfin users can sign in. Seerr did not change its name.
+	NewPlexLogin           bool `json:"newPlexLogin"`
+	Movie4KEnabled         bool `json:"movie4kEnabled"`
+	Series4KEnabled        bool `json:"series4kEnabled"`
+	PartialRequestsEnabled bool `json:"partialRequestsEnabled"`
+	EnableSpecialEpisodes  bool `json:"enableSpecialEpisodes"`
 }
 
 type SeerrSliderType int
@@ -86,6 +88,14 @@ type SeerrUser struct {
 	DisplayName    string          `json:"displayName"`
 	JellyfinUserID *string         `json:"jellyfinUserId,omitzero"`
 	Permissions    SeerrPermission `json:"permissions"`
+}
+
+type SeerrJellyfinSettings struct {
+	ServerID string `json:"serverId"`
+}
+
+type SeerrImportRequest struct {
+	JellyfinUserIDs []string `json:"jellyfinUserIds"`
 }
 
 type SeerrRequester struct {

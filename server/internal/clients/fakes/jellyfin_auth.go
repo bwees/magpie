@@ -49,7 +49,13 @@ type JellyfinAuth struct {
 	quickConnect map[string]*quickConnectSession
 }
 
-var _ clients.JellyfinAuth = (*JellyfinAuth)(nil)
+var (
+	_ clients.JellyfinAuth   = (*JellyfinAuth)(nil)
+	_ clients.JellyfinServer = (*JellyfinAuth)(nil)
+)
+
+// JellyfinServerID is the ID of the fake Jellyfin.
+const JellyfinServerID = "5d1c0a7e9b3f4826a1d2c3b4e5f60718"
 
 // NewJellyfinAuth starts with no accounts and Quick Connect enabled.
 func NewJellyfinAuth() *JellyfinAuth {
@@ -119,6 +125,19 @@ func (f *JellyfinAuth) AuthenticateByName(ctx context.Context, username, passwor
 		return clients.JellyfinUser{}, clients.ErrInvalidCredentials
 	}
 	return account.user, nil
+}
+
+func (f *JellyfinAuth) ServerID(context.Context) (string, error) { return JellyfinServerID, nil }
+
+func (f *JellyfinAuth) User(_ context.Context, id string) (clients.JellyfinUser, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, account := range f.accounts {
+		if account.user.ID == id {
+			return account.user, nil
+		}
+	}
+	return clients.JellyfinUser{}, clients.ErrIdentityJellyfinUnavailable
 }
 
 func (f *JellyfinAuth) QuickConnectEnabled(ctx context.Context) (bool, error) {

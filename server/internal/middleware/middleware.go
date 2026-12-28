@@ -25,16 +25,23 @@ var beforeSetup = []string{
 	"/api/v1/settings/public",
 }
 
-// SignIn finds the user of a request from the session cookie.
+var apiKey = web.Scheme{Name: "apiKey", Security: web.Security{Type: "apiKey", In: "header", Name: domain.APIKeyHeader}}
+
+// SignIn finds the user of a request from the API key or the session cookie.
 type SignIn struct {
 	service *services.IdentityService
 }
 
 func NewSignIn(service *services.IdentityService) *SignIn { return &SignIn{service: service} }
 
-func (s *SignIn) RegisterInputs(in *web.Inputs) { in.SignIn(s.user, web.Cookie(domain.SessionCookie)) }
+func (s *SignIn) RegisterInputs(in *web.Inputs) {
+	in.SignIn(s.user, web.Cookie(domain.SessionCookie), apiKey)
+}
 
 func (s *SignIn) user(ctx context.Context, r *http.Request) (domain.Principal, error) {
+	if key := r.Header.Get(domain.APIKeyHeader); key != "" {
+		return s.service.AuthenticateKey(ctx, key)
+	}
 	return s.service.Authenticate(ctx, web.Token(r, domain.SessionCookie))
 }
 

@@ -1,6 +1,31 @@
 {
   "components": {
     "schemas": {
+      "APIKeyResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "owner",
+          "createdAt"
+        ],
+        "type": "object"
+      },
       "AboutResponse": {
         "additionalProperties": false,
         "properties": {
@@ -814,6 +839,20 @@
         ],
         "type": "string"
       },
+      "CreateAPIKeyRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "CreateRequestRequest": {
         "additionalProperties": false,
         "properties": {
@@ -839,6 +878,35 @@
           "kind",
           "tmdbId",
           "scope"
+        ],
+        "type": "object"
+      },
+      "CreatedAPIKeyResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "id",
+          "name",
+          "owner",
+          "createdAt"
         ],
         "type": "object"
       },
@@ -9366,6 +9434,11 @@
       }
     },
     "securitySchemes": {
+      "apiKey": {
+        "in": "header",
+        "name": "X-Api-Key",
+        "type": "apiKey"
+      },
       "cookie": {
         "in": "cookie",
         "name": "magpie_session",
@@ -9417,6 +9490,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "What the signed-in user may do with a title's media files",
@@ -9456,6 +9532,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Every blocklist entry, newest first, expired temporary ones included (admin)",
@@ -9496,6 +9575,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Remove a blocklist entry so its release can be grabbed again (admin)",
@@ -9536,6 +9618,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Custom formats ordered by name (admin)",
@@ -9581,6 +9666,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Create a custom format (admin)",
@@ -9628,6 +9716,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Create a format for a release-name term scored -10000 in every profile (admin)",
@@ -9668,6 +9759,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Delete a custom format and its scores (admin)",
@@ -9723,6 +9817,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Replace a custom format's name and specs (admin)",
@@ -9775,6 +9872,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Whether each of a title's files meets its profile's cutoff and may still be upgraded (file managers)",
@@ -9812,6 +9912,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Blocked-file check, blocked patterns, metadata timeout and stalled limit (admin)",
@@ -9857,6 +9960,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Change the blocked-file check and download timeouts (admin)",
@@ -9897,6 +10003,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Downloads still in qBittorrent with their last polled progress, newest first; file managers see their titles' only",
@@ -9944,6 +10053,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Remove a download from qBittorrent, with its data when deleteData is set (file managers)",
@@ -9981,6 +10093,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Sync interval, search timeout and result cache for all indexers (admin)",
@@ -10026,6 +10141,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Change the options that apply to all indexers (admin)",
@@ -10063,6 +10181,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "List Prowlarr's indexers with Magpie's settings (admin)",
@@ -10100,6 +10221,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Pull the indexer list from Prowlarr now (admin)",
@@ -10158,6 +10282,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Replace Magpie's settings for one indexer (admin)",
@@ -10198,6 +10325,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Quality profiles ordered by name, for profile pickers",
@@ -10242,6 +10372,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Create a quality profile (admin)",
@@ -10289,6 +10422,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Create a 720P, 1080P or 2160P resolution preset (admin)",
@@ -10329,6 +10465,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Delete a quality profile other than the default (admin)",
@@ -10374,6 +10513,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "A profile with items, groups, sizes and format scores (admin)",
@@ -10429,6 +10571,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Replace a quality profile (admin)",
@@ -10469,6 +10614,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Radarr's 30 qualities, used for movies and TV",
@@ -10505,6 +10653,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "RSS sync, backlog sweep and pending check intervals (admin)",
@@ -10550,6 +10701,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Change the RSS sync and backlog sweep intervals (admin)",
@@ -10587,6 +10741,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Whether a requested or added title is searched at once (admin)",
@@ -10632,6 +10789,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Turn searching on title add on or off (admin)",
@@ -10679,6 +10839,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Start a search; results stream to the clients that watch it, and a non-interactive one grabs on its own (file managers)",
@@ -10719,6 +10882,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Cancel a search's in-flight indexer queries (file managers)",
@@ -10764,6 +10930,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "A search's cached state, for reconnect and refresh (file managers)",
@@ -10821,6 +10990,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Grab a release from the search's cached results; override grabs a rejected one (file managers; override is admin)",
@@ -10858,6 +11030,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Default profile, delay, settle window and TRaSH sync (admin)",
@@ -10903,6 +11078,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Change the default profile, delay, settle window and TRaSH sync (admin)",
@@ -10943,6 +11121,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "TRaSH guide profiles as of the last sync (admin)",
@@ -10980,6 +11161,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "TRaSH sync setting and last attempt (admin)",
@@ -11017,6 +11201,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Queue a TRaSH Guides sync now (admin)",
@@ -11057,6 +11244,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Open attention items, oldest first, without snoozed items or muted titles (admin)",
@@ -11109,6 +11299,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Attention items that cleared on their own since a time, newest first (admin)",
@@ -11149,6 +11342,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Dismiss one problem; requests and issues cannot be dismissed (admin)",
@@ -11189,6 +11385,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Hide the problems of the item's title until restored; not for requests and issues (admin)",
@@ -11229,6 +11428,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Undo a snooze, a dismissal or a mute (admin)",
@@ -11279,6 +11481,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Hide an attention item for a day or a week (admin)",
@@ -11363,6 +11568,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "The global history, newest first (admin)",
@@ -11403,6 +11611,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "The notification kinds your role may subscribe a URL to",
@@ -11442,6 +11653,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Your notification URLs, masked",
@@ -11486,6 +11700,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Add a shoutrrr URL (at most 10 per user)",
@@ -11525,6 +11742,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Delete a notification URL",
@@ -11578,6 +11798,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Change a URL's label or event kinds",
@@ -11617,6 +11840,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Send a test message to a URL now",
@@ -11681,6 +11907,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Your in-app notifications, newest first, and how many are unread",
@@ -11710,6 +11939,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Mark all your notifications read",
@@ -11749,6 +11981,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Mark one of your notifications read",
@@ -11838,6 +12073,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Pipeline rows: one title's rows, each listed title's or request's summary row, the active rows, or the recently active titles' summary rows",
@@ -11907,6 +12145,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "A title's timeline, newest first",
@@ -11943,6 +12184,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "TMDB logo and notice for the About page",
@@ -11989,6 +12233,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Search TMDB, or list this week's trending titles for an empty query",
@@ -12045,6 +12292,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "One movie or series with its seasons, from the library when tracked, else from TMDB",
@@ -12112,6 +12362,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Serve a cached poster, backdrop or logo, resized to the width asked for",
@@ -12148,6 +12401,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Get the global wanted languages and the languages a list may hold",
@@ -12192,6 +12448,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Replace the global wanted languages, most wanted first (admin)",
@@ -12232,6 +12491,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Library folders a scan couldn't match with certainty, oldest first (admin)",
@@ -12279,6 +12541,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Leave a folder out of the library; later scans don't ask again (admin)",
@@ -12336,6 +12601,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Match a folder to a TMDB title; creates the title if it's new (admin)",
@@ -12373,6 +12641,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Get the metadata language and release region",
@@ -12417,6 +12688,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Set the metadata language and release region (admin)",
@@ -12511,6 +12785,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "List Titles in the library",
@@ -12557,6 +12834,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Monitor or unmonitor a movie, some seasons, or a whole series; an empty series scope is rejected (admin)",
@@ -12604,6 +12884,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Remove a Title from Magpie for every user and delete its files from disk (admin)",
@@ -12649,6 +12932,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Get one Title with its seasons and episodes",
@@ -12702,6 +12988,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Change a Title's profile or monitoring (admin)",
@@ -12758,6 +13047,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Number a series by a TMDB episode group, or by aired order for an empty ID (admin)",
@@ -12808,6 +13100,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "List TMDB's episode groups for a series",
@@ -12871,6 +13166,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Monitor or unmonitor one episode (admin)",
@@ -12928,6 +13226,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Set or clear a Title's wanted-languages override (admin)",
@@ -12975,6 +13276,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Refresh a Title's metadata and images from TMDB now (admin)",
@@ -13041,11 +13345,148 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Monitor or unmonitor a season and all its episodes (admin)",
         "tags": [
           "catalog"
+        ],
+        "x-permission": "admin"
+      }
+    },
+    "/api/identity/api-keys": {
+      "get": {
+        "operationId": "listApiKeys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/APIKeyResponse"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Every API key ordered by name, without its text (admin)",
+        "tags": [
+          "identity"
+        ],
+        "x-permission": "admin"
+      },
+      "post": {
+        "operationId": "createApiKey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAPIKeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedAPIKeyResponse"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Create an API key that acts as the signed-in admin; only this answer has its text (admin)",
+        "tags": [
+          "identity"
+        ],
+        "x-permission": "admin"
+      }
+    },
+    "/api/identity/api-keys/{id}": {
+      "delete": {
+        "operationId": "deleteApiKey",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Delete an API key, which stops working at once (admin)",
+        "tags": [
+          "identity"
         ],
         "x-permission": "admin"
       }
@@ -13078,6 +13519,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Permissions new Jellyfin users start with (admin)",
@@ -13123,6 +13567,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Set the permissions new Jellyfin users start with (admin)",
@@ -13179,6 +13626,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Change the local admin's password (local admin)",
@@ -13425,6 +13875,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Delete the current session",
@@ -13461,6 +13914,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "The signed-in user and their permissions",
@@ -13507,6 +13963,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Save the signed-in user's choices; onlyOwnTitles also changes their Jellyfin account",
@@ -13585,6 +14044,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "The first-run wizard steps and what the admin did with each (admin)",
@@ -13622,6 +14084,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "End the first-run wizard once every required step is done (admin)",
@@ -13680,6 +14145,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Mark a wizard step done or skipped; a connection step must pass a check of the saved values (admin)",
@@ -13717,6 +14185,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Whether Jellyfin users may sign in (admin)",
@@ -13762,6 +14233,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Allow or stop Jellyfin sign-in; the local admin always stays available (admin)",
@@ -13802,6 +14276,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Every user ordered by username (admin)",
@@ -13859,6 +14336,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Change a user's role, permissions or disabled flag (admin)",
@@ -13921,6 +14401,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Wanted episodes, those with a file and those available, and size per title, in input order or sorted (admin)",
@@ -13991,6 +14474,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "One title's media files (file managers), or several titles' files in input order (admin); newest first per title",
@@ -14031,6 +14517,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Delete a media file from disk; other contexts drop what they keep for it (file managers)",
@@ -14076,6 +14565,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "One media file with its media info (file managers)",
@@ -14113,6 +14605,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Whether qBittorrent's download folder shares a filesystem with each root folder (admin)",
@@ -14167,6 +14662,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Imports in the given statuses, most recently changed first (admin)",
@@ -14207,6 +14705,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Remove & blocklist a failed or manual import; Acquisition drops its download and grabs another (admin)",
@@ -14264,6 +14765,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Import a failed or manual import with a file → episodes mapping (admin)",
@@ -14311,6 +14815,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Run a failed or manual import again (admin)",
@@ -14351,6 +14858,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Root folders with their hardlink check (admin)",
@@ -14396,6 +14906,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Add a root folder; it must exist and be writable (admin)",
@@ -14436,6 +14949,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Forget a root folder and stop tracking its media files; the files stay on disk (admin)",
@@ -14473,6 +14989,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "The last library scan and the folders scans have found (admin)",
@@ -14508,6 +15027,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Scan the root folders for folders Magpie doesn't know yet; nothing happens while one runs (admin)",
@@ -14555,6 +15077,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Choose whether matched folders are renamed to the fixed naming (admin)",
@@ -14592,6 +15117,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Disk usage, every title's size and plays, and what to delete (admin)",
@@ -14632,6 +15160,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Delete media files from disk; stops at the first that fails (admin)",
@@ -14672,6 +15203,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Hide a movie, season or series from the suggestions, or show it again (admin)",
@@ -14709,6 +15243,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Copy Jellyfin's play history now; nothing happens while a sync runs (admin)",
@@ -14746,6 +15283,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "The thresholds the storage suggestions use (admin)",
@@ -14791,6 +15331,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Change the thresholds the storage suggestions use; a zero turns a rule off (admin)",
@@ -14828,6 +15371,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "The Magpie version and build date",
@@ -14867,6 +15413,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "List database backups, newest first (admin)",
@@ -14902,6 +15451,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Back up the database now (admin)",
@@ -14949,6 +15501,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Restore a backup and restart the server (admin)",
@@ -14986,6 +15541,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "External service connections with masked secrets and health (admin)",
@@ -15030,6 +15588,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Change the connections named in the body and re-check them (admin)",
@@ -15086,6 +15647,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Probe unsaved values for one connection without saving them (admin)",
@@ -15116,6 +15680,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Forget the import to start over; anything committed stays (admin)",
@@ -15151,6 +15718,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "The Sonarr/Radarr import: connections, paths, dry-run report, review queues and summary (admin)",
@@ -15188,6 +15758,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Import the plan, or resume a failed commit; runs in the background (admin)",
@@ -15235,6 +15808,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Connect or skip Sonarr or Radarr; checks the version (Sonarr ≥ 4.0) and reads its root folders (admin)",
@@ -15281,6 +15857,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Confirm the manual cutover checklist; Commit needs it (admin)",
@@ -15318,6 +15897,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Read both apps and plan the import without writing anything; runs in the background (admin)",
@@ -15364,6 +15946,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Choose folder renames and alias import (admin)",
@@ -15411,6 +15996,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Set where each app's root folder is as the server sees it (admin)",
@@ -15457,6 +16045,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Check that the server can read and write a folder (admin)",
@@ -15504,6 +16095,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Settle one review item (admin)",
@@ -15551,6 +16145,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Settle every open item of a queue with its default (admin)",
@@ -15610,6 +16207,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Search TMDB for a title to match an unmatched one to (admin)",
@@ -15684,6 +16284,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Requests the viewer may see, newest first: their own unless they may view others'",
@@ -15728,6 +16331,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Request a movie, a whole series or chosen seasons; admins and auto-approved users are approved at once",
@@ -15801,6 +16407,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Issues the viewer may see, newest first: their own unless they may view others' requests",
@@ -15845,6 +16454,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Report a problem with a Title or one episode (needs the report-issues toggle)",
@@ -15891,6 +16503,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "One issue with its comment thread",
@@ -15947,6 +16562,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Fix an open issue: blocklist and re-grab, or re-run subtitles (admin)",
@@ -16004,6 +16622,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Reply on an issue (its reporter or an admin)",
@@ -16050,6 +16671,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Close an issue by hand (its reporter or an admin)",
@@ -16086,6 +16710,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "The Titles in the viewer's library",
@@ -16125,6 +16752,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Remove a Title from the viewer's library and delete their requests for it; the last owner's removal deletes the Title and its files",
@@ -16171,6 +16801,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "The users who have the Title in their library (admin)",
@@ -16218,6 +16851,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Each season of a tracked series: whether Magpie monitors it and whether an open request covers it",
@@ -16257,6 +16893,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Cancel your own pending request",
@@ -16301,6 +16940,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "One request with its item progress",
@@ -16356,6 +16998,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Approve a pending request, optionally with another profile (admin)",
@@ -16412,6 +17057,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Decline a pending request (admin)",
@@ -16459,6 +17107,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Approve a failed request again (admin)",
@@ -16507,6 +17158,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "A media file's subtitles and wanted-language coverage (file managers)",
@@ -16575,6 +17229,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Scored OpenSubtitles results for one language of the file, best first (file managers)",
@@ -16633,6 +17290,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Download a candidate, sync it and store it as the file's sidecar (file managers)",
@@ -16681,6 +17341,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Search the file's missing languages now, skipping the backoff (file managers)",
@@ -16718,6 +17381,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "OpenSubtitles downloads left today (admin)",
@@ -16755,6 +17421,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Whisper, auto-sync, score thresholds and the upgrade window (admin)",
@@ -16800,6 +17469,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Replace the subtitle settings (admin)",
@@ -16849,6 +17521,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Remove a sidecar subtitle (file managers)",
@@ -16889,6 +17564,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Agents with devices and tested capabilities, by hostname (admin)",
@@ -16946,6 +17624,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Set an agent's slots override, transfer mode and draining (admin)",
@@ -16993,6 +17674,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Ask a connected agent to re-run its capability tests (admin)",
@@ -17030,6 +17714,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Queued backlog jobs, eligible files and skips per reason (admin)",
@@ -17067,6 +17754,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Re-evaluate every eligible and skipped file against the current policy, in the background (admin)",
@@ -17107,6 +17797,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Titles and root folders kept out of transcoding (admin)",
@@ -17156,6 +17849,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "End an exclusion and evaluate its files again (admin)",
@@ -17210,6 +17906,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Keep a title or root folder out of transcoding; its queued jobs are cancelled (admin)",
@@ -17289,6 +17988,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Jobs agents hold, then queued jobs in offer order, then finished ones (admin)",
@@ -17329,6 +18031,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Delete a FAILED or NOT_WORTH_IT job (admin)",
@@ -17376,6 +18081,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Cancel an unfinished job; its agent drops it (admin)",
@@ -17423,6 +18131,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Queue a FAILED or NOT_WORTH_IT job again from its first attempt (admin)",
@@ -17460,6 +18171,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "The agent shared secret from MAGPIE_AGENT_SECRET, masked and for copying (admin)",
@@ -17497,6 +18211,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Transcode settings (admin)",
@@ -17542,6 +18259,9 @@
         "security": [
           {
             "cookie": []
+          },
+          {
+            "apiKey": []
           }
         ],
         "summary": "Update transcode settings; a policy change re-evaluates the backlog (admin)",

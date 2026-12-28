@@ -32,6 +32,14 @@ type JellyfinFilter interface {
 	ShowOnlyOwnTitles(ctx context.Context, jellyfinUser string, user domain.UserID, on bool) error
 }
 
+// JellyfinServer is implemented by internal/clients/jellyfin.
+type JellyfinServer interface {
+	// ServerID calls GET /System/Info. ErrUnavailable on network/5xx.
+	ServerID(ctx context.Context) (string, error)
+	// User calls GET /Users/{id}. ErrUnavailable for an unknown user and on network/5xx.
+	User(ctx context.Context, id string) (JellyfinUser, error)
+}
+
 type QuickConnect struct {
 	Code, Secret string
 	ExpiresAt    time.Time

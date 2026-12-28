@@ -7,6 +7,7 @@ import "github.com/skudra-go/ant"
 type Tables struct {
 	ant.Context
 
+	APIKeys                  ant.Table[APIKeyRow]
 	AcquisitionImportSources ant.Table[AcquisitionImportSourceRow]
 	AgentDevices             ant.Table[DeviceRow]
 	Agents                   ant.Table[AgentRow]
@@ -123,6 +124,7 @@ var (
 	SearchJobs               = ant.Fields[SearchJobRow]()
 	Searches                 = ant.Fields[SearchRow]()
 	Seasons                  = ant.Fields[SeasonRow]()
+	APIKeys                  = ant.Fields[APIKeyRow]()
 	Sessions                 = ant.Fields[Session]()
 	Settings                 = ant.Fields[SettingRow]()
 	StorageKeeps             = ant.Fields[KeepRow]()

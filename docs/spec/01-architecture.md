@@ -54,7 +54,7 @@ web/                           SvelteKit SPA
 
 - All routes are below `/api/<area>/…`. Each route has a stable operation ID, which becomes the name of the client function.
 - `mise run openapi` writes `server/openapi.json` and `web/src/lib/sdk/client.ts`. CI fails if they are not current. The document also has the schema `LiveEvents` with the data of each live event.
-- **Access:** each route says who can use it: everybody, a signed-in user, or an admin. The sign-in middleware finds the user from the session cookie. Sessions are in [identity › Behaviour](contexts/identity.md#behaviour).
+- **Access:** each route says who can use it: everybody, a signed-in user, or an admin. The sign-in middleware finds the user from the session cookie or the header `X-Api-Key`. Sessions are in [identity › Behaviour](contexts/identity.md#behaviour).
 - **Agents:** the socket `/api/transcode/agents/ws` and the byte routes below `/api/transcode/agents/jobs` check the agent secret, not a session.
 - **Setup gate:** until an admin exists, each `/api` route except `identity/setup/admin`, `openapi.json`, `v1/settings/public` and the agent routes answers `409` with the code `setup_required`.
 - **Seerr:** the routes below `/api/v1` answer apps with Seerr support. They have their own cookie and errors, and are not in the OpenAPI document ([13-seerr-api.md](13-seerr-api.md)).

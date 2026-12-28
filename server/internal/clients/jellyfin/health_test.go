@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"magpie/internal/clients"
 	"magpie/internal/database/databasetest"
 	"magpie/internal/providers"
 	"magpie/internal/settings"
@@ -104,5 +105,32 @@ func TestProbeReportsARejectedKey(t *testing.T) {
 func TestProbeWithoutCredentialsIsNotConfigured(t *testing.T) {
 	if _, err := newProbe(t, settings.JellyfinConnection{}).Probe(context.Background()); !errors.Is(err, providers.ErrNotConfigured) {
 		t.Errorf("err = %v, want ErrNotConfigured", err)
+	}
+}
+
+func TestAccessReadsTheServerAndItsUsers(t *testing.T) {
+	const (
+		userID = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+		// answer fits a user and a server.
+		answer = `{"Id":"` + userID + `","Name":"alice","Policy":{"IsDisabled":true}}`
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(authorizationHeader) != fmt.Sprintf(tokenAuthorization, testAPIKey) || (r.URL.Path != pathUser+userID && r.URL.Path != pathSystemInfo) {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(answer))
+	}))
+	t.Cleanup(server.Close)
+	access := NewAccess(newStore(t, settings.JellyfinConnection{URL: server.URL, APIKey: testAPIKey}))
+
+	if user, err := access.User(t.Context(), userID); err != nil || user != (clients.JellyfinUser{ID: userID, Name: "alice", IsDisabled: true}) {
+		t.Errorf("user = %+v, %v", user, err)
+	}
+	if id, err := access.ServerID(t.Context()); err != nil || id != userID {
+		t.Errorf("server = %q, %v", id, err)
+	}
+	if _, err := access.User(t.Context(), "nobody"); !errors.Is(err, clients.ErrIdentityJellyfinUnavailable) {
+		t.Errorf("unknown user = %v, want unavailable", err)
 	}
 }

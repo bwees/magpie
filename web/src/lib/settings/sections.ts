@@ -111,9 +111,10 @@ export const SETTINGS_SECTIONS: SectionSpec[] = [
 	{
 		section: SettingsSection.GENERAL,
 		label: 'General',
-		intro: 'The local admin, backups, schedules and imports.',
+		intro: 'The local admin, API keys, backups, schedules and imports.',
 		group: SectionGroup.SYSTEM,
-		keywords: 'admin password backups restore schedules rss backlog sweep import sonarr radarr'
+		keywords:
+			'admin password api key seerr everyfin backups restore schedules rss backlog sweep import sonarr radarr'
 	}
 ];
 

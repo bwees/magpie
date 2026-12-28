@@ -45,15 +45,17 @@ var (
 	quickConnectSecretPaths = map[string]bool{pathQuickConnectConnect: true, pathAuthenticateQuickConnect: true}
 )
 
+type userEntry struct {
+	ID     string `json:"Id"`
+	Name   string `json:"Name"`
+	Policy struct {
+		IsAdministrator bool `json:"IsAdministrator"`
+		IsDisabled      bool `json:"IsDisabled"`
+	} `json:"Policy"`
+}
+
 type authenticationResult struct {
-	User struct {
-		ID     string `json:"Id"`
-		Name   string `json:"Name"`
-		Policy struct {
-			IsAdministrator bool `json:"IsAdministrator"`
-			IsDisabled      bool `json:"IsDisabled"`
-		} `json:"Policy"`
-	} `json:"User"`
+	User userEntry `json:"User"`
 }
 
 type quickConnectResult struct {
@@ -84,7 +86,7 @@ func (a *Auth) AuthenticateByName(ctx context.Context, username, password string
 		}
 		return clients.JellyfinUser{}, err
 	}
-	return result.user(), nil
+	return result.User.user(), nil
 }
 
 func (a *Auth) QuickConnectEnabled(ctx context.Context) (bool, error) {
@@ -114,16 +116,11 @@ func (a *Auth) AuthenticateWithQuickConnect(ctx context.Context, secret string) 
 	if err := a.call(ctx, http.MethodPost, pathAuthenticateQuickConnect, nil, body, &result); err != nil {
 		return clients.JellyfinUser{}, err
 	}
-	return result.user(), nil
+	return result.User.user(), nil
 }
 
-func (r authenticationResult) user() clients.JellyfinUser {
-	return clients.JellyfinUser{
-		ID:              r.User.ID,
-		Name:            r.User.Name,
-		IsAdministrator: r.User.Policy.IsAdministrator,
-		IsDisabled:      r.User.Policy.IsDisabled,
-	}
+func (u userEntry) user() clients.JellyfinUser {
+	return clients.JellyfinUser{ID: u.ID, Name: u.Name, IsAdministrator: u.Policy.IsAdministrator, IsDisabled: u.Policy.IsDisabled}
 }
 
 // call sends one request and decodes the JSON answer into out. It maps 401 to ErrInvalidCredentials,

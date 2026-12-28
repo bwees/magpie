@@ -99,7 +99,17 @@ Only these are set on the containers. Everything else is in the UI.
 
 ## Requests from a Jellyfin app
 
-Magpie answers the Seerr API that [Everyfin](https://github.com/zackpollard/everyfin) uses. In the app, enter the Magpie URL as the Seerr address and sign in with your Jellyfin account. The local admin can't sign in there. Details: [Seerr API](docs/spec/13-seerr-api.md).
+Magpie answers the Seerr API that [Everyfin](https://github.com/zackpollard/everyfin) uses. In the app, enter the Magpie URL as the Seerr address and sign in with your Jellyfin account. The local admin can't sign in there.
+
+The Everyfin plugin for Jellyfin signs all users in by itself. In its settings, enter the Magpie URL and an API key from Settings → General. Details: [Seerr API](docs/spec/13-seerr-api.md).
+
+## API keys
+
+An admin creates keys in Settings → General. Send the key in the header `X-Api-Key`. It works on every route and has the rights of the admin who created it. The routes are in `/api/openapi.json`.
+
+```sh
+curl -H "X-Api-Key: <key>" http://magpie.lan:3000/api/requests
+```
 
 ## Adding an agent on another machine
 

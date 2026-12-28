@@ -47,6 +47,9 @@ func (c *IdentityController) RegisterRoutes(r *web.Router) {
 
 	r.Get("/identity/users", c.listUsers, web.Route{Access: admin, ID: "listUsers", Summary: "Every user ordered by username (admin)"})
 	r.Patch("/identity/users/{id}", c.updateUser, web.Route{Access: admin, ID: "updateUser", Summary: "Change a user's role, permissions or disabled flag (admin)"})
+	r.Get("/identity/api-keys", c.listAPIKeys, web.Route{Access: admin, ID: "listApiKeys", Summary: "Every API key ordered by name, without its text (admin)"})
+	r.Post("/identity/api-keys", c.createAPIKey, web.Route{Access: admin, ID: "createApiKey", Summary: "Create an API key that acts as the signed-in admin; only this answer has its text (admin)"})
+	r.Delete("/identity/api-keys/{id}", c.deleteAPIKey, web.Route{Access: admin, ID: "deleteApiKey", Summary: "Delete an API key, which stops working at once (admin)"})
 	r.Get("/identity/defaults", c.defaults, web.Route{Access: admin, ID: "getUserDefaults", Summary: "Permissions new Jellyfin users start with (admin)"})
 	r.Put("/identity/defaults", c.setDefaults, web.Route{Access: admin, ID: "setUserDefaults", Summary: "Set the permissions new Jellyfin users start with (admin)"})
 	r.Get("/identity/sign-in-settings", c.signInSettings, web.Route{Access: admin, ID: "getSignInSettings", Summary: "Whether Jellyfin users may sign in (admin)"})
@@ -174,6 +177,24 @@ func (c *IdentityController) listUsers(ctx context.Context, _ gusset.None) ([]dt
 func (c *IdentityController) updateUser(ctx context.Context, in dtos.UpdateUserRequest) (dtos.UserResponse, error) {
 	updated, err := c.service.UpdateUser(ctx, in.User, in.ID, in.UserChange)
 	return userResponse(updated), err
+}
+
+func (c *IdentityController) listAPIKeys(ctx context.Context, _ gusset.None) ([]dtos.APIKeyResponse, error) {
+	keys, err := c.service.APIKeys(ctx)
+	responses := make([]dtos.APIKeyResponse, 0, len(keys))
+	for _, key := range keys {
+		responses = append(responses, dtos.APIKeyResponse(key))
+	}
+	return responses, err
+}
+
+func (c *IdentityController) createAPIKey(ctx context.Context, in dtos.CreateAPIKeyRequest) (dtos.CreatedAPIKeyResponse, error) {
+	key, token, err := c.service.CreateAPIKey(ctx, in.User, in.Name)
+	return dtos.CreatedAPIKeyResponse{APIKeyResponse: dtos.APIKeyResponse(key), Key: token.Reveal()}, err
+}
+
+func (c *IdentityController) deleteAPIKey(ctx context.Context, in dtos.APIKeyByID) (gusset.None, error) {
+	return gusset.None{}, c.service.DeleteAPIKey(ctx, in.ID)
 }
 
 func (c *IdentityController) defaults(ctx context.Context, _ gusset.None) (domain.Permissions, error) {
