@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.16.0](https://github.com/bwees/magpie/compare/v0.15.0...v0.16.0) (2026-12-28)
+
+
+### Features
+
+* add api keys for every route and the everyfin plugin ([#44](https://github.com/bwees/magpie/issues/44)) ([d4bf5d7](https://github.com/bwees/magpie/commit/d4bf5d74e2645362fd3b87cc9dafb66ec3f962b1))
+* **server:** report download progress to seerr clients ([#42](https://github.com/bwees/magpie/issues/42)) ([4691431](https://github.com/bwees/magpie/commit/4691431ed6d69d593bb8ce1ffa770a0ad0f8df62))
+
 ## [0.15.0](https://github.com/bwees/magpie/compare/v0.14.0...v0.15.0) (2026-12-27)
 
 
