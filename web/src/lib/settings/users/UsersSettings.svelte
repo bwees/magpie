@@ -4,12 +4,12 @@
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import * as Alert from '$lib/components/ui/alert';
 	import { Button } from '$lib/components/ui/button';
-	import * as Card from '$lib/components/ui/card';
-	import { Label } from '$lib/components/ui/label';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { Switch } from '$lib/components/ui/switch';
 	import * as Table from '$lib/components/ui/table';
 	import { LoadStatus } from '$lib/load-status';
+	import SettingRow from '$lib/settings/ui/SettingRow.svelte';
+	import SettingsGroup from '$lib/settings/ui/SettingsGroup.svelte';
 	import UserCard from './UserCard.svelte';
 	import UserTableRow from './UserTableRow.svelte';
 	import { PERMISSION_TOGGLES, USER_TABLE_COLUMNS, UsersManager } from './users-manager.svelte';
@@ -26,7 +26,7 @@
 	});
 </script>
 
-<div class="grid gap-4">
+<div class="grid gap-8">
 	{#if manager.status === LoadStatus.ERROR}
 		<Alert.Root variant="destructive">
 			<CircleAlert />
@@ -39,15 +39,8 @@
 			</Alert.Description>
 		</Alert.Root>
 	{:else}
-		<Card.Root>
-			<Card.Header>
-				<Card.Title>Users</Card.Title>
-				<Card.Description>
-					Anyone with a Jellyfin account can sign in and starts as a requester. Admins see and do
-					everything.
-				</Card.Description>
-			</Card.Header>
-			<Card.Content>
+		<SettingsGroup>
+			<div class="px-4 py-4 sm:px-5">
 				{#if manager.status === LoadStatus.LOADING}
 					<div class="grid gap-3" role="status" aria-label="Loading users">
 						{#each SKELETON_ROWS as key (key)}
@@ -83,60 +76,53 @@
 						{/each}
 					</div>
 				{/if}
-			</Card.Content>
-		</Card.Root>
+			</div>
+		</SettingsGroup>
 
-		<Card.Root>
-			<Card.Header>
-				<Card.Title>Defaults for new users</Card.Title>
-				<Card.Description>
-					Jellyfin users get these permissions the first time they sign in.
-				</Card.Description>
-			</Card.Header>
-			<Card.Content class="grid gap-3">
-				{#if manager.defaults}
-					{#each PERMISSION_TOGGLES as toggle (toggle.key)}
-						<div class="flex items-center justify-between gap-3">
-							<Label for={`default-${toggle.key}`} class="font-normal">{toggle.label}</Label>
-							<Switch
-								id={`default-${toggle.key}`}
-								checked={manager.defaults[toggle.key]}
-								onCheckedChange={(value) => manager.setDefault(toggle.key, value)}
-							/>
-						</div>
-					{/each}
-					{#if manager.defaultsError}
-						<p class="text-xs text-destructive" role="alert">{manager.defaultsError}</p>
+		<SettingsGroup
+			id="user-defaults"
+			title="Defaults for new users"
+			description="Jellyfin users get these permissions the first time they sign in."
+		>
+			{#if manager.defaults}
+				{#each PERMISSION_TOGGLES as toggle (toggle.key)}
+					<SettingRow id="default-{toggle.key}" label={toggle.label} inline>
+						<Switch
+							id="default-{toggle.key}"
+							checked={manager.defaults[toggle.key]}
+							onCheckedChange={(value) => manager.setDefault(toggle.key, value)}
+						/>
+					</SettingRow>
+				{/each}
+				{#if manager.defaultsError}
+					<p class="px-4 py-3 text-sm text-destructive sm:px-5" role="alert">
+						{manager.defaultsError}
+					</p>
+				{/if}
+			{:else}
+				<Skeleton class="h-24 w-full" />
+			{/if}
+		</SettingsGroup>
+
+		<SettingsGroup title="Sign-in">
+			<SettingRow
+				id="allow-jellyfin"
+				label="Allow Jellyfin sign-in"
+				help="The local admin can always sign in."
+				inline
+			>
+				<Switch
+					id="allow-jellyfin"
+					bind:checked={() => manager.allowJellyfin, (value) => manager.requestAllowJellyfin(value)}
+					disabled={manager.status !== LoadStatus.READY}
+				/>
+				{#snippet below()}
+					{#if manager.signInError}
+						<p class="text-sm text-destructive" role="alert">{manager.signInError}</p>
 					{/if}
-				{:else}
-					<Skeleton class="h-24 w-full" />
-				{/if}
-			</Card.Content>
-		</Card.Root>
-
-		<Card.Root>
-			<Card.Header>
-				<Card.Title>Sign-in</Card.Title>
-			</Card.Header>
-			<Card.Content class="grid gap-2">
-				<div class="flex items-center justify-between gap-3">
-					<div class="grid gap-0.5">
-						<Label for="allow-jellyfin">Allow Jellyfin sign-in</Label>
-						<p class="text-xs text-muted-foreground">The local admin can always sign in.</p>
-					</div>
-					<Switch
-						id="allow-jellyfin"
-						bind:checked={
-							() => manager.allowJellyfin, (value) => manager.requestAllowJellyfin(value)
-						}
-						disabled={manager.status !== LoadStatus.READY}
-					/>
-				</div>
-				{#if manager.signInError}
-					<p class="text-xs text-destructive" role="alert">{manager.signInError}</p>
-				{/if}
-			</Card.Content>
-		</Card.Root>
+				{/snippet}
+			</SettingRow>
+		</SettingsGroup>
 	{/if}
 </div>
 

@@ -1058,8 +1058,8 @@ export const TRANSCODE_BACKLOG: BacklogResponse = {
 const PROFILE_1080 = 'P1';
 
 export const PROFILES: ProfileSummaryResponse[] = [
-	{ id: PROFILE_1080, name: '1080p', upgradeAllowed: true },
-	{ id: 'P2', name: '2160p', upgradeAllowed: true }
+	{ id: PROFILE_1080, name: '1080p', preset: '1080P', upgradeAllowed: true },
+	{ id: 'P2', name: '2160p', preset: '2160P', upgradeAllowed: true }
 ];
 
 function indexer(overrides: Partial<IndexerResponse>): IndexerResponse {

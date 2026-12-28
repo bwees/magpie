@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import Settings from '@lucide/svelte/icons/settings';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import EmptyState from '$lib/components/EmptyState.svelte';
@@ -9,6 +10,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { getLive } from '$lib/live/live-client.svelte';
+	import { SettingsSection, settingsPath } from '$lib/settings/sections';
 	import { cn } from '$lib/utils';
 	import DeleteStorageDialog from './DeleteStorageDialog.svelte';
 	import StorageSummary from './StorageSummary.svelte';
@@ -17,6 +19,7 @@
 	import { formatSize } from '$lib/format';
 
 	const SKELETON_ROWS = 4;
+	const SUGGESTIONS_PATH = `${settingsPath(SettingsSection.LIBRARY)}#storage-suggestions`;
 
 	const manager = new StorageManager();
 	const live = getLive();
@@ -42,6 +45,7 @@
 					Watch history not synced yet
 				{/if}
 			</span>
+			<Button size="sm" variant="outline" href={SUGGESTIONS_PATH}><Settings />Suggestions</Button>
 			<Button size="sm" variant="outline" disabled={manager.syncing} onclick={() => manager.sync()}>
 				<RefreshCw class={cn(manager.syncing && 'animate-spin')} />Sync now
 			</Button>

@@ -6,7 +6,8 @@ import { LIVE_OPEN_PACKETS, LIVE_PATH } from './fake-socket';
 
 enum Method {
 	GET = 'GET',
-	POST = 'POST'
+	POST = 'POST',
+	PUT = 'PUT'
 }
 
 interface Endpoint {
@@ -66,10 +67,36 @@ const W1_REQUESTER_ENDPOINTS: Endpoint[] = [
 	{ path: /^\/api\/access\/titles\/[^/]+$/, respond: () => data.W1_NO_FILE_ACCESS }
 ];
 
+/** A setting that loads, and a save that answers with the stored values. */
+function editable(path: RegExp, stored: object): Endpoint[] {
+	return [
+		{ path, respond: () => stored },
+		{
+			method: Method.PUT,
+			path,
+			respond: (_url, _match, body) => ({ ...stored, ...(body as object) })
+		}
+	];
+}
+
 /** Settings and setup screens. */
 const SETTINGS_ENDPOINTS: Endpoint[] = [
-	{ path: /^\/api\/acquisition\/download-options$/, respond: () => settings.DOWNLOAD_OPTIONS },
-	{ path: /^\/api\/acquisition\/search-options$/, respond: () => settings.SEARCH_OPTIONS },
+	...editable(/^\/api\/acquisition\/download-options$/, settings.DOWNLOAD_OPTIONS),
+	...editable(/^\/api\/acquisition\/search-options$/, settings.SEARCH_OPTIONS),
+	...editable(/^\/api\/acquisition\/settings$/, settings.QUALITY_SETTINGS),
+	...editable(/^\/api\/acquisition\/schedules$/, settings.SCHEDULES),
+	...editable(/^\/api\/subtitles\/settings$/, settings.SUBTITLE_SETTINGS),
+	...editable(/^\/api\/identity\/defaults$/, settings.USER_DEFAULTS),
+	...editable(/^\/api\/identity\/sign-in-settings$/, settings.SIGN_IN_SETTINGS),
+	...editable(/^\/api\/identity\/me\/preferences$/, data.ME),
+	{ path: /^\/api\/acquisition\/trash\/status$/, respond: () => settings.TRASH_STATUS },
+	{ path: /^\/api\/acquisition\/custom-formats$/, respond: () => settings.CUSTOM_FORMATS },
+	{ path: /^\/api\/subtitles\/quota$/, respond: () => settings.SUBTITLE_QUOTA },
+	{ path: /^\/api\/transcode\/secret$/, respond: () => settings.AGENT_SECRET },
+	{ path: /^\/api\/identity\/users$/, respond: () => settings.USERS },
+	{ path: /^\/api\/identity\/api-keys$/, respond: () => settings.API_KEYS },
+	{ path: /^\/api\/platform\/migration$/, respond: () => settings.MIGRATION },
+	{ path: /^\/api\/platform\/backups$/, respond: () => settings.BACKUPS },
 	{ path: /^\/api\/platform\/connections$/, respond: () => settings.CONNECTIONS },
 	{
 		method: Method.POST,
@@ -79,7 +106,7 @@ const SETTINGS_ENDPOINTS: Endpoint[] = [
 	{ path: /^\/api\/library\/hardlink-check$/, respond: () => settings.HARDLINK_CHECK },
 	{ path: /^\/api\/library\/scan$/, respond: () => settings.LIBRARY_SCAN },
 	{ path: /^\/api\/catalog\/scan-review$/, respond: () => [] },
-	{ path: /^\/api\/library\/storage\/thresholds$/, respond: () => settings.STORAGE_THRESHOLDS },
+	...editable(/^\/api\/library\/storage\/thresholds$/, settings.STORAGE_THRESHOLDS),
 	{ path: /^\/api\/identity\/setup\/progress$/, respond: () => settings.SETUP_PROGRESS }
 ];
 
@@ -195,7 +222,7 @@ const ENDPOINTS: Endpoint[] = [
 		respond: (url) => data.cutoffStatus(url.searchParams.get('title') ?? '')
 	},
 	{ path: /^\/api\/acquisition\/indexers$/, respond: () => data.INDEXERS },
-	{ path: /^\/api\/acquisition\/indexer-options$/, respond: () => data.INDEXER_OPTIONS },
+	...editable(/^\/api\/acquisition\/indexer-options$/, data.INDEXER_OPTIONS),
 	{
 		method: Method.POST,
 		path: /^\/api\/acquisition\/searches$/,
@@ -206,7 +233,7 @@ const ENDPOINTS: Endpoint[] = [
 		respond: (_url, match) => searchById(match[1])
 	},
 	{ path: /^\/api\/transcode\/agents$/, respond: () => data.AGENTS },
-	{ path: /^\/api\/transcode\/settings$/, respond: () => data.TRANSCODE_SETTINGS },
+	...editable(/^\/api\/transcode\/settings$/, data.TRANSCODE_SETTINGS),
 	{ path: /^\/api\/transcode\/backlog$/, respond: () => data.TRANSCODE_BACKLOG },
 	{ path: /^\/api\/transcode\/exclusions$/, respond: () => [] },
 	{ path: /^\/api\/library\/storage$/, respond: () => data.STORAGE },

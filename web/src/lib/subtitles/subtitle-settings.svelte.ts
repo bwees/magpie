@@ -28,7 +28,7 @@ const sdkApi: SubtitleSettingsApi = {
 	quota: () => getSubtitleQuota()
 };
 
-/** State behind Settings → Subtitles: the Subtitles-owned settings and the OpenSubtitles quota badge. */
+/** State behind Settings → Languages & subtitles: the Subtitles-owned settings and the OpenSubtitles quota badge. */
 export class SubtitleSettings implements UnsavedSection {
 	status = $state(LoadStatus.LOADING);
 	error = $state('');

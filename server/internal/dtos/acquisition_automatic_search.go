@@ -1,6 +1,6 @@
 package dtos
 
-// SchedulesResponse is Acquisition's part of Settings → General → Schedules.
+// SchedulesResponse is Acquisition's part of Settings → Automatic search.
 type SchedulesResponse struct {
 	RSSIntervalMinutes int `json:"rssIntervalMinutes"`
 	MissingSweepDays   int `json:"missingSweepDays"`
@@ -15,7 +15,7 @@ type SchedulesRequest struct {
 	CutoffSweepDays    int `json:"cutoffSweepDays"`
 }
 
-// SearchOptionsResponse is Settings → Downloads "Search when a title is added".
+// SearchOptionsResponse is Settings → Automatic search "Search when a title is added".
 type SearchOptionsResponse struct {
 	SearchOnAdd bool `json:"searchOnAdd"`
 }

@@ -112,7 +112,7 @@ export const CATALOG_LANGUAGES_API: GlobalLanguagesApi = {
 	save: (languages) => updateWantedLanguages({ languages })
 };
 
-/** The global wanted languages, edited in Settings → Subtitles and the setup wizard. */
+/** The global wanted languages, edited in Settings → Languages & subtitles and the setup wizard. */
 export class GlobalLanguages {
 	status = $state(LoadStatus.LOADING);
 	error = $state('');

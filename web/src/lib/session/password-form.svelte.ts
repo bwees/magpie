@@ -24,7 +24,7 @@ export const PASSWORD_HINTS: Record<PasswordProblem, string> = {
 	[PasswordProblem.MISMATCH]: 'The passwords do not match.'
 };
 
-/** Settings → General: change the local admin's password. */
+/** Settings → Account: change the local admin's password. */
 export class PasswordForm {
 	current = $state('');
 	next = $state('');

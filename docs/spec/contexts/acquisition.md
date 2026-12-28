@@ -273,9 +273,9 @@ Owned by Acquisition, under `/api/acquisition`, in the OpenAPI spec.
 | GET · DELETE | `/blocklist` · `/blocklist/{id}` | Every entry with its title name, newest first, expired temporary ones included; remove (204) |
 | GET · PUT | `/download-options` | Settings → Downloads: `blockedFilesEnabled`, `blockedPatterns` (glob or `regex:`; must compile), `metadataTimeoutMinutes` (1–60), `stalledLimitMinutes` (30–4320), and the global seeding settings `seedingMode` (`SEED_UNTIL_GOALS` \| `DONT_SEED`), `seedRatio` (0–100), `seedDays` (0–365). 422 on invalid values |
 | GET · PUT | `/settings` | Delay and settle window. Quality fields so far: `defaultProfileId` (must exist), `defaultDelayMinutes` (0–1440), `settleWindowSeconds` (5–120), `trashSyncEnabled` |
-| GET · PUT | `/search-options` | Settings → Downloads: `searchOnAdd` ("Search when a title is added", default on) |
+| GET · PUT | `/search-options` | Settings → Automatic search: `searchOnAdd` ("Search when a title is added", default on) |
 | GET | `/cutoff?title={id}` | Title page → Files: each scored file's `{file, quality, cfScore, cutoffMet, upgradesAllowed}`. `upgradesAllowed` is false once transcoded, or when the profile or the global setting permits no upgrades. 422 `title_required` without a title (admin) |
-| GET · PUT | `/schedules` | Settings → General → Schedules: `rssIntervalMinutes` (10–120), `missingSweepDays` (1–7), `cutoffSweepDays` (1–30); the response adds the fixed `pendingCheckMinutes`. 422 on values out of bounds |
+| GET · PUT | `/schedules` | Settings → Automatic search: `rssIntervalMinutes` (10–120), `missingSweepDays` (1–7), `cutoffSweepDays` (1–30); the response adds the fixed `pendingCheckMinutes`. 422 on values out of bounds |
 
 ## Behaviour
 

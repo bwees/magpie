@@ -21,7 +21,7 @@ const sdkApi: SearchOptionsApi = {
 	set: (options) => setSearchOptions(options)
 };
 
-/** State behind Settings → Downloads "Search when a title is added", which saves on change. */
+/** State behind Settings → Automatic search "Search when a title is added", which saves on change. */
 export class SearchOptionsManager {
 	status = $state(LoadStatus.LOADING);
 	error = $state('');

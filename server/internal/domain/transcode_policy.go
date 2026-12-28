@@ -12,7 +12,7 @@ import (
 )
 
 // TranscodePolicy is the transcode target and the rules that pick which files are transcoded. Admins edit it
-// under Settings → Transcode.
+// under Settings → Transcoding.
 type TranscodePolicy struct {
 	Enabled     bool                    `json:"enabled"`
 	TargetCodec TargetCodec             `json:"targetCodec"`

@@ -2,8 +2,4 @@
 	import DownloadsSettings from '$lib/settings/downloads/DownloadsSettings.svelte';
 </script>
 
-<svelte:head>
-	<title>Downloads · Settings · Magpie</title>
-</svelte:head>
-
 <DownloadsSettings />

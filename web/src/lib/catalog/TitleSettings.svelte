@@ -237,7 +237,7 @@
 								{languages.list.languages
 									.map((entry) => languages.list.nameOf(entry.language))
 									.join(', ')}
-								· set in Settings → Subtitles
+								· set in Settings → Languages & subtitles
 							</p>
 						{/if}
 					{/if}

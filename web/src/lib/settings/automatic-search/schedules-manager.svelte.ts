@@ -25,7 +25,7 @@ const sdkApi: SchedulesApi = {
 	set: (request) => setAcquisitionSchedules(request)
 };
 
-/** State behind Settings → General → Schedules: RSS, the pending queue and the backlog sweeps. */
+/** State behind Settings → Automatic search: RSS and the backlog sweeps. */
 export class SchedulesManager implements UnsavedSection {
 	status = $state(LoadStatus.LOADING);
 	error = $state('');
@@ -37,7 +37,6 @@ export class SchedulesManager implements UnsavedSection {
 	});
 	draftError = $state<string>();
 	saving = $state(false);
-	open = $state(false);
 
 	readonly #api: SchedulesApi;
 	readonly #notify: Notifier;

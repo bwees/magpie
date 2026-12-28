@@ -259,7 +259,7 @@ func (f *fixture) knownEncoder(c domain.Capability) {
 	})
 }
 
-// setPolicy changes the stored policy, as Settings → Transcode would.
+// setPolicy changes the stored policy, as Settings → Transcoding would.
 func (f *fixture) setPolicy(change func(*domain.TranscodePolicy)) {
 	f.t.Helper()
 	policy, err := repositories.PolicyKey.Get(context.Background(), f.store)

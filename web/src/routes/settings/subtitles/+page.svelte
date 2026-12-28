@@ -3,7 +3,7 @@
 	import SubtitleSettingsCard from '$lib/subtitles/SubtitleSettingsCard.svelte';
 </script>
 
-<div class="grid gap-4">
+<div class="grid gap-8">
 	<GlobalLanguagesCard />
 	<SubtitleSettingsCard />
 </div>

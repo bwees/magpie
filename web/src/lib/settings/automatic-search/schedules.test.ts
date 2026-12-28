@@ -20,9 +20,9 @@ const VALID: SchedulesDraft = {
 describe('schedulesError', () => {
 	it('checks the ranges from the settings catalogue', () => {
 		expect(schedulesError(VALID)).toBeUndefined();
-		expect(schedulesError({ ...VALID, rssIntervalMinutes: 5 })).toContain('RSS');
+		expect(schedulesError({ ...VALID, rssIntervalMinutes: 5 })).toContain('new releases');
 		expect(schedulesError({ ...VALID, missingSweepDays: 8 })).toContain('missing');
-		expect(schedulesError({ ...VALID, cutoffSweepDays: null })).toContain('cutoff');
+		expect(schedulesError({ ...VALID, cutoffSweepDays: null })).toContain('upgrades');
 		expect(schedulesError({ ...VALID, missingSweepDays: 1.5 })).toContain('missing');
 	});
 });
@@ -42,7 +42,7 @@ describe('SchedulesManager', () => {
 
 		manager.draft.rssIntervalMinutes = 200;
 		await manager.save();
-		expect(manager.draftError).toContain('RSS');
+		expect(manager.draftError).toContain('new releases');
 		expect(set).not.toHaveBeenCalled();
 
 		manager.draft.rssIntervalMinutes = 30;

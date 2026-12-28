@@ -17,7 +17,7 @@
 <SettingRow
 	id="search-on-add"
 	label="Search when a title is added"
-	help="Search at once for requested and added titles. Titles from a scan or an import wait for the next sweep."
+	help="Search at once for requested and added titles. Titles from a scan or an import wait for the next search for missing titles."
 	inline
 >
 	{#if manager.status === LoadStatus.LOADING}

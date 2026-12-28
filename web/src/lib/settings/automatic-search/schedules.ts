@@ -1,6 +1,6 @@
 import type { SchedulesRequest, SchedulesResponse } from '$lib/sdk';
 
-/** Ranges from 12-settings › Schedules; the server checks the same ones. */
+/** Ranges from 12-settings › Automatic search; the server checks the same ones. */
 export const LIMITS = {
 	RSS_MINUTES: { MIN: 10, MAX: 120 },
 	MISSING_SWEEP_DAYS: { MIN: 1, MAX: 7 },
@@ -30,13 +30,13 @@ function outside(value: NumberField, range: { MIN: number; MAX: number }): boole
 
 export function schedulesError(draft: SchedulesDraft): string | undefined {
 	if (outside(draft.rssIntervalMinutes, LIMITS.RSS_MINUTES)) {
-		return `RSS sync must be every ${LIMITS.RSS_MINUTES.MIN}–${LIMITS.RSS_MINUTES.MAX} minutes`;
+		return `The check for new releases must run every ${LIMITS.RSS_MINUTES.MIN}–${LIMITS.RSS_MINUTES.MAX} minutes`;
 	}
 	if (outside(draft.missingSweepDays, LIMITS.MISSING_SWEEP_DAYS)) {
-		return `The missing sweep must run every ${LIMITS.MISSING_SWEEP_DAYS.MIN}–${LIMITS.MISSING_SWEEP_DAYS.MAX} days`;
+		return `The search for missing titles must run every ${LIMITS.MISSING_SWEEP_DAYS.MIN}–${LIMITS.MISSING_SWEEP_DAYS.MAX} days`;
 	}
 	if (outside(draft.cutoffSweepDays, LIMITS.CUTOFF_SWEEP_DAYS)) {
-		return `The cutoff-unmet sweep must run every ${LIMITS.CUTOFF_SWEEP_DAYS.MIN}–${LIMITS.CUTOFF_SWEEP_DAYS.MAX} days`;
+		return `The search for upgrades must run every ${LIMITS.CUTOFF_SWEEP_DAYS.MIN}–${LIMITS.CUTOFF_SWEEP_DAYS.MAX} days`;
 	}
 	return undefined;
 }

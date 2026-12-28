@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { Button } from '$lib/components/ui/button';
-	import * as Card from '$lib/components/ui/card';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { LoadStatus } from '$lib/load-status';
 	import { trackUnsaved } from '$lib/settings/form/settings-form.svelte';
+	import SettingsGroup from '$lib/settings/ui/SettingsGroup.svelte';
 	import WantedLanguagesEditor from './WantedLanguagesEditor.svelte';
 	import { GlobalLanguages } from './wanted-languages.svelte';
 
@@ -16,15 +16,12 @@
 	});
 </script>
 
-<Card.Root>
-	<Card.Header>
-		<Card.Title>Wanted languages</Card.Title>
-		<Card.Description>
-			Subtitles are found for these languages, and transcodes keep their audio and subtitle tracks
-			plus the original language. Drag to reorder; the first is most wanted.
-		</Card.Description>
-	</Card.Header>
-	<Card.Content>
+<SettingsGroup
+	id="wanted-languages"
+	title="Wanted languages"
+	description="Subtitles are found for these languages, and transcodes keep their audio and subtitle tracks plus the original language. Drag to reorder; the first is most wanted."
+>
+	<div class="px-4 py-4 sm:px-5">
 		{#if languages.status === LoadStatus.LOADING}
 			<Skeleton class="h-24 w-full" />
 		{:else if languages.status === LoadStatus.ERROR}
@@ -35,5 +32,5 @@
 		{:else}
 			<WantedLanguagesEditor list={languages.list} disabled={languages.saving} />
 		{/if}
-	</Card.Content>
-</Card.Root>
+	</div>
+</SettingsGroup>

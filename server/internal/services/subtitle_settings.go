@@ -16,7 +16,7 @@ const (
 	DefaultUpgradeCheckInterval = 6 * time.Hour
 )
 
-// SubtitleSettings are Settings → Subtitles. The Whisper fields are stored for the Whisper fallback.
+// SubtitleSettings are Settings → Languages & subtitles. The Whisper fields are stored for the Whisper fallback.
 type SubtitleSettings struct {
 	WhisperEnabled       bool                `json:"whisperEnabled"`
 	WhisperModel         domain.WhisperModel `json:"whisperModel"`

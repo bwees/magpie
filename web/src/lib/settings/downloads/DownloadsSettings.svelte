@@ -8,15 +8,15 @@
 	import { Switch } from '$lib/components/ui/switch';
 	import { StatusTone, TONE_TEXT } from '$lib/components/status';
 	import { trackUnsaved } from '$lib/settings/form/settings-form.svelte';
+	import { SettingsSection, settingsPath } from '$lib/settings/sections';
 	import NumberField from '$lib/settings/ui/NumberField.svelte';
 	import SettingRow from '$lib/settings/ui/SettingRow.svelte';
 	import SettingsGroup from '$lib/settings/ui/SettingsGroup.svelte';
 	import { LIMITS, REGEX_PREFIX, STALLED_LIMIT_STEP_HOURS } from './download-options';
 	import { DownloadOptionsManager } from './download-options-manager.svelte';
-	import SearchOnAddRow from './SearchOnAddRow.svelte';
 	import SeedingModeSelect from './SeedingModeSelect.svelte';
 
-	const INDEXERS_PATH = '/settings/indexers';
+	const INDEXERS_PATH = settingsPath(SettingsSection.INDEXERS);
 
 	const manager = new DownloadOptionsManager();
 	trackUnsaved(manager);
@@ -34,7 +34,7 @@
 		onRetry={() => manager.load()}
 	>
 		{#if manager.saved}
-			<SettingsGroup title="Before a download">
+			<SettingsGroup title="Blocked files">
 				<SettingRow
 					id="blocked-files"
 					label="Reject blocked files"
@@ -105,7 +105,6 @@
 						</div>
 					{/snippet}
 				</SettingRow>
-				<SearchOnAddRow />
 			</SettingsGroup>
 
 			<SettingsGroup title="Seeding">

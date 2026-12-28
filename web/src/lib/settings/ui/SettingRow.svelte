@@ -21,7 +21,7 @@
 	} = $props();
 </script>
 
-<div class="grid gap-3 px-4 py-4 sm:px-5">
+<div class="grid scroll-mt-20 gap-3 px-4 py-4 sm:px-5" data-setting>
 	<div
 		class={[
 			'flex gap-x-6 gap-y-2.5',

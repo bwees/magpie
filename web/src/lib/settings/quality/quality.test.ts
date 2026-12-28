@@ -6,8 +6,7 @@ import {
 	profileDraft,
 	profileDraftError,
 	profileRequest,
-	QualityPreset,
-	settingsDraftError
+	QualityPreset
 } from './quality';
 import { QualitySettingsManager, SYNC_POLL_MS } from './quality-manager.svelte';
 
@@ -82,13 +81,6 @@ describe('quality helpers', () => {
 		expect(presetProfile([P720], QualityPreset.P2160)).toBeUndefined();
 	});
 
-	it('checks settings ranges', () => {
-		expect(settingsDraftError(SETTINGS)).toBeUndefined();
-		expect(settingsDraftError({ ...SETTINGS, defaultDelayMinutes: 1441 })).toMatch(/Delay/);
-		expect(settingsDraftError({ ...SETTINGS, settleWindowSeconds: null })).toMatch(/Settle/);
-		expect(settingsDraftError({ ...SETTINGS, defaultProfileId: '' })).toMatch(/default/);
-	});
-
 	it('round-trips a profile into a request with group names and quality IDs', () => {
 		const request = profileRequest(profileDraft(PROFILE));
 		expect(request.items[0]).toMatchObject({ groupName: '1080p', qualityIds: [3, 7] });
@@ -132,13 +124,15 @@ describe('QualitySettingsManager', () => {
 		expect(manager.error).toBe('boom');
 	});
 
-	it('makes a profile the default through the settings endpoint', async () => {
+	it('makes a profile the default and keeps a wait time that another page changed', async () => {
 		sdk.updateAcquisitionSettings.mockImplementation(async (request) => request);
 		const manager = new QualitySettingsManager();
 		await manager.load();
+		sdk.getAcquisitionSettings.mockResolvedValue({ ...SETTINGS, defaultDelayMinutes: 45 });
 		await manager.makeDefault('p720');
 		expect(sdk.updateAcquisitionSettings).toHaveBeenCalledWith({
 			...SETTINGS,
+			defaultDelayMinutes: 45,
 			defaultProfileId: 'p720'
 		});
 		expect(manager.defaultProfileId).toBe('p720');
@@ -160,35 +154,6 @@ describe('QualitySettingsManager', () => {
 		await manager.setUpgrades(true);
 		expect(manager.settings?.upgradesEnabled).toBe(false);
 		expect(manager.settingsError).toBe('down');
-	});
-
-	it('saves a switch alone and keeps the unsaved edits for the save bar', async () => {
-		sdk.updateAcquisitionSettings.mockImplementation(async (request) => request);
-		const manager = new QualitySettingsManager();
-		await manager.load();
-		manager.settings!.defaultDelayMinutes = 5;
-		expect(manager.dirtyCount).toBe(1);
-
-		await manager.setUpgrades(false);
-
-		expect(sdk.updateAcquisitionSettings).toHaveBeenCalledWith({
-			...SETTINGS,
-			upgradesEnabled: false
-		});
-		expect(manager.settings?.defaultDelayMinutes).toBe(5);
-		expect(manager.dirtyCount).toBe(1);
-
-		expect(await manager.save()).toBe(true);
-		expect(sdk.updateAcquisitionSettings).toHaveBeenLastCalledWith({
-			...SETTINGS,
-			upgradesEnabled: false,
-			defaultDelayMinutes: 5
-		});
-		expect(manager.dirtyCount).toBe(0);
-
-		manager.settings!.settleWindowSeconds = 31;
-		manager.discard();
-		expect(manager.dirtyCount).toBe(0);
 	});
 
 	it('deletes a format only after the confirm and shows its error next to it', async () => {

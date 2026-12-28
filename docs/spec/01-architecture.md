@@ -206,7 +206,7 @@ The clients in `internal/clients/<system>` are the only code that speaks these p
   9. OpenSubtitles login.
   10. Transcode target.
   11. Optional Sonarr/Radarr import.
-- **Backups:** daily `VACUUM INTO data/backups/magpie-<date>.db`, keeping 7, plus one before every migration. "Back up now" (`POST /api/platform/backups`, admin) writes a `MANUAL` snapshot (`magpie-manual-<timestamp>.db`, newest 7 kept). Restore from Settings → General; the server restarts.
+- **Backups:** daily `VACUUM INTO data/backups/magpie-<date>.db`, keeping 7, plus one before every migration. "Back up now" (`POST /api/platform/backups`, admin) writes a `MANUAL` snapshot (`magpie-manual-<timestamp>.db`, newest 7 kept). Restore from Settings → Backups; the server restarts.
 - **Upgrades:** migrations run at startup after a `PRE_MIGRATION` backup. If a migration fails, the server does not start and the backup stays.
 
 ## Visual style

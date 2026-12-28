@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import * as Card from '$lib/components/ui/card';
 	import { NAMING_EXAMPLES } from '$lib/library/library';
 	import { getLive } from '$lib/live/live-client.svelte';
-	import LibraryScanCard from './LibraryScanCard.svelte';
+	import ImportRow from '$lib/migration/ImportRow.svelte';
+	import SettingsGroup from '$lib/settings/ui/SettingsGroup.svelte';
+	import LibraryScanRows from './LibraryScanRows.svelte';
 	import { LibraryScanManager } from './library-scan.svelte';
 	import { RootFoldersManager } from './root-folders-manager.svelte';
 	import RootFoldersPanel from './RootFoldersPanel.svelte';
@@ -24,10 +25,10 @@
 	});
 </script>
 
-<div class="grid gap-6">
-	<section class="grid gap-3" aria-labelledby="root-folders-title">
+<div class="grid gap-8">
+	<section id="root-folders" class="grid scroll-mt-20 gap-3" aria-labelledby="root-folders-title">
 		<div class="grid gap-0.5">
-			<h3 id="root-folders-title" class="type-section">Root folders</h3>
+			<h2 id="root-folders-title" class="type-section">Root folders</h2>
 			<p class="type-meta">
 				Imports go to the first folder of their kind. Each folder must exist, be writable, and be
 				visible to Jellyfin.
@@ -36,23 +37,24 @@
 		<RootFoldersPanel {folders} />
 	</section>
 
-	<LibraryScanCard {scan} inReview={review.count} />
+	<SettingsGroup title="Existing titles">
+		<LibraryScanRows {scan} inReview={review.count} />
+		<ImportRow />
+	</SettingsGroup>
 
 	<ScanReviewCard {review} />
 
 	<StorageThresholdsCard />
 
-	<Card.Root>
-		<Card.Header>
-			<Card.Title>Naming</Card.Title>
-			<Card.Description>Files follow Jellyfin's naming. It can't be changed.</Card.Description>
-		</Card.Header>
-		<Card.Content>
-			<ul class="grid gap-1">
-				{#each NAMING_EXAMPLES as example (example)}
-					<li><code class="font-mono text-xs break-all">{example}</code></li>
-				{/each}
-			</ul>
-		</Card.Content>
-	</Card.Root>
+	<SettingsGroup
+		id="naming"
+		title="Naming"
+		description="Files follow Jellyfin's naming. It can't be changed."
+	>
+		<ul class="grid gap-1 px-4 py-4 sm:px-5">
+			{#each NAMING_EXAMPLES as example (example)}
+				<li><code class="font-mono text-xs break-all">{example}</code></li>
+			{/each}
+		</ul>
+	</SettingsGroup>
 </div>

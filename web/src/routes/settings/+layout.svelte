@@ -1,38 +1,33 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import SaveBar from '$lib/settings/form/SaveBar.svelte';
 	import { SettingsFormManager, setSettingsForm } from '$lib/settings/form/settings-form.svelte';
-	import PageHeader from '$lib/components/PageHeader.svelte';
-	import { Input } from '$lib/components/ui/input';
-	import * as Select from '$lib/components/ui/select';
 	import { getSession } from '$lib/session/session.svelte';
-	import {
-		filterSections,
-		sectionFor,
-		sectionGroups,
-		sectionsFor,
-		settingsPath,
-		showsSectionNav
-	} from '$lib/settings/sections';
-	import { cn } from '$lib/utils';
+	import { revealSetting } from '$lib/settings/reveal-setting';
+	import { sectionFor, sectionsFor, SETTINGS_BASE, settingsPath } from '$lib/settings/sections';
+	import SettingsNav from '$lib/settings/SettingsNav.svelte';
 
 	let { children }: { children: Snippet } = $props();
 
 	const SETTINGS_TITLE = 'Settings';
 
 	const session = getSession();
-	let query = $state('');
-	const available = $derived(sectionsFor(session.isAdmin));
-	const sections = $derived(filterSections(query, available));
-	const groups = $derived(sectionGroups(sections));
-	const showsNav = $derived(showsSectionNav(available));
+	const sections = $derived(
+		sectionsFor({ admin: session.isAdmin, localAdmin: session.user?.localAdmin ?? false })
+	);
 	const current = $derived(sectionFor(page.url.pathname));
+	const onSectionPage = $derived(
+		current !== undefined && page.url.pathname === settingsPath(current.section)
+	);
 
 	const form = setSettingsForm(new SettingsFormManager());
 	const unsavedCount = $derived(form.dirtyCount);
+
+	$effect(() => revealSetting(page.url.hash.slice(1)));
 
 	beforeNavigate((navigation) => {
 		if (form.intercept(navigation.to?.url, navigation.type === 'leave')) navigation.cancel();
@@ -45,79 +40,33 @@
 </script>
 
 <svelte:head>
-	<title>{current?.label ?? SETTINGS_TITLE} · Settings · Magpie</title>
+	<title>{current ? `${current.label} · ` : ''}{SETTINGS_TITLE} · Magpie</title>
 </svelte:head>
 
 <div class="flex flex-col gap-4 lg:flex-row lg:gap-10">
-	{#if showsNav}
-		<nav aria-label="Settings sections" class="lg:w-52 lg:shrink-0">
-			<div class="lg:hidden">
-				<Select.Root
-					type="single"
-					value={current?.section}
-					onValueChange={(section) => {
-						const spec = available.find((s) => s.section === section);
-						if (spec) goto(settingsPath(spec.section));
-					}}
-				>
-					<Select.Trigger class="w-full" aria-label="Settings section">
-						{current?.label ?? 'Choose a section'}
-					</Select.Trigger>
-					<Select.Content>
-						{#each sectionGroups(available) as entry (entry.group)}
-							<Select.Group>
-								<Select.GroupHeading>{entry.group}</Select.GroupHeading>
-								{#each entry.sections as spec (spec.section)}
-									<Select.Item value={spec.section} label={spec.label} />
-								{/each}
-							</Select.Group>
-						{/each}
-					</Select.Content>
-				</Select.Root>
-			</div>
-			<div class="hidden lg:grid lg:gap-5">
-				<Input
-					type="search"
-					bind:value={query}
-					placeholder="Search settings…"
-					aria-label="Search settings"
-					class="h-8"
-				/>
-				{#each groups as entry (entry.group)}
-					<div class="grid gap-0.5">
-						<p class="px-3 pb-1 text-xs font-medium text-muted-foreground">{entry.group}</p>
-						{#each entry.sections as spec (spec.section)}
-							<a
-								href={settingsPath(spec.section)}
-								aria-current={current?.section === spec.section ? 'page' : undefined}
-								class={cn(
-									'block rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground',
-									current?.section === spec.section && 'bg-muted font-medium text-foreground'
-								)}
-							>
-								{spec.label}
-							</a>
-						{/each}
-					</div>
-				{:else}
-					<p class="px-3 py-1.5 text-sm text-muted-foreground">No matching settings.</p>
-				{/each}
-			</div>
-		</nav>
+	{#if !current}
+		<h1 class="type-page-title lg:hidden">{SETTINGS_TITLE}</h1>
 	{/if}
+	<SettingsNav {sections} {current} />
 
-	<div class="max-w-3xl min-w-0 flex-1">
-		{#if current}
-			<header class="mb-6 grid gap-1">
-				<h1 class="type-page-title">{current.label}</h1>
-				<p class="type-meta">{current.intro}</p>
-			</header>
-		{:else}
-			<PageHeader title={SETTINGS_TITLE} />
-		{/if}
+	{#if current}
+		<div class="max-w-3xl min-w-0 flex-1">
+			{#if onSectionPage}
+				<a
+					href={SETTINGS_BASE}
+					class="mb-2 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground lg:hidden"
+				>
+					<ChevronLeft class="size-4" aria-hidden="true" />
+					{SETTINGS_TITLE}
+				</a>
+				<h1 class="type-page-title mb-6">{current.label}</h1>
+			{/if}
+			{@render children()}
+			<SaveBar {form} />
+		</div>
+	{:else}
 		{@render children()}
-		<SaveBar {form} />
-	</div>
+	{/if}
 </div>
 
 <ConfirmDialog
