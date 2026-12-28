@@ -134,6 +134,8 @@ type DownloadProgressed struct {
 	UploadBps int64                `json:"uploadBps"`
 	ETA       domain.Duration      `json:"eta"`
 	Ratio     float64              `json:"ratio"`
+	SizeBytes int64                `json:"sizeBytes"`
+	Torrent   domain.TorrentStatus `json:"torrent"`
 }
 
 func (DownloadProgressed) Type() string { return TypeDownloadProgressed }

@@ -146,7 +146,7 @@ func (s *DownloadService) sync(ctx context.Context) (clients.SyncState, error) {
 func (s *DownloadService) observe(ctx context.Context, d domain.TrackedDownload, t clients.Torrent, now time.Time) {
 	progress := events.DownloadProgressed{
 		Download: d.ID, State: displayState(d, t), Progress: t.Progress, SpeedBps: t.DownloadBps, UploadBps: t.UploadBps,
-		ETA: domain.Duration(t.ETA), Ratio: t.Ratio,
+		ETA: domain.Duration(t.ETA), Ratio: t.Ratio, SizeBytes: t.SizeBytes, Torrent: t.Status,
 	}
 	s.mu.Lock()
 	if mark, seen := s.marks[d.ID]; slices.Contains(domain.FetchingStates, d.State) && restartsClock(mark, seen, t) {

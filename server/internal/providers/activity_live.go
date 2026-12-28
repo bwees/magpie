@@ -12,13 +12,6 @@ import (
 	"github.com/bwees/gusset"
 )
 
-type downloadSample struct {
-	state    domain.DownloadState
-	progress float64
-	speedBps int64
-	eta      time.Duration
-}
-
 type jobSample struct {
 	phase    domain.JobState
 	progress float64
@@ -29,19 +22,19 @@ type jobSample struct {
 // can show the percent, phase, speed and time left. After a restart, the values are unknown until the next sample.
 type LiveProgress struct {
 	mu        sync.RWMutex
-	downloads map[domain.DownloadID]downloadSample
+	downloads map[domain.DownloadID]events.DownloadProgressed
 	Jobs      map[domain.JobID]jobSample
 }
 
 func NewLiveProgress() *LiveProgress {
-	return &LiveProgress{downloads: map[domain.DownloadID]downloadSample{}, Jobs: map[domain.JobID]jobSample{}}
+	return &LiveProgress{downloads: map[domain.DownloadID]events.DownloadProgressed{}, Jobs: map[domain.JobID]jobSample{}}
 }
 
 func (l *LiveProgress) RegisterHandlers(h *gusset.Handlers) {
 	h.Event(func(_ context.Context, e events.DownloadProgressed) error {
 		l.mu.Lock()
 		defer l.mu.Unlock()
-		l.downloads[e.Download] = downloadSample{state: e.State, progress: e.Progress, speedBps: e.SpeedBps, eta: e.ETA.Std()}
+		l.downloads[e.Download] = e
 		return nil
 	})
 	h.Event(func(ctx context.Context, e events.DownloadCompleted) error {
@@ -78,6 +71,14 @@ func forget[K comparable, V any](ctx context.Context, l *LiveProgress, samples m
 	return nil
 }
 
+// Download returns the newest progress of a running download. ok is false until a poll has seen it.
+func (l *LiveProgress) Download(id domain.DownloadID) (progress events.DownloadProgressed, ok bool) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	progress, ok = l.downloads[id]
+	return progress, ok
+}
+
 // Overlay adds the live values to a row's running download and transcode steps.
 func (l *LiveProgress) Overlay(row *domain.PipelineRow) {
 	l.mu.RLock()
@@ -85,8 +86,8 @@ func (l *LiveProgress) Overlay(row *domain.PipelineRow) {
 	if row.Download != nil && row.Steps.Download.State == domain.StepRunning {
 		if s, ok := l.downloads[*row.Download]; ok {
 			step := &row.Steps.Download
-			step.Phase, step.Percent = string(s.state), percentOf(s.progress)
-			step.SpeedBps, step.Remaining = &s.speedBps, &s.eta
+			step.Phase, step.Percent = string(s.State), percentOf(s.Progress)
+			step.SpeedBps, step.Remaining = &s.SpeedBps, new(s.ETA.Std())
 		}
 	}
 	if job := row.Steps.Transcode.Job; job != nil && row.Steps.Transcode.State == domain.StepRunning {

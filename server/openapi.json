@@ -1352,12 +1352,19 @@
             "format": "double",
             "type": "number"
           },
+          "sizeBytes": {
+            "format": "int64",
+            "type": "integer"
+          },
           "speedBps": {
             "format": "int64",
             "type": "integer"
           },
           "state": {
             "$ref": "#/components/schemas/DownloadState"
+          },
+          "torrent": {
+            "type": "string"
           },
           "uploadBps": {
             "format": "int64",
@@ -1371,7 +1378,9 @@
           "speedBps",
           "uploadBps",
           "eta",
-          "ratio"
+          "ratio",
+          "sizeBytes",
+          "torrent"
         ],
         "type": "object"
       },

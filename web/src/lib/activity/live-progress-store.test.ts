@@ -45,7 +45,9 @@ function downloadProgress(download: string, speedBps: number): DownloadProgresse
 		speedBps,
 		eta: SECONDS_LEFT * NANOS_PER_SECOND,
 		ratio: 0,
-		uploadBps: 0
+		uploadBps: 0,
+		sizeBytes: 0,
+		torrent: 'DOWNLOADING'
 	};
 }
 

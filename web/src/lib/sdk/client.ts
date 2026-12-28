@@ -1620,8 +1620,10 @@ export type DownloadProgressed = {
     eta: number;
     progress: number;
     ratio: number;
+    sizeBytes: number;
     speedBps: number;
     state: DownloadState;
+    torrent: string;
     uploadBps: number;
 };
 export type DownloadRemoved = {
