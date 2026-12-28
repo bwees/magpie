@@ -7,10 +7,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"magpie/internal/clients"
 	"magpie/internal/clients/fakes"
 	"magpie/internal/domain"
 	"magpie/internal/dtos"
+	"magpie/internal/events"
 	"magpie/internal/seeds"
 
 	"github.com/bwees/gusset/gussettest"
@@ -322,5 +325,79 @@ func TestSeerrTitleIsFreeAgainAfterItsRemoval(t *testing.T) {
 		if isAvailable := request.Media.Status == dtos.SeerrMediaAvailable; isAvailable == (request.ID == old.ID) {
 			t.Errorf("request = %+v with media %+v, want only the new one available", request, request.Media)
 		}
+	}
+}
+
+func TestSeerrTitlesTellHowTheirDownloadGoes(t *testing.T) {
+	const torrentSize = releaseSize + 1<<20
+	f := newSeerrFlow(t)
+	release := f.release("Dune.Part.Two.2024.1080p.WEB-DL.DDP5.1.H.264-GRP", releaseSeeders)
+	f.answer(release)
+	alice, admin := f.connect(requesterName, requesterPassword), f.connectAdmin()
+	asked := f.askForDune(alice)
+	f.send[dtos.SeerrRequest](admin, http.StatusOK, http.MethodPost, fmt.Sprintf("%s/request/%d/approve", seerrPath, asked.ID), nil)
+	grab := f.startDownload(release, videoOf(release))
+	f.qbit.Update(hashOf(release), func(torrent *clients.Torrent) {
+		torrent.Progress, torrent.ETA, torrent.SizeBytes = 0.75, 26*time.Hour+12*time.Minute, torrentSize
+	})
+	f.poll()
+
+	path := fmt.Sprintf("%s/movie/%d", seerrPath, duneTmdb)
+	want := dtos.SeerrDownload{
+		DownloadID: grab.Download, MediaType: dtos.SeerrMovie, Status: dtos.SeerrDownloadLoading,
+		Size: torrentSize, SizeLeft: torrentSize / 4, TimeLeft: "1.02:12:00",
+	}
+	for name, media := range map[string]*dtos.SeerrMediaInfo{
+		"page":     alice.Get[seerrCard](path, nil).MediaInfo,
+		"trending": alice.Get[seerrCards](seerrPath+"/discover/trending", nil).Results[0].MediaInfo,
+		"request":  alice.Get[dtos.SeerrRequestPage](seerrPath+"/request", nil).Results[0].Media,
+	} {
+		if !slices.Equal(media.DownloadStatus, []dtos.SeerrDownload{want}) {
+			t.Errorf("downloads in the %s = %+v, want %+v", name, media.DownloadStatus, want)
+		}
+	}
+	if page := alice.Do(http.MethodGet, path, nil).Body.String(); strings.Contains(page, release.Title) {
+		t.Errorf("%s names the release to a requester", page)
+	}
+
+	f.qbit.Update(hashOf(release), func(torrent *clients.Torrent) { torrent.Status = domain.TorrentQueuedDL })
+	f.poll()
+	if got := alice.Get[seerrCard](path, nil).MediaInfo.DownloadStatus[0].Status; got != dtos.SeerrDownloadQueued {
+		t.Errorf("status of a queued torrent = %s", got)
+	}
+
+	f.finishTorrent(release, h264Movie(), videoOf(release))
+	f.poll()
+	f.awaitEvent(func(e events.FileImported) bool { return e.Title == grab.Title })
+	f.Settle()
+	if dune := alice.Get[seerrCard](path, nil).MediaInfo; dune.Status != dtos.SeerrMediaAvailable || len(dune.DownloadStatus) != 0 {
+		t.Errorf("dune after the import = %+v, want it available without a download", dune)
+	}
+}
+
+func TestSeerrSeasonDownloadIsListedForEachEpisode(t *testing.T) {
+	f := newSeerrFlow(t)
+	series, download := domain.NewID[domain.TitleID](), domain.NewID[domain.DownloadID]()
+	catalog := seeds.NewCatalog(t, f.DB())
+	catalog.PutTitle(domain.Title{ID: series, Kind: domain.MediaKindSeries, External: domain.ExternalIDs{Tmdb: severanceTmdb}, Profile: "1080p", Monitored: true})
+	episodes := []domain.EpisodeID{}
+	for number, name := range []string{"Good News About Hell", "Half Loop", "In Perpetuity"} {
+		id := domain.NewID[domain.EpisodeID]()
+		catalog.PutEpisode(domain.Episode{ID: id, Title: series, Season: 1, Number: number + 1, Name: name, Monitored: true})
+		episodes = append(episodes, id)
+	}
+	seeds.NewAcquisition(t, f.DB()).PutDownload(domain.Download{ID: download, Title: series, Episodes: episodes[:2], State: domain.DownloadStateCompleted, Progress: 1, GrabbedAt: f.Now()})
+
+	page := f.connect(requesterName, requesterPassword).Get[seerrCard](fmt.Sprintf("%s/tv/%d", seerrPath, severanceTmdb), nil)
+	listed := []dtos.SeerrEpisode{}
+	for _, entry := range page.MediaInfo.DownloadStatus {
+		if entry.DownloadID != download || entry.Status != dtos.SeerrDownloadCompleted {
+			t.Errorf("entry = %+v, want the completed download", entry)
+		}
+		listed = append(listed, *entry.Episode)
+	}
+	want := []dtos.SeerrEpisode{{SeasonNumber: 1, EpisodeNumber: 1, Title: "Good News About Hell"}, {SeasonNumber: 1, EpisodeNumber: 2, Title: "Half Loop"}}
+	if !slices.Equal(listed, want) {
+		t.Errorf("episodes = %+v, want %+v", listed, want)
 	}
 }

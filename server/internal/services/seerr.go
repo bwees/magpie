@@ -11,6 +11,8 @@ import (
 	"magpie/internal/clients"
 	"magpie/internal/domain"
 	"magpie/internal/dtos"
+	"magpie/internal/providers"
+	"magpie/internal/utils"
 
 	"github.com/bwees/gusset/apperr"
 )
@@ -19,10 +21,11 @@ import (
 type SeerrService struct {
 	*Base
 	tmdb clients.TMDB
+	live *providers.LiveProgress
 }
 
-func NewSeerrService(base *Base, tmdb clients.TMDB) *SeerrService {
-	return &SeerrService{Base: base, tmdb: tmdb}
+func NewSeerrService(base *Base, tmdb clients.TMDB, live *providers.LiveProgress) *SeerrService {
+	return &SeerrService{Base: base, tmdb: tmdb, live: live}
 }
 
 var seerrRequestStatuses = map[domain.RequestStatus]dtos.SeerrRequestStatus{
@@ -197,9 +200,10 @@ func (s *SeerrService) Request(ctx context.Context, viewer SeerrViewer, request 
 // holdings is what a viewer sees in the library of one title. seasons is nil for a series that Magpie does not track.
 type holdings struct {
 	// title is empty while Catalog does not have the title.
-	title   domain.TitleID
-	status  dtos.SeerrMediaStatus
-	seasons map[int]dtos.SeerrMediaStatus
+	title     domain.TitleID
+	status    dtos.SeerrMediaStatus
+	seasons   map[int]dtos.SeerrMediaStatus
+	downloads []dtos.SeerrDownload
 }
 
 func (s *SeerrService) holdings(ctx context.Context, viewer SeerrViewer, ref SeerrTitle) (holdings, error) {
@@ -213,20 +217,26 @@ func (s *SeerrService) holdings(ctx context.Context, viewer SeerrViewer, ref See
 	if !viewer.sees(title.ID) {
 		return holdings{title: title.ID, status: dtos.SeerrMediaUnknown}, nil
 	}
+	incoming, err := s.acquisition.IncomingDownloads(ctx, title.ID)
+	if err != nil {
+		return holdings{}, err
+	}
 	if ref.Kind == domain.MediaKindMovie {
 		files, err := s.library.FilesForTitle(ctx, title.ID)
 		movie := tally{total: 1, monitored: title.Monitored}
 		if slices.ContainsFunc(files, func(file domain.MediaFile) bool { return file.Available }) {
 			movie.available = 1
 		}
-		return holdings{title: title.ID, status: movie.status()}, err
+		return holdings{title: title.ID, status: movie.status(), downloads: s.movieDownloads(incoming)}, err
 	}
 	episodes, err := s.catalog.Episodes(ctx, title.ID)
 	if err != nil {
 		return holdings{}, err
 	}
 	available, err := s.library.AvailableEpisodes(ctx, title.ID)
-	return seriesHoldings(title, episodes, available), err
+	held := seriesHoldings(title, episodes, available)
+	held.downloads = s.episodeDownloads(incoming, episodes)
+	return held, err
 }
 
 func seriesHoldings(title domain.Title, episodes []domain.Episode, available []domain.EpisodeID) holdings {
@@ -276,7 +286,7 @@ func (t tally) status() dtos.SeerrMediaStatus {
 func seerrMediaInfo(ref SeerrTitle, held holdings, requests []RequestView, listed []int) dtos.SeerrMediaInfo {
 	info := dtos.SeerrMediaInfo{
 		ID: ref.Tmdb, TmdbID: ref.Tmdb, MediaType: seerrMediaType(ref.Kind),
-		Status: held.status, Status4K: dtos.SeerrMediaUnknown, Seasons: []dtos.SeerrSeason{},
+		Status: held.status, Status4K: dtos.SeerrMediaUnknown, DownloadStatus: utils.NonNil(held.downloads), Seasons: []dtos.SeerrSeason{},
 	}
 	for _, number := range slices.Sorted(maps.Keys(held.seasons)) {
 		info.Seasons = append(info.Seasons, dtos.SeerrSeason{SeasonNumber: number, Status: held.seasons[number], Status4K: dtos.SeerrMediaUnknown})

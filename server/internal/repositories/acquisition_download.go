@@ -44,8 +44,8 @@ func toDownloadRow(d domain.TrackedDownload) (models.DownloadRow, error) {
 	}, nil
 }
 
-func (r *AcquisitionRepository) downloads(ctx context.Context, which ant.Cond) ([]domain.TrackedDownload, error) {
-	rows, err := database.Tables(ctx, r.db).Downloads.Where(which).OrderByDesc(&models.Downloads.GrabbedAt).ThenByDesc(&models.Downloads.ID).All(ctx)
+func (r *AcquisitionRepository) downloads(ctx context.Context, which ...ant.Cond) ([]domain.TrackedDownload, error) {
+	rows, err := database.Tables(ctx, r.db).Downloads.Where(which...).OrderByDesc(&models.Downloads.GrabbedAt).ThenByDesc(&models.Downloads.ID).All(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -80,6 +80,11 @@ func (r *AcquisitionRepository) ActiveDownloadsRow(ctx context.Context) ([]domai
 // TitleDownloads lists every download of a title, removed ones included, newest first.
 func (r *AcquisitionRepository) TitleDownloads(ctx context.Context, title domain.TitleID) ([]domain.TrackedDownload, error) {
 	return r.downloads(ctx, ant.Eq(&models.Downloads.TitleID, title))
+}
+
+// IncomingDownloads lists the downloads of a title that are not in the library yet, newest first.
+func (r *AcquisitionRepository) IncomingDownloads(ctx context.Context, title domain.TitleID) ([]domain.TrackedDownload, error) {
+	return r.downloads(ctx, ant.Eq(&models.Downloads.TitleID, title), ant.IsNull(&models.Downloads.RemovedAt), ant.Ne(&models.Downloads.State, domain.DownloadStateImported))
 }
 
 func (r *AcquisitionRepository) HasActiveDownloads(ctx context.Context) (bool, error) {

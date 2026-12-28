@@ -51,7 +51,9 @@ describe('DownloadsManager', () => {
 			speedBps: 2048,
 			uploadBps: 512,
 			eta: 90 * NANOS_PER_SECOND,
-			ratio: 0.2
+			ratio: 0.2,
+			sizeBytes: 0,
+			torrent: 'STALLED_DL'
 		};
 		live.emit(DownloadEvent.PROGRESSED, progress);
 

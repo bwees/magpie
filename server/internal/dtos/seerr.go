@@ -116,14 +116,44 @@ type SeerrSeason struct {
 	Status4K     SeerrMediaStatus `json:"status4k"`
 }
 
+// SeerrDownloadStatus has the words of Sonarr and Radarr, which Seerr passes on.
+type SeerrDownloadStatus string
+
+const (
+	SeerrDownloadQueued    SeerrDownloadStatus = "queued"
+	SeerrDownloadLoading   SeerrDownloadStatus = "downloading"
+	SeerrDownloadPaused    SeerrDownloadStatus = "paused"
+	SeerrDownloadWarning   SeerrDownloadStatus = "warning"
+	SeerrDownloadCompleted SeerrDownloadStatus = "completed"
+)
+
+type SeerrEpisode struct {
+	SeasonNumber  int    `json:"seasonNumber"`
+	EpisodeNumber int    `json:"episodeNumber"`
+	Title         string `json:"title"`
+}
+
+// SeerrDownload is there one time for each episode in the download, each time with the full size.
+type SeerrDownload struct {
+	DownloadID domain.DownloadID   `json:"downloadId"`
+	MediaType  SeerrMediaType      `json:"mediaType"`
+	Status     SeerrDownloadStatus `json:"status"`
+	Size       int64               `json:"size"`
+	SizeLeft   int64               `json:"sizeLeft"`
+	// TimeLeft is a .NET TimeSpan, such as 0.00:12:00.
+	TimeLeft string        `json:"timeLeft,omitzero"`
+	Episode  *SeerrEpisode `json:"episode,omitzero"`
+}
+
 type SeerrMediaInfo struct {
-	ID        domain.TmdbID    `json:"id"`
-	TmdbID    domain.TmdbID    `json:"tmdbId"`
-	MediaType SeerrMediaType   `json:"mediaType"`
-	Status    SeerrMediaStatus `json:"status"`
-	Status4K  SeerrMediaStatus `json:"status4k"`
-	Seasons   []SeerrSeason    `json:"seasons"`
-	Requests  []SeerrRequest   `json:"requests,omitzero"`
+	ID             domain.TmdbID    `json:"id"`
+	TmdbID         domain.TmdbID    `json:"tmdbId"`
+	MediaType      SeerrMediaType   `json:"mediaType"`
+	Status         SeerrMediaStatus `json:"status"`
+	Status4K       SeerrMediaStatus `json:"status4k"`
+	DownloadStatus []SeerrDownload  `json:"downloadStatus"`
+	Seasons        []SeerrSeason    `json:"seasons"`
+	Requests       []SeerrRequest   `json:"requests,omitzero"`
 }
 
 type SeerrPageInfo struct {
