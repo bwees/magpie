@@ -228,8 +228,8 @@ const (
 // verifyRunner's containers run past their video, as a long subtitle makes them.
 func verifyRunner(outputHashes string) *fakeRunner {
 	return &fakeRunner{rules: []rule{
-		{program: DefaultFFprobe, fragments: []string{"packet=pts_time", "source.mkv"}, stdout: "0.0,0.0,0.04,K__\n3590.0,3590.0,0.04,___\n"},
-		{program: DefaultFFprobe, fragments: []string{"packet=pts_time", "output.mkv"}, stdout: "0.0,0.0,0.04,K__\n3590.0,3590.0,0.24,___\n"},
+		{program: DefaultFFprobe, fragments: []string{"packet=stream_index", "source.mkv"}, lines: []string{"0,0.0,0.0,0.04,K__", "0,3590.0,3590.0,0.04,___"}},
+		{program: DefaultFFprobe, fragments: []string{"packet=stream_index", "output.mkv"}, lines: []string{"0,0.0,0.0,0.04,K__", "0,3590.0,3590.0,0.24,___"}},
 		{program: DefaultFFprobe, fragments: []string{"output.mkv"}, stdout: outputProbe},
 		{program: DefaultFFmpeg, fragments: []string{"source.mkv", "streamhash"}, stdout: sourceHashes},
 		{program: DefaultFFmpeg, fragments: []string{"output.mkv", "streamhash"}, stdout: outputHashes},

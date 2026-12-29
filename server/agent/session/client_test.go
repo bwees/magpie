@@ -328,6 +328,16 @@ func TestClientRetestsTheRequestedDevice(t *testing.T) {
 	if unhealthy.DeviceID != testDevice || !strings.Contains(unhealthy.Error, testSessionError) {
 		t.Fatalf("device unhealthy = %+v, want the capability it lost", unhealthy)
 	}
+	if hello := client.hello(); len(hello.Devices) != 1 || len(hello.Devices[0].Capabilities) != 0 {
+		t.Fatalf("next hello = %+v, want the device with nothing passed", hello.Devices)
+	}
+
+	prober.broken.Store(false)
+	write(t, conn.Conn, agentproto.TypeRetest, agentproto.Retest{DeviceID: testDevice})
+	read(t, conn, agentproto.TypeCapabilitiesChanged)
+	if hello := client.hello(); len(hello.Devices[0].Capabilities) != 1 {
+		t.Fatalf("next hello = %+v, want the device back", hello.Devices)
+	}
 }
 
 func TestClientFollowsDrainAndWelcome(t *testing.T) {

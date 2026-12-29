@@ -104,6 +104,11 @@ func (m *Manager) produce(ctx context.Context, j *job, work encode.Job) (agentpr
 		}
 		err = errors.Join(err, cpuErr)
 	}
+	if check := failedCheck(report); err == nil && check != "" {
+		if broken := m.blame(ctx, j, errors.New("the output failed its check: "+check)); errors.Is(broken, encode.ErrCrashed) {
+			return report, broken
+		}
+	}
 	return report, m.blame(ctx, j, err)
 }
 
@@ -198,6 +203,8 @@ func failedCheck(r agentproto.VerifyReport) string {
 		return "HDR10 metadata"
 	case math.Abs(r.DurationDelta) > agentproto.MaxDurationDelta:
 		return "duration"
+	case math.Abs(r.SyncDelta) > agentproto.MaxSyncDelta:
+		return "audio sync"
 	case r.FrameDelta < -agentproto.MaxMissingFrames:
 		return "missing frames"
 	}

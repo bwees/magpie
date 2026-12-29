@@ -64,13 +64,6 @@ type failure struct {
 	outcome   string
 }
 
-func (f failure) attempts() int {
-	if f.badOutput {
-		return BadOutputAttempts
-	}
-	return MaxAttempts
-}
-
 func retryable(reason string) failure {
 	return failure{reason: reason, retryable: true, outcome: domain.OutcomeFailed}
 }
@@ -80,7 +73,7 @@ func final(reason string) failure {
 }
 
 func badOutput(reason string) failure {
-	return failure{reason: reason, retryable: true, badOutput: true, outcome: domain.OutcomeFailed}
+	return failure{reason: reason, retryable: true, badOutput: true, outcome: domain.OutcomeFailedChecks}
 }
 
 var leaseExpired = failure{reason: ReasonLeaseExpired, retryable: true, leaseLost: true, outcome: domain.OutcomeLeaseExpired}
@@ -100,6 +93,8 @@ func judge(report agentproto.VerifyReport) (failure, bool) {
 		return badOutput(ReasonDecode), false
 	case math.Abs(report.DurationDelta) > agentproto.MaxDurationDelta:
 		return badOutput(fmt.Sprintf("The output runs %.1f s off the source", report.DurationDelta)), false
+	case math.Abs(report.SyncDelta) > agentproto.MaxSyncDelta:
+		return badOutput(fmt.Sprintf("The output's audio is %.1f s out of sync", report.SyncDelta)), false
 	case report.FrameDelta < -agentproto.MaxMissingFrames:
 		return badOutput(fmt.Sprintf("The output lacks %d frames of the source", -report.FrameDelta)), false
 	}

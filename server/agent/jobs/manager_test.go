@@ -108,8 +108,8 @@ var checkHalfway = []string{"frame=720", "speed=12.5x", "out_time_us=30000000"}
 func (r *runner) Run(_ context.Context, c encode.Command) (string, string, error) {
 	line := c.String()
 	switch {
-	case strings.Contains(line, "packet=pts_time"):
-		return "0.0,0.0,60.0,K__\n", "", nil
+	case strings.Contains(line, "packet=stream_index"):
+		c.OnLine("0,0.0,0.0,60.0,K__")
 	case c.Name == encode.DefaultFFprobe && strings.Contains(line, "output.mkv"):
 		return outputProbe, "", nil
 	case c.Name == encode.DefaultFFprobe:
@@ -373,6 +373,17 @@ func TestABadOutputIsEncodedAgainWithTheCPUDecoding(t *testing.T) {
 func TestAnErrorOnABrokenGPUIsACrash(t *testing.T) {
 	f := newFixture(t, t.TempDir())
 	f.runner.encodeErr, f.gpuBroken = errors.New("exit status 1"), true
+
+	f.accept(t, offer(domain.NewID[domain.JobID]()))
+
+	if result := f.sender.result(t); !result.Crashed {
+		t.Fatalf("result = %+v, want it marked as a crash", result)
+	}
+}
+
+func TestABadOutputOfABrokenGPUIsACrash(t *testing.T) {
+	f := newFixture(t, t.TempDir())
+	f.runner.outputHashes, f.gpuBroken = "damaged", true
 
 	f.accept(t, offer(domain.NewID[domain.JobID]()))
 

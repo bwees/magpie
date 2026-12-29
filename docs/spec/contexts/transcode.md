@@ -51,7 +51,7 @@ Decisions:
 - A job keeps two ETags: `source_etag` is the file's ETag in Library at offer time, which `TranscodeVerified.SourceETag` carries for Library's own re-check; `transfer_etag` is the strong HTTP ETag from `FileStat` (`"<inode>-<size>-<mtime_ns>"`) that `SourceRef.ETag`, `ResumableJob.SourceETag` and the server's verification compare.
 - `staging_path` (`<staging folder>/<job>.mkv`, or `<job>.srt` for Whisper) is fixed at offer time, so a cancel can remove the staged file after Library forgot the media file.
 - **Staging sweep:** the cleanup after a job ends can be skipped when the server stops, so at startup, before the first pass of the scheduler, the server sweeps every staging dir a job was given. It removes files named like a job's output (`<job>.mkv`, `<job>.srt`) unless their job may still need them (any open state, or `COMPLETED` for a Whisper subtitle Subtitles hasn't moved), logging each removal at INFO with the path. Other files and a missing dir are left alone. Uploads write straight into `staging_path`; the server has no other upload scratch.
-- `excluded_agents` gains an agent once it has two `FAILED` attempts at the job, or at once when its ffmpeg crashed, unless that leaves no agent able to run it; lost leases don't count, since they are usually restarts the agent may resume from.
+- `excluded_agents` gains an agent once it has two `FAILED` attempts at the job, or at once when its ffmpeg crashed; lost leases don't count, since they are usually restarts the agent may resume from.
 
 The calibration table (`preset × encoder → params`) ships as a versioned file in the server binary (`internal/domain/calibration.json`) and isn't user data. See [Encoder choice](#policy).
 
@@ -295,6 +295,7 @@ type JobResult struct {
 type VerifyReport struct {
 	DecodeOK        bool     // ffmpeg -xerror -f null passed
 	DurationDelta   float64  // seconds, output − source
+	SyncDelta       float64  // seconds the audio plays later against the video than in the source
 	FrameDelta      int      // minus the frame times that have a picture only in the source (CFR sources only)
 	StreamMapOK     bool     // codec, bit depth, kept tracks in order
 	CopiedStreamsOK bool     // streamhash of copied audio/subs equals source
@@ -436,6 +437,7 @@ The agent runs these on start and on `Retest` (`agent/probe`). It never trusts `
      - A server whose `Welcome` doesn't list `CHECKING` in `Stages` would cancel a job in a stage it doesn't know, so the agent reports the check to it as `ENCODING` at 100%.
    - The video is shown for as long as the source's, within ±1 s. Both lengths come from the packets' times, leaving out packets an MP4 edit list hides.
    - For CFR sources, the output lacks at most 12 frames, both in total and as source frame times with no picture within 2 frames of them. Packets aren't counted: interlaced video can store a frame as two packets, and some files give several frames the same time.
+   - The first kept audio track plays within 0.1 s of where it plays against the source's video, measured at the audio's last packet.
    - Stream map matches the spec.
    - `streamhash` of copied streams equals the source. AAC from MPEG-TS is hashed without its ADTS headers, which Matroska leaves out.
    - HDR10 mastering metadata is present when `HDR10` and the source has it.
@@ -444,7 +446,7 @@ The agent runs these on start and on `Retest` (`agent/probe`). It never trusts `
    - An output that fails a check isn't uploaded: the agent sends `JobResult{FAILED, Error: VERIFY_FAILED, Verify}` and the server decides from `Verify` whether to retry.
    - The full-GPU pipeline needs the device to have passed the decode test for the source (`DEC_H264_8`, `DEC_HEVC_10`) and `PIPELINE_HEVC_10`. If that encode fails, or its output fails a check, the agent tries once more with the CPU decoding.
    - An encode or a decode check with no new frame for 10 minutes is stopped and counts as a crash.
-   - After an error the agent tests the device again. One that lost a capability is reported with `DeviceUnhealthy`, and the error counts as a crash.
+   - After an error the agent tests the device again. One that lost a capability is reported with `DeviceUnhealthy`, and the error counts as a crash. An output that fails its checks is treated the same way.
    - mp4 text subtitles (`mov_text`) are converted to SRT for Matroska and left out of the `streamhash` comparison.
 4. Upload (resumable), then send `JobResult{Outcome: UPLOADED}`. The agent forgets the job before the result goes out, so no later heartbeat lists it; a result that can't be sent is kept and sent again after the next heartbeat or reconnect.
 5. **Whisper:**
@@ -602,8 +604,8 @@ These checks run in the job `VerifyUpload`, queued in the transaction that moves
 ### Retries
 
 - **Retryable:** lease expiry, network, `DEVICE_BUSY`, encoder session errors, swap `HASH_MISMATCH`. Maximum 3 attempts with backoff 1 min, then 5 min, then 30 min (`not_before`), preferring a different agent each time. Then `FAILED` with `JobFailed{Final: true}`; Activity notifies admins.
-- **Failed checks:** an output that fails a check (or the swap's `PROBE_FAILED`) is tried once more, on another agent if there is one. A second bad output means the file is the cause: the job ends `FAILED`, the file keeps its original, and `TranscodeSkipped{FAILED_CHECKS}` is published in place of the final `JobFailed`, so nobody is notified. Like `NOT_WORTH_IT`, it is settled until the policy changes or an admin retries.
-- **Agent exclusion:** the same agent failing a job twice adds it to `excluded_agents` for that job. When no other agent can run the job, the list is emptied.
+- **Failed checks:** an output that fails a check (or the swap's `PROBE_FAILED`) is tried once more, whatever else went wrong before, on another agent if there is one. A second bad output means the file is the cause: the job ends `FAILED`, the file keeps its original, and `TranscodeSkipped{FAILED_CHECKS}` is published in place of the final `JobFailed`, so nobody is notified. Like `NOT_WORTH_IT`, it is settled until the policy changes or an admin retries.
+- **Agent exclusion:** the same agent failing a job twice adds it to `excluded_agents` for that job. The scheduler ignores the list while no other agent could run the job.
 - **Crash:** a signal that kills ffmpeg (`JobResult.Crashed`) points at the agent's host, not the file. The agent goes into `excluded_agents` at once and the job requeues with no backoff.
 - **Unhealthy device:** `DeviceUnhealthy` marks the device unhealthy and frees its slots. The server sends `Retest` after 10 minutes. The agent answers `DeviceUnhealthy` again until the device passes everything it passed before.
 - **Not retried:** `SOURCE_CHANGED`. The job ends `FAILED`.

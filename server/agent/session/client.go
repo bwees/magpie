@@ -91,9 +91,11 @@ type Client struct {
 	mu            sync.Mutex
 	ffmpegVersion string
 	devices       []agentproto.DeviceReport
-	welcome       agentproto.Welcome
-	draining      bool
-	conn          *websocket.Conn
+	// broken are the devices that lost a capability; devices keeps what they passed before.
+	broken   map[string]bool
+	welcome  agentproto.Welcome
+	draining bool
+	conn     *websocket.Conn
 
 	// retestMu serialises retests so two never fight over the GPU.
 	retestMu sync.Mutex
@@ -109,6 +111,7 @@ func New(opts Options) *Client {
 		random:      rand.Float64,
 		dialTimeout: dialTimeout,
 		probed:      make(chan struct{}),
+		broken:      map[string]bool{},
 	}
 }
 
@@ -292,9 +295,21 @@ func (c *Client) hello() agentproto.Hello {
 		FFmpegVersion: c.ffmpegVersion,
 		Mode:          c.opts.Mode,
 		ScratchFree:   c.scratchFree(),
-		Devices:       c.devices,
+		Devices:       c.reportable(),
 		ResumableJobs: c.opts.Jobs.Resumable(),
 	}
+}
+
+// reportable is the devices as the server should see them: one that lost a capability passes nothing, so the
+// server keeps testing it.
+func (c *Client) reportable() []agentproto.DeviceReport {
+	devices := slices.Clone(c.devices)
+	for i := range devices {
+		if c.broken[devices[i].DeviceID] {
+			devices[i].Capabilities = nil
+		}
+	}
+	return devices
 }
 
 func (c *Client) readWelcome(ctx context.Context, conn *websocket.Conn) (agentproto.Welcome, error) {
@@ -449,7 +464,11 @@ func (c *Client) TestDevice(ctx context.Context, deviceID string) (works bool) {
 	tested := c.probe(ctx, deviceID)
 	works = true
 	for _, before := range known {
-		if lost := lostCapability(before, tested); lost != "" {
+		lost := lostCapability(before, tested)
+		c.mu.Lock()
+		c.broken[before.DeviceID] = lost != ""
+		c.mu.Unlock()
+		if lost != "" {
 			works = false
 			c.report(ctx, agentproto.TypeDeviceUnhealthy, agentproto.DeviceUnhealthy{DeviceID: before.DeviceID, Error: lost})
 			tested = slices.DeleteFunc(tested, func(d agentproto.DeviceReport) bool { return d.DeviceID == before.DeviceID })

@@ -95,11 +95,11 @@ func (s *TranscodeService) skipOnce(ctx context.Context, file domain.MediaFileID
 	if existing.Reason == d.Skip && existing.PolicyHash == policy.Hash() {
 		return nil
 	}
-	return s.skip(ctx, file, d.Skip, d.Detail, policy)
+	return s.skip(ctx, file, d.Skip, d.Detail, policy.Hash())
 }
 
-func (s *TranscodeService) skip(ctx context.Context, file domain.MediaFileID, reason domain.SkipReason, detail string, policy domain.TranscodePolicy) error {
-	row := models.SkipRow{MediaFileID: file, Reason: reason, Detail: detail, PolicyHash: policy.Hash(), SkippedAt: s.now()}
+func (s *TranscodeService) skip(ctx context.Context, file domain.MediaFileID, reason domain.SkipReason, detail, policyHash string) error {
+	row := models.SkipRow{MediaFileID: file, Reason: reason, Detail: detail, PolicyHash: policyHash, SkippedAt: s.now()}
 	if err := s.transcodes.SaveSkip(ctx, row); err != nil {
 		return err
 	}

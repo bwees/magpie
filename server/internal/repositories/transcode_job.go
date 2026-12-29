@@ -258,3 +258,9 @@ func (r *TranscodeRepository) FailuresOn(ctx context.Context, job domain.JobID, 
 	return database.Tables(ctx, r.db).JobAttempts.Where(ant.Eq(&models.JobAttempts.JobID, job), ant.Eq(&models.JobAttempts.AgentID, agent),
 		ant.In(&models.JobAttempts.Outcome, domain.FailedOutcomes...)).Count(ctx)
 }
+
+// BadOutputsBefore counts the attempts before job's current one whose output failed its checks.
+func (r *TranscodeRepository) BadOutputsBefore(ctx context.Context, job models.JobRow) (int64, error) {
+	return database.Tables(ctx, r.db).JobAttempts.Where(ant.Eq(&models.JobAttempts.JobID, job.ID), ant.Lt(&models.JobAttempts.Attempt, job.Attempt),
+		ant.Eq(&models.JobAttempts.Outcome, domain.OutcomeFailedChecks)).Count(ctx)
+}

@@ -42,7 +42,7 @@ func (e *Encoder) Verify(ctx context.Context, job Job) (agentproto.VerifyReport,
 		return report, nil
 	}
 	report.StreamMapOK = streamMapOK(job, out)
-	if report.DurationDelta, report.FrameDelta, err = e.compareVideo(ctx, job, output); err != nil {
+	if err := e.compareTimes(ctx, job, output, &report); err != nil {
 		return report, err
 	}
 	if report.CopiedStreamsOK, err = e.copiedStreamsOK(ctx, job); err != nil {
@@ -139,22 +139,27 @@ func matroskaCodec(codec string) string {
 	return codec
 }
 
-// compareVideo returns how many seconds longer the output's video runs than the source's, and minus the
-// frames it lacks. Only a constant-rate source says how many frames it should have.
-func (e *Encoder) compareVideo(ctx context.Context, job Job, output Input) (seconds float64, frames int, err error) {
+// compareTimes fills in how the output's timing differs from the source's. Only a constant-rate source says
+// how many frames the output should have.
+func (e *Encoder) compareTimes(ctx context.Context, job Job, output Input, report *agentproto.VerifyReport) error {
 	video, _ := job.Source.Video()
-	source, err := e.timeline(ctx, job.Input, video.FramesPerSecond())
-	if err != nil {
-		return 0, 0, err
+	sourceAudio, outputAudio := noAudio, noAudio
+	if kept := job.params().KeepAudio; len(kept) > 0 {
+		sourceAudio, outputAudio = kept[0], 1
 	}
-	encoded, err := e.timeline(ctx, output, video.FramesPerSecond())
+	source, err := e.timeline(ctx, job.Input, video.Index, sourceAudio, video.FramesPerSecond())
 	if err != nil {
-		return 0, 0, err
+		return err
 	}
+	encoded, err := e.timeline(ctx, output, 0, outputAudio, video.FramesPerSecond())
+	if err != nil {
+		return err
+	}
+	report.DurationDelta, report.SyncDelta = encoded.seconds()-source.seconds(), drift(source, encoded)
 	if video.ConstantRate() {
-		frames = -missing(source, encoded)
+		report.FrameDelta = -missing(source, encoded)
 	}
-	return encoded.seconds() - source.seconds(), frames, nil
+	return nil
 }
 
 const (

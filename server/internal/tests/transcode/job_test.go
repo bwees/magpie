@@ -382,6 +382,12 @@ func TestAFileWhoseOutputsFailTheirChecksKeepsItsOriginal(t *testing.T) {
 	report := passingReport([]byte("output"))
 	report.FrameDelta = -agentproto.MaxMissingFrames - 1
 
+	lost := f.offeredToAny(agents)
+	f.agentNamed(agents, lost).send(agentproto.TypeJobAccept, agentproto.JobAccept{Job: lost.Spec.Job})
+	f.inState(lost.Spec.Job, domain.JobStateLeased)
+	f.app.Advance(services.DefaultTimings.LeaseTTL + time.Second)
+	f.schedule()
+
 	var job domain.JobID
 	for range services.BadOutputAttempts {
 		offer := f.offeredToAny(agents)
@@ -391,14 +397,14 @@ func TestAFileWhoseOutputsFailTheirChecksKeepsItsOriginal(t *testing.T) {
 		f.inState(job, domain.JobStateLeased)
 		holder.send(agentproto.TypeJobResult, agentproto.JobResult{Job: job, Outcome: agentproto.OutcomeFailed, Error: agentproto.ErrorVerifyFailed, Verify: report})
 		f.eventually(job, "the attempt to end", func(r models.JobRow) bool { return r.AgentID == nil })
-		f.app.Advance(services.RetryBackoff[0])
+		f.app.Advance(services.RetryBackoff[len(services.RetryBackoff)-1])
 	}
 
 	if skips := f.skips(domain.SkipFailedChecks); len(skips) != 1 || skips[0].MediaFile != file.ID {
 		t.Fatalf("skips = %+v, want the file's original kept", skips)
 	}
-	if failed := f.published[events.JobFailed](); len(failed) != 1 || failed[0].Final {
-		t.Fatalf("JobFailed = %+v, want only the first attempt's", failed)
+	if failed := f.published[events.JobFailed](); len(failed) != 2 || failed[1].Final {
+		t.Fatalf("JobFailed = %+v, want the lost lease and the first bad output, neither final", failed)
 	}
 	if exists(f.job(job).StagingPath) || len(f.published[events.TranscodeVerified]()) != 0 {
 		t.Fatal("an output was staged or verified")
@@ -609,9 +615,9 @@ func TestACrashSendsTheJobToAnotherAgentAtOnce(t *testing.T) {
 	f.cutoff(file, domain.OriginDownload)
 	a, _ := f.connect(capableHello("gpu-a"))
 	spec := f.lease(a)
-	b, _ := f.connect(capableHello("gpu-b"))
 	a.send(agentproto.TypeJobResult, agentproto.JobResult{Job: spec.Job, Outcome: agentproto.OutcomeFailed, Error: "ffmpeg: crashed", Crashed: true})
 	f.inState(spec.Job, domain.JobStateQueued)
+	b, _ := f.connect(capableHello("gpu-b"))
 
 	f.schedule()
 
@@ -629,11 +635,8 @@ func TestAnAgentFailingAJobTwiceIsExcludedFromIt(t *testing.T) {
 	f.cutoff(file, domain.OriginDownload)
 	a, _ := f.connect(capableHello("gpu-a"))
 
-	for failure := range services.FailuresBeforeExclusion {
+	for range services.FailuresBeforeExclusion {
 		spec := f.lease(a)
-		if failure == services.FailuresBeforeExclusion-1 {
-			f.connect(capableHello("gpu-b"))
-		}
 		a.send(agentproto.TypeJobResult, agentproto.JobResult{Job: spec.Job, Outcome: agentproto.OutcomeFailed, Error: "encoder crashed"})
 		f.eventually(spec.Job, "requeued", func(r models.JobRow) bool { return r.State == domain.JobStateQueued })
 		f.app.Advance(services.RetryBackoff[len(services.RetryBackoff)-1])
@@ -642,20 +645,6 @@ func TestAnAgentFailingAJobTwiceIsExcludedFromIt(t *testing.T) {
 	excluded, err := f.onlyJob(file).Excluded()
 	if err != nil || !slices.Contains(excluded, a.id) {
 		t.Fatalf("excluded = %v, %v; want agent A", excluded, err)
-	}
-}
-
-func TestTheOnlyAgentIsNeverExcluded(t *testing.T) {
-	f := newFixture(t)
-	f.cutoff(f.addFile(h264Movie(0)), domain.OriginDownload)
-	a, _ := f.connect(capableHello("gpu-a"))
-	spec := f.lease(a)
-
-	a.send(agentproto.TypeJobResult, agentproto.JobResult{Job: spec.Job, Outcome: agentproto.OutcomeFailed, Error: "ffmpeg: crashed", Crashed: true})
-	f.inState(spec.Job, domain.JobStateQueued)
-
-	if again := f.lease(a); again.Job != spec.Job {
-		t.Fatalf("leased %s, want the crashed job %s again", again.Job, spec.Job)
 	}
 }
 

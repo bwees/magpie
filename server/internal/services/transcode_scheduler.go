@@ -141,6 +141,11 @@ func Plan(jobs []QueuedJob, fleet Fleet) []Offer {
 		}
 	}
 
+	jobs = slices.Clone(jobs)
+	for i := range jobs {
+		p.liftExclusions(&jobs[i])
+	}
+
 	var offers []Offer
 	var waiting, waitingAhead []QueuedJob
 	for _, job := range jobs {
@@ -244,6 +249,16 @@ func (p *planner) couldUse(job QueuedJob, key domain.SlotKey) bool {
 		p.scratch[key.Agent] >= scratchNeeded(agent.Mode, job.SourceSize)
 }
 
+// liftExclusions lets a job's excluded agents have it again when no other agent could run it.
+func (p *planner) liftExclusions(job *QueuedJob) {
+	for key := range p.load {
+		if p.couldUse(*job, key) {
+			return
+		}
+	}
+	job.ExcludedAgents = nil
+}
+
 // spare drops the slots a waiting job ahead of the backlog could use.
 func (p *planner) spare(slots []domain.SlotKey, ahead []QueuedJob) []domain.SlotKey {
 	return slices.DeleteFunc(slots, func(key domain.SlotKey) bool {
@@ -264,6 +279,9 @@ func passedCapabilities(agents []domain.Agent) map[domain.SlotKey]map[domain.Cap
 	passed := map[domain.SlotKey]map[domain.Capability]bool{}
 	for _, agent := range agents {
 		for _, device := range agent.Devices {
+			if !device.Healthy {
+				continue
+			}
 			set := map[domain.Capability]bool{}
 			for _, c := range device.Capabilities {
 				if c.OK {
