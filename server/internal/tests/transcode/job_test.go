@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -316,39 +315,6 @@ func TestVerifiedUploadPublishesTranscodeVerified(t *testing.T) {
 	}
 }
 
-func TestASourceFFprobeCantReadFailsTheAttempt(t *testing.T) {
-	f := newFixture(t)
-	file := f.addFile(h264Movie(0))
-	f.cutoff(file, domain.OriginDownload)
-	a, _ := f.connect(capableHello("gpu-a"))
-	spec := f.lease(a)
-	f.prober.forget(file.Path)
-	f.uploadAndReport(a, spec, []byte("hevc output"))
-
-	if job := f.job(spec.Job); job.State != domain.JobStateQueued || !strings.HasPrefix(job.Error, "ffprobe can't read the source") {
-		t.Fatalf("job = %s %q, want QUEUED for a retry", job.State, job.Error)
-	}
-}
-
-// A subtitle the spec drops can run past the video and make the source's container longer than the
-// output's.
-func TestVerifyComparesTheVideoEnds(t *testing.T) {
-	f := newFixture(t)
-	info := h264Movie(0)
-	info.Duration = domain.Duration(movieLength + 6*time.Second)
-	file := f.addFile(info)
-	f.cutoff(file, domain.OriginDownload)
-	a, _ := f.connect(capableHello("gpu-a"))
-	spec := f.lease(a)
-	f.prober.set(f.job(spec.Job).StagingPath, hevcOutput())
-	f.prober.videoEnds[file.Path] = movieLength
-	f.uploadAndReport(a, spec, []byte("hevc output"))
-
-	if job := f.job(spec.Job); job.State != domain.JobStateVerified {
-		t.Fatalf("job = %s %q, want VERIFIED", job.State, job.Error)
-	}
-}
-
 // Seed 16.
 func TestDigestMismatchEmptiesTheStagedFile(t *testing.T) {
 	f := newFixture(t)
@@ -413,12 +379,12 @@ func TestAgentVerificationFailureFailsTheJobWithoutAnUpload(t *testing.T) {
 	a, _ := f.connect(capableHello("gpu-a"))
 	spec := f.lease(a)
 	report := passingReport([]byte("output"))
-	report.CopiedStreamsOK = false
+	report.StreamMapOK = false
 
 	a.send(agentproto.TypeJobResult, agentproto.JobResult{Job: spec.Job, Outcome: agentproto.OutcomeFailed, Error: agentproto.ErrorVerifyFailed, Verify: report})
 
-	if job := f.inState(spec.Job, domain.JobStateFailed); job.Error != services.ReasonCopiedStreams {
-		t.Fatalf("job error = %q, want %q", job.Error, services.ReasonCopiedStreams)
+	if job := f.inState(spec.Job, domain.JobStateFailed); job.Error != services.ReasonStreamMap {
+		t.Fatalf("job error = %q, want %q", job.Error, services.ReasonStreamMap)
 	}
 	if exists(f.job(spec.Job).StagingPath) || len(f.published[events.TranscodeVerified]()) != 0 {
 		t.Fatal("an output was staged or verified")
@@ -625,9 +591,9 @@ func TestACrashSendsTheJobToAnotherAgentAtOnce(t *testing.T) {
 	f.cutoff(file, domain.OriginDownload)
 	a, _ := f.connect(capableHello("gpu-a"))
 	spec := f.lease(a)
+	b, _ := f.connect(capableHello("gpu-b"))
 	a.send(agentproto.TypeJobResult, agentproto.JobResult{Job: spec.Job, Outcome: agentproto.OutcomeFailed, Error: "ffmpeg: crashed", Crashed: true})
 	f.inState(spec.Job, domain.JobStateQueued)
-	b, _ := f.connect(capableHello("gpu-b"))
 
 	f.schedule()
 
@@ -645,8 +611,11 @@ func TestAnAgentFailingAJobTwiceIsExcludedFromIt(t *testing.T) {
 	f.cutoff(file, domain.OriginDownload)
 	a, _ := f.connect(capableHello("gpu-a"))
 
-	for range services.FailuresBeforeExclusion {
+	for failure := range services.FailuresBeforeExclusion {
 		spec := f.lease(a)
+		if failure == services.FailuresBeforeExclusion-1 {
+			f.connect(capableHello("gpu-b"))
+		}
 		a.send(agentproto.TypeJobResult, agentproto.JobResult{Job: spec.Job, Outcome: agentproto.OutcomeFailed, Error: "encoder crashed"})
 		f.eventually(spec.Job, "requeued", func(r models.JobRow) bool { return r.State == domain.JobStateQueued })
 		f.app.Advance(services.RetryBackoff[len(services.RetryBackoff)-1])
@@ -655,6 +624,20 @@ func TestAnAgentFailingAJobTwiceIsExcludedFromIt(t *testing.T) {
 	excluded, err := f.onlyJob(file).Excluded()
 	if err != nil || !slices.Contains(excluded, a.id) {
 		t.Fatalf("excluded = %v, %v; want agent A", excluded, err)
+	}
+}
+
+func TestTheOnlyAgentIsNeverExcluded(t *testing.T) {
+	f := newFixture(t)
+	f.cutoff(f.addFile(h264Movie(0)), domain.OriginDownload)
+	a, _ := f.connect(capableHello("gpu-a"))
+	spec := f.lease(a)
+
+	a.send(agentproto.TypeJobResult, agentproto.JobResult{Job: spec.Job, Outcome: agentproto.OutcomeFailed, Error: "ffmpeg: crashed", Crashed: true})
+	f.inState(spec.Job, domain.JobStateQueued)
+
+	if again := f.lease(a); again.Job != spec.Job {
+		t.Fatalf("leased %s, want the crashed job %s again", again.Job, spec.Job)
 	}
 }
 

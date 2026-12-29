@@ -2,7 +2,6 @@ package encode
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -42,18 +41,15 @@ func (e *Encoder) Verify(ctx context.Context, job Job) (agentproto.VerifyReport,
 	if err != nil {
 		return report, nil
 	}
-	if report.DurationDelta, err = e.durationDelta(ctx, job, output); err != nil {
-		return report, err
-	}
 	report.StreamMapOK = streamMapOK(job, out)
-	if report.FrameDelta, err = e.frameDelta(ctx, job, output); err != nil {
+	if report.DurationDelta, report.FrameDelta, err = e.compareVideo(ctx, job, output); err != nil {
 		return report, err
 	}
 	if report.CopiedStreamsOK, err = e.copiedStreamsOK(ctx, job); err != nil {
 		return report, err
 	}
 	if params.HDR10 {
-		kept, err := e.hdr10Kept(ctx, output)
+		kept, err := e.hdr10Kept(ctx, job.Input, output)
 		if err != nil {
 			return report, err
 		}
@@ -105,7 +101,7 @@ func (e *Encoder) decodes(ctx context.Context, job Job) error {
 // decode runs the decode check once. decoded reports whether ffmpeg wrote a frame before it stopped.
 func (e *Encoder) decode(ctx context.Context, job Job, hardwareDecode bool) (decoded bool, err error) {
 	progress := newProgressParser(job)
-	_, stderr, err := e.Runner.Run(ctx, Command{Name: e.FFmpeg, Args: CheckArgs(job, hardwareDecode), OnLine: progress.line})
+	stderr, err := e.watch(ctx, CheckArgs(job, hardwareDecode), &progress)
 	if err != nil {
 		err = fmt.Errorf("ffmpeg: %w: %s", err, firstLine(stderr))
 	}
@@ -143,51 +139,43 @@ func matroskaCodec(codec string) string {
 	return codec
 }
 
-// durationDelta is how many seconds later the output's video ends than the source's.
-func (e *Encoder) durationDelta(ctx context.Context, job Job, output Input) (float64, error) {
-	source, err := e.videoEnd(ctx, job.Input)
+// compareVideo returns how many seconds longer the output's video runs than the source's, and minus the
+// frames it lacks. Only a constant-rate source says how many frames it should have.
+func (e *Encoder) compareVideo(ctx context.Context, job Job, output Input) (seconds float64, frames int, err error) {
+	video, _ := job.Source.Video()
+	source, err := e.timeline(ctx, job.Input, video.FramesPerSecond())
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	encoded, err := e.videoEnd(ctx, output)
-	return (encoded - source).Seconds(), err
+	encoded, err := e.timeline(ctx, output, video.FramesPerSecond())
+	if err != nil {
+		return 0, 0, err
+	}
+	if video.ConstantRate() {
+		frames = -missing(source, encoded)
+	}
+	return encoded.seconds() - source.seconds(), frames, nil
 }
 
-// frameDelta compares the video frame counts, for constant-rate sources only.
-func (e *Encoder) frameDelta(ctx context.Context, job Job, output Input) (int, error) {
-	video, ok := job.Source.Video()
-	if !ok || !video.ConstantRate() {
-		return 0, nil
-	}
-	source, err := e.videoFrames(ctx, job.Input)
-	if err != nil {
-		return 0, err
-	}
-	encoded, err := e.videoFrames(ctx, output)
-	return encoded - source, err
-}
+const (
+	mpegTS  = "mpegts"
+	aac     = "aac"
+	mapArgs = 2
+)
 
-func (e *Encoder) videoFrames(ctx context.Context, in Input) (int, error) {
-	args := slices.Concat([]string{"-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries",
-		"stream=nb_read_packets", "-print_format", "json"}, in.Args, []string{in.Path})
-	stdout, _, err := e.Runner.Run(ctx, Command{Name: e.FFprobe, Args: args})
-	if err != nil {
-		return 0, err
-	}
-	var out probeOutput
-	if err := json.Unmarshal([]byte(stdout), &out); err != nil || len(out.Streams) == 0 {
-		return 0, err
-	}
-	return strconv.Atoi(out.Streams[0].FramesInStream)
-}
-
-// copiedStreamsOK compares the streamhash of every stream copied verbatim, in source and output.
+// copiedStreamsOK compares the streamhash of every stream copied verbatim, in source and output. MPEG-TS
+// puts a header on each AAC frame that Matroska leaves out.
 func (e *Encoder) copiedStreamsOK(ctx context.Context, job Job) (bool, error) {
 	params := job.params()
+	fromTS := job.Spec.Source.Container == mpegTS
 	var sourceMaps, outputMaps []string
 	for i, index := range slices.Concat(params.KeepAudio, params.KeepSubs) {
-		if s, ok := job.Source.Stream(index); ok && s.Codec == movText {
+		s, _ := job.Source.Stream(index)
+		if s.Codec == movText {
 			continue
+		}
+		if fromTS && s.Codec == aac {
+			sourceMaps = append(sourceMaps, "-bsf:"+strconv.Itoa(len(outputMaps)/mapArgs), "aac_adtstoasc")
 		}
 		sourceMaps = append(sourceMaps, "-map", "0:"+strconv.Itoa(index))
 		outputMaps = append(outputMaps, "-map", "0:"+strconv.Itoa(i+1))
@@ -210,10 +198,20 @@ func (e *Encoder) streamHash(ctx context.Context, in Input, maps []string) (stri
 	return stdout, err
 }
 
-func (e *Encoder) hdr10Kept(ctx context.Context, output Input) (bool, error) {
-	args := []string{"-v", "error", "-select_streams", "v:0", "-read_intervals", "%+#1", "-show_frames",
-		"-show_entries", "frame=side_data_list", "-print_format", "json", output.Path}
-	stdout, _, err := e.Runner.Run(ctx, Command{Name: e.FFprobe, Args: args})
+// hdr10Kept reports whether the output has mastering metadata, which not every HDR10 source has to keep.
+func (e *Encoder) hdr10Kept(ctx context.Context, source, output Input) (bool, error) {
+	kept, err := e.hasMastering(ctx, output)
+	if err != nil || kept {
+		return kept, err
+	}
+	had, err := e.hasMastering(ctx, source)
+	return !had, err
+}
+
+func (e *Encoder) hasMastering(ctx context.Context, in Input) (bool, error) {
+	args := append([]string{"-v", "error", "-select_streams", "V:0", "-read_intervals", "%+#1", "-show_frames",
+		"-show_entries", "frame=side_data_list", "-print_format", "json"}, in.Args...)
+	stdout, _, err := e.Runner.Run(ctx, Command{Name: e.FFprobe, Args: append(args, in.Path)})
 	return strings.Contains(stdout, sideDataMastering), err
 }
 

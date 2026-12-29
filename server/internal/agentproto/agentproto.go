@@ -208,10 +208,18 @@ type JobResult struct {
 	Crashed bool `json:"crashed,omitempty"`
 }
 
+// An output's tolerances against its source.
+const (
+	MaxDurationDelta = 1.0 // seconds
+	// MaxMissingFrames allows for a source cut in the middle of a scene, which starts with a few frames
+	// no decoder can show.
+	MaxMissingFrames = 12
+)
+
 type VerifyReport struct {
 	DecodeOK        bool     `json:"decodeOk"`        // ffmpeg -xerror -f null passed
 	DurationDelta   float64  `json:"durationDelta"`   // seconds, output − source
-	FrameDelta      int      `json:"frameDelta"`      // output − source (CFR sources only)
+	FrameDelta      int      `json:"frameDelta"`      // minus the frame times that have a picture only in the source (CFR sources only)
 	StreamMapOK     bool     `json:"streamMapOk"`     // codec, bit depth, kept tracks in order
 	CopiedStreamsOK bool     `json:"copiedStreamsOk"` // streamhash of copied audio/subs equals source
 	HDR10Kept       *bool    `json:"hdr10Kept"`       // set when the source is HDR10

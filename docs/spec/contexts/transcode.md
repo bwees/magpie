@@ -51,7 +51,7 @@ Decisions:
 - A job keeps two ETags: `source_etag` is the file's ETag in Library at offer time, which `TranscodeVerified.SourceETag` carries for Library's own re-check; `transfer_etag` is the strong HTTP ETag from `FileStat` (`"<inode>-<size>-<mtime_ns>"`) that `SourceRef.ETag`, `ResumableJob.SourceETag` and the server's verification compare.
 - `staging_path` (`<staging folder>/<job>.mkv`, or `<job>.srt` for Whisper) is fixed at offer time, so a cancel can remove the staged file after Library forgot the media file.
 - **Staging sweep:** the cleanup after a job ends can be skipped when the server stops, so at startup, before the first pass of the scheduler, the server sweeps every staging dir a job was given. It removes files named like a job's output (`<job>.mkv`, `<job>.srt`) unless their job may still need them (any open state, or `COMPLETED` for a Whisper subtitle Subtitles hasn't moved), logging each removal at INFO with the path. Other files and a missing dir are left alone. Uploads write straight into `staging_path`; the server has no other upload scratch.
-- `excluded_agents` gains an agent once it has two `FAILED` attempts at the job, or at once when its ffmpeg crashed; lost leases don't count, since they are usually restarts the agent may resume from.
+- `excluded_agents` gains an agent once it has two `FAILED` attempts at the job, or at once when its ffmpeg crashed, unless that leaves no agent able to run it; lost leases don't count, since they are usually restarts the agent may resume from.
 
 The calibration table (`preset × encoder → params`) ships as a versioned file in the server binary (`internal/domain/calibration.json`) and isn't user data. See [Encoder choice](#policy).
 
@@ -295,7 +295,7 @@ type JobResult struct {
 type VerifyReport struct {
 	DecodeOK        bool     // ffmpeg -xerror -f null passed
 	DurationDelta   float64  // seconds, output − source
-	FrameDelta      int      // output − source (CFR sources only)
+	FrameDelta      int      // minus the frame times that have a picture only in the source (CFR sources only)
 	StreamMapOK     bool     // codec, bit depth, kept tracks in order
 	CopiedStreamsOK bool     // streamhash of copied audio/subs equals source
 	HDR10Kept       *bool    // set when the source is HDR10
@@ -434,15 +434,17 @@ The agent runs these on start and on `Retest` (`agent/probe`). It never trusts `
      - It runs on the GPU (`-hwaccel X -hwaccel_output_format X`, frames never leave the device) when the device passed the decode test for the output's codec (`DEC_HEVC_10` for HEVC 10-bit); otherwise, and for AV1, on the CPU.
      - A GPU check that fails before ffmpeg writes its first frame runs again on the CPU: the device or its decoder didn't open, which says nothing about the file. One that fails after a frame found an error in the file and fails the check.
      - A server whose `Welcome` doesn't list `CHECKING` in `Stages` would cancel a job in a stage it doesn't know, so the agent reports the check to it as `ENCODING` at 100%.
-   - The video ends within ±1 s of the source's, by its last packet. A subtitle can run past the video and make the container longer, and some files carry no duration per stream.
-   - Frame count within ±1 for CFR sources.
+   - The video is shown for as long as the source's, within ±1 s. Both lengths come from the packets' times, leaving out packets an MP4 edit list hides.
+   - For CFR sources, the output lacks at most 12 frames, both in total and as source frame times with no picture within 2 frames of them. Packets aren't counted: interlaced video can store a frame as two packets, and some files give several frames the same time.
    - Stream map matches the spec.
-   - `streamhash` of copied streams equals the source.
-   - HDR10 mastering metadata is present when `HDR10`.
+   - `streamhash` of copied streams equals the source. AAC from MPEG-TS is hashed without its ADTS headers, which Matroska leaves out.
+   - HDR10 mastering metadata is present when `HDR10` and the source has it.
    - Sampled VMAF over `VMAFSamples` 10-second windows.
    - Savings: if `(1 − out/src) × 100 < MinSavingPct`, return `NOT_WORTH_IT` without uploading.
    - An output that fails a check isn't uploaded: the agent sends `JobResult{FAILED, Error: VERIFY_FAILED, Verify}` and the server decides from `Verify` whether to retry.
-   - The full-GPU pipeline needs the device to have passed the decode test for the source (`DEC_H264_8`, `DEC_HEVC_10`) and `PIPELINE_HEVC_10`. If that encode fails, the agent tries once more with the CPU decoding.
+   - The full-GPU pipeline needs the device to have passed the decode test for the source (`DEC_H264_8`, `DEC_HEVC_10`) and `PIPELINE_HEVC_10`. If that encode fails, or its output fails a check, the agent tries once more with the CPU decoding.
+   - An encode or a decode check with no new frame for 10 minutes is stopped and counts as a crash.
+   - After an error the agent tests the device again. One that lost a capability is reported with `DeviceUnhealthy`, and the error counts as a crash.
    - mp4 text subtitles (`mov_text`) are converted to SRT for Matroska and left out of the `streamhash` comparison.
 4. Upload (resumable), then send `JobResult{Outcome: UPLOADED}`. The agent forgets the job before the result goes out, so no later heartbeat lists it; a result that can't be sent is kept and sent again after the next heartbeat or reconnect.
 5. **Whisper:**
@@ -592,18 +594,18 @@ CHECKING → NOT_WORTH_IT    (agent outcome; recorded as skip, TranscodeSkipped{
 These checks run in the job `VerifyUpload`, queued in the transaction that moves the job to `VERIFYING`.
 
 1. The upload digest matches `VerifyReport.SHA256`.
-2. ffprobe on the staged file and the source: codec and bit depth as specified, and the last video packet ends within ±1 s of the source's.
+2. ffprobe on the staged file: codec and bit depth as specified. The agent compared the same bytes with the source.
 3. The source ETag now (from `FileStat` on the file's path) equals the leased `source_etag`. A mismatch fails with `SOURCE_CHANGED`: no retry, the job is re-evaluated later if `CutoffMet` arrives again.
 4. Publish `TranscodeVerified`. Library re-checks the ETag, swaps atomically, and publishes `FileTranscoded` (job → `SWAPPED`) or `TranscodeSwapRejected` (job → `FAILED`, see consumed events).
 5. Whisper: the upload digest matches, and the staged SRT parses and has ≥ 1 cue. Then publish `WhisperCompleted` and mark the job `COMPLETED`; the staged file stays for Subtitles to move. An invalid or empty SRT fails the job without a retry (Whisper would hear the same audio again). A file without audio fails at offer time.
 
 ### Retries
 
-- **Retryable:** lease expiry, network, `DEVICE_BUSY`, encoder session errors, swap `HASH_MISMATCH`/`PROBE_FAILED`. Maximum 3 attempts with backoff 1 min, then 5 min, then 30 min (`not_before`), preferring a different agent each time. Then `FAILED` with `JobFailed{Final: true}`; Activity notifies admins.
-- **Agent exclusion:** the same agent failing a job twice adds it to `excluded_agents` for that job.
+- **Retryable:** lease expiry, network, `DEVICE_BUSY`, encoder session errors, swap `HASH_MISMATCH`/`PROBE_FAILED`, an output that fails its decode, duration, frame or copied stream check. Maximum 3 attempts with backoff 1 min, then 5 min, then 30 min (`not_before`), preferring a different agent each time. Then `FAILED` with `JobFailed{Final: true}`; Activity notifies admins.
+- **Agent exclusion:** the same agent failing a job twice adds it to `excluded_agents` for that job. When no other agent can run the job, the list is emptied.
 - **Crash:** a signal that kills ffmpeg (`JobResult.Crashed`) points at the agent's host, not the file. The agent goes into `excluded_agents` at once and the job requeues with no backoff.
-- **Unhealthy device:** `DeviceUnhealthy` marks the device unhealthy and frees its slots. The server sends `Retest` after 10 minutes, and a passing retest marks it healthy.
-- **Not retried:** `SOURCE_CHANGED`, verification failure of the stream map or HDR metadata. These are logged with the encoder, and the job ends `FAILED`.
+- **Unhealthy device:** `DeviceUnhealthy` marks the device unhealthy and frees its slots. The server sends `Retest` after 10 minutes. The agent answers `DeviceUnhealthy` again until the device passes everything it passed before.
+- **Not retried:** `SOURCE_CHANGED`, verification failure of the stream map or HDR metadata. The job ends `FAILED`.
 
 ## Test seeds
 
@@ -624,7 +626,7 @@ These checks run in the job `VerifyUpload`, queued in the transaction that moves
 15. **Source changed before swap:** given an upload that completed but the source ETag changed, when the server verifies, then the job is `FAILED{SOURCE_CHANGED}` and no `TranscodeVerified` is published.
 16. **Digest mismatch:** given a final PUT whose `Content-Digest` doesn't match, then the response is `422`, the staging file is truncated, and the agent may re-upload from offset 0.
 17. **Offset mismatch:** given a committed offset of 4 MiB, when a PUT has `Upload-Offset: 8 MiB`, then `409` with `Upload-Offset: 4194304`.
-18. **Agent verification failure:** given `CopiedStreamsOK=false`, when `JobResult` arrives, then the job is `FAILED` and nothing is uploaded or swapped.
+18. **Agent verification failure:** given `StreamMapOK=false`, when `JobResult` arrives, then the job is `FAILED` and nothing is uploaded or swapped.
 19. **Not worth it:** given an output 9% smaller and `min_saving_pct=15`, when the agent returns `NOT_WORTH_IT`, then `TranscodeSkipped{NOT_WORTH_IT}` is published and a sweep doesn't re-queue it until the policy hash changes.
 20. **Transfer cap:** given cap 2 with two active uploads, when a third agent requests a source, then `503 Retry-After: 5`. When an upload completes, then the waiting download gets the slot before any prefetch.
 21. **Origin priority:** given one free slot, a `MIGRATION`-origin job queued earlier and a `DOWNLOAD`-origin job queued later, when the scheduler runs, then the `DOWNLOAD` job is offered.

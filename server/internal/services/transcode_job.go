@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -373,16 +374,15 @@ func (s *TranscodeService) failAttempt(ctx context.Context, row models.JobRow, f
 	if err != nil || !moved {
 		return err
 	}
-	failed := events.JobFailed{Job: row.ID, Kind: row.Kind, MediaFile: row.MediaFileID, Reason: f.reason, Final: last, Language: row.Language}
-	if err := s.events.Publish(ctx, failed); err != nil {
-		return err
-	}
 	s.cleanUpAfterCommit(ctx, row, nil)
-	return nil
+	return s.events.Publish(ctx, events.JobFailed{
+		Job: row.ID, Kind: row.Kind, MediaFile: row.MediaFileID, Reason: f.reason, Final: last, Language: row.Language,
+	})
 }
 
 // excludeRepeatOffender adds the job's agent to its exclusions once it has failed the job twice, or at
-// once when its ffmpeg crashed.
+// once when its ffmpeg crashed. When that leaves no agent able to run the job,
+// they may all have it again.
 func (s *TranscodeService) excludeRepeatOffender(ctx context.Context, row models.JobRow, crashed bool) (string, error) {
 	excluded, err := row.Excluded()
 	if err != nil {
@@ -394,6 +394,17 @@ func (s *TranscodeService) excludeRepeatOffender(ctx context.Context, row models
 	}
 	if (crashed || failures >= FailuresBeforeExclusion) && !slices.Contains(excluded, *row.AgentID) {
 		excluded = append(excluded, *row.AgentID)
+	}
+	agents, err := s.transcodes.Agents(ctx)
+	if err != nil {
+		return "", err
+	}
+	able := passedCapabilities(schedulable(agents))
+	maps.DeleteFunc(able, func(slot domain.SlotKey, passed map[domain.Capability]bool) bool {
+		return !passed[row.Needs()] || slices.Contains(excluded, slot.Agent)
+	})
+	if len(able) == 0 {
+		return repositories.NoAgents, nil
 	}
 	return models.EncodeJSON(excluded)
 }

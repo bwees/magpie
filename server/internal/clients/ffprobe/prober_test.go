@@ -64,28 +64,6 @@ func TestProbeReadsARealFile(t *testing.T) {
 	}
 }
 
-func TestVideoEndIgnoresALongerSubtitle(t *testing.T) {
-	ffmpeg, err := exec.LookPath("ffmpeg")
-	if _, probeErr := exec.LookPath(DefaultBinary); err != nil || probeErr != nil {
-		t.Skip("ffmpeg or ffprobe not installed")
-	}
-	dir := t.TempDir()
-	subtitle, video := filepath.Join(dir, "clip.srt"), filepath.Join(dir, "clip.mkv")
-	if err := os.WriteFile(subtitle, []byte("1\n00:00:00,000 --> 00:00:09,000\nHello\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	generate := exec.Command(ffmpeg, "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=duration=2:size=320x240:rate=25", "-i", subtitle, video)
-	if out, err := generate.CombinedOutput(); err != nil {
-		t.Fatalf("generate fixture: %v: %s", err, out)
-	}
-
-	end, err := New().VideoEnd(context.Background(), video)
-
-	if err != nil || (end-2*time.Second).Abs() > 50*time.Millisecond {
-		t.Fatalf("VideoEnd = %v, %v; want 2s", end, err)
-	}
-}
-
 func TestProbeFailsOnAFileItCantRead(t *testing.T) {
 	if _, err := exec.LookPath(DefaultBinary); err != nil {
 		t.Skip("ffprobe not installed")

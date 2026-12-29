@@ -158,7 +158,7 @@ func newFixture(t *testing.T) *fixture {
 // startFixture starts Transcode without its admin routes. extra has more constructors.
 func startFixture(t *testing.T, start func(testing.TB, ...any) *apptest.App, extra ...any) *fixture {
 	t.Helper()
-	f := &fixture{t: t, prober: &testProber{infos: map[string]domain.MediaInfo{}, videoEnds: map[string]time.Duration{}}, events: &recorder{}, root: t.TempDir()}
+	f := &fixture{t: t, prober: &testProber{infos: map[string]domain.MediaInfo{}}, events: &recorder{}, root: t.TempDir()}
 	f.app = start(t, append([]any{
 		providers.NewAgentHub, providers.NewTransferGate, providers.NewLifetime, providers.NewWake, apptest.Value(services.DefaultTimings),
 		services.NewAgentService, services.NewTranscodeService, controllers.NewAgentSocketController, controllers.NewTransferController,
@@ -204,8 +204,6 @@ func (f *fixture) published[T any]() []T {
 type testProber struct {
 	mu    sync.Mutex
 	infos map[string]domain.MediaInfo
-	// videoEnds holds the files whose video ends before the file does.
-	videoEnds map[string]time.Duration
 }
 
 func (p *testProber) set(path string, info domain.MediaInfo) {
@@ -223,12 +221,6 @@ func (p *testProber) setMissing(path string, info domain.MediaInfo) {
 	}
 }
 
-func (p *testProber) forget(path string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	delete(p.infos, path)
-}
-
 func (p *testProber) Probe(_ context.Context, path string) (domain.MediaInfo, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -237,16 +229,6 @@ func (p *testProber) Probe(_ context.Context, path string) (domain.MediaInfo, er
 		return domain.MediaInfo{}, fmt.Errorf("probe %s: %w", path, fs.ErrNotExist)
 	}
 	return info, nil
-}
-
-func (p *testProber) VideoEnd(ctx context.Context, path string) (time.Duration, error) {
-	info, err := p.Probe(ctx, path)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if end, ok := p.videoEnds[path]; ok {
-		return end, err
-	}
-	return info.Duration.Std(), err
 }
 
 // knownEncoder records that some agent once passed the capability. The fixture starts with HEVC, so

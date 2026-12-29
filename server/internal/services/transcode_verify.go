@@ -34,7 +34,7 @@ type verdict struct {
 }
 
 // VerifyUpload checks an uploaded output. A transcode must match the digest the agent reported, have the
-// codec, bit depth and duration ffprobe reads, and come from the source still leased; it then publishes
+// codec and bit depth ffprobe reads, and come from the source still leased; it then publishes
 // TranscodeVerified for Library to swap in. A Whisper subtitle must parse with at least one cue; it then
 // publishes WhisperCompleted and the job is done.
 func (s *TranscodeService) VerifyUpload(ctx context.Context, job VerifyUpload) error {
@@ -116,24 +116,6 @@ func (s *TranscodeService) checkTranscode(ctx context.Context, row models.JobRow
 	if !ok || video.Codec != spec.Transcode.Codec || video.BitDepth != spec.Transcode.BitDepth {
 		return fail(final(fmt.Sprintf("The output is %s %d-bit, not %s %d-bit", video.Codec, video.BitDepth, spec.Transcode.Codec, spec.Transcode.BitDepth)))
 	}
-	outputEnd, err := s.prober.VideoEnd(ctx, row.StagingPath)
-	if err != nil {
-		if ctx.Err() != nil {
-			return events.TranscodeVerified{}, nil, err
-		}
-		return fail(retryable("ffprobe can't read the output: " + err.Error()))
-	}
-	sourceEnd, err := s.prober.VideoEnd(ctx, source.Path)
-	if err != nil {
-		if ctx.Err() != nil {
-			return events.TranscodeVerified{}, nil, err
-		}
-		return fail(retryable("ffprobe can't read the source: " + err.Error()))
-	}
-	if delta := outputEnd - sourceEnd; delta.Abs() > maxDurationDelta {
-		return fail(retryable(fmt.Sprintf("The output runs %.1f s off the source", delta.Seconds())))
-	}
-
 	return events.TranscodeVerified{
 		Job:        row.ID,
 		MediaFile:  row.MediaFileID,

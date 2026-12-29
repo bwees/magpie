@@ -68,7 +68,9 @@ type Options struct {
 	Whisper     *whisper.Transcriber
 	ScratchFree func() (int64, error)
 	// DirectRead returns the input ffmpeg reads the source from in direct-read mode.
-	DirectRead    func(source agentproto.SourceRef) encode.Input
+	DirectRead func(source agentproto.SourceRef) encode.Input
+	// DeviceWorks tests a device a job just failed on.
+	DeviceWorks   func(ctx context.Context, deviceID string) bool
 	KeepResumable time.Duration
 }
 

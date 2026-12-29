@@ -177,7 +177,7 @@ func (c *Client) Run(ctx context.Context) error {
 	defer probing.Wait()
 	probing.Go(func() {
 		defer close(c.probed)
-		c.retest(ctx, "")
+		c.keep(c.probe(ctx, ""))
 	})
 
 	delay := InitialBackoff
@@ -397,13 +397,7 @@ func (c *Client) handle(ctx context.Context, conn *websocket.Conn, env agentprot
 		if err := json.Unmarshal(env.Body, &retest); err != nil {
 			return err
 		}
-		go func() {
-			devices := c.retest(ctx, retest.DeviceID)
-			err := c.send(ctx, conn, agentproto.TypeCapabilitiesChanged, agentproto.CapabilitiesChanged{Devices: devices})
-			if err != nil {
-				slog.WarnContext(ctx, "agent: sending retest results", "error", err)
-			}
-		}()
+		go c.TestDevice(ctx, retest.DeviceID)
 	case agentproto.TypeDrain:
 		c.mu.Lock()
 		c.draining = true
@@ -446,11 +440,54 @@ func (c *Client) answerOffer(ctx context.Context, conn *websocket.Conn, offer ag
 	return c.send(ctx, conn, agentproto.TypeJobAccept, agentproto.JobAccept{Job: offer.Spec.Job})
 }
 
-// retest probes deviceID (every device when empty), keeps the results for the next Hello and returns them.
-func (c *Client) retest(ctx context.Context, deviceID string) []agentproto.DeviceReport {
+// TestDevice tests a device, or every one when deviceID is empty, and reports the results. A device that
+// lost a capability it had is reported unhealthy: the server then asks for a test until it has recovered.
+func (c *Client) TestDevice(ctx context.Context, deviceID string) (works bool) {
+	c.mu.Lock()
+	known := slices.DeleteFunc(slices.Clone(c.devices), func(d agentproto.DeviceReport) bool { return deviceID != "" && d.DeviceID != deviceID })
+	c.mu.Unlock()
+	tested := c.probe(ctx, deviceID)
+	works = true
+	for _, before := range known {
+		if lost := lostCapability(before, tested); lost != "" {
+			works = false
+			c.report(ctx, agentproto.TypeDeviceUnhealthy, agentproto.DeviceUnhealthy{DeviceID: before.DeviceID, Error: lost})
+			tested = slices.DeleteFunc(tested, func(d agentproto.DeviceReport) bool { return d.DeviceID == before.DeviceID })
+		}
+	}
+	c.keep(tested)
+	if len(tested) > 0 {
+		c.report(ctx, agentproto.TypeCapabilitiesChanged, agentproto.CapabilitiesChanged{Devices: tested})
+	}
+	return works
+}
+
+func (c *Client) report(ctx context.Context, messageType agentproto.MessageType, body any) {
+	if err := c.Send(ctx, messageType, body); err != nil {
+		slog.WarnContext(ctx, "agent: sending test results", "type", messageType, "error", err)
+	}
+}
+
+// lostCapability names a capability before passed that the new tests don't, or is empty.
+func lostCapability(before agentproto.DeviceReport, tested []agentproto.DeviceReport) string {
+	i := slices.IndexFunc(tested, func(d agentproto.DeviceReport) bool { return d.DeviceID == before.DeviceID })
+	if i < 0 {
+		return "the device is gone"
+	}
+	for _, had := range before.Capabilities {
+		for _, has := range tested[i].Capabilities {
+			if had.Capability == has.Capability && had.OK && !has.OK {
+				return string(has.Capability) + ": " + has.Error
+			}
+		}
+	}
+	return ""
+}
+
+// probe tests deviceID, or every device when it is empty.
+func (c *Client) probe(ctx context.Context, deviceID string) []agentproto.DeviceReport {
 	c.retestMu.Lock()
 	defer c.retestMu.Unlock()
-	version := c.opts.Prober.FFmpegVersion(ctx)
 	devices := c.opts.Prober.Probe(ctx, deviceID)
 	for _, device := range devices {
 		var passed []domain.Capability
@@ -464,23 +501,19 @@ func (c *Client) retest(ctx context.Context, deviceID string) []agentproto.Devic
 	if len(devices) == 0 {
 		slog.WarnContext(ctx, "agent: no usable GPU found", "device", deviceID)
 	}
+	return devices
+}
 
+// keep remembers the devices' results for the next Hello and the job runner.
+func (c *Client) keep(devices []agentproto.DeviceReport) {
 	c.mu.Lock()
-	c.ffmpegVersion = version
-	if deviceID == "" {
-		c.devices = devices
-	}
 	for _, device := range devices {
-		for i := range c.devices {
-			if c.devices[i].DeviceID == device.DeviceID {
-				c.devices[i] = device
-			}
-		}
+		c.devices = slices.DeleteFunc(c.devices, func(d agentproto.DeviceReport) bool { return d.DeviceID == device.DeviceID })
+		c.devices = append(c.devices, device)
 	}
 	all := slices.Clone(c.devices)
 	c.mu.Unlock()
 	c.opts.Jobs.SetDevices(all)
-	return devices
 }
 
 // Draining reports whether the server asked the agent to take no new jobs.

@@ -66,6 +66,7 @@ func main() {
 		DirectRead: func(source agentproto.SourceRef) encode.Input {
 			return encode.HTTPInput(transfers.SourceURL(source.URL), authHeaders)
 		},
+		DeviceWorks: client.TestDevice,
 	}, client)
 	client.SetJobs(manager)
 

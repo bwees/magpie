@@ -70,37 +70,24 @@ var leaseExpired = failure{reason: ReasonLeaseExpired, retryable: true, leaseLos
 
 var interrupted = failure{reason: ReasonInterrupted, retryable: true, interrupted: true, outcome: domain.OutcomeInterrupted}
 
-// Tolerances of the output against the source.
-const (
-	maxDurationDelta = time.Second
-	maxFrameDelta    = 1
-)
-
 // judge checks an agent's verification report. Broken stream maps and lost HDR metadata come from the
-// job itself, so trying again won't help; decode and timing problems may be the agent's.
+// job itself, so trying again won't help; damaged streams and timing problems may be the agent's.
 func judge(report agentproto.VerifyReport) (failure, bool) {
 	switch {
 	case !report.StreamMapOK:
 		return final(ReasonStreamMap), false
 	case !report.CopiedStreamsOK:
-		return final(ReasonCopiedStreams), false
+		return retryable(ReasonCopiedStreams), false
 	case report.HDR10Kept != nil && !*report.HDR10Kept:
 		return final(ReasonHDR10Lost), false
 	case !report.DecodeOK:
 		return retryable(ReasonDecode), false
-	case math.Abs(report.DurationDelta) > maxDurationDelta.Seconds():
+	case math.Abs(report.DurationDelta) > agentproto.MaxDurationDelta:
 		return retryable(fmt.Sprintf("The output runs %.1f s off the source", report.DurationDelta)), false
-	case abs(report.FrameDelta) > maxFrameDelta:
-		return retryable(fmt.Sprintf("The output has %d frames more than the source", report.FrameDelta)), false
+	case report.FrameDelta < -agentproto.MaxMissingFrames:
+		return retryable(fmt.Sprintf("The output lacks %d frames of the source", -report.FrameDelta)), false
 	}
 	return failure{}, true
-}
-
-func abs(n int) int {
-	if n < 0 {
-		return -n
-	}
-	return n
 }
 
 // agentFailure is how a job the agent reported FAILED ends.

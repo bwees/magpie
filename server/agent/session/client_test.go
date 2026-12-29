@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,8 @@ const (
 	testDevice      = "cuda:0"
 	testFFmpeg      = "7.1.2-Jellyfin"
 	frameTimeout    = 5 * time.Second
+
+	testSessionError = "OpenEncodeSessionEx failed"
 	// frameBuffer holds the frames a test hasn't read yet; heartbeats past it are dropped.
 	frameBuffer = 64
 )
@@ -37,6 +40,7 @@ type fakeProber struct {
 	mu      sync.Mutex
 	probed  []string
 	release chan struct{}
+	broken  atomic.Bool
 }
 
 func (p *fakeProber) FFmpegVersion(context.Context) string { return testFFmpeg }
@@ -55,7 +59,7 @@ func (p *fakeProber) Probe(ctx context.Context, deviceID string) []agentproto.De
 	return []agentproto.DeviceReport{{
 		DeviceID:     testDevice,
 		Vendor:       agentproto.VendorNVIDIA,
-		Capabilities: []agentproto.CapabilityResult{{Capability: domain.CapEncHEVC10, OK: true}},
+		Capabilities: []agentproto.CapabilityResult{{Capability: domain.CapEncHEVC10, OK: !p.broken.Load(), Error: testSessionError}},
 	}}
 }
 
@@ -315,6 +319,14 @@ func TestClientRetestsTheRequestedDevice(t *testing.T) {
 	}
 	if want := []string{"", testDevice}; !slices.Equal(prober.probes(), want) {
 		t.Fatalf("probed %q, want startup then %q", prober.probes(), testDevice)
+	}
+
+	prober.broken.Store(true)
+	write(t, conn.Conn, agentproto.TypeRetest, agentproto.Retest{DeviceID: testDevice})
+
+	unhealthy := decode[agentproto.DeviceUnhealthy](t, read(t, conn, agentproto.TypeDeviceUnhealthy))
+	if unhealthy.DeviceID != testDevice || !strings.Contains(unhealthy.Error, testSessionError) {
+		t.Fatalf("device unhealthy = %+v, want the capability it lost", unhealthy)
 	}
 }
 
