@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"magpie/internal/agentproto"
 	"magpie/internal/domain"
@@ -188,27 +189,33 @@ func Args(job Job, hardwareDecode bool) []string {
 	return append(args, "-f", matroska, job.Output)
 }
 
-// Transcode encodes the job. A hardware pipeline that fails is tried once more with the CPU decoding,
-// since a decoder the capability tests passed can still choke on one file.
-func (e *Encoder) Transcode(ctx context.Context, job Job) error {
-	hardware := HardwareDecode(job)
-	err := e.encode(ctx, job, hardware)
-	if err == nil || !hardware || ctx.Err() != nil {
-		return err
-	}
-	if fallback := e.encode(ctx, job, false); fallback != nil {
-		return errors.Join(err, fallback)
-	}
-	return nil
-}
-
-func (e *Encoder) encode(ctx context.Context, job Job, hardwareDecode bool) error {
+// Transcode encodes the job.
+func (e *Encoder) Transcode(ctx context.Context, job Job, hardwareDecode bool) error {
 	progress := newProgressParser(job)
-	_, stderr, err := e.Runner.Run(ctx, Command{Name: e.FFmpeg, Args: Args(job, hardwareDecode), OnLine: progress.line})
+	stderr, err := e.watch(ctx, Args(job, hardwareDecode), &progress)
 	if err != nil {
 		return fmt.Errorf("ffmpeg: %w: %s", err, lastLines(stderr))
 	}
 	return nil
+}
+
+// stallTimeout is how long ffmpeg may go without a new frame. A hung GPU driver never returns an error.
+const stallTimeout = 10 * time.Minute
+
+var errStalled = fmt.Errorf("no new frame for %s", stallTimeout)
+
+// watch runs ffmpeg and stops it when it stalls, which counts as a crash.
+func (e *Encoder) watch(ctx context.Context, args []string, progress *progressParser) (stderr string, err error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	stalled := time.AfterFunc(stallTimeout, func() { cancel(errStalled) })
+	defer stalled.Stop()
+	progress.advanced = func() { stalled.Reset(stallTimeout) }
+	_, stderr, err = e.Runner.Run(ctx, Command{Name: e.FFmpeg, Args: args, OnLine: progress.line})
+	if err != nil && errors.Is(context.Cause(ctx), errStalled) {
+		err = fmt.Errorf("%w: %w", ErrCrashed, errStalled)
+	}
+	return stderr, err
 }
 
 // errorLines is how many of ffmpeg's last stderr lines an encode error keeps. ffmpeg ends with its own
@@ -229,8 +236,9 @@ type progressParser struct {
 	fps      float64
 	speed    float64
 	// frames is how many video frames ffmpeg has written so far.
-	frames int
-	report func(fraction, speed float64)
+	frames   int
+	report   func(fraction, speed float64)
+	advanced func()
 }
 
 const (
@@ -248,8 +256,9 @@ func (p *progressParser) line(line string) {
 	}
 	switch key {
 	case progressFrame:
-		if frames, err := strconv.Atoi(value); err == nil {
+		if frames, err := strconv.Atoi(value); err == nil && frames > p.frames {
 			p.frames = frames
+			p.advanced()
 		}
 	case progressSpeed:
 		if speed, err := strconv.ParseFloat(strings.TrimSuffix(value, speedSuffix), 64); err == nil {

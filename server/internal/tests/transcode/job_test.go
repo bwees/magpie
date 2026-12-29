@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +17,8 @@ import (
 	"magpie/internal/providers"
 	"magpie/internal/services"
 	"magpie/internal/workflows"
+
+	"github.com/skudra-go/ant"
 )
 
 // Seed 1.
@@ -171,7 +172,7 @@ func TestHeartbeatsKeepAnUploadsLeaseAlive(t *testing.T) {
 	a, _ := f.connect(capableHello("gpu-a"))
 	spec := f.lease(a)
 
-	for beat := range 5 * time.Minute / services.DefaultTimings.HeartbeatEvery {
+	for beat := range 2 * services.DefaultTimings.LeaseTTL / services.DefaultTimings.HeartbeatEvery {
 		f.app.Advance(services.DefaultTimings.HeartbeatEvery)
 		f.beat(a, spec.Job, agentproto.StageUploading, float64(beat)/100)
 		f.schedule()
@@ -190,7 +191,7 @@ func TestAnAgentCheckingItsOutputKeepsTheJob(t *testing.T) {
 	spec := f.lease(a)
 	f.beat(a, spec.Job, agentproto.StageEncoding, 1)
 
-	for beat := range 5 * time.Minute / services.DefaultTimings.HeartbeatEvery {
+	for beat := range 2 * services.DefaultTimings.LeaseTTL / services.DefaultTimings.HeartbeatEvery {
 		f.app.Advance(services.DefaultTimings.HeartbeatEvery)
 		f.beat(a, spec.Job, agentproto.StageChecking, float64(beat)/100)
 		f.schedule()
@@ -202,9 +203,15 @@ func TestAnAgentCheckingItsOutputKeepsTheJob(t *testing.T) {
 	f.uploadAndReport(a, spec, []byte("hevc output"))
 }
 
-// Seed 13: a restarted agent back with the job's scratch gets it back inside its avoid window, and the
-// server resumes the download at the agent's offset.
+// Seed 13: a restarted agent back with the job's scratch gets it back at once, and the server resumes the
+// download at the agent's offset. Only a crash counts as an attempt.
 func TestRestartedAgentResumesItsJob(t *testing.T) {
+	t.Run("told to stop on the last attempt", func(t *testing.T) { restartedAgentResumes(t, true, services.MaxAttempts, services.MaxAttempts) })
+	t.Run("crashed", func(t *testing.T) { restartedAgentResumes(t, false, 1, 2) })
+}
+
+func restartedAgentResumes(t *testing.T, interrupted bool, attempt, resumedAs int) {
+	t.Helper()
 	f := newFixture(t)
 	file := f.addFile(h264Movie(0))
 	f.cutoff(file, domain.OriginDownload)
@@ -214,18 +221,19 @@ func TestRestartedAgentResumesItsJob(t *testing.T) {
 	const have = 100
 	f.beat(a, spec.Job, agentproto.StageFetching, float64(have)/float64(len(file.content)))
 
+	f.updateJobs(ant.Eq(&models.Jobs.ID, spec.Job), ant.Set(&models.Jobs.Attempt, attempt))
 	_ = a.conn.CloseNow()
-	f.app.Advance(services.DefaultTimings.LeaseTTL + time.Second)
-	f.schedule()
-	f.inState(spec.Job, domain.JobStateQueued)
-	hello.ResumableJobs = []agentproto.ResumableJob{{Job: spec.Job, SourceETag: spec.Source.ETag, BytesHave: have}}
+	hello.ResumableJobs = []agentproto.ResumableJob{{Job: spec.Job, SourceETag: spec.Source.ETag, BytesHave: have, Interrupted: interrupted}}
 	a, _ = f.connect(hello)
+	f.inState(spec.Job, domain.JobStateQueued)
 	offer := f.offered(a)
 	if offer.Spec.Job != spec.Job || offer.Spec.Source.ETag != spec.Source.ETag {
 		t.Fatalf("offer = %+v, want job %s back with the same ETag", offer.Spec, spec.Job)
 	}
 	a.send(agentproto.TypeJobAccept, agentproto.JobAccept{Job: spec.Job})
-	f.inState(spec.Job, domain.JobStateLeased)
+	if job := f.inState(spec.Job, domain.JobStateLeased); job.Attempt != resumedAs {
+		t.Fatalf("attempt = %d, want %d", job.Attempt, resumedAs)
+	}
 
 	header := http.Header{}
 	header.Set("Range", "bytes="+strconv.Itoa(have)+"-")
@@ -233,6 +241,19 @@ func TestRestartedAgentResumesItsJob(t *testing.T) {
 	resp := f.request(a.id, http.MethodGet, spec.Source.URL, header, nil)
 	if body := readAll(t, resp); resp.StatusCode != http.StatusPartialContent || string(body) != string(file.content[have:]) {
 		t.Fatalf("resumed download = %d, %d bytes; want 206 with the rest", resp.StatusCode, len(body))
+	}
+
+	b, _ := f.connect(capableHello("gpu-b"))
+	a.send(agentproto.TypeJobResult, agentproto.JobResult{Job: spec.Job, Outcome: agentproto.OutcomeFailed, Error: "exit status 1"})
+	if attempt == services.MaxAttempts {
+		f.inState(spec.Job, domain.JobStateFailed)
+		return
+	}
+	f.inState(spec.Job, domain.JobStateQueued)
+	f.app.Advance(services.RetryBackoff[len(services.RetryBackoff)-1])
+	f.schedule()
+	if job := f.job(spec.Job); job.AgentID == nil || *job.AgentID != b.id {
+		t.Fatalf("job = %s on %v, want the next attempt on agent B", job.State, job.AgentID)
 	}
 }
 
@@ -307,39 +328,6 @@ func TestVerifiedUploadPublishesTranscodeVerified(t *testing.T) {
 	}
 }
 
-func TestASourceFFprobeCantReadFailsTheAttempt(t *testing.T) {
-	f := newFixture(t)
-	file := f.addFile(h264Movie(0))
-	f.cutoff(file, domain.OriginDownload)
-	a, _ := f.connect(capableHello("gpu-a"))
-	spec := f.lease(a)
-	f.prober.forget(file.Path)
-	f.uploadAndReport(a, spec, []byte("hevc output"))
-
-	if job := f.job(spec.Job); job.State != domain.JobStateQueued || !strings.HasPrefix(job.Error, "ffprobe can't read the source") {
-		t.Fatalf("job = %s %q, want QUEUED for a retry", job.State, job.Error)
-	}
-}
-
-// A subtitle the spec drops can run past the video and make the source's container longer than the
-// output's.
-func TestVerifyComparesTheVideoEnds(t *testing.T) {
-	f := newFixture(t)
-	info := h264Movie(0)
-	info.Duration = domain.Duration(movieLength + 6*time.Second)
-	file := f.addFile(info)
-	f.cutoff(file, domain.OriginDownload)
-	a, _ := f.connect(capableHello("gpu-a"))
-	spec := f.lease(a)
-	f.prober.set(f.job(spec.Job).StagingPath, hevcOutput())
-	f.prober.videoEnds[file.Path] = movieLength
-	f.uploadAndReport(a, spec, []byte("hevc output"))
-
-	if job := f.job(spec.Job); job.State != domain.JobStateVerified {
-		t.Fatalf("job = %s %q, want VERIFIED", job.State, job.Error)
-	}
-}
-
 // Seed 16.
 func TestDigestMismatchEmptiesTheStagedFile(t *testing.T) {
 	f := newFixture(t)
@@ -396,23 +384,47 @@ func TestABodyPastTheUploadLengthIsABadRequest(t *testing.T) {
 	}
 }
 
-// Seed 18.
-func TestAgentVerificationFailureFailsTheJobWithoutAnUpload(t *testing.T) {
+// Seed 18: a second agent with the same bad output points at the file, so it keeps its original.
+func TestAFileWhoseOutputsFailTheirChecksKeepsItsOriginal(t *testing.T) {
 	f := newFixture(t)
 	file := f.addFile(h264Movie(0))
 	f.cutoff(file, domain.OriginDownload)
 	a, _ := f.connect(capableHello("gpu-a"))
-	spec := f.lease(a)
+	b, _ := f.connect(capableHello("gpu-b"))
+	agents := []*testAgent{a, b}
 	report := passingReport([]byte("output"))
-	report.CopiedStreamsOK = false
+	report.FrameDelta = -agentproto.MaxMissingFrames - 1
 
-	a.send(agentproto.TypeJobResult, agentproto.JobResult{Job: spec.Job, Outcome: agentproto.OutcomeFailed, Error: agentproto.ErrorVerifyFailed, Verify: report})
+	lost := f.offeredToAny(agents)
+	f.agentNamed(agents, lost).send(agentproto.TypeJobAccept, agentproto.JobAccept{Job: lost.Spec.Job})
+	f.inState(lost.Spec.Job, domain.JobStateLeased)
+	f.app.Advance(services.DefaultTimings.LeaseTTL + time.Second)
+	f.schedule()
 
-	if job := f.inState(spec.Job, domain.JobStateFailed); job.Error != services.ReasonCopiedStreams {
-		t.Fatalf("job error = %q, want %q", job.Error, services.ReasonCopiedStreams)
+	var job domain.JobID
+	for range services.BadOutputAttempts {
+		offer := f.offeredToAny(agents)
+		job = offer.Spec.Job
+		holder := f.agentNamed(agents, offer)
+		holder.send(agentproto.TypeJobAccept, agentproto.JobAccept{Job: job})
+		f.inState(job, domain.JobStateLeased)
+		holder.send(agentproto.TypeJobResult, agentproto.JobResult{Job: job, Outcome: agentproto.OutcomeFailed, Error: agentproto.ErrorVerifyFailed, Verify: report})
+		f.eventually(job, "the attempt to end", func(r models.JobRow) bool { return r.AgentID == nil })
+		f.app.Advance(services.RetryBackoff[len(services.RetryBackoff)-1])
 	}
-	if exists(f.job(spec.Job).StagingPath) || len(f.published[events.TranscodeVerified]()) != 0 {
+
+	if skips := f.skips(domain.SkipFailedChecks); len(skips) != 1 || skips[0].MediaFile != file.ID {
+		t.Fatalf("skips = %+v, want the file's original kept", skips)
+	}
+	if failed := f.published[events.JobFailed](); len(failed) != 2 || failed[1].Final {
+		t.Fatalf("JobFailed = %+v, want the lost lease and the first bad output, neither final", failed)
+	}
+	if exists(f.job(job).StagingPath) || len(f.published[events.TranscodeVerified]()) != 0 {
 		t.Fatal("an output was staged or verified")
+	}
+	f.cutoff(file, domain.OriginDownload)
+	if jobs := f.jobsOf(file); len(jobs) != 1 {
+		t.Fatalf("jobs = %d, want no new one under the same policy", len(jobs))
 	}
 }
 

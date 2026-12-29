@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 
 	"magpie/internal/agentproto"
@@ -96,6 +97,13 @@ func (h *AgentHub) Resumable() map[domain.JobID]resumableHold {
 		}
 	}
 	return holds
+}
+
+// Resumed forgets that the agent holds a job's scratch, once it has taken the job up again.
+func (h *AgentHub) Resumed(id domain.AgentID, job domain.JobID) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.resumable[id] = slices.DeleteFunc(slices.Clone(h.resumable[id]), func(r agentproto.ResumableJob) bool { return r.Job == job })
 }
 
 // Join attaches the agent, then sends its Welcome. A scheduling pass that runs once the agent has its

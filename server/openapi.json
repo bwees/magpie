@@ -7449,7 +7449,8 @@
           "ALREADY_TARGET",
           "LOW_BITRATE",
           "NOT_WORTH_IT",
-          "NO_CAPABLE_AGENT"
+          "NO_CAPABLE_AGENT",
+          "FAILED_CHECKS"
         ],
         "type": "string"
       },

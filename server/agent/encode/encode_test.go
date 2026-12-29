@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"magpie/internal/agentproto"
 	"magpie/internal/domain"
@@ -25,6 +27,7 @@ type rule struct {
 	lines     []string
 	fail      bool
 	err       error
+	hang      bool // until the context ends
 }
 
 // fakeRunner answers from rules, first match wins, and records every command.
@@ -34,7 +37,7 @@ type fakeRunner struct {
 	calls []string
 }
 
-func (r *fakeRunner) Run(_ context.Context, c Command) (string, string, error) {
+func (r *fakeRunner) Run(ctx context.Context, c Command) (string, string, error) {
 	line := c.String()
 	r.mu.Lock()
 	r.calls = append(r.calls, line)
@@ -47,6 +50,10 @@ func (r *fakeRunner) Run(_ context.Context, c Command) (string, string, error) {
 			if c.OnLine != nil {
 				c.OnLine(l)
 			}
+		}
+		if rule.hang {
+			<-ctx.Done()
+			return rule.stdout, rule.stderr, ctx.Err()
 		}
 		if rule.err != nil {
 			return rule.stdout, rule.stderr, rule.err
@@ -175,35 +182,13 @@ func TestArgsConvertMP4TextSubtitles(t *testing.T) {
 	}
 }
 
-func TestAFailedHardwarePipelineRetriesWithTheCPUDecoding(t *testing.T) {
-	runner := &fakeRunner{rules: []rule{
-		{program: DefaultFFmpeg, fragments: []string{"-hwaccel cuda"}, stderr: "[h264 @ 0x1] No decoder surfaces left\n", fail: true},
-		{program: DefaultFFmpeg, fragments: []string{"-vf format=p010le"}, lines: []string{"speed=2.5x", "out_time_us=1800000000"}},
-	}}
-	e := &Encoder{Runner: runner, FFmpeg: DefaultFFmpeg, FFprobe: DefaultFFprobe}
-	j := job(nvidiaFull, "hevc_nvenc", source("h264", "yuv420p"))
-	var fraction, speed float64
-	j.Progress = func(f, s float64) { fraction, speed = f, s }
-
-	if err := e.Transcode(context.Background(), j); err != nil {
-		t.Fatal(err)
-	}
-
-	if n := len(runner.called("-hwaccel cuda")); n != 1 {
-		t.Fatalf("hardware attempts = %d, want 1", n)
-	}
-	if fraction != 0.5 || speed != 2.5 {
-		t.Fatalf("progress = %v at %vx, want 0.5 at 2.5x", fraction, speed)
-	}
-}
-
 // Mesa writes a warning before ffmpeg's own error.
 func TestAFailedEncodeReportsFFmpegsLastErrors(t *testing.T) {
 	runner := &fakeRunner{rules: []rule{{program: DefaultFFmpeg, fail: true, stderr: "Failed to create //.cache for shader cache (Permission denied)---disabling.\n" +
 		"[hevc_vaapi @ 0x1] No usable encoding profile found.\n[vost#0:0/hevc_vaapi @ 0x2] Error while opening encoder\nConversion failed!\n"}}}
 	e := &Encoder{Runner: runner, FFmpeg: DefaultFFmpeg, FFprobe: DefaultFFprobe}
 
-	err := e.Transcode(context.Background(), job(agentproto.DeviceReport{}, "libx265", source("h264", "yuv420p")))
+	err := e.Transcode(context.Background(), job(agentproto.DeviceReport{}, "libx265", source("h264", "yuv420p")), false)
 
 	if err == nil || !strings.Contains(err.Error(), "No usable encoding profile found") {
 		t.Fatalf("err = %v, want ffmpeg's error, not the shader cache warning", err)
@@ -221,7 +206,7 @@ func TestProgressCountsFramesWhenFFmpegHasNoOutputTime(t *testing.T) {
 	var fraction float64
 	j.Progress = func(f, _ float64) { fraction = f }
 
-	if err := e.Transcode(context.Background(), j); err != nil {
+	if err := e.Transcode(context.Background(), j, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -236,7 +221,6 @@ const (
 		{"index":1,"codec_type":"audio","codec_name":"eac3"},
 		{"index":2,"codec_type":"audio","codec_name":"aac"},
 		{"index":3,"codec_type":"subtitle","codec_name":"subrip"}]}`
-	packets       = `{"streams":[{"nb_read_packets":"86314"}]}`
 	sourceHashes  = "0,a,SHA256=aa\n1,a,SHA256=bb\n2,s,SHA256=cc\n"
 	changedHashes = "0,a,SHA256=aa\n1,a,SHA256=b0\n2,s,SHA256=cc\n"
 )
@@ -244,9 +228,8 @@ const (
 // verifyRunner's containers run past their video, as a long subtitle makes them.
 func verifyRunner(outputHashes string) *fakeRunner {
 	return &fakeRunner{rules: []rule{
-		{program: DefaultFFprobe, fragments: []string{"packet=pts_time", "source.mkv"}, stdout: `{"packets":[{"pts_time":"3590.0"}]}`},
-		{program: DefaultFFprobe, fragments: []string{"packet=pts_time", "output.mkv"}, stdout: `{"packets":[{"pts_time":"3590.2"}]}`},
-		{program: DefaultFFprobe, fragments: []string{"-count_packets"}, stdout: packets},
+		{program: DefaultFFprobe, fragments: []string{"packet=stream_index", "source.mkv"}, lines: []string{"0,0.0,0.0,0.04,K__", "0,3590.0,3590.0,0.04,___"}},
+		{program: DefaultFFprobe, fragments: []string{"packet=stream_index", "output.mkv"}, lines: []string{"0,0.0,0.0,0.04,K__", "0,3590.0,3590.0,0.24,___"}},
 		{program: DefaultFFprobe, fragments: []string{"output.mkv"}, stdout: outputProbe},
 		{program: DefaultFFmpeg, fragments: []string{"source.mkv", "streamhash"}, stdout: sourceHashes},
 		{program: DefaultFFmpeg, fragments: []string{"output.mkv", "streamhash"}, stdout: outputHashes},
@@ -288,16 +271,67 @@ func TestVerifyCatchesAChangedCopiedStream(t *testing.T) {
 }
 
 func TestVerifyChecksHDR10Metadata(t *testing.T) {
+	const mastered, plain = `{"frames":[{"side_data_list":[{"side_data_type":"Mastering display metadata"}]}]}`, `{"frames":[{}]}`
+	for name, c := range map[string]struct {
+		source string
+		kept   bool
+	}{
+		"lost":                {source: mastered, kept: false},
+		"the source had none": {source: plain, kept: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			runner := verifyRunner(sourceHashes)
+			runner.rules = append([]rule{
+				{program: DefaultFFprobe, fragments: []string{"side_data_list", "source.mkv"}, stdout: c.source},
+				{program: DefaultFFprobe, fragments: []string{"side_data_list"}, stdout: plain},
+			}, runner.rules...)
+			j := job(nvidiaFull, "hevc_nvenc", source("hevc", "yuv420p10le"))
+			j.Spec.Transcode.HDR10 = true
+
+			report, err := (&Encoder{Runner: runner, FFmpeg: DefaultFFmpeg, FFprobe: DefaultFFprobe}).Verify(context.Background(), j)
+
+			if err != nil || report.HDR10Kept == nil || *report.HDR10Kept != c.kept {
+				t.Fatalf("report = %+v, %v; want HDR10Kept %v", report, err, c.kept)
+			}
+		})
+	}
+}
+
+func TestASourceWithoutADurationIsStillRead(t *testing.T) {
+	runner := &fakeRunner{rules: []rule{{program: DefaultFFprobe, stdout: `{"format":{},"streams":[{"index":0,"codec_type":"video","codec_name":"h264"}]}`}}}
+
+	media, err := (&Encoder{Runner: runner, FFprobe: DefaultFFprobe}).Probe(context.Background(), Input{Path: "recording.mkv"})
+
+	if _, ok := media.Video(); err != nil || !ok || media.Duration != 0 {
+		t.Fatalf("media = %+v, %v; want its video and no duration", media, err)
+	}
+}
+
+func TestAStalledEncodeIsACrash(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := &Encoder{Runner: &fakeRunner{rules: []rule{{program: DefaultFFmpeg, lines: []string{"frame=100"}, hang: true}}}, FFmpeg: DefaultFFmpeg}
+		started := time.Now()
+
+		err := e.Transcode(context.Background(), job(nvidiaFull, "hevc_nvenc", source("h264", "yuv420p")), true)
+
+		if !errors.Is(err, ErrCrashed) || time.Since(started) != stallTimeout {
+			t.Fatalf("err = %v after %s, want ErrCrashed after %s", err, time.Since(started), stallTimeout)
+		}
+	})
+}
+
+// MPEG-TS carries AAC with a header per frame, which Matroska strips.
+func TestVerifyHashesTSAudioAsMatroskaStoresIt(t *testing.T) {
 	runner := verifyRunner(sourceHashes)
-	runner.rules = append([]rule{{program: DefaultFFprobe, fragments: []string{"side_data_list"}, stdout: `{"frames":[{"side_data_list":[]}]}`}}, runner.rules...)
-	e := &Encoder{Runner: runner, FFmpeg: DefaultFFmpeg, FFprobe: DefaultFFprobe}
-	j := job(nvidiaFull, "hevc_nvenc", source("hevc", "yuv420p10le"))
-	j.Spec.Transcode.HDR10 = true
+	j := job(nvidiaFull, "hevc_nvenc", source("h264", "yuv420p"))
+	j.Spec.Source.Container = "mpegts"
 
-	report, err := e.Verify(context.Background(), j)
+	if _, err := (&Encoder{Runner: runner, FFmpeg: DefaultFFmpeg, FFprobe: DefaultFFprobe}).Verify(context.Background(), j); err != nil {
+		t.Fatal(err)
+	}
 
-	if err != nil || report.HDR10Kept == nil || *report.HDR10Kept {
-		t.Fatalf("report = %+v, %v; want HDR10Kept false", report, err)
+	if calls := runner.called("streamhash", "source.mkv", "-map 0:1 -bsf:1 aac_adtstoasc -map 0:2 -map 0:3"); len(calls) != 1 {
+		t.Fatalf("source streamhash calls = %v", runner.called("streamhash"))
 	}
 }
 
@@ -409,6 +443,16 @@ func TestACrashedCheckIsAnErrorNotABadOutput(t *testing.T) {
 	_, err := e.Verify(context.Background(), job(nvidiaFull, "hevc_nvenc", source("h264", "yuv420p")))
 
 	if !errors.Is(err, ErrCrashed) {
+		t.Fatalf("err = %v, want ErrCrashed", err)
+	}
+}
+
+func TestACrashedProbeOfTheOutputIsACrash(t *testing.T) {
+	runner := verifyRunner(sourceHashes)
+	runner.rules = append([]rule{{program: DefaultFFprobe, fragments: []string{"-show_streams", "output.mkv"}, err: ErrCrashed}}, runner.rules...)
+	e := &Encoder{Runner: runner, FFmpeg: DefaultFFmpeg, FFprobe: DefaultFFprobe}
+
+	if _, err := e.Verify(context.Background(), job(nvidiaFull, "hevc_nvenc", source("h264", "yuv420p"))); !errors.Is(err, ErrCrashed) {
 		t.Fatalf("err = %v, want ErrCrashed", err)
 	}
 }

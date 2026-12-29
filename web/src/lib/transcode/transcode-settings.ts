@@ -53,7 +53,8 @@ export enum SkipReason {
 	ALREADY_TARGET = 'ALREADY_TARGET',
 	LOW_BITRATE = 'LOW_BITRATE',
 	NOT_WORTH_IT = 'NOT_WORTH_IT',
-	NO_CAPABLE_AGENT = 'NO_CAPABLE_AGENT'
+	NO_CAPABLE_AGENT = 'NO_CAPABLE_AGENT',
+	FAILED_CHECKS = 'FAILED_CHECKS'
 }
 
 export const SKIP_LABELS: Record<SkipReason, string> = {
@@ -62,7 +63,8 @@ export const SKIP_LABELS: Record<SkipReason, string> = {
 	[SkipReason.ALREADY_TARGET]: 'Already the target',
 	[SkipReason.LOW_BITRATE]: 'Low bitrate',
 	[SkipReason.NOT_WORTH_IT]: 'Not worth it',
-	[SkipReason.NO_CAPABLE_AGENT]: 'No capable agent'
+	[SkipReason.NO_CAPABLE_AGENT]: 'No capable agent',
+	[SkipReason.FAILED_CHECKS]: 'Failed its checks'
 };
 
 /** Bounds from 12-settings › Transcode. */

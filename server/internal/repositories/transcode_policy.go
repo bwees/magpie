@@ -94,10 +94,10 @@ func (r *TranscodeRepository) SkipCounts(ctx context.Context) (map[domain.SkipRe
 // DoneUnderPolicy reports whether Magpie transcoded the file, or found it not worth it, under the policy.
 func (r *TranscodeRepository) DoneUnderPolicy(ctx context.Context, file domain.MediaFileID, policyHash string) (bool, error) {
 	tables := database.Tables(ctx, r.db)
-	notWorthIt, err := tables.TranscodeSkips.Where(ant.Eq(&models.TranscodeSkips.MediaFileID, file),
-		ant.Eq(&models.TranscodeSkips.Reason, domain.SkipNotWorthIt), ant.Eq(&models.TranscodeSkips.PolicyHash, policyHash)).Exists(ctx)
-	if err != nil || notWorthIt {
-		return notWorthIt, err
+	settled, err := tables.TranscodeSkips.Where(ant.Eq(&models.TranscodeSkips.MediaFileID, file),
+		ant.In(&models.TranscodeSkips.Reason, domain.SkipNotWorthIt, domain.SkipFailedChecks), ant.Eq(&models.TranscodeSkips.PolicyHash, policyHash)).Exists(ctx)
+	if err != nil || settled {
+		return settled, err
 	}
 	return tables.Jobs.Where(ant.Eq(&models.Jobs.MediaFileID, file), ant.Eq(&models.Jobs.Kind, domain.JobKindTranscode),
 		ant.Eq(&models.Jobs.State, domain.JobStateSwapped), ant.Eq(&models.Jobs.PolicyHash, policyHash)).Exists(ctx)

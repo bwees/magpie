@@ -1981,7 +1981,7 @@ export type SubtitleMissing = {
     mediaFile: string;
     reason: MissingReason;
 };
-export type SkipReason = "EXCLUDED" | "HDR_DYNAMIC" | "ALREADY_TARGET" | "LOW_BITRATE" | "NOT_WORTH_IT" | "NO_CAPABLE_AGENT";
+export type SkipReason = "EXCLUDED" | "HDR_DYNAMIC" | "ALREADY_TARGET" | "LOW_BITRATE" | "NOT_WORTH_IT" | "NO_CAPABLE_AGENT" | "FAILED_CHECKS";
 export type TranscodeSkipped = {
     detail: string;
     mediaFile: string;

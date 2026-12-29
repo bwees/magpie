@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -93,6 +94,10 @@ type runner struct {
 	sourceHashes string
 	outputHashes string
 	encodeErr    error
+	// brokenGPUDecode damages the output of an encode that decodes on the GPU.
+	brokenGPUDecode bool
+	damaged         bool
+	encodes         []string
 	// checking, when set, is closed once the decode check is halfway; the check then waits for hold.
 	checking, hold chan struct{}
 }
@@ -103,12 +108,16 @@ var checkHalfway = []string{"frame=720", "speed=12.5x", "out_time_us=30000000"}
 func (r *runner) Run(_ context.Context, c encode.Command) (string, string, error) {
 	line := c.String()
 	switch {
+	case strings.Contains(line, "packet=stream_index"):
+		c.OnLine("0,0.0,0.0,60.0,K__")
 	case c.Name == encode.DefaultFFprobe && strings.Contains(line, "output.mkv"):
 		return outputProbe, "", nil
 	case c.Name == encode.DefaultFFprobe:
 		return sourceProbe, "", nil
-	case strings.Contains(line, "streamhash") && strings.Contains(line, "output.mkv"):
+	case strings.Contains(line, "streamhash") && strings.Contains(line, "output.mkv") && !r.damaged:
 		return r.outputHashes, "", nil
+	case strings.Contains(line, "streamhash") && strings.Contains(line, "output.mkv"):
+		return "damaged", "", nil
 	case strings.Contains(line, "streamhash"):
 		return r.sourceHashes, "", nil
 	case strings.Contains(line, "-xerror"):
@@ -122,6 +131,8 @@ func (r *runner) Run(_ context.Context, c encode.Command) (string, string, error
 	case strings.Contains(line, "-f matroska") && r.encodeErr != nil:
 		return "", "", r.encodeErr
 	case strings.Contains(line, "-f matroska"):
+		r.encodes = append(r.encodes, line)
+		r.damaged = r.brokenGPUDecode && strings.Contains(line, "-hwaccel")
 		return "", "", os.WriteFile(c.Args[len(c.Args)-1], bytes.Repeat([]byte("o"), r.outputSize), filePerm)
 	}
 	return "", "", nil
@@ -168,8 +179,10 @@ type fixture struct {
 	manager *Manager
 	scratch string
 	free    int64
-	cancel  context.CancelFunc
-	done    chan struct{}
+	// gpuBroken fails the device's test after a failed job.
+	gpuBroken bool
+	cancel    context.CancelFunc
+	done      chan struct{}
 }
 
 func newFixture(t *testing.T, scratch string) *fixture {
@@ -192,6 +205,7 @@ func newFixture(t *testing.T, scratch string) *fixture {
 		Encoder:     &encode.Encoder{Runner: f.runner, FFmpeg: encode.DefaultFFmpeg, FFprobe: encode.DefaultFFprobe},
 		Whisper:     newTranscriber(t),
 		ScratchFree: func() (int64, error) { return f.free, nil },
+		DeviceWorks: func(context.Context, string) bool { return !f.gpuBroken },
 		DirectRead:  func(s agentproto.SourceRef) encode.Input { return encode.Input{Path: transfers.SourceURL(s.URL)} },
 	}, f.sender)
 	f.manager.SetDevices([]agentproto.DeviceReport{{
@@ -338,6 +352,51 @@ func TestACrashedEncodeSaysSo(t *testing.T) {
 	}
 }
 
+func (f *fixture) decodeOnGPU() {
+	f.manager.SetDevices([]agentproto.DeviceReport{{
+		DeviceID: testDevice, Vendor: agentproto.VendorNVIDIA,
+		Capabilities: []agentproto.CapabilityResult{{Capability: domain.CapEncHEVC10, OK: true}, {Capability: domain.CapDecH2648, OK: true}, {Capability: domain.CapPipelineHEVC10, OK: true}},
+	}})
+}
+
+func TestABadOutputIsEncodedAgainWithTheCPUDecoding(t *testing.T) {
+	f := newFixture(t, t.TempDir())
+	f.runner.brokenGPUDecode = true
+	f.decodeOnGPU()
+
+	f.accept(t, offer(domain.NewID[domain.JobID]()))
+
+	if result := f.sender.result(t); result.Outcome != agentproto.OutcomeUploaded {
+		t.Fatalf("result = %+v, want the second output uploaded", result)
+	}
+	if encodes := f.runner.encodes; len(encodes) != 2 || !strings.Contains(encodes[0], "-hwaccel") || strings.Contains(encodes[1], "-hwaccel") {
+		t.Fatalf("encodes = %q, want the GPU then the CPU decoding", encodes)
+	}
+}
+
+func TestAnErrorOnABrokenGPUIsACrash(t *testing.T) {
+	f := newFixture(t, t.TempDir())
+	f.runner.encodeErr, f.gpuBroken = errors.New("exit status 1"), true
+
+	f.accept(t, offer(domain.NewID[domain.JobID]()))
+
+	if result := f.sender.result(t); !result.Crashed {
+		t.Fatalf("result = %+v, want it marked as a crash", result)
+	}
+}
+
+func TestABadOutputOfABrokenGPUIsACrash(t *testing.T) {
+	f := newFixture(t, t.TempDir())
+	f.runner.outputHashes, f.gpuBroken = "damaged", true
+	f.decodeOnGPU()
+
+	f.accept(t, offer(domain.NewID[domain.JobID]()))
+
+	if result := f.sender.result(t); !result.Crashed || len(f.runner.encodes) != 2 {
+		t.Fatalf("result = %+v after %d encodes, want a crash after both", result, len(f.runner.encodes))
+	}
+}
+
 // Seed 14, the agent's part.
 func TestAChangedSourceFailsTheJob(t *testing.T) {
 	f := newFixture(t, t.TempDir())
@@ -437,8 +496,8 @@ func TestARestartedAgentResumesItsDownload(t *testing.T) {
 
 	restarted := newFixture(t, scratch)
 	resumable := restarted.manager.Resumable()
-	if len(resumable) != 1 || resumable[0].Job != id || resumable[0].SourceETag != testETag || resumable[0].BytesHave == 0 {
-		t.Fatalf("resumable = %+v, want the job with its ETag and the bytes kept", resumable)
+	if len(resumable) != 1 || resumable[0].Job != id || resumable[0].SourceETag != testETag || resumable[0].BytesHave == 0 || !resumable[0].Interrupted {
+		t.Fatalf("resumable = %+v, want the interrupted job with its ETag and the bytes kept", resumable)
 	}
 	restarted.accept(t, offer(id))
 

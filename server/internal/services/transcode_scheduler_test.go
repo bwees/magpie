@@ -80,13 +80,20 @@ func TestPlanSkipsADeviceAtItsSessionLimit(t *testing.T) {
 	}
 }
 
-func TestPlanSkipsExcludedAgents(t *testing.T) {
-	agent := onlineAgent(device(testDevice, passed(domain.CapEncHEVC10)))
+func TestPlanSkipsExcludedAgentsWhileAnotherCouldRunTheJob(t *testing.T) {
+	able := device(testDevice, passed(domain.CapEncHEVC10))
+	excluded, busy := onlineAgent(able), onlineAgent(able)
+	broken := onlineAgent(device(testDevice, passed(domain.CapEncHEVC10), unhealthy()))
 	job := queuedJob(domain.CapEncHEVC10)
-	job.ExcludedAgents = []domain.AgentID{agent.ID}
+	job.ExcludedAgents = []domain.AgentID{excluded.ID}
+	running := map[domain.SlotKey]int{{Agent: busy.ID, Device: testDevice}: 1}
 
-	if offers := Plan([]QueuedJob{job}, fleetOf(nil, agent)); len(offers) != 0 {
-		t.Fatalf("offers = %+v, want none", offers)
+	if offers := Plan([]QueuedJob{job}, Fleet{Agents: []domain.Agent{excluded, busy}, Running: running, DefaultSlots: testDefault}); len(offers) != 0 {
+		t.Fatalf("offers = %+v, want the job to wait for the busy agent", offers)
+	}
+	offers := Plan([]QueuedJob{job}, Fleet{Agents: []domain.Agent{excluded, broken}, DefaultSlots: testDefault})
+	if len(offers) != 1 || offers[0].Slot.Agent != excluded.ID {
+		t.Fatalf("offers = %+v, want the excluded agent when the other GPU is broken", offers)
 	}
 }
 

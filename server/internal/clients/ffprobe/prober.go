@@ -17,7 +17,6 @@ import (
 	"magpie/internal/clients"
 	"magpie/internal/domain"
 	"magpie/internal/utils/parse"
-	"magpie/internal/utils/streamtime"
 )
 
 const (
@@ -82,15 +81,6 @@ func (p *Prober) Probe(ctx context.Context, path string) (domain.MediaInfo, erro
 		return domain.MediaInfo{}, fmt.Errorf("%w: %s has no streams", clients.ErrProbeFailed, path)
 	}
 	return out.mediaInfo(), nil
-}
-
-// VideoEnd is when the file's video ends, whatever its other streams and tags say.
-func (p *Prober) VideoEnd(ctx context.Context, path string) (time.Duration, error) {
-	raw, err := p.output(ctx, path, streamtime.VideoEndArgs())
-	if err != nil {
-		return 0, err
-	}
-	return streamtime.VideoEnd(raw)
 }
 
 func (p *Prober) run(ctx context.Context, path, probeSize string, extra ...string) (probeOutput, error) {

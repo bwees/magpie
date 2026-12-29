@@ -98,7 +98,7 @@ type TranscodeStats struct {
 }
 type TranscodeSkipped struct {
 	MediaFile domain.MediaFileID
-	Reason    SkipReason // EXCLUDED | HDR_DYNAMIC | ALREADY_TARGET | LOW_BITRATE | NOT_WORTH_IT | NO_CAPABLE_AGENT
+	Reason    SkipReason // EXCLUDED | HDR_DYNAMIC | ALREADY_TARGET | LOW_BITRATE | NOT_WORTH_IT | NO_CAPABLE_AGENT | FAILED_CHECKS
 	Detail    string
 }
 type JobFailed struct {
@@ -266,7 +266,7 @@ type CapabilityResult struct {
 	OK         bool
 	Error      string // e.g. "OpenEncodeSessionEx failed"
 }
-type ResumableJob struct{ Job domain.JobID; SourceETag string; BytesHave int64 }
+type ResumableJob struct{ Job domain.JobID; SourceETag string; BytesHave int64; Interrupted bool } // Interrupted: the agent was told to stop, it didn't crash
 
 type Heartbeat struct {
 	ScratchFree int64
@@ -295,7 +295,8 @@ type JobResult struct {
 type VerifyReport struct {
 	DecodeOK        bool     // ffmpeg -xerror -f null passed
 	DurationDelta   float64  // seconds, output − source
-	FrameDelta      int      // output − source (CFR sources only)
+	SyncDelta       float64  // seconds the audio plays later against the video than in the source
+	FrameDelta      int      // minus the frame times that have a picture only in the source (CFR sources only)
 	StreamMapOK     bool     // codec, bit depth, kept tracks in order
 	CopiedStreamsOK bool     // streamhash of copied audio/subs equals source
 	HDR10Kept       *bool    // set when the source is HDR10
@@ -312,7 +313,7 @@ Server → agent:
 // default slots per GPU, and after each CapabilitiesChanged.
 type Welcome struct {
 	HeartbeatEvery time.Duration // 10s
-	LeaseTTL       time.Duration // 60s
+	LeaseTTL       time.Duration // 5m
 	Mode           string        // effective transfer mode for this agent
 	Slots          map[string]int // device_id -> concurrent jobs allowed
 	Draining       bool          // accept no new jobs; false undoes an earlier Drain
@@ -368,9 +369,10 @@ type WhisperParams struct {
 
 ### Timings and lease
 
-- **Heartbeat:** the agent sends one every 10 s.
-- **Lease extension:** each heartbeat that lists a job extends its lease to `now + 60 s`. This includes jobs in `FETCHING`, `CHECKING` and `UPLOADING`.
+- **Heartbeat:** the agent sends one as soon as it is welcomed, then every 10 s.
+- **Lease extension:** each heartbeat that lists a job extends its lease to `now + 5 min`, so a job outlives a slow reconnect. This includes jobs in `FETCHING`, `CHECKING` and `UPLOADING`.
 - **Expiry:** a lease that passes `lease_expires_at` returns the job to `QUEUED` with `attempt + 1` and publishes `JobFailed` (`Final` on the last attempt). It waits out no backoff: instead the job is not re-offered to the same agent for 2 minutes, unless that agent reconnects with a matching `ResumableJob` (same `SourceETag`).
+- **Agent restart:** a `Hello` whose `ResumableJobs` names a job still leased to that agent says the agent no longer runs it, so the server ends the attempt without waiting for the lease. `Interrupted` (the agent was told to stop, as in a rollout) requeues the job under the same attempt number. Otherwise the agent crashed, perhaps because of the job, and it counts as a lost lease.
 - **Reject:** a `JobReject` returns the job to `QUEUED` without an attempt and keeps it from that agent for the same 2 minutes, so an agent short of scratch isn't offered it every tick.
   - `DEVICE_BUSY` instead takes the device out of scheduling until the agent's next heartbeat, `CapabilitiesChanged` or reconnect, and keeps nothing from the job. The server's slot count is wrong for that device (it expired leases the agent still runs, say, after a restart), so any other job offered there would be rejected too. The pause lives in memory and ends with a server restart.
 - **Stray jobs:** a heartbeat that lists a job not leased (or offered) to that agent is answered with `Cancel`; so is a late `JobAccept` after the offer timed out.
@@ -433,15 +435,18 @@ The agent runs these on start and on `Retest` (`agent/probe`). It never trusts `
      - It runs on the GPU (`-hwaccel X -hwaccel_output_format X`, frames never leave the device) when the device passed the decode test for the output's codec (`DEC_HEVC_10` for HEVC 10-bit); otherwise, and for AV1, on the CPU.
      - A GPU check that fails before ffmpeg writes its first frame runs again on the CPU: the device or its decoder didn't open, which says nothing about the file. One that fails after a frame found an error in the file and fails the check.
      - A server whose `Welcome` doesn't list `CHECKING` in `Stages` would cancel a job in a stage it doesn't know, so the agent reports the check to it as `ENCODING` at 100%.
-   - The video ends within ±1 s of the source's, by its last packet. A subtitle can run past the video and make the container longer, and some files carry no duration per stream.
-   - Frame count within ±1 for CFR sources.
+   - The video is shown for as long as the source's, within ±1 s. Both lengths come from the packets' times, leaving out packets an MP4 edit list hides.
+   - For CFR sources, the output lacks at most 12 frames, both in total and as source frame times with no picture within 2 frames of them. Packets aren't counted: interlaced video can store a frame as two packets, and some files give several frames the same time.
+   - The first kept audio track plays within 0.1 s of where it plays against the source's video, measured at the audio's last packet.
    - Stream map matches the spec.
-   - `streamhash` of copied streams equals the source.
-   - HDR10 mastering metadata is present when `HDR10`.
+   - `streamhash` of copied streams equals the source. AAC from MPEG-TS is hashed without its ADTS headers, which Matroska leaves out.
+   - HDR10 mastering metadata is present when `HDR10` and the source has it.
    - Sampled VMAF over `VMAFSamples` 10-second windows.
    - Savings: if `(1 − out/src) × 100 < MinSavingPct`, return `NOT_WORTH_IT` without uploading.
    - An output that fails a check isn't uploaded: the agent sends `JobResult{FAILED, Error: VERIFY_FAILED, Verify}` and the server decides from `Verify` whether to retry.
-   - The full-GPU pipeline needs the device to have passed the decode test for the source (`DEC_H264_8`, `DEC_HEVC_10`) and `PIPELINE_HEVC_10`. If that encode fails, the agent tries once more with the CPU decoding.
+   - The full-GPU pipeline needs the device to have passed the decode test for the source (`DEC_H264_8`, `DEC_HEVC_10`) and `PIPELINE_HEVC_10`. If that encode fails, or its output fails a check, the agent tries once more with the CPU decoding.
+   - An encode or a decode check with no new frame for 10 minutes is stopped and counts as a crash.
+   - After an error the agent tests the device again. One that lost a capability is reported with `DeviceUnhealthy`, and the error counts as a crash. An output that fails its checks is treated the same way.
    - mp4 text subtitles (`mov_text`) are converted to SRT for Matroska and left out of the `streamhash` comparison.
 4. Upload (resumable), then send `JobResult{Outcome: UPLOADED}`. The agent forgets the job before the result goes out, so no later heartbeat lists it; a result that can't be sent is kept and sent again after the next heartbeat or reconnect.
 5. **Whisper:**
@@ -482,7 +487,7 @@ Evaluation of one media file (on `CutoffMet`, a sweep, a settings change, an exc
 |---|---|---|
 | 1 | Title or root folder excluded | Skip `EXCLUDED` |
 | 2 | Source is Dolby Vision or HDR10+ | Skip `HDR_DYNAMIC` |
-| 3 | Already transcoded by Magpie (a `SWAPPED` job), or found `NOT_WORTH_IT`, under the same policy hash | No-op |
+| 3 | Already transcoded by Magpie (a `SWAPPED` job), or found `NOT_WORTH_IT` or `FAILED_CHECKS`, under the same policy hash | No-op |
 | 4 | `skipAlreadyTarget`, video codec = target and bitrate ≤ cap for its resolution | Skip `ALREADY_TARGET` |
 | 5 | `skipLowBitrate`, video codec ≠ target and bitrate < `lowBitratePct` % of the cap for its resolution | Skip `LOW_BITRATE` |
 | 6 | No online or offline agent has ever passed the target capability (`transcode_passed_capabilities`) | Skip `NO_CAPABLE_AGENT`; re-evaluated when one first passes it (`Hello` or `CapabilitiesChanged`) |
@@ -581,7 +586,7 @@ QUEUED → OFFERED → LEASED → FETCHING → ENCODING → CHECKING → UPLOADI
 ENCODING → UPLOADING       (WHISPER, which has no CHECKING)
 any non-terminal → CANCELLED
 OFFERED  → QUEUED          (reject / offer timeout, no attempt counted)
-LEASED.. → QUEUED          (lease expiry / retryable failure, attempt+1, backoff)
+LEASED.. → QUEUED          (lease expiry / retryable failure, attempt+1, backoff; agent told to stop, same attempt)
 LEASED.. → FAILED          (attempt 3 failed, or non-retryable)
 CHECKING → NOT_WORTH_IT    (agent outcome; recorded as skip, TranscodeSkipped{NOT_WORTH_IT})
 ```
@@ -591,18 +596,19 @@ CHECKING → NOT_WORTH_IT    (agent outcome; recorded as skip, TranscodeSkipped{
 These checks run in the job `VerifyUpload`, queued in the transaction that moves the job to `VERIFYING`.
 
 1. The upload digest matches `VerifyReport.SHA256`.
-2. ffprobe on the staged file and the source: codec and bit depth as specified, and the last video packet ends within ±1 s of the source's.
+2. ffprobe on the staged file: codec and bit depth as specified. The agent compared the same bytes with the source.
 3. The source ETag now (from `FileStat` on the file's path) equals the leased `source_etag`. A mismatch fails with `SOURCE_CHANGED`: no retry, the job is re-evaluated later if `CutoffMet` arrives again.
 4. Publish `TranscodeVerified`. Library re-checks the ETag, swaps atomically, and publishes `FileTranscoded` (job → `SWAPPED`) or `TranscodeSwapRejected` (job → `FAILED`, see consumed events).
 5. Whisper: the upload digest matches, and the staged SRT parses and has ≥ 1 cue. Then publish `WhisperCompleted` and mark the job `COMPLETED`; the staged file stays for Subtitles to move. An invalid or empty SRT fails the job without a retry (Whisper would hear the same audio again). A file without audio fails at offer time.
 
 ### Retries
 
-- **Retryable:** lease expiry, network, `DEVICE_BUSY`, encoder session errors, swap `HASH_MISMATCH`/`PROBE_FAILED`. Maximum 3 attempts with backoff 1 min, then 5 min, then 30 min (`not_before`), preferring a different agent each time. Then `FAILED` with `JobFailed{Final: true}`; Activity notifies admins.
-- **Agent exclusion:** the same agent failing a job twice adds it to `excluded_agents` for that job.
+- **Retryable:** lease expiry, network, `DEVICE_BUSY`, encoder session errors, swap `HASH_MISMATCH`. Maximum 3 attempts with backoff 1 min, then 5 min, then 30 min (`not_before`), preferring a different agent each time. Then `FAILED` with `JobFailed{Final: true}`; Activity notifies admins.
+- **Failed checks:** an output that fails a check (or the swap's `PROBE_FAILED`) is tried once more, whatever else went wrong before, on another agent if there is one. A second bad output means the file is the cause: the job ends `FAILED`, the file keeps its original, and `TranscodeSkipped{FAILED_CHECKS}` is published in place of the final `JobFailed`, so nobody is notified. Like `NOT_WORTH_IT`, it is settled until the policy changes or an admin retries.
+- **Agent exclusion:** the same agent failing a job twice adds it to `excluded_agents` for that job. The scheduler ignores the list while no other agent could run the job.
 - **Crash:** a signal that kills ffmpeg (`JobResult.Crashed`) points at the agent's host, not the file. The agent goes into `excluded_agents` at once and the job requeues with no backoff.
-- **Unhealthy device:** `DeviceUnhealthy` marks the device unhealthy and frees its slots. The server sends `Retest` after 10 minutes, and a passing retest marks it healthy.
-- **Not retried:** `SOURCE_CHANGED`, verification failure of the stream map or HDR metadata. These are logged with the encoder, and the job ends `FAILED`.
+- **Unhealthy device:** `DeviceUnhealthy` marks the device unhealthy and frees its slots. The server sends `Retest` after 10 minutes. The agent answers `DeviceUnhealthy` again until the device passes everything it passed before.
+- **Not retried:** `SOURCE_CHANGED`. The job ends `FAILED`.
 
 ## Test seeds
 
@@ -616,14 +622,14 @@ These checks run in the job `VerifyUpload`, queued in the transaction that moves
 8. **Capability mismatch:** given target AV1, agent A with only `ENC_HEVC_10` ok and agent B with `ENC_AV1_10` ok, when the scheduler runs, then the job is offered to B only.
 9. **No capable agent:** given target AV1 and no agent ever passed `ENC_AV1_10`, when `CutoffMet` arrives, then `TranscodeSkipped{NO_CAPABLE_AGENT}`. When an agent later reports `ENC_AV1_10` ok, then the file is queued.
 10. **Session limit:** given an NVIDIA device with `MaxSessions=12` running 12 jobs, when a job is queued, then it isn't offered to that device.
-11. **Lease expiry:** given a job `ENCODING` on agent A, when no heartbeat lists it for 60 s, then it returns to `QUEUED` with `attempt=2` and isn't offered to A for 2 minutes.
-12. **Heartbeat during transfer:** given a job `UPLOADING` and heartbeats every 10 s for 5 minutes, then the lease never expires.
-13. **Resume after restart:** given agent A restarting with `ResumableJob{job, sameETag}` within the 2-minute window, when the scheduler runs, then A gets the job back and the download resumes at its offset.
+11. **Lease expiry:** given a job `ENCODING` on agent A, when no heartbeat lists it for 5 minutes, then it returns to `QUEUED` with `attempt=2` and isn't offered to A for 2 minutes.
+12. **Heartbeat during transfer:** given a job `UPLOADING` and heartbeats every 10 s for 10 minutes, then the lease never expires.
+13. **Resume after restart:** given agent A restarting with `ResumableJob{job, sameETag}`, when it says Hello, then A gets the job back at once and the download resumes at its offset. The attempt number grows only when A crashed.
 14. **Source changed mid-download:** given the source replaced during download, when the agent sends If-Range with the old ETag, then the server returns `200` with the new ETag and the agent reports `FAILED{SOURCE_CHANGED}`.
 15. **Source changed before swap:** given an upload that completed but the source ETag changed, when the server verifies, then the job is `FAILED{SOURCE_CHANGED}` and no `TranscodeVerified` is published.
 16. **Digest mismatch:** given a final PUT whose `Content-Digest` doesn't match, then the response is `422`, the staging file is truncated, and the agent may re-upload from offset 0.
 17. **Offset mismatch:** given a committed offset of 4 MiB, when a PUT has `Upload-Offset: 8 MiB`, then `409` with `Upload-Offset: 4194304`.
-18. **Agent verification failure:** given `CopiedStreamsOK=false`, when `JobResult` arrives, then the job is `FAILED` and nothing is uploaded or swapped.
+18. **Failed checks:** given two agents whose outputs both lack frames, when the second `JobResult` arrives, then `TranscodeSkipped{FAILED_CHECKS}` is published, no final `JobFailed` is, and nothing is uploaded or swapped.
 19. **Not worth it:** given an output 9% smaller and `min_saving_pct=15`, when the agent returns `NOT_WORTH_IT`, then `TranscodeSkipped{NOT_WORTH_IT}` is published and a sweep doesn't re-queue it until the policy hash changes.
 20. **Transfer cap:** given cap 2 with two active uploads, when a third agent requests a source, then `503 Retry-After: 5`. When an upload completes, then the waiting download gets the slot before any prefetch.
 21. **Origin priority:** given one free slot, a `MIGRATION`-origin job queued earlier and a `DOWNLOAD`-origin job queued later, when the scheduler runs, then the `DOWNLOAD` job is offered.

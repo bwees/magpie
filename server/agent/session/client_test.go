@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +29,8 @@ const (
 	testDevice      = "cuda:0"
 	testFFmpeg      = "7.1.2-Jellyfin"
 	frameTimeout    = 5 * time.Second
+
+	testSessionError = "OpenEncodeSessionEx failed"
 	// frameBuffer holds the frames a test hasn't read yet; heartbeats past it are dropped.
 	frameBuffer = 64
 )
@@ -37,6 +40,7 @@ type fakeProber struct {
 	mu      sync.Mutex
 	probed  []string
 	release chan struct{}
+	broken  atomic.Bool
 }
 
 func (p *fakeProber) FFmpegVersion(context.Context) string { return testFFmpeg }
@@ -55,7 +59,7 @@ func (p *fakeProber) Probe(ctx context.Context, deviceID string) []agentproto.De
 	return []agentproto.DeviceReport{{
 		DeviceID:     testDevice,
 		Vendor:       agentproto.VendorNVIDIA,
-		Capabilities: []agentproto.CapabilityResult{{Capability: domain.CapEncHEVC10, OK: true}},
+		Capabilities: []agentproto.CapabilityResult{{Capability: domain.CapEncHEVC10, OK: !p.broken.Load(), Error: testSessionError}},
 	}}
 }
 
@@ -253,10 +257,10 @@ func TestClientAuthenticatesHelloesAndHeartbeats(t *testing.T) {
 		t.Fatalf("hello = %+v", hello)
 	}
 
-	welcome(t, conn.Conn, false)
+	write(t, conn.Conn, agentproto.TypeWelcome, agentproto.Welcome{HeartbeatEvery: time.Hour, Mode: agentproto.ModeDownloadFirst})
 	heartbeat := decode[agentproto.Heartbeat](t, read(t, conn, agentproto.TypeHeartbeat))
 	if heartbeat.ScratchFree != testScratchFree {
-		t.Fatalf("heartbeat = %+v", heartbeat)
+		t.Fatalf("first heartbeat = %+v", heartbeat)
 	}
 }
 
@@ -315,6 +319,24 @@ func TestClientRetestsTheRequestedDevice(t *testing.T) {
 	}
 	if want := []string{"", testDevice}; !slices.Equal(prober.probes(), want) {
 		t.Fatalf("probed %q, want startup then %q", prober.probes(), testDevice)
+	}
+
+	prober.broken.Store(true)
+	write(t, conn.Conn, agentproto.TypeRetest, agentproto.Retest{DeviceID: testDevice})
+
+	unhealthy := decode[agentproto.DeviceUnhealthy](t, read(t, conn, agentproto.TypeDeviceUnhealthy))
+	if unhealthy.DeviceID != testDevice || !strings.Contains(unhealthy.Error, testSessionError) {
+		t.Fatalf("device unhealthy = %+v, want the capability it lost", unhealthy)
+	}
+	if hello := client.hello(); len(hello.Devices) != 1 || len(hello.Devices[0].Capabilities) != 0 {
+		t.Fatalf("next hello = %+v, want the device with nothing passed", hello.Devices)
+	}
+
+	prober.broken.Store(false)
+	write(t, conn.Conn, agentproto.TypeRetest, agentproto.Retest{DeviceID: testDevice})
+	read(t, conn, agentproto.TypeCapabilitiesChanged)
+	if hello := client.hello(); len(hello.Devices[0].Capabilities) != 1 {
+		t.Fatalf("next hello = %+v, want the device back", hello.Devices)
 	}
 }
 

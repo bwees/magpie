@@ -22,9 +22,14 @@ func backoffAfter(attempt int) time.Duration {
 // FailuresBeforeExclusion is how many failed attempts at one job keep an agent away from it for good.
 const FailuresBeforeExclusion = 2
 
+// BadOutputAttempts is how many outputs may fail their checks before the file keeps its original. A second
+// agent getting the same result means the file, not the first agent, is the cause.
+const BadOutputAttempts = 2
+
 // Failure reasons a job records and JobFailed carries.
 const (
 	ReasonLeaseExpired   = "The agent stopped reporting the job"
+	ReasonInterrupted    = "The agent restarted"
 	ReasonSourceGone     = "The source file is no longer in the library"
 	ReasonSourceMissing  = "The source file is missing from disk"
 	ReasonSourceChanged  = agentproto.ErrorSourceChanged
@@ -33,6 +38,7 @@ const (
 	ReasonStreamMap      = "The output's streams don't match the job"
 	ReasonCopiedStreams  = "Copied audio or subtitle streams differ from the source"
 	ReasonHDR10Lost      = "The output lost the HDR10 metadata"
+	ReasonStricterAgent  = "The output failed the checks of an older agent"
 	ReasonDecode         = "The output doesn't decode cleanly"
 	ReasonCancelled      = "Cancelled by an admin"
 	ReasonFileDeleted    = "The file was deleted"
@@ -50,9 +56,13 @@ type failure struct {
 	retryable bool
 	// leaseLost keeps the job away from its agent for a while instead of waiting out a backoff.
 	leaseLost bool
+	// interrupted queues the job again without counting the attempt.
+	interrupted bool
 	// crashed excludes the agent from the job at once, with no backoff.
 	crashed bool
-	outcome string
+	// badOutput is an encode that ran but failed its checks. The last one keeps the original, with no error.
+	badOutput bool
+	outcome   string
 }
 
 func retryable(reason string) failure {
@@ -63,39 +73,33 @@ func final(reason string) failure {
 	return failure{reason: reason, outcome: domain.OutcomeFailed}
 }
 
+func badOutput(reason string) failure {
+	return failure{reason: reason, retryable: true, badOutput: true, outcome: domain.OutcomeFailedChecks}
+}
+
 var leaseExpired = failure{reason: ReasonLeaseExpired, retryable: true, leaseLost: true, outcome: domain.OutcomeLeaseExpired}
 
-// Tolerances of the output against the source.
-const (
-	maxDurationDelta = time.Second
-	maxFrameDelta    = 1
-)
+var interrupted = failure{reason: ReasonInterrupted, retryable: true, interrupted: true, outcome: domain.OutcomeInterrupted}
 
-// judge checks an agent's verification report. Broken stream maps and lost HDR metadata come from the
-// job itself, so trying again won't help; decode and timing problems may be the agent's.
+// judge checks an agent's verification report.
 func judge(report agentproto.VerifyReport) (failure, bool) {
 	switch {
 	case !report.StreamMapOK:
-		return final(ReasonStreamMap), false
+		return badOutput(ReasonStreamMap), false
 	case !report.CopiedStreamsOK:
-		return final(ReasonCopiedStreams), false
+		return badOutput(ReasonCopiedStreams), false
 	case report.HDR10Kept != nil && !*report.HDR10Kept:
-		return final(ReasonHDR10Lost), false
+		return badOutput(ReasonHDR10Lost), false
 	case !report.DecodeOK:
-		return retryable(ReasonDecode), false
-	case math.Abs(report.DurationDelta) > maxDurationDelta.Seconds():
-		return retryable(fmt.Sprintf("The output runs %.1f s off the source", report.DurationDelta)), false
-	case abs(report.FrameDelta) > maxFrameDelta:
-		return retryable(fmt.Sprintf("The output has %d frames more than the source", report.FrameDelta)), false
+		return badOutput(ReasonDecode), false
+	case math.Abs(report.DurationDelta) > agentproto.MaxDurationDelta:
+		return badOutput(fmt.Sprintf("The output runs %.1f s off the source", report.DurationDelta)), false
+	case math.Abs(report.SyncDelta) > agentproto.MaxSyncDelta:
+		return badOutput(fmt.Sprintf("The output's audio is %.1f s out of sync", report.SyncDelta)), false
+	case report.FrameDelta < -agentproto.MaxMissingFrames:
+		return badOutput(fmt.Sprintf("The output lacks %d frames of the source", -report.FrameDelta)), false
 	}
 	return failure{}, true
-}
-
-func abs(n int) int {
-	if n < 0 {
-		return -n
-	}
-	return n
 }
 
 // agentFailure is how a job the agent reported FAILED ends.
@@ -110,6 +114,7 @@ func agentFailure(result agentproto.JobResult) failure {
 		if f, ok := judge(result.Verify); !ok {
 			return f
 		}
+		return badOutput(ReasonStricterAgent)
 	}
 	return retryable(result.Error)
 }

@@ -130,8 +130,12 @@ func (s *TranscodeService) Accept(ctx context.Context, agent domain.AgentID, acc
 		started := events.JobStarted{Job: row.ID, Kind: row.Kind, MediaFile: row.MediaFileID, Agent: agent, Attempt: row.Attempt}
 		return s.events.Publish(ctx, started)
 	})
-	if err != nil || leased {
+	if err != nil {
 		return err
+	}
+	if leased {
+		s.hub.Resumed(agent, accept.Job)
+		return nil
 	}
 	s.sendCancel(ctx, agent, accept.Job, "the offer is no longer open")
 	return nil
@@ -296,29 +300,58 @@ func (s *TranscodeService) notWorthIt(ctx context.Context, row models.JobRow, re
 	if err := s.transcodes.EndAttempt(ctx, row, domain.OutcomeNotWorthIt, result.Error, now); err != nil {
 		return err
 	}
-	policy, err := repositories.PolicyKey.Get(ctx, s.settings)
-	if err != nil {
-		return err
-	}
 	detail := result.Error
 	if detail == "" {
 		detail = "The output wasn't enough smaller than the source"
 	}
-	if err := s.skip(ctx, row.MediaFileID, domain.SkipNotWorthIt, detail, policy); err != nil {
+	if err := s.skip(ctx, row.MediaFileID, domain.SkipNotWorthIt, detail, row.PolicyHash); err != nil {
 		return err
 	}
 	s.cleanUpAfterCommit(ctx, row, nil)
 	return nil
 }
 
+// AgentRestarted ends the attempts of the jobs a new Hello says the agent no longer runs, without a wait
+// for their leases.
+func (s *TranscodeService) AgentRestarted(ctx context.Context, agent domain.AgentID, stopped []agentproto.ResumableJob) error {
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		for _, job := range stopped {
+			row, err := s.transcodes.JobRow(ctx, job.Job)
+			if errors.Is(err, repositories.ErrJobNotFound) || (err == nil && !heldBy(row, agent)) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			f := leaseExpired
+			if job.Interrupted {
+				f = interrupted
+			}
+			if err := s.failAttempt(ctx, row, f); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // failAttempt ends the current attempt. A retryable failure queues the next attempt after a backoff,
-// or away from the agent after a lost lease; the last attempt or a final failure fails the job.
+// or away from the agent after a lost lease; the last attempt or a final failure fails the job. An
+// interrupted attempt runs again under its own number. A file whose outputs keep failing their checks
+// keeps its original instead.
 func (s *TranscodeService) failAttempt(ctx context.Context, row models.JobRow, f failure) error {
 	now := s.now()
 	if err := s.transcodes.EndAttempt(ctx, row, f.outcome, f.reason, now); err != nil {
 		return err
 	}
-	last := row.Attempt >= MaxAttempts || !f.retryable
+	last := !f.retryable || (row.Attempt >= MaxAttempts && !f.interrupted)
+	if f.badOutput {
+		before, err := s.transcodes.BadOutputsBefore(ctx, row)
+		if err != nil {
+			return err
+		}
+		last = last || before+1 >= BadOutputAttempts
+	}
 	next := row
 	next.State, next.Error = domain.JobStateQueued, f.reason
 	if row.AgentID != nil {
@@ -330,11 +363,11 @@ func (s *TranscodeService) failAttempt(ctx context.Context, row models.JobRow, f
 	case f.leaseLost:
 		until := now.Add(s.timings.AvoidAgent)
 		next.AvoidAgentID, next.AvoidUntil = row.AgentID, &until
-	case !f.crashed:
+	case !f.crashed && !f.interrupted:
 		notBefore := now.Add(backoffAfter(row.Attempt))
 		next.NotBefore = &notBefore
 	}
-	if !last {
+	if !last && !f.interrupted {
 		next.Attempt++
 		if row.AgentID != nil {
 			excluded, err := s.excludeRepeatOffender(ctx, row, f.crashed)
@@ -348,12 +381,13 @@ func (s *TranscodeService) failAttempt(ctx context.Context, row models.JobRow, f
 	if err != nil || !moved {
 		return err
 	}
-	failed := events.JobFailed{Job: row.ID, Kind: row.Kind, MediaFile: row.MediaFileID, Reason: f.reason, Final: last, Language: row.Language}
-	if err := s.events.Publish(ctx, failed); err != nil {
-		return err
-	}
 	s.cleanUpAfterCommit(ctx, row, nil)
-	return nil
+	if last && f.badOutput {
+		return s.skip(ctx, row.MediaFileID, domain.SkipFailedChecks, f.reason, row.PolicyHash)
+	}
+	return s.events.Publish(ctx, events.JobFailed{
+		Job: row.ID, Kind: row.Kind, MediaFile: row.MediaFileID, Reason: f.reason, Final: last, Language: row.Language,
+	})
 }
 
 // excludeRepeatOffender adds the job's agent to its exclusions once it has failed the job twice, or at
@@ -545,9 +579,6 @@ func (s *TranscodeService) Swapped(ctx context.Context, transcoded events.FileTr
 	return nil
 }
 
-// swapRetryable are the rejections a new attempt can fix.
-var swapRetryable = []events.SwapRejectReason{events.SwapHashMismatch, events.SwapProbeFailed}
-
 // SwapRejected fails the attempt Library refused to swap in. A changed or missing source ends the job;
 // a new CutoffMet queues the file again.
 func (s *TranscodeService) SwapRejected(ctx context.Context, rejected events.TranscodeSwapRejected) error {
@@ -560,8 +591,11 @@ func (s *TranscodeService) SwapRejected(ctx context.Context, rejected events.Tra
 	}
 	reason := "Library refused the swap: " + string(rejected.Reason)
 	f := final(reason)
-	if slices.Contains(swapRetryable, rejected.Reason) {
+	switch rejected.Reason {
+	case events.SwapHashMismatch:
 		f = retryable(reason)
+	case events.SwapProbeFailed:
+		f = badOutput(reason)
 	}
 	return s.failAttempt(ctx, row, f)
 }

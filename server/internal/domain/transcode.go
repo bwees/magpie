@@ -22,10 +22,11 @@ const (
 	SkipLowBitrate     SkipReason = "LOW_BITRATE"
 	SkipNotWorthIt     SkipReason = "NOT_WORTH_IT"
 	SkipNoCapableAgent SkipReason = "NO_CAPABLE_AGENT"
+	SkipFailedChecks   SkipReason = "FAILED_CHECKS"
 )
 
 func (SkipReason) Values() []SkipReason {
-	return []SkipReason{SkipExcluded, SkipHDRDynamic, SkipAlreadyTarget, SkipLowBitrate, SkipNotWorthIt, SkipNoCapableAgent}
+	return []SkipReason{SkipExcluded, SkipHDRDynamic, SkipAlreadyTarget, SkipLowBitrate, SkipNotWorthIt, SkipNoCapableAgent, SkipFailedChecks}
 }
 
 // TranscodeStats.VideoCodec values are ffmpeg codec names.

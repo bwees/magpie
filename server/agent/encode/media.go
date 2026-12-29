@@ -8,9 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
-
-	"magpie/internal/utils/streamtime"
 )
 
 // ffprobe codec_type values.
@@ -84,6 +81,7 @@ func (s Stream) ConstantRate() bool {
 
 // Media is what ffprobe reports for a file.
 type Media struct {
+	// Duration is in seconds, or 0 when the container gives none, as in a recording.
 	Duration float64
 	Streams  []Stream
 }
@@ -159,20 +157,8 @@ func (e *Encoder) Probe(ctx context.Context, in Input) (Media, error) {
 	if err := json.Unmarshal([]byte(stdout), &out); err != nil {
 		return Media{}, fmt.Errorf("decoding ffprobe output: %w", err)
 	}
-	duration, err := strconv.ParseFloat(out.Format.Duration, 64)
-	if err != nil {
-		return Media{}, fmt.Errorf("ffprobe %s: no duration", in.Path)
-	}
+	duration, _ := strconv.ParseFloat(out.Format.Duration, 64)
 	return Media{Duration: duration, Streams: out.Streams}, nil
-}
-
-// videoEnd is when an input's video ends, whatever its other streams and tags say.
-func (e *Encoder) videoEnd(ctx context.Context, in Input) (time.Duration, error) {
-	stdout, stderr, err := e.Runner.Run(ctx, Command{Name: e.FFprobe, Args: slices.Concat(streamtime.VideoEndArgs(), in.Args, []string{in.Path})})
-	if err != nil {
-		return 0, fmt.Errorf("ffprobe %s: %w: %s", in.Path, err, firstLine(stderr))
-	}
-	return streamtime.VideoEnd([]byte(stdout))
 }
 
 func firstLine(s string) string {

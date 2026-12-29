@@ -141,19 +141,17 @@ func (c *Client) fetch(ctx context.Context, source agentproto.SourceRef, dest st
 
 	flags := os.O_WRONLY | os.O_CREATE
 	switch {
-	case resp.StatusCode == http.StatusServiceUnavailable:
-		return resp, unexpected(resp)
 	case resp.StatusCode == http.StatusConflict:
 		return resp, ErrNotLeased
+	case resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent:
+		return resp, unexpected(resp)
 	case resp.Header.Get("ETag") != source.ETag:
 		return resp, ErrSourceChanged
 	case resp.StatusCode == http.StatusPartialContent:
 		flags |= os.O_APPEND
-	case resp.StatusCode == http.StatusOK:
+	default:
 		flags |= os.O_TRUNC
 		have = 0
-	default:
-		return resp, unexpected(resp)
 	}
 
 	file, err := os.OpenFile(dest, flags, filePerm)

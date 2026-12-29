@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os/exec"
 	"strings"
 	"sync"
@@ -66,7 +65,7 @@ func (ExecRunner) run(ctx context.Context, c Command) (string, string, error) {
 	}
 	var wg sync.WaitGroup
 	wg.Go(func() {
-		scanner := bufio.NewScanner(io.TeeReader(pipe, &stdout))
+		scanner := bufio.NewScanner(pipe)
 		for scanner.Scan() {
 			c.OnLine(scanner.Text())
 		}

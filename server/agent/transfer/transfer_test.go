@@ -45,22 +45,23 @@ type sourceServer struct {
 	mu      sync.Mutex
 	content []byte
 	etag    string
-	busy    int
-	ranges  []string
+	// failures are the statuses the next requests get, without an ETag.
+	failures []int
+	ranges   []string
 }
 
 func (s *sourceServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.ranges = append(s.ranges, r.Header.Get("Range"))
-	busy := s.busy > 0
-	if busy {
-		s.busy--
+	var failure int
+	if len(s.failures) > 0 {
+		failure, s.failures = s.failures[0], s.failures[1:]
 	}
 	content, etag := s.content, s.etag
 	s.mu.Unlock()
-	if busy {
+	if failure != 0 {
 		w.Header().Set(agentproto.HeaderRetryAfter, "0")
-		w.WriteHeader(http.StatusServiceUnavailable)
+		w.WriteHeader(failure)
 		return
 	}
 	w.Header().Set("ETag", etag)
@@ -74,7 +75,7 @@ func source(content []byte) agentproto.SourceRef {
 // Seed 13, the agent's part: a download resumes after the bytes the scratch dir kept.
 func TestDownloadResumesAtTheOffsetItHas(t *testing.T) {
 	content := []byte("0123456789abcdefghij")
-	server := &sourceServer{content: content, etag: testETag, busy: 1}
+	server := &sourceServer{content: content, etag: testETag, failures: []int{http.StatusServiceUnavailable, http.StatusInternalServerError}}
 	c := newClient(t, server)
 	dest := filepath.Join(t.TempDir(), "source.mkv")
 	if err := os.WriteFile(dest, content[:8], filePerm); err != nil {
@@ -90,7 +91,7 @@ func TestDownloadResumesAtTheOffsetItHas(t *testing.T) {
 		t.Fatalf("downloaded %q, want %q", got, content)
 	}
 	if last := server.ranges[len(server.ranges)-1]; last != "bytes=8-" {
-		t.Fatalf("Range = %q, want bytes=8- (the 503 is waited out, then the download resumes)", last)
+		t.Fatalf("Range = %q, want bytes=8- (the 503 and the 500 are waited out, then the download resumes)", last)
 	}
 }
 

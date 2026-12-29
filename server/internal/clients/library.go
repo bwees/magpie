@@ -52,8 +52,6 @@ type MediaProber interface {
 	// Probe runs ffprobe. probesize 50 MB, retried at 150 MB with longer analyzeduration.
 	// ErrProbeFailed when ffprobe can't read the file.
 	Probe(ctx context.Context, path string) (domain.MediaInfo, error)
-	// VideoEnd returns when the last video packet ends. An unreadable file is an error.
-	VideoEnd(ctx context.Context, path string) (time.Duration, error)
 }
 
 type Hasher interface {

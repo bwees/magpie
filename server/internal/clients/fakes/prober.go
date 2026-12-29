@@ -4,7 +4,6 @@ import (
 	"context"
 	"path/filepath"
 	"sync"
-	"time"
 
 	"magpie/internal/clients"
 	"magpie/internal/domain"
@@ -44,10 +43,4 @@ func (p *MediaProber) Probe(ctx context.Context, path string) (domain.MediaInfo,
 		return domain.MediaInfo{}, clients.ErrProbeFailed
 	}
 	return info, nil
-}
-
-// VideoEnd ends each file's video with the file.
-func (p *MediaProber) VideoEnd(ctx context.Context, path string) (time.Duration, error) {
-	info, err := p.Probe(ctx, path)
-	return info.Duration.Std(), err
 }

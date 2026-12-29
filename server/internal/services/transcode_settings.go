@@ -47,7 +47,7 @@ type Timings struct {
 
 var DefaultTimings = Timings{
 	HeartbeatEvery:   10 * time.Second,
-	LeaseTTL:         60 * time.Second,
+	LeaseTTL:         5 * time.Minute,
 	MissedHeartbeats: 3,
 	RetestDelay:      10 * time.Minute,
 	HelloTimeout:     10 * time.Second,

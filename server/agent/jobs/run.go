@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 
@@ -65,14 +66,8 @@ func (m *Manager) process(ctx context.Context, j *job, device agentproto.DeviceR
 	output := filepath.Join(j.dir, outputName)
 	work := encode.Job{
 		Spec: j.spec, Device: device, Input: input, Source: source, Output: output,
-		Progress: j.realtime(agentproto.StageEncoding, source.Duration),
 	}
-	if err := m.opts.Encoder.Transcode(ctx, work); err != nil {
-		return agentproto.JobResult{}, err
-	}
-	j.set(agentproto.StageChecking, 0, 0, 0)
-	work.Progress = j.realtime(agentproto.StageChecking, source.Duration)
-	report, err := m.check(ctx, work)
+	report, err := m.produce(ctx, j, work)
 	if err != nil {
 		return agentproto.JobResult{}, err
 	}
@@ -96,6 +91,46 @@ func (m *Manager) process(ctx context.Context, j *job, device agentproto.DeviceR
 	return result, nil
 }
 
+// produce encodes the job and checks the output. When the GPU decoded the source and either step went
+// wrong, the CPU decodes it once more: a driver can choke on one file, or drop its frames without an error.
+func (m *Manager) produce(ctx context.Context, j *job, work encode.Job) (agentproto.VerifyReport, error) {
+	hardware := encode.HardwareDecode(work)
+	report, err := m.encodeAndCheck(ctx, j, work, hardware)
+	if hardware && ctx.Err() == nil && (err != nil || failedCheck(report) != "") {
+		slog.WarnContext(ctx, "agent: trying again with the CPU decoding", "job", j.spec.Job, "check", failedCheck(report), "error", err)
+		first := err
+		if report, err = m.encodeAndCheck(ctx, j, work, false); err != nil {
+			err = errors.Join(first, err)
+		}
+	}
+	if check := failedCheck(report); err == nil && check != "" {
+		broken := m.blame(ctx, j, errors.New("the output failed its check: "+check))
+		if errors.Is(broken, encode.ErrCrashed) {
+			return report, broken
+		}
+	}
+	return report, m.blame(ctx, j, err)
+}
+
+// blame marks an error as a crash when the job's device no longer passes its tests.
+func (m *Manager) blame(ctx context.Context, j *job, err error) error {
+	if err == nil || ctx.Err() != nil || m.opts.DeviceWorks(ctx, j.spec.DeviceID) {
+		return err
+	}
+	return fmt.Errorf("%w: the GPU no longer passes its tests: %w", encode.ErrCrashed, err)
+}
+
+func (m *Manager) encodeAndCheck(ctx context.Context, j *job, work encode.Job, hardwareDecode bool) (agentproto.VerifyReport, error) {
+	j.set(agentproto.StageEncoding, 0, 0, 0)
+	work.Progress = j.realtime(agentproto.StageEncoding, work.Source.Duration)
+	if err := m.opts.Encoder.Transcode(ctx, work, hardwareDecode); err != nil {
+		return agentproto.VerifyReport{}, err
+	}
+	j.set(agentproto.StageChecking, 0, 0, 0)
+	work.Progress = j.realtime(agentproto.StageChecking, work.Source.Duration)
+	return m.check(ctx, work)
+}
+
 // transcribe writes the source's subtitle with Whisper and uploads it. The server checks the SRT itself;
 // the report carries only its size and digest.
 func (m *Manager) transcribe(ctx context.Context, j *job, device agentproto.DeviceReport, input encode.Input, source encode.Media) (agentproto.JobResult, error) {
@@ -105,7 +140,7 @@ func (m *Manager) transcribe(ctx context.Context, j *job, device agentproto.Devi
 		Progress: func(fraction float64) { j.set(agentproto.StageEncoding, fraction, 0, 0) },
 	}
 	if err := m.opts.Whisper.Transcribe(ctx, work); err != nil {
-		return agentproto.JobResult{}, err
+		return agentproto.JobResult{}, m.blame(ctx, j, err)
 	}
 	var report agentproto.VerifyReport
 	info, err := os.Stat(output)
@@ -166,25 +201,14 @@ func failedCheck(r agentproto.VerifyReport) string {
 		return "copied streams"
 	case r.HDR10Kept != nil && !*r.HDR10Kept:
 		return "HDR10 metadata"
-	case abs(r.DurationDelta) > maxDurationDelta:
+	case math.Abs(r.DurationDelta) > agentproto.MaxDurationDelta:
 		return "duration"
-	case r.FrameDelta > maxFrameDelta || r.FrameDelta < -maxFrameDelta:
-		return "frame count"
+	case math.Abs(r.SyncDelta) > agentproto.MaxSyncDelta:
+		return "audio sync"
+	case r.FrameDelta < -agentproto.MaxMissingFrames:
+		return "missing frames"
 	}
 	return ""
-}
-
-// The output's tolerances against the source, as the server checks them.
-const (
-	maxDurationDelta = 1.0
-	maxFrameDelta    = 1
-)
-
-func abs(f float64) float64 {
-	if f < 0 {
-		return -f
-	}
-	return f
 }
 
 func savingPct(output, source int64) float64 {
