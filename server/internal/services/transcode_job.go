@@ -338,13 +338,14 @@ func (s *TranscodeService) AgentRestarted(ctx context.Context, agent domain.Agen
 
 // failAttempt ends the current attempt. A retryable failure queues the next attempt after a backoff,
 // or away from the agent after a lost lease; the last attempt or a final failure fails the job. An
-// interrupted attempt runs again under its own number.
+// interrupted attempt runs again under its own number. A file whose outputs keep failing their checks
+// keeps its original instead.
 func (s *TranscodeService) failAttempt(ctx context.Context, row models.JobRow, f failure) error {
 	now := s.now()
 	if err := s.transcodes.EndAttempt(ctx, row, f.outcome, f.reason, now); err != nil {
 		return err
 	}
-	last := !f.retryable || (row.Attempt >= MaxAttempts && !f.interrupted)
+	last := !f.retryable || (row.Attempt >= f.attempts() && !f.interrupted)
 	next := row
 	next.State, next.Error = domain.JobStateQueued, f.reason
 	if row.AgentID != nil {
@@ -375,6 +376,13 @@ func (s *TranscodeService) failAttempt(ctx context.Context, row models.JobRow, f
 		return err
 	}
 	s.cleanUpAfterCommit(ctx, row, nil)
+	if last && f.badOutput {
+		policy, err := repositories.PolicyKey.Get(ctx, s.settings)
+		if err != nil {
+			return err
+		}
+		return s.skip(ctx, row.MediaFileID, domain.SkipFailedChecks, f.reason, policy)
+	}
 	return s.events.Publish(ctx, events.JobFailed{
 		Job: row.ID, Kind: row.Kind, MediaFile: row.MediaFileID, Reason: f.reason, Final: last, Language: row.Language,
 	})
@@ -581,9 +589,6 @@ func (s *TranscodeService) Swapped(ctx context.Context, transcoded events.FileTr
 	return nil
 }
 
-// swapRetryable are the rejections a new attempt can fix.
-var swapRetryable = []events.SwapRejectReason{events.SwapHashMismatch, events.SwapProbeFailed}
-
 // SwapRejected fails the attempt Library refused to swap in. A changed or missing source ends the job;
 // a new CutoffMet queues the file again.
 func (s *TranscodeService) SwapRejected(ctx context.Context, rejected events.TranscodeSwapRejected) error {
@@ -596,8 +601,11 @@ func (s *TranscodeService) SwapRejected(ctx context.Context, rejected events.Tra
 	}
 	reason := "Library refused the swap: " + string(rejected.Reason)
 	f := final(reason)
-	if slices.Contains(swapRetryable, rejected.Reason) {
+	switch rejected.Reason {
+	case events.SwapHashMismatch:
 		f = retryable(reason)
+	case events.SwapProbeFailed:
+		f = badOutput(reason)
 	}
 	return s.failAttempt(ctx, row, f)
 }

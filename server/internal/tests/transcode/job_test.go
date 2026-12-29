@@ -371,23 +371,41 @@ func TestABodyPastTheUploadLengthIsABadRequest(t *testing.T) {
 	}
 }
 
-// Seed 18.
-func TestAgentVerificationFailureFailsTheJobWithoutAnUpload(t *testing.T) {
+// Seed 18: a second agent with the same bad output points at the file, so it keeps its original.
+func TestAFileWhoseOutputsFailTheirChecksKeepsItsOriginal(t *testing.T) {
 	f := newFixture(t)
 	file := f.addFile(h264Movie(0))
 	f.cutoff(file, domain.OriginDownload)
 	a, _ := f.connect(capableHello("gpu-a"))
-	spec := f.lease(a)
+	b, _ := f.connect(capableHello("gpu-b"))
+	agents := []*testAgent{a, b}
 	report := passingReport([]byte("output"))
-	report.StreamMapOK = false
+	report.FrameDelta = -agentproto.MaxMissingFrames - 1
 
-	a.send(agentproto.TypeJobResult, agentproto.JobResult{Job: spec.Job, Outcome: agentproto.OutcomeFailed, Error: agentproto.ErrorVerifyFailed, Verify: report})
-
-	if job := f.inState(spec.Job, domain.JobStateFailed); job.Error != services.ReasonStreamMap {
-		t.Fatalf("job error = %q, want %q", job.Error, services.ReasonStreamMap)
+	var job domain.JobID
+	for range services.BadOutputAttempts {
+		offer := f.offeredToAny(agents)
+		job = offer.Spec.Job
+		holder := f.agentNamed(agents, offer)
+		holder.send(agentproto.TypeJobAccept, agentproto.JobAccept{Job: job})
+		f.inState(job, domain.JobStateLeased)
+		holder.send(agentproto.TypeJobResult, agentproto.JobResult{Job: job, Outcome: agentproto.OutcomeFailed, Error: agentproto.ErrorVerifyFailed, Verify: report})
+		f.eventually(job, "the attempt to end", func(r models.JobRow) bool { return r.AgentID == nil })
+		f.app.Advance(services.RetryBackoff[0])
 	}
-	if exists(f.job(spec.Job).StagingPath) || len(f.published[events.TranscodeVerified]()) != 0 {
+
+	if skips := f.skips(domain.SkipFailedChecks); len(skips) != 1 || skips[0].MediaFile != file.ID {
+		t.Fatalf("skips = %+v, want the file's original kept", skips)
+	}
+	if failed := f.published[events.JobFailed](); len(failed) != 1 || failed[0].Final {
+		t.Fatalf("JobFailed = %+v, want only the first attempt's", failed)
+	}
+	if exists(f.job(job).StagingPath) || len(f.published[events.TranscodeVerified]()) != 0 {
 		t.Fatal("an output was staged or verified")
+	}
+	f.cutoff(file, domain.OriginDownload)
+	if jobs := f.jobsOf(file); len(jobs) != 1 {
+		t.Fatalf("jobs = %d, want no new one under the same policy", len(jobs))
 	}
 }
 

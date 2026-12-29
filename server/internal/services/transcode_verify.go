@@ -114,7 +114,7 @@ func (s *TranscodeService) checkTranscode(ctx context.Context, row models.JobRow
 	}
 	video, ok := domain.FirstVideo(output)
 	if !ok || video.Codec != spec.Transcode.Codec || video.BitDepth != spec.Transcode.BitDepth {
-		return fail(final(fmt.Sprintf("The output is %s %d-bit, not %s %d-bit", video.Codec, video.BitDepth, spec.Transcode.Codec, spec.Transcode.BitDepth)))
+		return fail(badOutput(fmt.Sprintf("The output is %s %d-bit, not %s %d-bit", video.Codec, video.BitDepth, spec.Transcode.Codec, spec.Transcode.BitDepth)))
 	}
 	return events.TranscodeVerified{
 		Job:        row.ID,

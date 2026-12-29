@@ -98,7 +98,7 @@ type TranscodeStats struct {
 }
 type TranscodeSkipped struct {
 	MediaFile domain.MediaFileID
-	Reason    SkipReason // EXCLUDED | HDR_DYNAMIC | ALREADY_TARGET | LOW_BITRATE | NOT_WORTH_IT | NO_CAPABLE_AGENT
+	Reason    SkipReason // EXCLUDED | HDR_DYNAMIC | ALREADY_TARGET | LOW_BITRATE | NOT_WORTH_IT | NO_CAPABLE_AGENT | FAILED_CHECKS
 	Detail    string
 }
 type JobFailed struct {
@@ -485,7 +485,7 @@ Evaluation of one media file (on `CutoffMet`, a sweep, a settings change, an exc
 |---|---|---|
 | 1 | Title or root folder excluded | Skip `EXCLUDED` |
 | 2 | Source is Dolby Vision or HDR10+ | Skip `HDR_DYNAMIC` |
-| 3 | Already transcoded by Magpie (a `SWAPPED` job), or found `NOT_WORTH_IT`, under the same policy hash | No-op |
+| 3 | Already transcoded by Magpie (a `SWAPPED` job), or found `NOT_WORTH_IT` or `FAILED_CHECKS`, under the same policy hash | No-op |
 | 4 | `skipAlreadyTarget`, video codec = target and bitrate ≤ cap for its resolution | Skip `ALREADY_TARGET` |
 | 5 | `skipLowBitrate`, video codec ≠ target and bitrate < `lowBitratePct` % of the cap for its resolution | Skip `LOW_BITRATE` |
 | 6 | No online or offline agent has ever passed the target capability (`transcode_passed_capabilities`) | Skip `NO_CAPABLE_AGENT`; re-evaluated when one first passes it (`Hello` or `CapabilitiesChanged`) |
@@ -601,11 +601,12 @@ These checks run in the job `VerifyUpload`, queued in the transaction that moves
 
 ### Retries
 
-- **Retryable:** lease expiry, network, `DEVICE_BUSY`, encoder session errors, swap `HASH_MISMATCH`/`PROBE_FAILED`, an output that fails its decode, duration, frame or copied stream check. Maximum 3 attempts with backoff 1 min, then 5 min, then 30 min (`not_before`), preferring a different agent each time. Then `FAILED` with `JobFailed{Final: true}`; Activity notifies admins.
+- **Retryable:** lease expiry, network, `DEVICE_BUSY`, encoder session errors, swap `HASH_MISMATCH`. Maximum 3 attempts with backoff 1 min, then 5 min, then 30 min (`not_before`), preferring a different agent each time. Then `FAILED` with `JobFailed{Final: true}`; Activity notifies admins.
+- **Failed checks:** an output that fails a check (or the swap's `PROBE_FAILED`) is tried once more, on another agent if there is one. A second bad output means the file is the cause: the job ends `FAILED`, the file keeps its original, and `TranscodeSkipped{FAILED_CHECKS}` is published in place of the final `JobFailed`, so nobody is notified. Like `NOT_WORTH_IT`, it is settled until the policy changes or an admin retries.
 - **Agent exclusion:** the same agent failing a job twice adds it to `excluded_agents` for that job. When no other agent can run the job, the list is emptied.
 - **Crash:** a signal that kills ffmpeg (`JobResult.Crashed`) points at the agent's host, not the file. The agent goes into `excluded_agents` at once and the job requeues with no backoff.
 - **Unhealthy device:** `DeviceUnhealthy` marks the device unhealthy and frees its slots. The server sends `Retest` after 10 minutes. The agent answers `DeviceUnhealthy` again until the device passes everything it passed before.
-- **Not retried:** `SOURCE_CHANGED`, verification failure of the stream map or HDR metadata. The job ends `FAILED`.
+- **Not retried:** `SOURCE_CHANGED`. The job ends `FAILED`.
 
 ## Test seeds
 
@@ -626,7 +627,7 @@ These checks run in the job `VerifyUpload`, queued in the transaction that moves
 15. **Source changed before swap:** given an upload that completed but the source ETag changed, when the server verifies, then the job is `FAILED{SOURCE_CHANGED}` and no `TranscodeVerified` is published.
 16. **Digest mismatch:** given a final PUT whose `Content-Digest` doesn't match, then the response is `422`, the staging file is truncated, and the agent may re-upload from offset 0.
 17. **Offset mismatch:** given a committed offset of 4 MiB, when a PUT has `Upload-Offset: 8 MiB`, then `409` with `Upload-Offset: 4194304`.
-18. **Agent verification failure:** given `StreamMapOK=false`, when `JobResult` arrives, then the job is `FAILED` and nothing is uploaded or swapped.
+18. **Failed checks:** given two agents whose outputs both lack frames, when the second `JobResult` arrives, then `TranscodeSkipped{FAILED_CHECKS}` is published, no final `JobFailed` is, and nothing is uploaded or swapped.
 19. **Not worth it:** given an output 9% smaller and `min_saving_pct=15`, when the agent returns `NOT_WORTH_IT`, then `TranscodeSkipped{NOT_WORTH_IT}` is published and a sweep doesn't re-queue it until the policy hash changes.
 20. **Transfer cap:** given cap 2 with two active uploads, when a third agent requests a source, then `503 Retry-After: 5`. When an upload completes, then the waiting download gets the slot before any prefetch.
 21. **Origin priority:** given one free slot, a `MIGRATION`-origin job queued earlier and a `DOWNLOAD`-origin job queued later, when the scheduler runs, then the `DOWNLOAD` job is offered.

@@ -22,6 +22,10 @@ func backoffAfter(attempt int) time.Duration {
 // FailuresBeforeExclusion is how many failed attempts at one job keep an agent away from it for good.
 const FailuresBeforeExclusion = 2
 
+// BadOutputAttempts is how many outputs may fail their checks before the file keeps its original. A second
+// agent getting the same result means the file, not the first agent, is the cause.
+const BadOutputAttempts = 2
+
 // Failure reasons a job records and JobFailed carries.
 const (
 	ReasonLeaseExpired   = "The agent stopped reporting the job"
@@ -55,7 +59,16 @@ type failure struct {
 	interrupted bool
 	// crashed excludes the agent from the job at once, with no backoff.
 	crashed bool
-	outcome string
+	// badOutput is an encode that ran but failed its checks. The last one keeps the original, with no error.
+	badOutput bool
+	outcome   string
+}
+
+func (f failure) attempts() int {
+	if f.badOutput {
+		return BadOutputAttempts
+	}
+	return MaxAttempts
 }
 
 func retryable(reason string) failure {
@@ -66,26 +79,29 @@ func final(reason string) failure {
 	return failure{reason: reason, outcome: domain.OutcomeFailed}
 }
 
+func badOutput(reason string) failure {
+	return failure{reason: reason, retryable: true, badOutput: true, outcome: domain.OutcomeFailed}
+}
+
 var leaseExpired = failure{reason: ReasonLeaseExpired, retryable: true, leaseLost: true, outcome: domain.OutcomeLeaseExpired}
 
 var interrupted = failure{reason: ReasonInterrupted, retryable: true, interrupted: true, outcome: domain.OutcomeInterrupted}
 
-// judge checks an agent's verification report. Broken stream maps and lost HDR metadata come from the
-// job itself, so trying again won't help; damaged streams and timing problems may be the agent's.
+// judge checks an agent's verification report.
 func judge(report agentproto.VerifyReport) (failure, bool) {
 	switch {
 	case !report.StreamMapOK:
-		return final(ReasonStreamMap), false
+		return badOutput(ReasonStreamMap), false
 	case !report.CopiedStreamsOK:
-		return retryable(ReasonCopiedStreams), false
+		return badOutput(ReasonCopiedStreams), false
 	case report.HDR10Kept != nil && !*report.HDR10Kept:
-		return final(ReasonHDR10Lost), false
+		return badOutput(ReasonHDR10Lost), false
 	case !report.DecodeOK:
-		return retryable(ReasonDecode), false
+		return badOutput(ReasonDecode), false
 	case math.Abs(report.DurationDelta) > agentproto.MaxDurationDelta:
-		return retryable(fmt.Sprintf("The output runs %.1f s off the source", report.DurationDelta)), false
+		return badOutput(fmt.Sprintf("The output runs %.1f s off the source", report.DurationDelta)), false
 	case report.FrameDelta < -agentproto.MaxMissingFrames:
-		return retryable(fmt.Sprintf("The output lacks %d frames of the source", -report.FrameDelta)), false
+		return badOutput(fmt.Sprintf("The output lacks %d frames of the source", -report.FrameDelta)), false
 	}
 	return failure{}, true
 }
