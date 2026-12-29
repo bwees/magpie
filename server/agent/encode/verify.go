@@ -38,6 +38,9 @@ func (e *Encoder) Verify(ctx context.Context, job Job) (agentproto.VerifyReport,
 	}
 	report.DecodeOK = decodeErr == nil
 	out, err := e.Probe(ctx, output)
+	if errors.Is(err, ErrCrashed) {
+		return report, err
+	}
 	if err != nil {
 		return report, nil
 	}

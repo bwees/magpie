@@ -447,6 +447,16 @@ func TestACrashedCheckIsAnErrorNotABadOutput(t *testing.T) {
 	}
 }
 
+func TestACrashedProbeOfTheOutputIsACrash(t *testing.T) {
+	runner := verifyRunner(sourceHashes)
+	runner.rules = append([]rule{{program: DefaultFFprobe, fragments: []string{"-show_streams", "output.mkv"}, err: ErrCrashed}}, runner.rules...)
+	e := &Encoder{Runner: runner, FFmpeg: DefaultFFmpeg, FFprobe: DefaultFFprobe}
+
+	if _, err := e.Verify(context.Background(), job(nvidiaFull, "hevc_nvenc", source("h264", "yuv420p"))); !errors.Is(err, ErrCrashed) {
+		t.Fatalf("err = %v, want ErrCrashed", err)
+	}
+}
+
 func TestAHardwareCheckThatHitsAnErrorFailsTheOutput(t *testing.T) {
 	runner := checkRunner(rule{
 		lines:  []string{"frame=51234", "out_time_us=2137000000", "progress=end"},

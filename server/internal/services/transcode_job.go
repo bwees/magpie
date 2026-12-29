@@ -130,8 +130,12 @@ func (s *TranscodeService) Accept(ctx context.Context, agent domain.AgentID, acc
 		started := events.JobStarted{Job: row.ID, Kind: row.Kind, MediaFile: row.MediaFileID, Agent: agent, Attempt: row.Attempt}
 		return s.events.Publish(ctx, started)
 	})
-	if err != nil || leased {
+	if err != nil {
 		return err
+	}
+	if leased {
+		s.hub.Resumed(agent, accept.Job)
+		return nil
 	}
 	s.sendCancel(ctx, agent, accept.Job, "the offer is no longer open")
 	return nil

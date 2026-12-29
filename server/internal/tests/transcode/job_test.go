@@ -242,6 +242,19 @@ func restartedAgentResumes(t *testing.T, interrupted bool, attempt, resumedAs in
 	if body := readAll(t, resp); resp.StatusCode != http.StatusPartialContent || string(body) != string(file.content[have:]) {
 		t.Fatalf("resumed download = %d, %d bytes; want 206 with the rest", resp.StatusCode, len(body))
 	}
+
+	b, _ := f.connect(capableHello("gpu-b"))
+	a.send(agentproto.TypeJobResult, agentproto.JobResult{Job: spec.Job, Outcome: agentproto.OutcomeFailed, Error: "exit status 1"})
+	if attempt == services.MaxAttempts {
+		f.inState(spec.Job, domain.JobStateFailed)
+		return
+	}
+	f.inState(spec.Job, domain.JobStateQueued)
+	f.app.Advance(services.RetryBackoff[len(services.RetryBackoff)-1])
+	f.schedule()
+	if job := f.job(spec.Job); job.AgentID == nil || *job.AgentID != b.id {
+		t.Fatalf("job = %s on %v, want the next attempt on agent B", job.State, job.AgentID)
+	}
 }
 
 // Seed 14, the server's part.
