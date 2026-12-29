@@ -98,14 +98,14 @@ func (m *Manager) produce(ctx context.Context, j *job, work encode.Job) (agentpr
 	report, err := m.encodeAndCheck(ctx, j, work, hardware)
 	if hardware && ctx.Err() == nil && (err != nil || failedCheck(report) != "") {
 		slog.WarnContext(ctx, "agent: trying again with the CPU decoding", "job", j.spec.Job, "check", failedCheck(report), "error", err)
-		var cpuErr error
-		if report, cpuErr = m.encodeAndCheck(ctx, j, work, false); cpuErr == nil {
-			return report, nil
+		first := err
+		if report, err = m.encodeAndCheck(ctx, j, work, false); err != nil {
+			err = errors.Join(first, err)
 		}
-		err = errors.Join(err, cpuErr)
 	}
 	if check := failedCheck(report); err == nil && check != "" {
-		if broken := m.blame(ctx, j, errors.New("the output failed its check: "+check)); errors.Is(broken, encode.ErrCrashed) {
+		broken := m.blame(ctx, j, errors.New("the output failed its check: "+check))
+		if errors.Is(broken, encode.ErrCrashed) {
 			return report, broken
 		}
 	}

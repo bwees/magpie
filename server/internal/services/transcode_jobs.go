@@ -38,6 +38,7 @@ const (
 	ReasonStreamMap      = "The output's streams don't match the job"
 	ReasonCopiedStreams  = "Copied audio or subtitle streams differ from the source"
 	ReasonHDR10Lost      = "The output lost the HDR10 metadata"
+	ReasonStricterAgent  = "The output failed the checks of an older agent"
 	ReasonDecode         = "The output doesn't decode cleanly"
 	ReasonCancelled      = "Cancelled by an admin"
 	ReasonFileDeleted    = "The file was deleted"
@@ -113,6 +114,7 @@ func agentFailure(result agentproto.JobResult) failure {
 		if f, ok := judge(result.Verify); !ok {
 			return f
 		}
+		return badOutput(ReasonStricterAgent)
 	}
 	return retryable(result.Error)
 }

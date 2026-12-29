@@ -352,13 +352,17 @@ func TestACrashedEncodeSaysSo(t *testing.T) {
 	}
 }
 
-func TestABadOutputIsEncodedAgainWithTheCPUDecoding(t *testing.T) {
-	f := newFixture(t, t.TempDir())
-	f.runner.brokenGPUDecode = true
+func (f *fixture) decodeOnGPU() {
 	f.manager.SetDevices([]agentproto.DeviceReport{{
 		DeviceID: testDevice, Vendor: agentproto.VendorNVIDIA,
 		Capabilities: []agentproto.CapabilityResult{{Capability: domain.CapEncHEVC10, OK: true}, {Capability: domain.CapDecH2648, OK: true}, {Capability: domain.CapPipelineHEVC10, OK: true}},
 	}})
+}
+
+func TestABadOutputIsEncodedAgainWithTheCPUDecoding(t *testing.T) {
+	f := newFixture(t, t.TempDir())
+	f.runner.brokenGPUDecode = true
+	f.decodeOnGPU()
 
 	f.accept(t, offer(domain.NewID[domain.JobID]()))
 
@@ -384,11 +388,12 @@ func TestAnErrorOnABrokenGPUIsACrash(t *testing.T) {
 func TestABadOutputOfABrokenGPUIsACrash(t *testing.T) {
 	f := newFixture(t, t.TempDir())
 	f.runner.outputHashes, f.gpuBroken = "damaged", true
+	f.decodeOnGPU()
 
 	f.accept(t, offer(domain.NewID[domain.JobID]()))
 
-	if result := f.sender.result(t); !result.Crashed {
-		t.Fatalf("result = %+v, want it marked as a crash", result)
+	if result := f.sender.result(t); !result.Crashed || len(f.runner.encodes) != 2 {
+		t.Fatalf("result = %+v after %d encodes, want a crash after both", result, len(f.runner.encodes))
 	}
 }
 
