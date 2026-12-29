@@ -6,6 +6,7 @@ const (
 	OutcomeNotWorthIt   = "NOT_WORTH_IT"
 	OutcomeFailed       = "FAILED"
 	OutcomeLeaseExpired = "LEASE_EXPIRED"
+	OutcomeInterrupted  = "INTERRUPTED"
 	OutcomeCancelled    = "CANCELLED"
 	OutcomeSwapped      = "SWAPPED"
 )

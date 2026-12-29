@@ -311,14 +311,39 @@ func (s *TranscodeService) notWorthIt(ctx context.Context, row models.JobRow, re
 	return nil
 }
 
+// AgentRestarted ends the attempts of the jobs a new Hello says the agent no longer runs, without a wait
+// for their leases.
+func (s *TranscodeService) AgentRestarted(ctx context.Context, agent domain.AgentID, stopped []agentproto.ResumableJob) error {
+	return s.db.Write(ctx, func(ctx context.Context) error {
+		for _, job := range stopped {
+			row, err := s.transcodes.JobRow(ctx, job.Job)
+			if errors.Is(err, repositories.ErrJobNotFound) || (err == nil && !heldBy(row, agent)) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			f := leaseExpired
+			if job.Interrupted {
+				f = interrupted
+			}
+			if err := s.failAttempt(ctx, row, f); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 // failAttempt ends the current attempt. A retryable failure queues the next attempt after a backoff,
-// or away from the agent after a lost lease; the last attempt or a final failure fails the job.
+// or away from the agent after a lost lease; the last attempt or a final failure fails the job. An
+// interrupted attempt runs again under its own number.
 func (s *TranscodeService) failAttempt(ctx context.Context, row models.JobRow, f failure) error {
 	now := s.now()
 	if err := s.transcodes.EndAttempt(ctx, row, f.outcome, f.reason, now); err != nil {
 		return err
 	}
-	last := row.Attempt >= MaxAttempts || !f.retryable
+	last := !f.retryable || (row.Attempt >= MaxAttempts && !f.interrupted)
 	next := row
 	next.State, next.Error = domain.JobStateQueued, f.reason
 	if row.AgentID != nil {
@@ -330,11 +355,11 @@ func (s *TranscodeService) failAttempt(ctx context.Context, row models.JobRow, f
 	case f.leaseLost:
 		until := now.Add(s.timings.AvoidAgent)
 		next.AvoidAgentID, next.AvoidUntil = row.AgentID, &until
-	case !f.crashed:
+	case !f.crashed && !f.interrupted:
 		notBefore := now.Add(backoffAfter(row.Attempt))
 		next.NotBefore = &notBefore
 	}
-	if !last {
+	if !last && !f.interrupted {
 		next.Attempt++
 		if row.AgentID != nil {
 			excluded, err := s.excludeRepeatOffender(ctx, row, f.crashed)

@@ -164,6 +164,8 @@ type ResumableJob struct {
 	Job        domain.JobID `json:"job"`
 	SourceETag string       `json:"sourceETag"`
 	BytesHave  int64        `json:"bytesHave"`
+	// Interrupted is set when the agent was told to stop while it ran the job. A crash leaves it unset.
+	Interrupted bool `json:"interrupted"`
 }
 
 type Heartbeat struct {

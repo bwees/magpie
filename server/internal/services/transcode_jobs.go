@@ -25,6 +25,7 @@ const FailuresBeforeExclusion = 2
 // Failure reasons a job records and JobFailed carries.
 const (
 	ReasonLeaseExpired   = "The agent stopped reporting the job"
+	ReasonInterrupted    = "The agent restarted"
 	ReasonSourceGone     = "The source file is no longer in the library"
 	ReasonSourceMissing  = "The source file is missing from disk"
 	ReasonSourceChanged  = agentproto.ErrorSourceChanged
@@ -50,6 +51,8 @@ type failure struct {
 	retryable bool
 	// leaseLost keeps the job away from its agent for a while instead of waiting out a backoff.
 	leaseLost bool
+	// interrupted queues the job again without counting the attempt.
+	interrupted bool
 	// crashed excludes the agent from the job at once, with no backoff.
 	crashed bool
 	outcome string
@@ -64,6 +67,8 @@ func final(reason string) failure {
 }
 
 var leaseExpired = failure{reason: ReasonLeaseExpired, retryable: true, leaseLost: true, outcome: domain.OutcomeLeaseExpired}
+
+var interrupted = failure{reason: ReasonInterrupted, retryable: true, interrupted: true, outcome: domain.OutcomeInterrupted}
 
 // Tolerances of the output against the source.
 const (

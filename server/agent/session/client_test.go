@@ -253,10 +253,10 @@ func TestClientAuthenticatesHelloesAndHeartbeats(t *testing.T) {
 		t.Fatalf("hello = %+v", hello)
 	}
 
-	welcome(t, conn.Conn, false)
+	write(t, conn.Conn, agentproto.TypeWelcome, agentproto.Welcome{HeartbeatEvery: time.Hour, Mode: agentproto.ModeDownloadFirst})
 	heartbeat := decode[agentproto.Heartbeat](t, read(t, conn, agentproto.TypeHeartbeat))
 	if heartbeat.ScratchFree != testScratchFree {
-		t.Fatalf("heartbeat = %+v", heartbeat)
+		t.Fatalf("first heartbeat = %+v", heartbeat)
 	}
 }
 

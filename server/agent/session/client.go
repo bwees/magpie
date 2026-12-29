@@ -234,7 +234,6 @@ func (c *Client) session(ctx context.Context) (welcomed bool, err error) {
 		c.conn = nil
 		c.mu.Unlock()
 	}()
-	c.opts.Jobs.Deliver(ctx)
 	if !reported {
 		go c.reportProbe(ctx, conn)
 	}
@@ -355,19 +354,20 @@ func ping(ctx context.Context, conn *websocket.Conn, timeout time.Duration) erro
 	return conn.Ping(ctx)
 }
 
+// heartbeats sends the first one at once, because the jobs' leases ran on while the agent was disconnected.
 func (c *Client) heartbeats(ctx context.Context, conn *websocket.Conn, every time.Duration) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
+		heartbeat := agentproto.Heartbeat{ScratchFree: c.scratchFree(), Jobs: c.opts.Jobs.Heartbeats()}
+		if err := c.send(ctx, conn, agentproto.TypeHeartbeat, heartbeat); err != nil {
+			return
+		}
+		c.opts.Jobs.Deliver(ctx)
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			heartbeat := agentproto.Heartbeat{ScratchFree: c.scratchFree(), Jobs: c.opts.Jobs.Heartbeats()}
-			if err := c.send(ctx, conn, agentproto.TypeHeartbeat, heartbeat); err != nil {
-				return
-			}
-			c.opts.Jobs.Deliver(ctx)
 		}
 	}
 }

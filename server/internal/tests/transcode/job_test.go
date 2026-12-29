@@ -18,6 +18,8 @@ import (
 	"magpie/internal/providers"
 	"magpie/internal/services"
 	"magpie/internal/workflows"
+
+	"github.com/skudra-go/ant"
 )
 
 // Seed 1.
@@ -171,7 +173,7 @@ func TestHeartbeatsKeepAnUploadsLeaseAlive(t *testing.T) {
 	a, _ := f.connect(capableHello("gpu-a"))
 	spec := f.lease(a)
 
-	for beat := range 5 * time.Minute / services.DefaultTimings.HeartbeatEvery {
+	for beat := range 2 * services.DefaultTimings.LeaseTTL / services.DefaultTimings.HeartbeatEvery {
 		f.app.Advance(services.DefaultTimings.HeartbeatEvery)
 		f.beat(a, spec.Job, agentproto.StageUploading, float64(beat)/100)
 		f.schedule()
@@ -190,7 +192,7 @@ func TestAnAgentCheckingItsOutputKeepsTheJob(t *testing.T) {
 	spec := f.lease(a)
 	f.beat(a, spec.Job, agentproto.StageEncoding, 1)
 
-	for beat := range 5 * time.Minute / services.DefaultTimings.HeartbeatEvery {
+	for beat := range 2 * services.DefaultTimings.LeaseTTL / services.DefaultTimings.HeartbeatEvery {
 		f.app.Advance(services.DefaultTimings.HeartbeatEvery)
 		f.beat(a, spec.Job, agentproto.StageChecking, float64(beat)/100)
 		f.schedule()
@@ -202,9 +204,15 @@ func TestAnAgentCheckingItsOutputKeepsTheJob(t *testing.T) {
 	f.uploadAndReport(a, spec, []byte("hevc output"))
 }
 
-// Seed 13: a restarted agent back with the job's scratch gets it back inside its avoid window, and the
-// server resumes the download at the agent's offset.
+// Seed 13: a restarted agent back with the job's scratch gets it back at once, and the server resumes the
+// download at the agent's offset. Only a crash counts as an attempt.
 func TestRestartedAgentResumesItsJob(t *testing.T) {
+	t.Run("told to stop on the last attempt", func(t *testing.T) { restartedAgentResumes(t, true, services.MaxAttempts, services.MaxAttempts) })
+	t.Run("crashed", func(t *testing.T) { restartedAgentResumes(t, false, 1, 2) })
+}
+
+func restartedAgentResumes(t *testing.T, interrupted bool, attempt, resumedAs int) {
+	t.Helper()
 	f := newFixture(t)
 	file := f.addFile(h264Movie(0))
 	f.cutoff(file, domain.OriginDownload)
@@ -214,18 +222,19 @@ func TestRestartedAgentResumesItsJob(t *testing.T) {
 	const have = 100
 	f.beat(a, spec.Job, agentproto.StageFetching, float64(have)/float64(len(file.content)))
 
+	f.updateJobs(ant.Eq(&models.Jobs.ID, spec.Job), ant.Set(&models.Jobs.Attempt, attempt))
 	_ = a.conn.CloseNow()
-	f.app.Advance(services.DefaultTimings.LeaseTTL + time.Second)
-	f.schedule()
-	f.inState(spec.Job, domain.JobStateQueued)
-	hello.ResumableJobs = []agentproto.ResumableJob{{Job: spec.Job, SourceETag: spec.Source.ETag, BytesHave: have}}
+	hello.ResumableJobs = []agentproto.ResumableJob{{Job: spec.Job, SourceETag: spec.Source.ETag, BytesHave: have, Interrupted: interrupted}}
 	a, _ = f.connect(hello)
+	f.inState(spec.Job, domain.JobStateQueued)
 	offer := f.offered(a)
 	if offer.Spec.Job != spec.Job || offer.Spec.Source.ETag != spec.Source.ETag {
 		t.Fatalf("offer = %+v, want job %s back with the same ETag", offer.Spec, spec.Job)
 	}
 	a.send(agentproto.TypeJobAccept, agentproto.JobAccept{Job: spec.Job})
-	f.inState(spec.Job, domain.JobStateLeased)
+	if job := f.inState(spec.Job, domain.JobStateLeased); job.Attempt != resumedAs {
+		t.Fatalf("attempt = %d, want %d", job.Attempt, resumedAs)
+	}
 
 	header := http.Header{}
 	header.Set("Range", "bytes="+strconv.Itoa(have)+"-")

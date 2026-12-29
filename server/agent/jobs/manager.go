@@ -344,7 +344,8 @@ func (m *Manager) Heartbeats() []agentproto.JobHeartbeat {
 
 // meta is what a job's scratch dir remembers across a restart.
 type meta struct {
-	SourceETag string `json:"sourceETag"`
+	SourceETag  string `json:"sourceETag"`
+	Interrupted bool   `json:"interrupted"`
 }
 
 // Resumable lists the jobs whose scratch survived a restart, for Hello.
@@ -363,7 +364,7 @@ func (m *Manager) Resumable() []agentproto.ResumableJob {
 			continue
 		}
 		have, _ := sizeOf(filepath.Join(dir, sourceName))
-		resumable = append(resumable, agentproto.ResumableJob{Job: id, SourceETag: saved.SourceETag, BytesHave: have})
+		resumable = append(resumable, agentproto.ResumableJob{Job: id, SourceETag: saved.SourceETag, BytesHave: have, Interrupted: saved.Interrupted})
 	}
 	return resumable
 }
@@ -405,28 +406,31 @@ func (m *Manager) Deliver(ctx context.Context) {
 	}
 }
 
-// finish forgets the job before its result goes out, so no later heartbeat lists it.
+// finish forgets the job before its result goes out, so no later heartbeat lists it. The scratch goes
+// first: a Hello lists the scratch of a job that isn't running as resumable.
 func (m *Manager) finish(ctx context.Context, j *job, result agentproto.JobResult) {
+	if err := os.RemoveAll(j.dir); err != nil {
+		slog.WarnContext(ctx, "agent: removing job scratch", "job", j.spec.Job, "error", err)
+	}
 	m.mu.Lock()
 	delete(m.running, j.spec.Job)
 	m.pending = append(m.pending, result)
 	m.mu.Unlock()
 	slog.InfoContext(ctx, "agent: job finished", "job", j.spec.Job, "outcome", result.Outcome, "error", result.Error)
-	if err := os.RemoveAll(j.dir); err != nil {
-		slog.WarnContext(ctx, "agent: removing job scratch", "job", j.spec.Job, "error", err)
-	}
 	m.Deliver(context.WithoutCancel(ctx))
 }
 
 // abandon forgets a job without a result: the server cancelled it, or the agent is stopping and keeps
 // its scratch to resume.
 func (m *Manager) abandon(j *job, keepScratch bool) {
+	if !keepScratch {
+		_ = os.RemoveAll(j.dir)
+	} else if err := writeMeta(j.dir, meta{SourceETag: j.spec.Source.ETag, Interrupted: true}); err != nil {
+		slog.Warn("agent: marking an interrupted job", "job", j.spec.Job, "error", err)
+	}
 	m.mu.Lock()
 	delete(m.running, j.spec.Job)
 	m.mu.Unlock()
-	if !keepScratch {
-		_ = os.RemoveAll(j.dir)
-	}
 }
 
 func sizeOf(path string) (int64, error) {

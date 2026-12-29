@@ -266,7 +266,7 @@ type CapabilityResult struct {
 	OK         bool
 	Error      string // e.g. "OpenEncodeSessionEx failed"
 }
-type ResumableJob struct{ Job domain.JobID; SourceETag string; BytesHave int64 }
+type ResumableJob struct{ Job domain.JobID; SourceETag string; BytesHave int64; Interrupted bool } // Interrupted: the agent was told to stop, it didn't crash
 
 type Heartbeat struct {
 	ScratchFree int64
@@ -312,7 +312,7 @@ Server → agent:
 // default slots per GPU, and after each CapabilitiesChanged.
 type Welcome struct {
 	HeartbeatEvery time.Duration // 10s
-	LeaseTTL       time.Duration // 60s
+	LeaseTTL       time.Duration // 5m
 	Mode           string        // effective transfer mode for this agent
 	Slots          map[string]int // device_id -> concurrent jobs allowed
 	Draining       bool          // accept no new jobs; false undoes an earlier Drain
@@ -368,9 +368,10 @@ type WhisperParams struct {
 
 ### Timings and lease
 
-- **Heartbeat:** the agent sends one every 10 s.
-- **Lease extension:** each heartbeat that lists a job extends its lease to `now + 60 s`. This includes jobs in `FETCHING`, `CHECKING` and `UPLOADING`.
+- **Heartbeat:** the agent sends one as soon as it is welcomed, then every 10 s.
+- **Lease extension:** each heartbeat that lists a job extends its lease to `now + 5 min`, so a job outlives a slow reconnect. This includes jobs in `FETCHING`, `CHECKING` and `UPLOADING`.
 - **Expiry:** a lease that passes `lease_expires_at` returns the job to `QUEUED` with `attempt + 1` and publishes `JobFailed` (`Final` on the last attempt). It waits out no backoff: instead the job is not re-offered to the same agent for 2 minutes, unless that agent reconnects with a matching `ResumableJob` (same `SourceETag`).
+- **Agent restart:** a `Hello` whose `ResumableJobs` names a job still leased to that agent says the agent no longer runs it, so the server ends the attempt without waiting for the lease. `Interrupted` (the agent was told to stop, as in a rollout) requeues the job under the same attempt number. Otherwise the agent crashed, perhaps because of the job, and it counts as a lost lease.
 - **Reject:** a `JobReject` returns the job to `QUEUED` without an attempt and keeps it from that agent for the same 2 minutes, so an agent short of scratch isn't offered it every tick.
   - `DEVICE_BUSY` instead takes the device out of scheduling until the agent's next heartbeat, `CapabilitiesChanged` or reconnect, and keeps nothing from the job. The server's slot count is wrong for that device (it expired leases the agent still runs, say, after a restart), so any other job offered there would be rejected too. The pause lives in memory and ends with a server restart.
 - **Stray jobs:** a heartbeat that lists a job not leased (or offered) to that agent is answered with `Cancel`; so is a late `JobAccept` after the offer timed out.
@@ -581,7 +582,7 @@ QUEUED → OFFERED → LEASED → FETCHING → ENCODING → CHECKING → UPLOADI
 ENCODING → UPLOADING       (WHISPER, which has no CHECKING)
 any non-terminal → CANCELLED
 OFFERED  → QUEUED          (reject / offer timeout, no attempt counted)
-LEASED.. → QUEUED          (lease expiry / retryable failure, attempt+1, backoff)
+LEASED.. → QUEUED          (lease expiry / retryable failure, attempt+1, backoff; agent told to stop, same attempt)
 LEASED.. → FAILED          (attempt 3 failed, or non-retryable)
 CHECKING → NOT_WORTH_IT    (agent outcome; recorded as skip, TranscodeSkipped{NOT_WORTH_IT})
 ```
@@ -616,9 +617,9 @@ These checks run in the job `VerifyUpload`, queued in the transaction that moves
 8. **Capability mismatch:** given target AV1, agent A with only `ENC_HEVC_10` ok and agent B with `ENC_AV1_10` ok, when the scheduler runs, then the job is offered to B only.
 9. **No capable agent:** given target AV1 and no agent ever passed `ENC_AV1_10`, when `CutoffMet` arrives, then `TranscodeSkipped{NO_CAPABLE_AGENT}`. When an agent later reports `ENC_AV1_10` ok, then the file is queued.
 10. **Session limit:** given an NVIDIA device with `MaxSessions=12` running 12 jobs, when a job is queued, then it isn't offered to that device.
-11. **Lease expiry:** given a job `ENCODING` on agent A, when no heartbeat lists it for 60 s, then it returns to `QUEUED` with `attempt=2` and isn't offered to A for 2 minutes.
-12. **Heartbeat during transfer:** given a job `UPLOADING` and heartbeats every 10 s for 5 minutes, then the lease never expires.
-13. **Resume after restart:** given agent A restarting with `ResumableJob{job, sameETag}` within the 2-minute window, when the scheduler runs, then A gets the job back and the download resumes at its offset.
+11. **Lease expiry:** given a job `ENCODING` on agent A, when no heartbeat lists it for 5 minutes, then it returns to `QUEUED` with `attempt=2` and isn't offered to A for 2 minutes.
+12. **Heartbeat during transfer:** given a job `UPLOADING` and heartbeats every 10 s for 10 minutes, then the lease never expires.
+13. **Resume after restart:** given agent A restarting with `ResumableJob{job, sameETag}`, when it says Hello, then A gets the job back at once and the download resumes at its offset. The attempt number grows only when A crashed.
 14. **Source changed mid-download:** given the source replaced during download, when the agent sends If-Range with the old ETag, then the server returns `200` with the new ETag and the agent reports `FAILED{SOURCE_CHANGED}`.
 15. **Source changed before swap:** given an upload that completed but the source ETag changed, when the server verifies, then the job is `FAILED{SOURCE_CHANGED}` and no `TranscodeVerified` is published.
 16. **Digest mismatch:** given a final PUT whose `Content-Digest` doesn't match, then the response is `422`, the staging file is truncated, and the agent may re-upload from offset 0.

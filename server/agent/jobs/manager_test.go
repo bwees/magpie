@@ -437,8 +437,8 @@ func TestARestartedAgentResumesItsDownload(t *testing.T) {
 
 	restarted := newFixture(t, scratch)
 	resumable := restarted.manager.Resumable()
-	if len(resumable) != 1 || resumable[0].Job != id || resumable[0].SourceETag != testETag || resumable[0].BytesHave == 0 {
-		t.Fatalf("resumable = %+v, want the job with its ETag and the bytes kept", resumable)
+	if len(resumable) != 1 || resumable[0].Job != id || resumable[0].SourceETag != testETag || resumable[0].BytesHave == 0 || !resumable[0].Interrupted {
+		t.Fatalf("resumable = %+v, want the interrupted job with its ETag and the bytes kept", resumable)
 	}
 	restarted.accept(t, offer(id))
 

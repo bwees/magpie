@@ -126,6 +126,9 @@ func (s *AgentSocketController) serve(ctx context.Context, w http.ResponseWriter
 	if s.hub.Join(ctx, hello, channel, env) != nil {
 		return
 	}
+	if err := s.jobs.AgentRestarted(ctx, id, hello.ResumableJobs); err != nil {
+		slog.ErrorContext(ctx, "transcode: requeuing a restarted agent's jobs", "agent", id, "error", err)
+	}
 	s.wake.Kick()
 	slog.InfoContext(ctx, "transcode: agent connected", "agent", id, "hostname", hello.Hostname,
 		"devices", len(hello.Devices), "resumable", len(hello.ResumableJobs))
