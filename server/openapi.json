@@ -3805,6 +3805,9 @@
           "id": {
             "type": "string"
           },
+          "jellyfin": {
+            "type": "boolean"
+          },
           "localAdmin": {
             "type": "boolean"
           },
@@ -3831,6 +3834,7 @@
           "role",
           "permissions",
           "localAdmin",
+          "jellyfin",
           "onlyOwnTitles",
           "setupInProgress"
         ],
@@ -3999,6 +4003,19 @@
           "SERIES"
         ],
         "type": "string"
+      },
+      "MergeLocalAdminRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "jellyfinUser": {
+            "description": "Magpie ID of the Jellyfin user",
+            "type": "string"
+          }
+        },
+        "required": [
+          "jellyfinUser"
+        ],
+        "type": "object"
       },
       "MigrationAppReport": {
         "additionalProperties": false,
@@ -13578,6 +13595,55 @@
           "identity"
         ],
         "x-permission": "admin"
+      }
+    },
+    "/api/identity/local-admin/merge": {
+      "post": {
+        "operationId": "mergeLocalAdmin",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeLocalAdminRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "security": [
+          {
+            "cookie": []
+          },
+          {
+            "apiKey": []
+          }
+        ],
+        "summary": "Make the local admin and a Jellyfin user one user, with everything of both (local admin)",
+        "tags": [
+          "identity"
+        ]
       }
     },
     "/api/identity/local-admin/password": {

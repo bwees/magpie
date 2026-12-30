@@ -15,6 +15,7 @@ import (
 	"magpie/internal/apptest"
 	"magpie/internal/clients"
 	"magpie/internal/clients/fakes"
+	"magpie/internal/clients/jellyfin"
 	"magpie/internal/config"
 	"magpie/internal/controllers"
 	"magpie/internal/database"
@@ -26,6 +27,7 @@ import (
 	"magpie/internal/providers"
 	"magpie/internal/repositories"
 	"magpie/internal/services"
+	"magpie/internal/settings"
 
 	"github.com/bwees/gusset"
 	"github.com/bwees/gusset/gussettest"
@@ -90,8 +92,9 @@ func newEnvWithoutAdmin(t *testing.T, dataDir string) *env {
 			services.NewBase, services.NewIdentityService, services.NewSetupService, controllers.NewIdentityController,
 			middleware.NewSignIn, middleware.NewSetupGate, fakes.NewTMDB,
 			apptest.Value(e.jellyfin), apptest.Value(e.filter), apptest.Value(e.checker),
-			providers.NewFileGate, func(base *services.Base, gate *providers.FileGate) *controllers.LiveController {
-				return controllers.NewLiveController(services.NewRequestService(base, nil), gate)
+			providers.NewFileGate, controllers.NewLiveController,
+			func(base *services.Base, store *settings.Store) *services.RequestService {
+				return services.NewRequestService(base, jellyfin.NewAccess(store))
 			},
 		}}}}}
 	}

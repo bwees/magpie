@@ -96,6 +96,7 @@ type JellyfinFilter interface {
 | `GET/PUT /api/identity/defaults` | admin | Default permissions for new users |
 | `GET/PUT /api/identity/sign-in-settings` | admin | Allow Jellyfin sign-in (`{allowJellyfin}`) |
 | `PUT /api/identity/local-admin/password` | local admin | Change password |
+| `POST /api/identity/local-admin/merge` | local admin | Make the local admin and a Jellyfin user one user: `{jellyfinUser}` is the Magpie ID of that user |
 
 ## Behaviour
 
@@ -112,6 +113,10 @@ type JellyfinFilter interface {
   - Start checks `QuickConnectEnabled` (`403 quick_connect_off` when Jellyfin has it off), then initiates.
   - The handle is a random token mapped in memory to Jellyfin's secret, which never reaches the browser. Pending handles are lost on restart, and at most 1000 are kept (`429` beyond that).
   - Polling an unknown or expired handle, or one Jellyfin forgot, returns `410 quick_connect_expired`. Once approved, the poll runs steps 3–6 above.
+- **Account merge:**
+  - The local admin selects an enabled Jellyfin user, and the two become one user. Both ways to sign in open it, and both keep their sessions. It is not possible to undo a merge.
+  - The Jellyfin user's ID stays, because the tags and the policies in Jellyfin have it. This user gets the username, the password and the `ADMIN` role of the local admin, and also the local admin's titles, requests, issues, notices, notification URLs and API keys.
+  - A different admin gets `403 not_local_admin`. A second merge returns `409 already_merged`.
 - **Jellyfin `IsAdministrator` is ignored.** Only a Magpie admin can promote a user.
 - **Jellyfin down:** Jellyfin sign-ins return `503 jellyfin_unavailable`. Local admin sign-in always works. Existing sessions keep working. `login/methods` reports `jellyfinReachable: false` so the page can point to the local admin.
 - **Sessions:**

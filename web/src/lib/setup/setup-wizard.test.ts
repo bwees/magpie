@@ -19,6 +19,7 @@ const ADMIN: MeResponse = {
 	displayName: 'admin',
 	role: 'ADMIN',
 	localAdmin: true,
+	jellyfin: false,
 	onlyOwnTitles: false,
 	setupInProgress: true,
 	permissions: {

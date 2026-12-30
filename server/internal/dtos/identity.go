@@ -21,6 +21,11 @@ type ChangePasswordRequest struct {
 	User            domain.Principal
 }
 
+type MergeLocalAdminRequest struct {
+	JellyfinUser domain.UserID `json:"jellyfinUser" doc:"Magpie ID of the Jellyfin user"`
+	User         domain.Principal
+}
+
 type SignOutRequest struct {
 	Token string `cookie:"magpie_session"`
 }
@@ -34,6 +39,8 @@ type MeResponse struct {
 	Role        domain.Role        `json:"role"`
 	Permissions domain.Permissions `json:"permissions"`
 	LocalAdmin  bool               `json:"localAdmin"`
+	// Jellyfin is true when the user has a Jellyfin account.
+	Jellyfin bool `json:"jellyfin"`
 	// OnlyOwnTitles is true when the user sees only the titles in their library, in Jellyfin and in their
 	// notifications.
 	OnlyOwnTitles bool `json:"onlyOwnTitles"`
