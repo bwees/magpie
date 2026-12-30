@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/bwees/magpie/compare/v0.17.1...v0.18.0) (2026-12-30)
+
+
+### Features
+
+* merge the local admin with a Jellyfin account ([#49](https://github.com/bwees/magpie/issues/49)) ([0969962](https://github.com/bwees/magpie/commit/09699626112852148de440538f8e7d9c908d182d))
+
 ## [0.17.1](https://github.com/bwees/magpie/compare/v0.17.0...v0.17.1) (2026-12-29)
 
 
