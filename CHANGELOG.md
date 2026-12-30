@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.1](https://github.com/bwees/magpie/compare/v0.18.0...v0.18.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* **search:** share the compiled custom formats so that searches do not fill the memory ([#51](https://github.com/bwees/magpie/issues/51)) ([b328987](https://github.com/bwees/magpie/commit/b328987a043b8aebbf09a4069009c85be193bbb3))
+
 ## [0.18.0](https://github.com/bwees/magpie/compare/v0.17.1...v0.18.0) (2026-12-30)
 
 
