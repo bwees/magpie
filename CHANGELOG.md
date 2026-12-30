@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.1](https://github.com/bwees/magpie/compare/v0.17.0...v0.17.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **transcode:** stop failing good transcodes and losing jobs to agent restarts ([#47](https://github.com/bwees/magpie/issues/47)) ([e11890c](https://github.com/bwees/magpie/commit/e11890c7c897e84e2bd6c4ca32d981675930818b))
+
 ## [0.17.0](https://github.com/bwees/magpie/compare/v0.16.0...v0.17.0) (2026-12-28)
 
 
