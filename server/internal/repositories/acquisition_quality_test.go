@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"magpie/internal/database"
 	"magpie/internal/database/databasetest"
@@ -13,6 +14,7 @@ import (
 	"magpie/internal/repositories"
 	"magpie/internal/seeds"
 	"magpie/internal/settings"
+	"magpie/internal/utils/decision"
 	"magpie/internal/utils/parse"
 )
 
@@ -88,6 +90,37 @@ func TestDefaultProfileIsEmptyUntilOneIsSet(t *testing.T) {
 	seeds.NewAcquisition(t, d).SetDefaultProfile(id)
 	if got, err := repo.DefaultProfile(context.Background()); err != nil || got != id {
 		t.Errorf("DefaultProfile = %q, %v, want %q", got, err, id)
+	}
+}
+
+func TestAFormatIsCompiledAgainOnlyAfterItChanges(t *testing.T) {
+	d := databasetest.Open(t)
+	profile := detailedProfile()
+	seeds.NewAcquisition(t, d).PutProfile(profile)
+	repo := repositories.NewQualityRepository(d, settings.NewStore(d))
+	format := decision.CustomFormat{ID: domain.NewID[domain.CustomFormatID](), Name: "Group"}
+	matches := func(group string) bool {
+		scoring, err := repo.ScoringProfile(t.Context(), profile.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(decision.Evaluate(decision.ReleaseFacts{Release: parse.Release{Group: group}}, scoring).Formats) == 1
+	}
+	for _, group := range []string{"FIRST", "SECOND"} {
+		format.Specs = slices.Repeat([]domain.FormatSpec{{Kind: domain.SpecReleaseGroup, Value: "^" + group + "$"}}, 200)
+		err := d.Write(t.Context(), func(ctx context.Context) error { return repo.SaveFormat(ctx, format, time.Now()) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !matches(group) {
+			t.Errorf("the saved format doesn't match %s", group)
+		}
+	}
+
+	compile := testing.AllocsPerRun(1, func() { _, _ = decision.CompileFormat(format) })
+	load := testing.AllocsPerRun(1, func() { matches("SECOND") })
+	if load >= compile {
+		t.Errorf("an unchanged format took %.0f allocations to load, as many as the %.0f to compile it", load, compile)
 	}
 }
 
