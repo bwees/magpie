@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
+	"slices"
+	"sync"
 	"time"
 
 	"magpie/internal/database"
@@ -22,6 +25,9 @@ import (
 type QualityRepository struct {
 	db    *database.DB
 	store *settings.Store
+
+	mu       sync.Mutex
+	compiled []decision.CompiledFormat
 }
 
 func NewQualityRepository(d *database.DB, store *settings.Store) *QualityRepository {
@@ -85,19 +91,36 @@ func (r *QualityRepository) ScoringProfile(ctx context.Context, id domain.Profil
 	if err != nil {
 		return decision.ScoringProfile{}, err
 	}
-	formats, err := r.Formats(ctx)
+	compiled, err := r.compiledFormats(ctx)
 	if err != nil {
 		return decision.ScoringProfile{}, err
+	}
+	return decision.NewScoringProfile(p, compiled), nil
+}
+
+// compiledFormats compiles the formats only after a change. The TRaSH formats take 7 MB compiled, and each
+// search keeps its profile until it expires, so the profiles must share them.
+func (r *QualityRepository) compiledFormats(ctx context.Context) ([]decision.CompiledFormat, error) {
+	formats, err := r.Formats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	unchanged := func(c decision.CompiledFormat, f decision.CustomFormat) bool { return reflect.DeepEqual(c.Format, f) }
+	if slices.EqualFunc(r.compiled, formats, unchanged) {
+		return r.compiled, nil
 	}
 	compiled := make([]decision.CompiledFormat, 0, len(formats))
 	for _, f := range formats {
 		c, err := decision.CompileFormat(f)
 		if err != nil {
-			return decision.ScoringProfile{}, err
+			return nil, err
 		}
 		compiled = append(compiled, c)
 	}
-	return decision.NewScoringProfile(p, compiled), nil
+	r.compiled = compiled
+	return compiled, nil
 }
 
 // TitleProfile is the profile a title is searched and scored under: the default profile for a title without
