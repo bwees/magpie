@@ -11,6 +11,7 @@ const ME: MeResponse = {
 	displayName: 'Ann',
 	role: 'REQUESTER',
 	localAdmin: false,
+	jellyfin: true,
 	onlyOwnTitles: false,
 	setupInProgress: false,
 	permissions: {

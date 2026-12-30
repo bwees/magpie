@@ -730,6 +730,22 @@ export type UserDefaultsRequest = {
     reportIssues: boolean;
     viewOthersRequests: boolean;
 };
+export type MergeLocalAdminRequest = {
+    /** Magpie ID of the Jellyfin user */
+    jellyfinUser: string;
+};
+export type Role = "ADMIN" | "REQUESTER";
+export type MeResponse = {
+    displayName: string;
+    id: string;
+    jellyfin: boolean;
+    localAdmin: boolean;
+    onlyOwnTitles: boolean;
+    permissions: Permissions;
+    role: Role;
+    setupInProgress: boolean;
+    username: string;
+};
 export type ChangePasswordRequest = {
     currentPassword: string;
     newPassword: string;
@@ -739,17 +755,6 @@ export type PasswordChangedResponse = {
 };
 export type CredentialsRequest = {
     password: string;
-    username: string;
-};
-export type Role = "ADMIN" | "REQUESTER";
-export type MeResponse = {
-    displayName: string;
-    id: string;
-    localAdmin: boolean;
-    onlyOwnTitles: boolean;
-    permissions: Permissions;
-    role: Role;
-    setupInProgress: boolean;
     username: string;
 };
 export type SignInMethodsResponse = {
@@ -3358,6 +3363,22 @@ export function setUserDefaults(userDefaultsRequest: UserDefaultsRequest, opts?:
         ...opts,
         method: "PUT",
         body: userDefaultsRequest
+    })));
+}
+/**
+ * Make the local admin and a Jellyfin user one user, with everything of both (local admin)
+ */
+export function mergeLocalAdmin(mergeLocalAdminRequest: MergeLocalAdminRequest, opts?: Oazapfts.RequestOpts) {
+    return oazapfts.ok(oazapfts.fetchJson<{
+        status: 200;
+        data: MeResponse;
+    } | {
+        status: number;
+        data: Problem;
+    }>("/api/identity/local-admin/merge", oazapfts.json({
+        ...opts,
+        method: "POST",
+        body: mergeLocalAdminRequest
     })));
 }
 /**

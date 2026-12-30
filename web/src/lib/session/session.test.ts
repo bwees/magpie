@@ -17,6 +17,7 @@ function adminMe(setupInProgress: boolean): MeResponse {
 		displayName: 'admin',
 		role: 'ADMIN',
 		localAdmin: true,
+		jellyfin: false,
 		onlyOwnTitles: false,
 		setupInProgress,
 		permissions: {
@@ -125,6 +126,7 @@ describe('title capabilities', () => {
 			username: 'user',
 			displayName: 'User',
 			localAdmin: false,
+			jellyfin: true,
 			onlyOwnTitles: false,
 			role,
 			setupInProgress: false,

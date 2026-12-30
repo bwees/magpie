@@ -44,6 +44,7 @@ func (c *IdentityController) RegisterRoutes(r *web.Router) {
 	r.Get("/identity/me", c.me, web.Route{Access: signedIn, ID: "getMe", Summary: "The signed-in user and their permissions"})
 	r.Put("/identity/me/preferences", c.setPreferences, web.Route{Access: signedIn, ID: "setMyPreferences", Summary: "Save the signed-in user's choices; onlyOwnTitles also changes their Jellyfin account"})
 	r.Put("/identity/local-admin/password", c.changeLocalPassword, web.Route{Access: signedIn, ID: "changeLocalAdminPassword", Summary: "Change the local admin's password (local admin)"})
+	r.Post("/identity/local-admin/merge", c.mergeLocalAdmin, web.Route{Access: signedIn, Status: http.StatusOK, ID: "mergeLocalAdmin", Summary: "Make the local admin and a Jellyfin user one user, with everything of both (local admin)"})
 
 	r.Get("/identity/users", c.listUsers, web.Route{Access: admin, ID: "listUsers", Summary: "Every user ordered by username (admin)"})
 	r.Patch("/identity/users/{id}", c.updateUser, web.Route{Access: admin, ID: "updateUser", Summary: "Change a user's role, permissions or disabled flag (admin)"})
@@ -165,6 +166,14 @@ func (c *IdentityController) changeLocalPassword(ctx context.Context, in dtos.Ch
 	return dtos.PasswordChangedResponse{Changed: true}, err
 }
 
+func (c *IdentityController) mergeLocalAdmin(ctx context.Context, in dtos.MergeLocalAdminRequest) (dtos.MeResponse, error) {
+	user, err := c.service.MergeLocalAdmin(ctx, in.User, in.JellyfinUser)
+	if err != nil {
+		return dtos.MeResponse{}, err
+	}
+	return c.meWithSetup(ctx, user)
+}
+
 func (c *IdentityController) listUsers(ctx context.Context, _ gusset.None) ([]dtos.UserResponse, error) {
 	users, err := c.service.Users(ctx)
 	responses := make([]dtos.UserResponse, 0, len(users))
@@ -240,6 +249,7 @@ func meResponse(u domain.User) dtos.MeResponse {
 		Role:          u.Role,
 		Permissions:   u.Permissions,
 		LocalAdmin:    u.LocalAdmin,
+		Jellyfin:      u.JellyfinUserID != nil,
 		OnlyOwnTitles: u.OnlyOwnTitles,
 	}
 }

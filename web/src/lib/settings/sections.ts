@@ -95,6 +95,12 @@ export const SETTINGS_SECTIONS: SectionSpec[] = [
 				keywords: 'hide other people content jellyfin library'
 			},
 			{
+				id: 'jellyfin-account',
+				label: 'Jellyfin account',
+				keywords: 'merge link local admin user',
+				localAdminOnly: true
+			},
+			{
 				id: 'local-password',
 				label: 'Local admin password',
 				keywords: 'change sign-in',

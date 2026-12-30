@@ -94,6 +94,11 @@ const SETTINGS_ENDPOINTS: Endpoint[] = [
 	{ path: /^\/api\/subtitles\/quota$/, respond: () => settings.SUBTITLE_QUOTA },
 	{ path: /^\/api\/transcode\/secret$/, respond: () => settings.AGENT_SECRET },
 	{ path: /^\/api\/identity\/users$/, respond: () => settings.USERS },
+	{
+		method: Method.POST,
+		path: /^\/api\/identity\/local-admin\/merge$/,
+		respond: () => ({ ...data.ME, id: 'U2', displayName: 'Maya Lin', jellyfin: true })
+	},
 	{ path: /^\/api\/identity\/api-keys$/, respond: () => settings.API_KEYS },
 	{ path: /^\/api\/platform\/migration$/, respond: () => settings.MIGRATION },
 	{ path: /^\/api\/platform\/backups$/, respond: () => settings.BACKUPS },
