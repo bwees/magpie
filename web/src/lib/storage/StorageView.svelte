@@ -57,7 +57,7 @@
 	rows={SKELETON_ROWS}
 >
 	{@const overview = manager.overview!}
-	<div class="flex flex-col gap-5 pb-20">
+	<div class="flex flex-col gap-5">
 		{#if manager.syncError || overview.sync.error}
 			<p
 				class="rounded-lg border border-status-action/40 bg-status-action/5 p-3 text-sm text-status-action"
@@ -111,7 +111,7 @@
 
 	{#if manager.selectedUnits.length > 0}
 		<div
-			class="fixed inset-x-4 bottom-20 z-20 mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border bg-card px-4 py-3 text-sm shadow-lg md:bottom-6"
+			class="sticky bottom-[calc(--spacing(20)+env(safe-area-inset-bottom))] z-20 mx-auto mt-5 flex max-w-3xl flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border bg-card px-4 py-3 text-sm shadow-lg md:bottom-6"
 		>
 			<span>
 				{manager.selectedUnits.length} selected ·
