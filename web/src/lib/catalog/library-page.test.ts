@@ -63,19 +63,24 @@ describe('LibraryPage', () => {
 		const { page } = setup();
 		await page.load();
 
-		expect(page.sections.map(({ entries }) => ids(entries))).toEqual([
-			['9', 'amelie', 'bear', 'severance', 'silo']
-		]);
+		expect(ids(page.shown)).toEqual(['9', 'amelie', 'bear', 'severance', 'silo']);
+		expect(page.letters).toEqual([]);
 	});
 
-	it('puts a long list under its letters', async () => {
+	it('gives each letter of a long list its first title', async () => {
 		const more = Array.from({ length: INDEXED_TITLES }, (_, i) =>
 			title({ id: `m${i}`, name: `The Matrix ${i}` })
 		);
 		const { page } = setup({ movies: [...MOVIES, ...more] });
 		await page.load();
 
-		expect(page.sections.map(({ letter }) => letter)).toEqual(['#', 'A', 'B', 'M', 'S']);
+		expect(page.letters.map(({ letter, titleId }) => [letter, titleId])).toEqual([
+			['#', '9'],
+			['A', 'amelie'],
+			['B', 'bear'],
+			['M', 'm0'],
+			['S', 'severance']
+		]);
 	});
 
 	it('finds a title without its accent and opens the one that starts with the text', async () => {
@@ -99,36 +104,40 @@ describe('LibraryPage', () => {
 
 		page.kind = LibraryKind.MOVIE;
 		page.sort = LibrarySort.ADDED;
-		expect(page.sections.map(({ entries }) => ids(entries))).toEqual([['bear', '9', 'amelie']]);
+		expect(ids(page.shown)).toEqual(['bear', '9', 'amelie']);
 		page.kind = LibraryKind.ALL;
 		page.sort = LibrarySort.SIZE;
 		expect(ids(page.shown).slice(0, 2)).toEqual(['bear', 'severance']);
 	});
 
-	it('lists the missing titles, but not one that downloads now or before the files load', async () => {
+	it('filters the missing titles, but not one that downloads now or before the files load', async () => {
 		const loaded = setup().page;
+		loaded.missingOnly = true;
 		await loaded.load();
-		expect(loaded.incomplete.map(({ title, missing }) => [title.id, missing])).toEqual([
-			['severance', 3],
-			['amelie', 1]
-		]);
+		expect(ids(loaded.shown)).toEqual(['amelie', 'severance']);
+		expect(loaded.missing).toBe(2);
 
 		const waiting = setup({ files: () => new Promise(() => {}) }).page;
+		waiting.missingOnly = true;
 		void waiting.load();
 		await settle();
-		expect(ids(waiting.incomplete)).toEqual(['severance']);
+		expect(ids(waiting.shown)).toEqual(['severance']);
 	});
 
-	it('shows the next episode until it airs, and no release of a movie with a file', async () => {
-		const released = title({
-			id: 'bear',
-			releaseDates: { theatrical: null, digital: '2026-10-15', physical: null }
+	it('sorts what comes next first, without a past date or a movie with a file', async () => {
+		vi.useFakeTimers({ now: Date.parse('2026-10-16'), toFake: ['Date'] });
+		const dates = (digital: string) => ({ theatrical: null, digital, physical: null });
+		const { page } = setup({
+			movies: [
+				title({ id: 'bear', name: 'Bear', releaseDates: dates('2026-10-17') }),
+				title({ id: 'past', name: 'Past', releaseDates: dates('2026-10-15') }),
+				title({ id: 'soon', name: 'Soon', releaseDates: dates('2026-10-18') })
+			]
 		});
-		const { page } = setup({ movies: [released] });
 		await page.load();
-
-		expect(page.upcoming(Date.parse('2026-10-11'))).toMatchObject([{ what: 'S02E05' }]);
-		expect(page.upcoming(Date.parse('2026-10-21'))).toEqual([]);
+		page.sort = LibrarySort.NEXT;
+		expect(ids(page.shown)).toEqual(['soon', 'silo', 'bear', 'past', 'severance']);
+		vi.useRealTimers();
 	});
 
 	it('reads only the title that an event names', async () => {
@@ -149,12 +158,17 @@ describe('LibraryPage', () => {
 
 describe('library links', () => {
 	it('keep the view and drop the defaults', () => {
-		const query = { kind: LibraryKind.SERIES, sort: LibrarySort.SIZE, find: 'the wire' };
+		const query = {
+			kind: LibraryKind.SERIES,
+			sort: LibrarySort.SIZE,
+			find: 'the wire',
+			missingOnly: true
+		};
 		const path = libraryPath(query);
 
 		expect(libraryQueryFrom(new URL(path, 'http://magpie').searchParams)).toEqual(query);
-		expect(libraryPath({ kind: LibraryKind.ALL, sort: LibrarySort.NAME, find: '' })).toBe(
-			'/library'
-		);
+		expect(
+			libraryPath({ kind: LibraryKind.ALL, sort: LibrarySort.NAME, find: '', missingOnly: false })
+		).toBe('/library');
 	});
 });

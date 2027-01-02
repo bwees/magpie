@@ -8,8 +8,8 @@
 	import PosterImage from './PosterImage.svelte';
 
 	/**
-	 * A poster on the Home grid: one status icon at the right end of the title row, in the same place on
-	 * every card.
+	 * A poster on the Library and Home grids: one status icon at the right end of the title row, in the
+	 * same place on every card.
 	 */
 	let {
 		titleId,

@@ -15,7 +15,6 @@ import {
 	missingOf,
 	type LibraryFeeds
 } from '$lib/library/library-feeds';
-import { episodeCode } from './episodes';
 import { movieStatus, seriesStatus, type PosterStatus } from './library-status';
 import { LibraryKind, LibrarySort, type LibraryQuery } from './library-query';
 import { CATALOG_EVENTS, SDK_TITLE_LISTER, type TitleLister } from './library-titles';
@@ -30,21 +29,16 @@ export interface LibraryEntry {
 	/** A movie's quality and its status until it is available. A series' episodes: "11/13 episodes". */
 	facts: string;
 	sizeBytes: number;
-	/** Wanted and released items without a file: 0 or 1 for a movie, a count for a series. */
-	missing: number;
+	/** Failed, or without a file for something wanted and released. Not when it downloads now. */
+	missing: boolean;
+	/** The date of a wanted title's next episode or home release. */
+	next?: string;
 }
 
-export interface LibrarySection {
-	/** "A", "#" for a name that starts with no letter, or empty when the list has no letters. */
+/** A letter of the index, "#" for a name that starts with no letter, and its first title. */
+export interface LibraryLetter {
 	letter: string;
-	entries: LibraryEntry[];
-}
-
-/** A title's next episode or home release. */
-export interface Upcoming {
-	title: TitleResponse;
-	at: string;
-	what: string;
+	titleId: string;
 }
 
 type ByTitle<T> = Record<string, T>;
@@ -60,9 +54,6 @@ const OTHER_LETTER = '#';
 const ACQUIRING: StatusStage[] = [StatusStage.DOWNLOADING, StatusStage.IMPORTING];
 
 const FACT_SEPARATOR = ' · ';
-
-const DIGITAL = 'Digital release';
-const PHYSICAL = 'Disc release';
 
 function isKind(title: TitleResponse, kind: LibraryKind): boolean {
 	return kind === LibraryKind.ALL || title.kind === kind.valueOf();
@@ -87,13 +78,12 @@ const byName = (a: LibraryEntry, b: LibraryEntry) =>
 const COMPARE: Record<LibrarySort, (a: LibraryEntry, b: LibraryEntry) => number> = {
 	[LibrarySort.NAME]: byName,
 	[LibrarySort.ADDED]: (a, b) => b.title.addedAt.localeCompare(a.title.addedAt),
-	[LibrarySort.SIZE]: (a, b) => b.sizeBytes - a.sizeBytes
+	[LibrarySort.SIZE]: (a, b) => b.sizeBytes - a.sizeBytes,
+	[LibrarySort.NEXT]: (a, b) => {
+		if (a.next && b.next) return a.next.localeCompare(b.next);
+		return Number(!a.next) - Number(!b.next) || byName(a, b);
+	}
 };
-
-/** A title that Magpie will get: a monitored series, or a monitored movie without a file. */
-function awaits({ title, sizeBytes }: LibraryEntry): boolean {
-	return title.monitored && (title.kind === MediaKind.SERIES || sizeBytes === 0);
-}
 
 /** True when each word is in the name, the original name or the year. */
 function matches(title: TitleResponse, words: string[]): boolean {
@@ -101,28 +91,32 @@ function matches(title: TitleResponse, words: string[]): boolean {
 	return words.every((word) => text.includes(word));
 }
 
-function upcomingOf(title: TitleResponse, now: number): Upcoming[] {
+function isMissing(status: PosterStatus | undefined, wanted: number): boolean {
+	if (status?.stage === StatusStage.FAILED) return true;
+	return wanted > 0 && !(status && ACQUIRING.includes(status.stage));
+}
+
+/** Nothing for a title that Magpie does not get: one that is not monitored, or a movie with a file. */
+function nextDate(title: TitleResponse, hasFile: boolean): string | undefined {
+	if (!title.monitored || (title.kind === MediaKind.MOVIE && hasFile)) return undefined;
 	const { digital, physical } = title.releaseDates;
-	const next = title.nextEpisode;
-	const dates = next
-		? [{ at: next.airDate, what: episodeCode(next.season, next.number) }]
-		: [
-				{ at: digital, what: DIGITAL },
-				{ at: physical, what: PHYSICAL }
-			];
-	return dates
-		.flatMap(({ at, what }) => (at && Date.parse(at) > now ? [{ title, at, what }] : []))
-		.slice(0, 1);
+	const now = Date.now();
+	return (
+		[title.nextEpisode?.airDate, digital, physical].find(
+			(date) => date && Date.parse(date) > now
+		) ?? undefined
+	);
 }
 
 /**
- * The Library: every movie and series in one index, the titles that are not complete, and what comes
- * next. Catalog's titles show first. Activity's stages and Library's files fill in after them.
+ * The Library: every movie and series in one grid. Catalog's titles show first. Activity's stages and
+ * Library's files fill in after them.
  */
 export class LibraryPage {
 	kind = $state(LibraryKind.ALL);
 	sort = $state(LibrarySort.NAME);
 	find = $state('');
+	missingOnly = $state(false);
 
 	readonly titles: DataBlock<TitleResponse[]>;
 	readonly stages: DataBlock<ByTitle<PipelineRowResponse>>;
@@ -130,13 +124,14 @@ export class LibraryPage {
 	readonly coverage: DataBlock<ByTitle<TitleCoverageResponse>>;
 
 	readonly #all: LibraryEntry[];
-	/** The entries of every kind that match the find text. */
+	/** The entries of every kind that match the find text and the Missing filter. */
 	readonly #found: LibraryEntry[];
-	/** The entries of the chosen kind that match the find text, in the chosen order. */
+	/** The found entries of the chosen kind, in the chosen order. */
 	readonly shown: LibraryEntry[];
-	readonly sections: LibrarySection[];
-	/** Failed titles first, then the most missing. A title that downloads now is in Activity. */
-	readonly incomplete: LibraryEntry[];
+	/** Empty for a short list, or one that is not by name. */
+	readonly letters: LibraryLetter[];
+	/** How many titles of the chosen kind are missing. */
+	readonly missing: number;
 
 	readonly #feeds: ActivityFeeds;
 	readonly #library: LibraryFeeds;
@@ -159,33 +154,24 @@ export class LibraryPage {
 		this.files = this.#details((ids) => this.#filesOf(ids), MediaKind.MOVIE);
 		this.coverage = this.#details((ids) => this.#coverageOf(ids), MediaKind.SERIES);
 		this.#all = $derived(this.titles.data.map((title) => this.#entry(title)));
-		const ofKind = $derived(this.#all.filter((entry) => isKind(entry.title, this.kind)));
+		this.missing = $derived(
+			this.#all.filter((entry) => entry.missing && isKind(entry.title, this.kind)).length
+		);
 		this.#found = $derived.by(() => {
 			const words = plain(this.find).split(/\s+/).filter(Boolean);
-			return this.#all.filter((entry) => matches(entry.title, words));
+			return this.#all.filter(
+				(entry) => (entry.missing || !this.missingOnly) && matches(entry.title, words)
+			);
 		});
 		this.shown = $derived(
 			this.#found.filter((entry) => isKind(entry.title, this.kind)).sort(COMPARE[this.sort])
 		);
-		this.sections = $derived.by(() => {
-			if (this.sort !== LibrarySort.NAME || this.shown.length < INDEXED_TITLES)
-				return [{ letter: '', entries: this.shown }];
+		this.letters = $derived.by(() => {
+			if (this.sort !== LibrarySort.NAME || this.shown.length < INDEXED_TITLES) return [];
 			return [...Map.groupBy(this.shown, (entry) => letterOf(entry.title))].map(
-				([letter, entries]) => ({ letter, entries })
+				([letter, [first]]) => ({ letter, titleId: first.title.id })
 			);
 		});
-		this.incomplete = $derived(
-			ofKind
-				.filter((entry) => entry.status?.stage === StatusStage.FAILED || entry.missing > 0)
-				.filter((entry) => !entry.status || !ACQUIRING.includes(entry.status.stage))
-				.sort(
-					(a, b) =>
-						Number(b.status?.stage === StatusStage.FAILED) -
-							Number(a.status?.stage === StatusStage.FAILED) ||
-						b.missing - a.missing ||
-						byName(a, b)
-				)
-		);
 	}
 
 	/** One of the blocks that fill in the titles of one kind. */
@@ -214,12 +200,14 @@ export class LibraryPage {
 	#entry(title: TitleResponse): LibraryEntry {
 		if (title.kind === MediaKind.SERIES) {
 			const coverage = this.coverage.data[title.id];
+			const status = seriesStatus(coverage);
 			return {
 				title,
-				status: seriesStatus(coverage),
+				status,
 				facts: coverage ? `${coverage.episodesWithFile}/${coverage.episodesWanted} episodes` : '',
 				sizeBytes: coverage?.sizeBytes ?? 0,
-				missing: coverage ? missingOf(coverage) : 0
+				missing: isMissing(status, coverage ? missingOf(coverage) : 0),
+				next: nextDate(title, false)
 			};
 		}
 		const files = this.files.data[title.id] ?? [];
@@ -236,26 +224,17 @@ export class LibraryPage {
 				.filter(Boolean)
 				.join(FACT_SEPARATOR),
 			sizeBytes: files.reduce((sum, file) => sum + file.size, 0),
-			missing: this.files.ready && files.length === 0 && title.monitored && title.released ? 1 : 0
+			missing: isMissing(
+				status,
+				Number(this.files.ready && files.length === 0 && title.monitored && title.released)
+			),
+			next: nextDate(title, files.length > 0)
 		};
-	}
-
-	/** The soonest first. */
-	upcoming(now = Date.now()): Upcoming[] {
-		return this.#all
-			.filter((entry) => isKind(entry.title, this.kind) && awaits(entry))
-			.flatMap((entry) => upcomingOf(entry.title, now))
-			.sort((a, b) => a.at.localeCompare(b.at));
 	}
 
 	/** Why titles have no status, or empty. */
 	get detailsError(): string {
 		return this.stages.error || this.files.error || this.coverage.error;
-	}
-
-	/** The shortlists lead the index only. A sort or a find text asks for one list. */
-	get browsing(): boolean {
-		return this.sort === LibrarySort.NAME && this.find.trim() === '';
 	}
 
 	/** Matches of the other kinds, for a kind without a match. */
@@ -274,13 +253,19 @@ export class LibraryPage {
 	}
 
 	get query(): LibraryQuery {
-		return { kind: this.kind, sort: this.sort, find: this.find.trim() };
+		return {
+			kind: this.kind,
+			sort: this.sort,
+			find: this.find.trim(),
+			missingOnly: this.missingOnly
+		};
 	}
 
-	show({ kind, sort, find }: LibraryQuery): void {
+	show({ kind, sort, find, missingOnly }: LibraryQuery): void {
 		this.kind = kind;
 		this.sort = sort;
 		this.find = find;
+		this.missingOnly = missingOnly;
 	}
 
 	count(kind: LibraryKind): number {
