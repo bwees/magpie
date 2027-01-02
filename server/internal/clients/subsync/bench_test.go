@@ -16,7 +16,7 @@ func BenchmarkSyncEpisode(b *testing.B) {
 	input := renderSRT(clip.cues, 1, 17*time.Second)
 
 	for b.Loop() {
-		if _, _, err := syncer.Sync(context.Background(), "episode.mkv", input); err != nil {
+		if _, _, err := syncer.Sync(context.Background(), "episode.mkv", testStream, input); err != nil {
 			b.Fatal(err)
 		}
 	}

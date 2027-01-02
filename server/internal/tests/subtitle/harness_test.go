@@ -116,14 +116,14 @@ func (h *harness) episodeFile(streams ...domain.Stream) domain.MediaFile {
 	return domain.MediaFile{
 		ID: domain.NewID[domain.MediaFileID](), Title: h.show.ID, RootFolder: "/tv", Path: episodeVideo, ReleaseName: showRelease,
 		OSHash: showHash, Episodes: []domain.EpisodeRef{{Episode: h.episode.ID, Season: 1, Number: 2}},
-		MediaInfo: domain.MediaInfo{Streams: streams}, ImportedAt: h.app.Now(),
+		MediaInfo: domain.MediaInfo{Streams: append(streams, domain.Stream{Kind: domain.StreamAudio})}, ImportedAt: h.app.Now(),
 	}
 }
 
 func (h *harness) movieFile(streams ...domain.Stream) domain.MediaFile {
 	return domain.MediaFile{
 		ID: domain.NewID[domain.MediaFileID](), Title: h.movie.ID, RootFolder: "/movies", Path: movieVideo, ReleaseName: duneRelease,
-		OSHash: duneHash, MediaInfo: domain.MediaInfo{Streams: streams}, ImportedAt: h.app.Now(),
+		OSHash: duneHash, MediaInfo: domain.MediaInfo{Streams: append(streams, domain.Stream{Kind: domain.StreamAudio})}, ImportedAt: h.app.Now(),
 	}
 }
 

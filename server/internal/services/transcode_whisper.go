@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"slices"
 	"time"
 
 	"magpie/internal/agentproto"
@@ -14,27 +13,15 @@ import (
 	"magpie/internal/utils/srt"
 )
 
-// whisperParams picks the audio Whisper listens to: the first track in the job's language, else the
-// default track, else the first one. ok is false for a file without audio.
+// whisperParams has ok false for a file without audio.
 func whisperParams(row models.JobRow, info domain.MediaInfo) (agentproto.WhisperParams, bool) {
-	isAudio := func(s domain.Stream) bool { return s.Kind == domain.StreamAudio }
-	preferences := []func(domain.Stream) bool{
-		func(s domain.Stream) bool { return isAudio(s) && s.Language == row.Language },
-		func(s domain.Stream) bool { return isAudio(s) && s.Default },
-		isAudio,
-	}
-	for _, prefer := range preferences {
-		if i := slices.IndexFunc(info.Streams, prefer); i >= 0 {
-			audio := info.Streams[i]
-			return agentproto.WhisperParams{
-				Language:       row.Language,
-				AudioStream:    audio.Index,
-				StartOffsetSec: startOffset(info, audio).Seconds(),
-				Model:          row.WhisperModel,
-			}, true
-		}
-	}
-	return agentproto.WhisperParams{}, false
+	audio, ok := domain.SpokenAudio(info, row.Language)
+	return agentproto.WhisperParams{
+		Language:       row.Language,
+		AudioStream:    audio.Index,
+		StartOffsetSec: startOffset(info, audio).Seconds(),
+		Model:          row.WhisperModel,
+	}, ok
 }
 
 // startOffset is how much later than the video the audio starts. Whisper's cues count from the audio's

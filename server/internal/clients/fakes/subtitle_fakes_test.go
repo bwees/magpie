@@ -73,12 +73,12 @@ func TestSyncerOffsetsAndNoSpeech(t *testing.T) {
 	f := NewSyncer()
 	f.SetOffset(testVideo, testOffset)
 
-	synced, offset, err := f.Sync(ctx, testVideo, testSRT)
+	synced, offset, err := f.Sync(ctx, testVideo, 1, testSRT)
 	if err != nil || offset != testOffset || string(synced) != string(testSRT) {
 		t.Fatalf("Sync = %q, %v, %v", synced, offset, err)
 	}
 	f.SetNoSpeech(testVideo)
-	if _, _, err := f.Sync(ctx, testVideo, testSRT); !errors.Is(err, clients.ErrNoSpeech) {
+	if _, _, err := f.Sync(ctx, testVideo, 1, testSRT); !errors.Is(err, clients.ErrNoSpeech) {
 		t.Errorf("err = %v, want ErrNoSpeech", err)
 	}
 }

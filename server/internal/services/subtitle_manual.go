@@ -119,7 +119,7 @@ func (s *SubtitleService) downloadPicked(ctx context.Context, st repositories.Fi
 		if r.FileID != fileID {
 			continue
 		}
-		got, err := s.fetch(ctx, t, fileID, cfg)
+		got, err := s.fetch(ctx, t, track.Language, fileID, cfg)
 		if err != nil {
 			return err
 		}

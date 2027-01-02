@@ -304,7 +304,7 @@ func encodePCM(samples []float64) []byte {
 // fixtureDecoder serves PCM fixtures by video path, as ffmpeg would.
 type fixtureDecoder map[string][]byte
 
-func (f fixtureDecoder) DecodeAudio(_ context.Context, videoPath string) (io.ReadCloser, error) {
+func (f fixtureDecoder) DecodeAudio(_ context.Context, videoPath string, _ int) (io.ReadCloser, error) {
 	pcm, ok := f[videoPath]
 	if !ok {
 		return nil, fmt.Errorf("no fixture for %s", videoPath)
