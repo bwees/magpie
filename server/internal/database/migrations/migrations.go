@@ -3,12 +3,9 @@
 package migrations
 
 import (
-	"database/sql"
 	"embed"
 	"io/fs"
 
-	"github.com/ncruces/go-sqlite3/driver"
-	"github.com/skudra-go/ant/dialect/sqlite"
 	"github.com/skudra-go/ant/migrate"
 )
 
@@ -17,9 +14,6 @@ const Dir = "internal/database/migrations"
 
 //go:embed versions
 var files embed.FS
-
-// ant opens its own connection for a command, with this name for the driver.
-func init() { sql.Register(sqlite.Dialect.DriverName(), &driver.SQLite{}) }
 
 func Config() migrate.Config { return migrate.Config{FS: fs.FS(files), Name: migrate.Timestamped} }
 
