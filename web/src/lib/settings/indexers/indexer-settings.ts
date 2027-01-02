@@ -5,6 +5,15 @@ import type {
 	UpdateIndexerRequest
 } from '$lib/sdk';
 
+export enum IndexerField {
+	RESPONSE = 'Avg response',
+	LAST_OK = 'Last OK',
+	PRIORITY = 'Priority',
+	MIN_SEEDERS = 'Min seeders',
+	AFTER_DOWNLOAD = 'After download',
+	SEEDING_GOAL = 'Seeding goal, whichever first'
+}
+
 export enum IndexerStatus {
 	OK = 'OK',
 	FAILING = 'FAILING',

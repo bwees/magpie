@@ -18,7 +18,7 @@
 </script>
 
 <Table.Row class={note ? 'border-b-0' : undefined}>
-	<Table.Cell class="max-w-56">
+	<Table.Cell class="w-full max-w-0">
 		<div class="flex items-center gap-2">
 			<UserIdentity {row} />
 			{#if row.saving}

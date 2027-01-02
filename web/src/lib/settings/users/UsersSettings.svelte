@@ -40,7 +40,7 @@
 		</Alert.Root>
 	{:else}
 		<SettingsGroup>
-			<div class="px-4 py-4 sm:px-5">
+			<div class="@container px-4 py-4 sm:px-5">
 				{#if manager.status === LoadStatus.LOADING}
 					<div class="grid gap-3" role="status" aria-label="Loading users">
 						{#each SKELETON_ROWS as key (key)}
@@ -48,7 +48,7 @@
 						{/each}
 					</div>
 				{:else}
-					<div class="hidden md:block">
+					<div class="hidden @2xl:block">
 						<Table.Root>
 							<Table.Header>
 								<Table.Row>
@@ -70,7 +70,7 @@
 							</Table.Body>
 						</Table.Root>
 					</div>
-					<div class="flex min-w-0 flex-col gap-3 md:hidden">
+					<div class="flex min-w-0 flex-col gap-3 @2xl:hidden">
 						{#each manager.rows as row (row.user.id)}
 							<UserCard {row} {manager} />
 						{/each}
