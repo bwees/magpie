@@ -2,18 +2,18 @@ package database
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"slices"
 	"testing"
 	"time"
 
 	"magpie/internal/database/legacy/legacytest"
+	"magpie/internal/database/migrations"
 	"magpie/internal/database/models"
 
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/dialect/sqlite"
-	"github.com/skudra-go/ant/schema"
+	"github.com/skudra-go/ant/migrate"
 )
 
 func TestANewDatabaseHasTheSchemaOfTheModels(t *testing.T) {
@@ -93,8 +93,8 @@ func assertMovedRows(t *testing.T, d *DB) {
 	for name, table := range map[string]interface {
 		Count(context.Context) (int64, error)
 	}{
-		"episodes": &Tables(ctx, d).Episodes, "files": &Tables(ctx, d).MediaFiles, "file episodes": &Tables(ctx, d).MediaFileEpisodes,
-		"request items": &Tables(ctx, d).RequestItems, "languages": &Tables(ctx, d).Languages,
+		"episodes": Tables(ctx, d).Episodes.Query(), "files": Tables(ctx, d).MediaFiles.Query(), "file episodes": Tables(ctx, d).MediaFileEpisodes.Query(),
+		"request items": Tables(ctx, d).RequestItems.Query(), "languages": Tables(ctx, d).Languages.Query(),
 	} {
 		if n, err := table.Count(ctx); err != nil || n != 1 {
 			t.Errorf("%s = %d, %v; want 1", name, n, err)
@@ -105,36 +105,12 @@ func assertMovedRows(t *testing.T, d *DB) {
 // assertSchema fails when a new migration is necessary to make the database agree with the models.
 func assertSchema(t *testing.T, d *DB) {
 	t.Helper()
-	ctx := t.Context()
-	fromModels, err := ant.SchemaOf[models.Tables](sqlite.Dialect)
+	tables, err := ant.Wrap[models.Tables](sqlite.Dialect, d.writer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dialect, err := ant.MigrationsOf(sqlite.Dialect)
-	if err != nil {
-		t.Fatal(err)
-	}
-	live, err := dialect.Inspector.Inspect(ctx, dialect, d.writer, fromModels.Schemas)
-	if err != nil {
-		t.Fatal(err)
-	}
-	conn, err := d.writer.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func(conn *sql.Conn) { _ = conn.Close() }(conn)
-	want, err := dialect.Inspector.Canonical(ctx, dialect, conn, fromModels)
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema.Reconcile(dialect, live, want)
-	plan, err := schema.Diff(live, want)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, change := range plan.Changes {
-		if dropped, ok := change.(schema.DropTable); !ok || dropped.Table.Name != "ant_migrations" && dropped.Table.Name != "ant_migration_lock" {
-			t.Errorf("the schema differs from the models: %#v", change)
-		}
+	config := migrations.Config()
+	if err := errors.Join(migrate.Check(t.Context(), tables, config), migrate.Drift(t.Context(), tables, config)); err != nil {
+		t.Error(err)
 	}
 }

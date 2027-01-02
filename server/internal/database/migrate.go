@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"path/filepath"
 	"time"
@@ -45,7 +44,7 @@ func (d *DB) Migrate(ctx context.Context) error {
 		slog.InfoContext(ctx, "pre-migration backup taken", "backup", backup.Name)
 	}
 	if fromGoose {
-		if err := d.leaveGoose(ctx); err != nil {
+		if err := d.leaveGoose(ctx, tables); err != nil {
 			return fmt.Errorf("move the database from goose to ant: %w", err)
 		}
 	}
@@ -75,7 +74,7 @@ func status(ctx context.Context, tables *models.Tables) (used bool, pending []st
 }
 
 // leaveGoose can start again after each step, because the last step removes the history of goose.
-func (d *DB) leaveGoose(ctx context.Context) error {
+func (d *DB) leaveGoose(ctx context.Context, tables *models.Tables) error {
 	schema, err := migrations.Initial()
 	if err != nil {
 		return err
@@ -83,9 +82,7 @@ func (d *DB) leaveGoose(ctx context.Context) error {
 	if err := legacy.Rebuild(ctx, d.writer, schema); err != nil {
 		return err
 	}
-	config := migrations.Config()
-	config.Out = io.Discard
-	if err := migrate.Run[models.Tables](ctx, sqlite.Dialect, []string{"baseline", baseline, "--dsn", writerDSN(d.path)}, config); err != nil {
+	if err := migrate.Baseline(ctx, tables, baseline, migrations.Config()); err != nil {
 		return err
 	}
 	return legacy.Forget(ctx, d.writer)

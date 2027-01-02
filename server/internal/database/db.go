@@ -18,6 +18,7 @@ import (
 
 	"github.com/bwees/gusset"
 	"github.com/ncruces/go-sqlite3"
+	_ "github.com/ncruces/go-sqlite3/driver"
 	"github.com/skudra-go/ant"
 	"github.com/skudra-go/ant/dialect/sqlite"
 )
@@ -51,10 +52,8 @@ var readerPragmas = []string{
 // DB is the single writer connection plus a read-only pool. Every write goes through Write.
 type DB struct {
 	writer, reader *sql.DB
-	// tables is *models.Tables on the read-only pool. The compiler builds all methods of all ant tables again in each
-	// package that knows this type, about 37,000 functions. So the type is hidden here, and Tables is not a method.
-	tables any
-	path   string
+	tables         *models.Tables
+	path           string
 }
 
 // OpenWriter returns the one connection that writes. gusset runs its transactions and its jobs on it.
@@ -112,12 +111,11 @@ func (d *DB) Close() error { return errors.Join(d.reader.Close(), d.writer.Close
 // Tables returns the tables in the transaction of ctx, or on the read-only pool. Keep reads short and never hold
 // one across network I/O.
 func Tables(ctx context.Context, d *DB) *models.Tables {
-	tables := d.tables.(*models.Tables)
 	tx := gusset.CurrentTx(ctx)
 	if tx == nil {
-		return tables
+		return d.tables
 	}
-	joined, err := ant.UseTx(tables, tx)
+	joined, err := ant.UseTx(d.tables, tx)
 	if err != nil {
 		panic(fmt.Sprintf("database: join the transaction: %v", err)) // the tables of DB are valid for each transaction
 	}
