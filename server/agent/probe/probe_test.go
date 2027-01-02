@@ -158,6 +158,7 @@ func newTestProber(host fs.FS, rules ...rule) (*Prober, *fakeRunner) {
 		FFmpeg:    DefaultFFmpeg,
 		NvidiaSMI: DefaultNvidiaSMI,
 		Whisper:   DefaultWhisper,
+		Parakeet:  DefaultParakeet,
 		Timeout:   time.Second,
 	}, runner
 }

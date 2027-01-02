@@ -15,8 +15,8 @@ import (
 const (
 	// DefaultModelsURL serves the ggml models whisper.cpp's own download script fetches.
 	DefaultModelsURL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main"
-	// DefaultVADURL is the Silero VAD model whisper.cpp's README uses.
-	DefaultVADURL = "https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin"
+	// DefaultParakeetURL is the 8-bit Parakeet model whisper.cpp's README points to, 669 MB.
+	DefaultParakeetURL = "https://huggingface.co/ggml-org/parakeet-GGUF/resolve/main/ggml-parakeet-tdt-0.6b-v3-q8_0.bin"
 
 	modelPrefix    = "ggml-"
 	modelExtension = ".bin"
@@ -32,17 +32,17 @@ var (
 // Models keeps whisper.cpp's model files in a directory, downloading each one the first time a job
 // needs it. A file already in the directory is used as is, so an offline agent can be given its models.
 type Models struct {
-	Dir       string
-	ModelsURL string
-	VADURL    string
-	Client    *http.Client
+	Dir         string
+	ModelsURL   string
+	ParakeetURL string
+	Client      *http.Client
 
 	// mu keeps two jobs from downloading the same file at once.
 	mu sync.Mutex
 }
 
 func NewModels(dir string) *Models {
-	return &Models{Dir: dir, ModelsURL: DefaultModelsURL, VADURL: DefaultVADURL, Client: http.DefaultClient}
+	return &Models{Dir: dir, ModelsURL: DefaultModelsURL, ParakeetURL: DefaultParakeetURL, Client: http.DefaultClient}
 }
 
 // Model returns the path of a model such as large-v3-turbo.
@@ -54,9 +54,8 @@ func (m *Models) Model(ctx context.Context, name string) (string, error) {
 	return m.ensure(ctx, file, m.ModelsURL+"/"+file)
 }
 
-// VAD returns the path of the Silero voice-activity model.
-func (m *Models) VAD(ctx context.Context) (string, error) {
-	return m.ensure(ctx, filepath.Base(m.VADURL), m.VADURL)
+func (m *Models) Parakeet(ctx context.Context) (string, error) {
+	return m.ensure(ctx, filepath.Base(m.ParakeetURL), m.ParakeetURL)
 }
 
 func (m *Models) ensure(ctx context.Context, file, url string) (string, error) {

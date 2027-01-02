@@ -22,6 +22,7 @@ const (
 	DefaultFFmpeg    = "ffmpeg"
 	DefaultNvidiaSMI = "nvidia-smi"
 	DefaultWhisper   = "whisper-cli"
+	DefaultParakeet  = "parakeet-cli"
 	DefaultTimeout   = time.Minute
 
 	samplesDirPerm = 0o750
@@ -66,6 +67,7 @@ type Prober struct {
 	FFmpeg    string
 	NvidiaSMI string
 	Whisper   string
+	Parakeet  string
 	// SamplesDir holds the clips the decode tests read.
 	SamplesDir string
 	Timeout    time.Duration
@@ -81,6 +83,7 @@ func New(samplesDir string) *Prober {
 		FFmpeg:     DefaultFFmpeg,
 		NvidiaSMI:  DefaultNvidiaSMI,
 		Whisper:    DefaultWhisper,
+		Parakeet:   DefaultParakeet,
 		SamplesDir: samplesDir,
 		Timeout:    DefaultTimeout,
 	}
@@ -226,11 +229,12 @@ func (p *Prober) makeSamples(ctx context.Context) map[sample]result {
 	return made
 }
 
-// whisperError is why whisper.cpp can't run, or "" when it can.
+// whisperError is why one of whisper.cpp's programs can't run, or "" when both can.
 func (p *Prober) whisperError(ctx context.Context) string {
-	_, stderr, err := p.run(ctx, p.Whisper, whisperHelp)
-	if err != nil {
-		return p.Whisper + ": " + errorText(stderr, err)
+	for _, program := range []string{p.Whisper, p.Parakeet} {
+		if _, stderr, err := p.run(ctx, program, whisperHelp); err != nil {
+			return program + ": " + errorText(stderr, err)
+		}
 	}
 	return ""
 }
