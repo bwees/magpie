@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"magpie/agent/encode"
@@ -14,40 +13,36 @@ import (
 )
 
 const (
-	testWhisperModel = "small"
-	transcript       = "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n"
-	shiftedBy        = 4.0
-	shifted          = "1\n00:00:05,000 --> 00:00:06,000\nHello\n\n"
+	token     = `  [ 0] id= 1922 frame= 12 dur_idx= 2 dur_val= 2 p=0.9485 plog=-0.0529 t0= 100 t1= 150 word_start=true "▁Hello"`
+	shiftedBy = 4.0
+	shifted   = "1\n00:00:05,000 --> 00:00:06,000\nHello\n\n"
 )
 
-// whisperRunner answers ffmpeg's audio extraction and whisper.cpp like a clean transcription.
+// whisperRunner answers ffmpeg's audio extraction and parakeet-cli like a clean transcription.
 type whisperRunner struct{}
 
 func (whisperRunner) Run(_ context.Context, c encode.Command) (string, string, error) {
-	if c.Name == whisper.DefaultWhisper {
-		of := c.Args[slices.Index(c.Args, "-of")+1]
-		return "", "", os.WriteFile(of+".srt", []byte(transcript), filePerm)
+	if c.Name == whisper.DefaultParakeet {
+		return "", token, nil
 	}
 	return "", "", os.WriteFile(c.Args[len(c.Args)-1], []byte("RIFF"), filePerm)
 }
 
-// newTranscriber runs with fake programs and models already on disk, so nothing is downloaded.
+// newTranscriber runs with fake programs and a model already on disk, so nothing is downloaded.
 func newTranscriber(t *testing.T) *whisper.Transcriber {
 	t.Helper()
 	models := whisper.NewModels(t.TempDir())
-	for _, name := range []string{"ggml-" + testWhisperModel + ".bin", filepath.Base(models.VADURL)} {
-		if err := os.WriteFile(filepath.Join(models.Dir, name), []byte("weights"), filePerm); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.WriteFile(filepath.Join(models.Dir, filepath.Base(models.ParakeetURL)), []byte("weights"), filePerm); err != nil {
+		t.Fatal(err)
 	}
-	return &whisper.Transcriber{Runner: whisperRunner{}, FFmpeg: encode.DefaultFFmpeg, Whisper: whisper.DefaultWhisper, Models: models}
+	return &whisper.Transcriber{Runner: whisperRunner{}, FFmpeg: encode.DefaultFFmpeg, ParakeetCLI: whisper.DefaultParakeet, Models: models}
 }
 
 func whisperOffer(id domain.JobID) agentproto.JobOffer {
 	return agentproto.JobOffer{Spec: agentproto.JobSpec{
 		Job: id, Kind: agentproto.KindWhisper, DeviceID: testDevice,
 		Source:    agentproto.SourceRef{URL: agentproto.SourcePath(id), Size: int64(len(sourceContent)), ETag: testETag},
-		Whisper:   &agentproto.WhisperParams{Language: "en", AudioStream: 1, StartOffsetSec: shiftedBy, Model: testWhisperModel},
+		Whisper:   &agentproto.WhisperParams{Language: "en", AudioStream: 1, StartOffsetSec: shiftedBy, Model: domain.WhisperModelParakeet},
 		OutputURL: agentproto.OutputPath(id), OutputName: string(id) + ".srt",
 	}}
 }

@@ -22,9 +22,9 @@ const (
 
 // AudioDecoder decodes a video's audio for the speech detector.
 type AudioDecoder interface {
-	// DecodeAudio streams the first audio track as 16 kHz mono signed 16-bit little-endian PCM.
+	// DecodeAudio streams one audio track as 16 kHz mono signed 16-bit little-endian PCM.
 	// Close reports any decode failure.
-	DecodeAudio(ctx context.Context, videoPath string) (io.ReadCloser, error)
+	DecodeAudio(ctx context.Context, videoPath string, stream int) (io.ReadCloser, error)
 }
 
 // Syncer aligns subtitle timing to a video's speech. It keeps no state between calls.
@@ -38,13 +38,13 @@ func New(decoder AudioDecoder) *Syncer {
 
 // Sync returns srt with every timestamp moved to match the video's speech, and the shift applied.
 // Only timestamps change; when the shift is zero the output equals the input.
-func (s *Syncer) Sync(ctx context.Context, videoPath string, srt []byte) ([]byte, time.Duration, error) {
+func (s *Syncer) Sync(ctx context.Context, videoPath string, audioStream int, srt []byte) ([]byte, time.Duration, error) {
 	cues := parseCues(srt)
 	if !hasDialogue(cues) {
 		return nil, 0, fmt.Errorf("%w: subtitle has no dialogue cues", clients.ErrNoSpeech)
 	}
 
-	speech, err := s.detectSpeech(ctx, videoPath)
+	speech, err := s.detectSpeech(ctx, videoPath, audioStream)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -63,8 +63,8 @@ func (s *Syncer) Sync(ctx context.Context, videoPath string, srt []byte) ([]byte
 	return shiftSRT(srt, t), t.offset, nil
 }
 
-func (s *Syncer) detectSpeech(ctx context.Context, videoPath string) ([]bool, error) {
-	pcm, err := s.decoder.DecodeAudio(ctx, videoPath)
+func (s *Syncer) detectSpeech(ctx context.Context, videoPath string, audioStream int) ([]bool, error) {
+	pcm, err := s.decoder.DecodeAudio(ctx, videoPath, audioStream)
 	if err != nil {
 		return nil, fmt.Errorf("decode audio: %w", err)
 	}

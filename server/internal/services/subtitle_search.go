@@ -279,7 +279,7 @@ func (s *SubtitleService) markMissing(ctx context.Context, t target, row models.
 // fetchAndStore downloads an accepted candidate and writes it as the track's sidecar. Without quota the
 // candidate waits on the row until the quota resets.
 func (s *SubtitleService) fetchAndStore(ctx context.Context, t target, row models.WantedRow, pick domain.PendingDownload, cfg SubtitleSettings, priority domain.WantedPriority) error {
-	got, err := s.fetch(ctx, t, pick.Candidate.FileID, cfg)
+	got, err := s.fetch(ctx, t, row.Language, pick.Candidate.FileID, cfg)
 	var wait *quotaWaitError
 	if errors.As(err, &wait) {
 		return s.waitForQuota(ctx, row, pick, priority, wait.until)
@@ -326,7 +326,7 @@ type fetched struct {
 	Offset  time.Duration
 }
 
-func (s *SubtitleService) fetch(ctx context.Context, t target, fileID int64, cfg SubtitleSettings) (fetched, error) {
+func (s *SubtitleService) fetch(ctx context.Context, t target, language domain.Language, fileID int64, cfg SubtitleSettings) (fetched, error) {
 	content, err := s.download(ctx, fileID)
 	if err != nil {
 		return fetched{}, err
@@ -334,7 +334,11 @@ func (s *SubtitleService) fetch(ctx context.Context, t target, fileID int64, cfg
 	if !cfg.AutoSync {
 		return fetched{Content: content}, nil
 	}
-	synced, offset, err := s.syncer.Sync(ctx, t.File.Path, content)
+	audio, ok := domain.SpokenAudio(t.File.MediaInfo, language)
+	if !ok {
+		return fetched{Content: content}, nil
+	}
+	synced, offset, err := s.syncer.Sync(ctx, t.File.Path, audio.Index, content)
 	switch {
 	case err == nil:
 		return fetched{Content: synced, Synced: true, Offset: offset}, nil

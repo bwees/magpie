@@ -41,7 +41,7 @@ func (f *Syncer) SetNoSpeech(videoPath string) {
 	f.speechless[videoPath] = true
 }
 
-func (f *Syncer) Sync(ctx context.Context, videoPath string, srt []byte) ([]byte, time.Duration, error) {
+func (f *Syncer) Sync(ctx context.Context, videoPath string, _ int, srt []byte) ([]byte, time.Duration, error) {
 	if err := f.Enter(ctx, SyncerSync); err != nil {
 		return nil, 0, err
 	}

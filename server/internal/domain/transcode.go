@@ -10,6 +10,7 @@ const (
 	WhisperModelLargeV3      = "large-v3"
 	WhisperModelMedium       = "medium"
 	WhisperModelSmall        = "small"
+	WhisperModelParakeet     = "parakeet"
 )
 
 // SkipReason says why a file keeps its original encode.

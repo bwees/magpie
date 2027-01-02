@@ -4,6 +4,7 @@ ffmpeg -hide_banner -nostdin -v verbose -init_hw_device vaapi=va:/dev/dri/render
 ffmpeg -hide_banner -nostdin -v warning -f lavfi -i testsrc2=size=1280x720:rate=30 -frames:v 30 -pix_fmt yuv420p10le -c:v libx265 -x265-params log-level=error -y $SAMPLES/hevc10.mkv
 ffmpeg -hide_banner -nostdin -v warning -f lavfi -i testsrc2=size=1280x720:rate=30 -frames:v 30 -pix_fmt yuv420p -c:v libx264 -y $SAMPLES/h264.mkv
 whisper-cli --help
+parakeet-cli --help
 ffmpeg -hide_banner -nostdin -v warning -f lavfi -i testsrc2=size=1280x720:rate=30 -frames:v 30 -vf format=p010le -c:v hevc_nvenc -profile:v main10 -gpu 0 -f null -
 ffmpeg -hide_banner -nostdin -v warning -f lavfi -i testsrc2=size=1280x720:rate=30 -frames:v 30 -vf format=p010le -c:v av1_nvenc -gpu 0 -f null -
 ffmpeg -hide_banner -nostdin -v warning -init_hw_device cuda=gpu:0 -hwaccel cuda -hwaccel_output_format cuda -i $SAMPLES/h264.mkv -f null -

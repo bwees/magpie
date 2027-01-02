@@ -2,6 +2,7 @@ package subsync
 
 import (
 	"math"
+	"math/rand/v2"
 	"slices"
 	"testing"
 	"time"
@@ -44,21 +45,32 @@ func TestRasteriseMarksDialogueFrames(t *testing.T) {
 	}
 }
 
-func TestCrossCorrelateFindsDelay(t *testing.T) {
-	const maxOffset, delay = 5, 3
-	subtitle := []float64{-1, 1, 1, -1, 1, -1, -1, 1}
-	speech := make([]float64, len(subtitle)+delay)
-	for i := range speech {
-		speech[i] = nonSpeechValue
-	}
-	copy(speech[delay:], subtitle)
+func TestMatchScoresAreTheCrossCorrelation(t *testing.T) {
+	const maxOffset, speechFrames, cueFrames = 90, 400, 330
+	rng := rand.New(rand.NewPCG(1, 2))
+	for _, cueValue := range []float64{speechValue, 0.9} {
+		speech, subtitle := make([]float64, speechFrames), make([]float64, cueFrames)
+		for i := range speech {
+			speech[i] = float64(2*rng.IntN(2) - 1)
+		}
+		for i := range subtitle {
+			subtitle[i] = nonSpeechValue
+			if rng.IntN(2) == 0 {
+				subtitle[i] = cueValue
+			}
+		}
 
-	size := nextPowerOfTwo(len(speech) + len(subtitle))
-	scores := make([]float64, 2*maxOffset+1)
-	crossCorrelate(spectrum(speech, size), subtitle, make([]complex128, size), scores, maxOffset)
+		got := matchScores(packSpeech(speech), prefixSums(speech), subtitle, maxOffset)
 
-	if got := argmax(scores) - maxOffset; got != delay {
-		t.Errorf("best delay = %d, want %d (scores %v)", got, delay, scores)
+		for k := -maxOffset; k <= maxOffset; k++ {
+			var want float64
+			for n := max(k, 0); n < min(speechFrames, cueFrames+k); n++ {
+				want += speech[n] * subtitle[n-k]
+			}
+			if math.Abs(got[k+maxOffset]-want) > 1e-9 {
+				t.Fatalf("cue value %v, delay %d: score %v, want %v", cueValue, k, got[k+maxOffset], want)
+			}
+		}
 	}
 }
 

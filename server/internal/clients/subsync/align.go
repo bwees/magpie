@@ -5,10 +5,14 @@ package subsync
 import (
 	"context"
 	"math"
+	"math/bits"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
+
+	"golang.org/x/sync/errgroup"
 )
 
 const (
@@ -63,33 +67,31 @@ func (a alignment) timing() timing {
 // align finds the subtitle scale and shift whose cue signal best matches the speech signal.
 func align(ctx context.Context, speech []float64, cues []cue, maxOffsetFrames int) (alignment, error) {
 	ratios := append([]float64{unitRatio}, framerateChanges...)
-	subtitles := make([][]float64, len(ratios))
-	longest := 0
+	speechBits := packSpeech(speech)
+	speechSums := prefixSums(speech)
+	scores := make([][]float64, len(ratios))
+	group, ctx := errgroup.WithContext(ctx)
+	group.SetLimit(runtime.GOMAXPROCS(0))
 	for i, ratio := range ratios {
-		subtitles[i] = rasterise(cues, ratio, len(speech)+maxOffsetFrames)
-		longest = max(longest, len(subtitles[i]))
+		group.Go(func() error {
+			subtitle := rasterise(cues, ratio, len(speech)+maxOffsetFrames)
+			scores[i] = matchScores(speechBits, speechSums, subtitle, maxOffsetFrames)
+			return ctx.Err()
+		})
 	}
-
-	size := nextPowerOfTwo(len(speech) + longest)
-	speechSpectrum := spectrum(speech, size)
-	work := make([]complex128, size)
-	scores := make([]float64, 2*maxOffsetFrames+1)
-	var bestScores []float64
+	if err := group.Wait(); err != nil {
+		return alignment{}, err
+	}
 
 	var best alignment
 	for i, ratio := range ratios {
-		if err := ctx.Err(); err != nil {
-			return alignment{}, err
-		}
-		crossCorrelate(speechSpectrum, subtitles[i], work, scores, maxOffsetFrames)
-		lag := argmax(scores)
-		candidate := alignment{offsetFrames: lag - maxOffsetFrames, ratio: ratio, score: scores[lag]}
+		lag := argmax(scores[i])
+		candidate := alignment{offsetFrames: lag - maxOffsetFrames, ratio: ratio, score: scores[i][lag]}
 		if ratio == unitRatio || beatsUnitRatio(candidate, best) {
 			best = candidate
-			bestScores = append(bestScores[:0], scores...)
+			best.peakRatio = peakToSidelobe(scores[i], lag)
 		}
 	}
-	best.peakRatio = peakToSidelobe(bestScores, best.offsetFrames+maxOffsetFrames)
 	return best, nil
 }
 
@@ -149,32 +151,74 @@ func isDialogue(c cue) bool {
 	})
 }
 
-func spectrum(signal []float64, size int) []complex128 {
-	out := make([]complex128, size)
-	for i, v := range signal {
-		out[i] = complex(v, 0)
+const (
+	wordShift  = 6
+	wordFrames = 1 << wordShift
+)
+
+// matchScores returns sum(speech[n] * subtitle[n-k]) at k+maxOffset for k in ±maxOffset: the match
+// between speech and the subtitle delayed by k frames. Each signal has only two values, so a frame is
+// one bit, and counting the frames where both speak gives the sum 64 frames at a time.
+func matchScores(speechBits []uint64, speechSums, subtitle []float64, maxOffset int) []float64 {
+	scores := make([]float64, 2*maxOffset+1)
+	cueBits := make([]uint64, (len(subtitle)+wordFrames-1)/wordFrames)
+	cueSums := make([]int, len(subtitle)+1)
+	cueValue := nonSpeechValue
+	for i, v := range subtitle {
+		cueSums[i+1] = cueSums[i]
+		if v != nonSpeechValue {
+			cueBits[i/wordFrames] |= 1 << (i % wordFrames)
+			cueSums[i+1]++
+			cueValue = v
+		}
 	}
-	fft(out, false)
-	return out
+	speechFrames := len(speechSums) - 1
+	for k := -maxOffset; k <= maxOffset; k++ {
+		from, to := max(k, 0), min(speechFrames, len(subtitle)+k)
+		if from >= to {
+			continue
+		}
+		both := 0
+		for w, cueWord := range cueBits {
+			both += bits.OnesCount64(cueWord & window(speechBits, w*wordFrames+k))
+		}
+		cueFrames := cueSums[to-k] - cueSums[from-k]
+		speechInCues := float64(2*both - cueFrames)
+		speechOverall := speechSums[to] - speechSums[from]
+		scores[k+maxOffset] = (cueValue-nonSpeechValue)*speechInCues + nonSpeechValue*speechOverall
+	}
+	return scores
 }
 
-// crossCorrelate fills scores[k+maxOffset] with sum(speech[n] * subtitle[n-k]) for k in ±maxOffset:
-// the match between speech and the subtitle delayed by k frames.
-func crossCorrelate(speechSpectrum []complex128, subtitle []float64, work []complex128, scores []float64, maxOffset int) {
-	clear(work)
-	for i, v := range subtitle {
-		work[i] = complex(v, 0)
+// window returns the 64 frames that start at frame, which can begin before or end after the signal.
+func window(words []uint64, frame int) uint64 {
+	index, shift := frame>>wordShift, uint(frame&(wordFrames-1))
+	var low, high uint64
+	if index >= 0 && index < len(words) {
+		low = words[index]
 	}
-	fft(work, false)
-	for i := range work {
-		s := work[i]
-		work[i] = speechSpectrum[i] * complex(real(s), -imag(s))
+	if index+1 >= 0 && index+1 < len(words) {
+		high = words[index+1]
 	}
-	fft(work, true)
-	size := len(work)
-	for k := -maxOffset; k <= maxOffset; k++ {
-		scores[k+maxOffset] = real(work[(k+size)%size])
+	return low>>shift | high<<(wordFrames-shift)
+}
+
+func packSpeech(speech []float64) []uint64 {
+	words := make([]uint64, (len(speech)+wordFrames-1)/wordFrames)
+	for i, v := range speech {
+		if v == speechValue {
+			words[i/wordFrames] |= 1 << (i % wordFrames)
+		}
 	}
+	return words
+}
+
+func prefixSums(signal []float64) []float64 {
+	sums := make([]float64, len(signal)+1)
+	for i, v := range signal {
+		sums[i+1] = sums[i] + v
+	}
+	return sums
 }
 
 func argmax(values []float64) int {

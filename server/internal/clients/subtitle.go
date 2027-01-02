@@ -75,9 +75,10 @@ func (e *RetryAfterError) Is(target error) bool { return target == ErrRateLimite
 
 // Syncer is implemented by internal/clients/subsync.
 type Syncer interface {
-	// Sync aligns subtitle timing to the video's speech (Go port of ffsubsync: VAD + FFT offset search).
+	// Sync aligns subtitle timing to the video's speech (Go port of ffsubsync: VAD + offset search).
+	// audioStream is the stream index of the track to listen to.
 	// Returns the shifted subtitle and the applied offset; ErrNoSpeech if alignment is not confident.
-	Sync(ctx context.Context, videoPath string, srt []byte) (synced []byte, offset time.Duration, err error)
+	Sync(ctx context.Context, videoPath string, audioStream int, srt []byte) (synced []byte, offset time.Duration, err error)
 }
 
 // ErrNoSpeech means the video has no usable speech or the subtitle doesn't line up with it

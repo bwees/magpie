@@ -17,12 +17,12 @@ type FFmpeg struct {
 	Binary string
 }
 
-func (f FFmpeg) DecodeAudio(ctx context.Context, videoPath string) (io.ReadCloser, error) {
+func (f FFmpeg) DecodeAudio(ctx context.Context, videoPath string, stream int) (io.ReadCloser, error) {
 	binary := f.Binary
 	if binary == "" {
 		binary = DefaultFFmpegBinary
 	}
-	cmd := exec.CommandContext(ctx, binary, ffmpegArgs(videoPath)...)
+	cmd := exec.CommandContext(ctx, binary, ffmpegArgs(videoPath, stream)...)
 	stderr := &bytes.Buffer{}
 	cmd.Stderr = stderr
 	stdout, err := cmd.StdoutPipe()
@@ -35,11 +35,13 @@ func (f FFmpeg) DecodeAudio(ctx context.Context, videoPath string) (io.ReadClose
 	return &ffmpegStream{ReadCloser: stdout, cmd: cmd, stderr: stderr}, nil
 }
 
-func ffmpegArgs(videoPath string) []string {
+// ffmpegArgs lets the decoder mix a surround track down, which skips most of its work.
+func ffmpegArgs(videoPath string, stream int) []string {
 	return []string{
 		"-nostdin", "-hide_banner", "-loglevel", "error",
+		"-downmix", "mono",
 		"-i", videoPath,
-		"-map", "0:a:0",
+		"-map", "0:" + strconv.Itoa(stream),
 		"-ac", "1",
 		"-ar", strconv.Itoa(SampleRate),
 		"-f", "s16le", "-acodec", "pcm_s16le",

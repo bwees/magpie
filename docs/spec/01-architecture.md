@@ -179,7 +179,7 @@ The clients in `internal/clients/<system>` are the only code that speaks these p
   - Container health check: `GET /readyz`.
 - **Agent image** (`ghcr.io/bwees/magpie-agent`, amd64, `Dockerfile.agent`):
   - jellyfin-ffmpeg (pinned `.deb`, checksum-verified) with `ffmpeg` and `ffprobe` on `PATH`. It has no libvmaf, so sampled VMAF reports nil.
-  - `whisper-cli` on `PATH`, built from a pinned whisper.cpp tag with the Vulkan backend. It uses jellyfin-ffmpeg's Mesa drivers for Intel/AMD (`VK_ADD_DRIVER_FILES`) and the Container Toolkit's driver for NVIDIA.
+  - `whisper-cli` and `parakeet-cli` on `PATH`, built from a pinned whisper.cpp tag with the Vulkan backend. It uses jellyfin-ffmpeg's Mesa drivers for Intel/AMD (`VK_ADD_DRIVER_FILES`) and the Container Toolkit's driver for NVIDIA.
   - One tag covers NVIDIA (Container Toolkit; the image sets `NVIDIA_DRIVER_CAPABILITIES=compute,video,utility,graphics`: `video` for NVENC/NVDEC, `graphics` for Vulkan), Intel and AMD (`/dev/dri` plus the host `render` GID).
   - Linux only in v1.
 - **Example compose** (`deploy/compose.yaml`): server, one agent, qBittorrent ≥ 5.2, Prowlarr. Downloads and library share one host dir mounted at `/media` in Magpie and qBittorrent, so imports hardlink.

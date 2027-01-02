@@ -129,6 +129,23 @@ var TargetVideos = map[TargetCodec]targetVideo{
 	TargetAV110:  {Codec: VideoCodecAV1, BitDepth: TenBit, label: "AV1 10-bit", Needs: CapEncAV110},
 }
 
+// SpokenAudio is the track to listen to for a subtitle: the first one in its language, else the default
+// one, else the first one. ok is false for a file without audio.
+func SpokenAudio(info MediaInfo, language Language) (audio Stream, ok bool) {
+	preferences := []func(Stream) bool{
+		func(s Stream) bool { return s.Language == language },
+		func(s Stream) bool { return s.Default },
+		func(Stream) bool { return true },
+	}
+	for _, prefer := range preferences {
+		i := slices.IndexFunc(info.Streams, func(s Stream) bool { return s.Kind == StreamAudio && prefer(s) })
+		if i >= 0 {
+			return info.Streams[i], true
+		}
+	}
+	return Stream{}, false
+}
+
 func FirstVideo(info MediaInfo) (Stream, bool) {
 	i := slices.IndexFunc(info.Streams, func(s Stream) bool { return s.Kind == StreamVideo })
 	if i < 0 {

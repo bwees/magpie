@@ -14,7 +14,7 @@ RUN cmake -S /src -B /build \
       -DBUILD_SHARED_LIBS=OFF \
       -DWHISPER_BUILD_TESTS=OFF \
       -DWHISPER_BUILD_SERVER=OFF \
- && cmake --build /build --config Release --target whisper-cli -j"$(nproc)"
+ && cmake --build /build --config Release --target whisper-cli parakeet-cli -j"$(nproc)"
 
 FROM debian:${DEBIAN_RELEASE}-slim AS runtime
 ARG DEBIAN_RELEASE
@@ -32,10 +32,10 @@ RUN apt-get update \
  && ln -s /usr/lib/jellyfin-ffmpeg/ffmpeg /usr/local/bin/ffmpeg \
  && ln -s /usr/lib/jellyfin-ffmpeg/ffprobe /usr/local/bin/ffprobe
 
-COPY --from=whisper /build/bin/whisper-cli /usr/local/bin/whisper-cli
+COPY --from=whisper /build/bin/whisper-cli /build/bin/parakeet-cli /usr/local/bin/
 COPY ${TARGETPLATFORM}/magpie-agent /usr/local/bin/magpie-agent
 
-# whisper-cli uses the system Vulkan loader; these add jellyfin-ffmpeg's Mesa drivers for Intel and AMD.
+# whisper.cpp uses the system Vulkan loader; these add jellyfin-ffmpeg's Mesa drivers for Intel and AMD.
 # The NVIDIA Container Toolkit adds its own driver when graphics is in the capabilities.
 ENV VK_ADD_DRIVER_FILES=/usr/lib/jellyfin-ffmpeg/share/vulkan/icd.d/intel_icd.x86_64.json:/usr/lib/jellyfin-ffmpeg/share/vulkan/icd.d/radeon_icd.x86_64.json
 ENV NVIDIA_DRIVER_CAPABILITIES=compute,video,utility,graphics

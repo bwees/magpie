@@ -99,9 +99,10 @@ type OpenSubtitles interface {
 // ErrRateLimited (back off with Retry-After; returned as *RetryAfterError{Wait}), ErrOpenSubtitlesUnavailable (retry with backoff).
 
 type Syncer interface {
-	// Sync aligns subtitle timing to the video's speech (Go port of ffsubsync: VAD + FFT offset search).
+	// Sync aligns subtitle timing to the video's speech (Go port of ffsubsync: VAD + cross-correlation).
+	// It listens to audioStream: the first track in the subtitle's language, else the default one, else the first.
 	// Returns the shifted subtitle and the applied offset; ErrNoSpeech if alignment is not confident.
-	Sync(ctx context.Context, videoPath string, srt []byte) (synced []byte, offset time.Duration, err error)
+	Sync(ctx context.Context, videoPath string, audioStream int, srt []byte) (synced []byte, offset time.Duration, err error)
 }
 
 var ErrNoSpeech error

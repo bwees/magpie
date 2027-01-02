@@ -42,7 +42,7 @@ func TestSyncRecoversKnownOffsets(t *testing.T) {
 			syncer := New(fixtureDecoder{"clip.mkv": clip.pcm})
 			input := renderSRT(clip.cues, 1, tc.displaced)
 
-			synced, offset, err := syncer.Sync(context.Background(), "clip.mkv", input)
+			synced, offset, err := syncer.Sync(context.Background(), "clip.mkv", testStream, input)
 			if err != nil {
 				t.Fatalf("Sync: %v", err)
 			}
@@ -60,7 +60,7 @@ func TestSyncCorrectsFramerate(t *testing.T) {
 	syncer := New(fixtureDecoder{"clip.mkv": clip.pcm})
 	input := renderSRT(clip.cues, palSpeedup, 3*time.Second)
 
-	synced, _, err := syncer.Sync(context.Background(), "clip.mkv", input)
+	synced, _, err := syncer.Sync(context.Background(), "clip.mkv", testStream, input)
 	if err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestSyncReturnsErrNoSpeech(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, _, err := New(decoder).Sync(context.Background(), tc.video, tc.srt)
+			_, _, err := New(decoder).Sync(context.Background(), tc.video, testStream, tc.srt)
 			t.Log(err)
 			if !errors.Is(err, clients.ErrNoSpeech) {
 				t.Errorf("err = %v, want subtitles.ErrNoSpeech", err)
@@ -107,7 +107,7 @@ func TestSyncRoundTripsWhenAlreadyAligned(t *testing.T) {
 	input := append([]byte("\xef\xbb\xbf"), srtFromSpeech(speech)...)
 	syncer := New(fixtureDecoder{"clip.mkv": clip.pcm})
 
-	synced, offset, err := syncer.Sync(context.Background(), "clip.mkv", input)
+	synced, offset, err := syncer.Sync(context.Background(), "clip.mkv", testStream, input)
 	if err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestSyncRoundTripsWhenAlreadyAligned(t *testing.T) {
 func TestSyncKeepsCueText(t *testing.T) {
 	clip := synthesiseClip(2, clipDuration)
 	input := renderSRT(clip.cues, 1, 2500*time.Millisecond)
-	synced, _, err := New(fixtureDecoder{"clip.mkv": clip.pcm}).Sync(context.Background(), "clip.mkv", input)
+	synced, _, err := New(fixtureDecoder{"clip.mkv": clip.pcm}).Sync(context.Background(), "clip.mkv", testStream, input)
 	if err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestSyncHonoursCancellation(t *testing.T) {
 	clip := synthesiseClip(1, clipDuration)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _, err := New(fixtureDecoder{"clip.mkv": clip.pcm}).Sync(ctx, "clip.mkv", renderSRT(clip.cues, 1, 0))
+	_, _, err := New(fixtureDecoder{"clip.mkv": clip.pcm}).Sync(ctx, "clip.mkv", testStream, renderSRT(clip.cues, 1, 0))
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
@@ -151,7 +151,7 @@ func TestSyncReportsDecodeFailure(t *testing.T) {
 	}
 	for name, decoder := range cases {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := New(decoder).Sync(context.Background(), "clip.mkv", srt)
+			_, _, err := New(decoder).Sync(context.Background(), "clip.mkv", testStream, srt)
 			if !errors.Is(err, decodeErr) {
 				t.Errorf("err = %v, want %v", err, decodeErr)
 			}
@@ -163,7 +163,7 @@ type failingDecoder struct {
 	openErr, closeErr error
 }
 
-func (f failingDecoder) DecodeAudio(context.Context, string) (io.ReadCloser, error) {
+func (f failingDecoder) DecodeAudio(context.Context, string, int) (io.ReadCloser, error) {
 	if f.openErr != nil {
 		return nil, f.openErr
 	}

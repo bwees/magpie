@@ -172,4 +172,4 @@ Tools come from [mise](https://mise.jdx.dev): `mise install`, then `mise run ins
 
 ## Licence
 
-GPL-3.0. The agent image bundles [jellyfin-ffmpeg](https://github.com/jellyfin/jellyfin-ffmpeg) (GPL-3.0) and [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT).
+GPL-3.0. The agent image bundles [jellyfin-ffmpeg](https://github.com/jellyfin/jellyfin-ffmpeg) (GPL-3.0) and [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT). It downloads NVIDIA's [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) model (CC-BY-4.0) on first use.

@@ -225,10 +225,10 @@ export const SETTINGS_SECTIONS: SectionSpec[] = [
 			{ id: 'upgrade-check', label: 'Look for upgrades every' },
 			{
 				id: 'whisper',
-				label: 'Generate with Whisper when nothing is found',
-				keywords: 'transcribe'
+				label: 'Transcribe when nothing is found',
+				keywords: 'whisper'
 			},
-			{ id: 'whisper-model', label: 'Whisper model' }
+			{ id: 'whisper-model', label: 'Transcription model', keywords: 'whisper parakeet' }
 		]
 	},
 	{

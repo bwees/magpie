@@ -10,11 +10,13 @@ import (
 	"testing"
 )
 
-func TestFFmpegArgsDecodeFirstAudioTrackTo16kMono(t *testing.T) {
-	args := ffmpegArgs("/media/movie.mkv")
+const testStream = 2
+
+func TestFFmpegArgsDecodeTheGivenTrackTo16kMono(t *testing.T) {
+	args := ffmpegArgs("/media/movie.mkv", testStream)
 	for _, want := range [][]string{
 		{"-i", "/media/movie.mkv"},
-		{"-map", "0:a:0"},
+		{"-map", "0:2"},
 		{"-ac", "1"},
 		{"-ar", strconv.Itoa(SampleRate)},
 		{"-f", "s16le"},
@@ -40,7 +42,7 @@ func TestFFmpegDecodesAudio(t *testing.T) {
 		t.Fatalf("generate fixture: %v: %s", err, out)
 	}
 
-	stream, err := FFmpeg{}.DecodeAudio(context.Background(), video)
+	stream, err := FFmpeg{}.DecodeAudio(context.Background(), video, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +62,7 @@ func TestFFmpegReportsMissingInput(t *testing.T) {
 	if _, err := exec.LookPath(DefaultFFmpegBinary); err != nil {
 		t.Skip("ffmpeg not installed")
 	}
-	stream, err := FFmpeg{}.DecodeAudio(context.Background(), filepath.Join(t.TempDir(), "missing.mkv"))
+	stream, err := FFmpeg{}.DecodeAudio(context.Background(), filepath.Join(t.TempDir(), "missing.mkv"), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
