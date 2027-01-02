@@ -51,7 +51,10 @@
 							{@render row(jobName(job), kindLabel(job))}
 						{/each}
 						{#if jobs.skippedCount > 0}
-							<li class="type-meta px-4 py-2.5 tabular-nums">{jobs.skippedCount} skipped</li>
+							<li class="type-meta px-4 py-2.5 tabular-nums">
+								{jobs.skippedCount} skipped{#if jobs.waitingForAgent > 0}
+									&nbsp;· {jobs.waitingForAgent} with no capable agent{/if}
+							</li>
 						{/if}
 					</ul>
 				{/if}
