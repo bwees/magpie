@@ -578,7 +578,7 @@ test('the GPU queue pages on the server and reaches the last queued job (HA06)',
 	page
 }) => {
 	await visit(page, '/activity');
-	await page.getByRole('button', { name: /^GPU queue/ }).click();
+	await page.getByRole('button', { name: 'Show all: GPU queue' }).click();
 	const sheet = page.getByRole('dialog');
 	await expect(sheet.getByText('Page 1 of 2')).toBeVisible();
 	const nextPage = page.waitForRequest((request) =>

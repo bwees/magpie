@@ -1,17 +1,15 @@
 <script lang="ts">
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
-	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import type { TitleDirectory } from '$lib/catalog/title-directory.svelte';
 	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import LoadError from '$lib/components/LoadError.svelte';
 	import LoadState from '$lib/components/LoadState.svelte';
-	import { Button } from '$lib/components/ui/button';
 	import { Switch } from '$lib/components/ui/switch';
 	import { formatSpeed } from '$lib/format';
 	import { LoadStatus } from '$lib/load-status';
 	import type { PipelineRowResponse } from '$lib/sdk';
-	import { ActivitySheet, type ActivityBoard } from './activity-board.svelte';
+	import type { ActivityBoard } from './activity-board.svelte';
 	import WorkList from './WorkList.svelte';
 
 	let {
@@ -32,7 +30,6 @@
 	const status = $derived(
 		board.workLoading && work.length === 0 ? LoadStatus.LOADING : LoadStatus.READY
 	);
-	const queue = $derived(board.jobs.queuedCount + board.jobs.skippedCount > 0);
 	const moving = $derived(downloads.totalSpeed + downloads.totalUpload > 0);
 </script>
 
@@ -67,33 +64,6 @@
 		>
 			<WorkList {work} {board} {directory} />
 		</LoadState>
-	{/if}
-
-	{#if queue || downloads.finished.length > 0}
-		<div class="-ml-2 mt-2 flex flex-wrap gap-1">
-			{#if queue}
-				<Button
-					variant="ghost"
-					size="sm"
-					class="text-muted-foreground tabular-nums"
-					onclick={() => board.open(ActivitySheet.QUEUE)}
-				>
-					GPU queue · {board.jobs.queuedCount}
-					<ChevronRight />
-				</Button>
-			{/if}
-			{#if downloads.finished.length > 0}
-				<Button
-					variant="ghost"
-					size="sm"
-					class="text-muted-foreground tabular-nums"
-					onclick={() => board.open(ActivitySheet.DOWNLOADED)}
-				>
-					Downloaded · {downloads.finished.length}
-					<ChevronRight />
-				</Button>
-			{/if}
-		</div>
 	{/if}
 </section>
 

@@ -20,6 +20,7 @@ import {
 	QUEUE_STATES,
 	QUEUED_PAGE_SIZE,
 	RUNNING_STATES,
+	SLOT_STATES,
 	jobName,
 	type JobDetail
 } from './gpu-jobs';
@@ -111,6 +112,17 @@ export class GpuJobsManager {
 
 	get queuedOnPage(): JobResponse[] {
 		return this.#queuePage;
+	}
+
+	/** Prefetched jobs download ahead without a slot, as the scheduler counts them. */
+	busySlots(agent: string): number {
+		return this.jobs.filter(
+			(job) => job.agent === agent && !job.prefetched && SLOT_STATES.includes(job.state)
+		).length;
+	}
+
+	firstQueuedPage(): Promise<void> {
+		return this.#openQueuePage(0);
 	}
 
 	nextQueuedPage(): Promise<void> {

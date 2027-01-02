@@ -26,7 +26,7 @@ export interface WorkLine {
 	percent?: number;
 	/** Speed and time left, or why it waits. */
 	detail: string;
-	/** The release or the GPU job, for the row's menu. */
+	/** The release with its indexer and size, or the kind of GPU job and its agent. */
 	facts: string[];
 	download?: DownloadResponse;
 	job?: JobResponse;
@@ -88,7 +88,7 @@ function jobLine(job: JobResponse, detail: JobDetail | undefined): Owned {
 			step: stateLabel(job),
 			tone: waiting ? StatusTone.WAITING : StatusTone.PROCESSING,
 			percent: waiting ? undefined : percentOf(job.progress),
-			detail: detailLabel(job, detail) || job.agentName,
+			detail: detailLabel(job, detail),
 			facts: [kindLabel(job), job.agentName].filter(Boolean),
 			job
 		}

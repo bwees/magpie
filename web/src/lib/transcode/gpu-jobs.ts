@@ -44,14 +44,19 @@ export enum JobEvent {
 	FILE_TRANSCODED = 'library.FileTranscoded'
 }
 
-/** States in which an agent or the server is working on the job. */
-export const RUNNING_STATES: JobResponse['state'][] = [
+/** Mirrors the server's slot states: offered or held by an agent. Verification runs on the server. */
+export const SLOT_STATES: JobResponse['state'][] = [
 	JobState.OFFERED,
 	JobState.LEASED,
 	JobState.FETCHING,
 	JobState.ENCODING,
 	JobState.CHECKING,
-	JobState.UPLOADING,
+	JobState.UPLOADING
+];
+
+/** States in which an agent or the server is working on the job. */
+export const RUNNING_STATES: JobResponse['state'][] = [
+	...SLOT_STATES,
 	JobState.VERIFYING,
 	JobState.VERIFIED
 ];

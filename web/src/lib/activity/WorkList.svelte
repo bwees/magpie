@@ -121,6 +121,11 @@
 									{@render menu(line, `More for ${subject}`, busy(line))}
 								{/if}
 							</span>
+							{#if line.facts.length > 0}
+								<p class="order-last col-span-full truncate pb-1.5 text-xs text-muted-foreground">
+									{line.facts.join(' · ')}
+								</p>
+							{/if}
 						</li>
 					{/each}
 				</ul>

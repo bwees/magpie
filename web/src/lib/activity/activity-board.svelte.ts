@@ -129,7 +129,9 @@ export class ActivityBoard {
 		this.sheetOpen = true;
 	}
 
+	/** The page shows the start of the queue, so the queue goes back to its first page. */
 	close(): void {
 		this.sheetOpen = false;
+		void this.jobs.firstQueuedPage();
 	}
 }
