@@ -103,16 +103,16 @@
 		</SettingRow>
 	</SettingsGroup>
 
-	<SettingsGroup title="Whisper">
+	<SettingsGroup title="Transcription">
 		<SettingRow
 			id="whisper"
-			label="Generate with Whisper when nothing is found"
+			label="Transcribe when nothing is found"
 			help="Original language only. Turn on once an agent passes the Whisper test."
 			inline
 		>
 			<Switch id="whisper" bind:checked={settings.draft.whisperEnabled} />
 		</SettingRow>
-		<SettingRow id="whisper-model" label="Whisper model">
+		<SettingRow id="whisper-model" label="Transcription model">
 			<Select.Root
 				type="single"
 				bind:value={settings.draft.whisperModel}

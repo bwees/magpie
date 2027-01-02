@@ -36,8 +36,14 @@ export enum SubtitlesEvent {
 
 export const SUBTITLE_EVENTS = Object.values(SubtitlesEvent);
 
-/** Mirrors the Go `subtitles.WhisperModels`, as whisper.cpp names them. */
-export const WHISPER_MODELS = ['large-v3-turbo', 'large-v3', 'medium', 'small'] as const;
+/** Mirrors the Go `domain.WhisperModel`. */
+export const WHISPER_MODELS = [
+	'large-v3-turbo',
+	'large-v3',
+	'medium',
+	'small',
+	'parakeet'
+] as const;
 
 export const SOURCE_LABELS: Record<string, string> = {
 	[SubtitleSource.EMBEDDED]: 'Embedded',

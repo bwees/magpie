@@ -9446,7 +9446,8 @@
           "large-v3-turbo",
           "large-v3",
           "medium",
-          "small"
+          "small",
+          "parakeet"
         ],
         "type": "string"
       }

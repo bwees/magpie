@@ -10,7 +10,6 @@ import (
 	"unicode/utf8"
 
 	"magpie/agent/encode"
-	"magpie/internal/domain"
 	"magpie/internal/utils/srt"
 )
 
@@ -32,13 +31,6 @@ const (
 	speechPause   = time.Second
 	sentenceEnds  = ".?!…"
 )
-
-// parakeetLanguages are the languages parakeet-tdt-0.6b-v3 transcribes.
-var parakeetLanguages = map[domain.Language]bool{
-	"bg": true, "cs": true, "da": true, "de": true, "el": true, "en": true, "es": true, "et": true, "fi": true,
-	"fr": true, "hr": true, "hu": true, "it": true, "lt": true, "lv": true, "mt": true, "nl": true, "pl": true,
-	"pt": true, "ro": true, "ru": true, "sk": true, "sl": true, "sv": true, "uk": true,
-}
 
 var (
 	parakeetFile  = regexp.MustCompile(`^Processing file: (.+)$`)

@@ -42,7 +42,7 @@ func whisperOffer(id domain.JobID) agentproto.JobOffer {
 	return agentproto.JobOffer{Spec: agentproto.JobSpec{
 		Job: id, Kind: agentproto.KindWhisper, DeviceID: testDevice,
 		Source:    agentproto.SourceRef{URL: agentproto.SourcePath(id), Size: int64(len(sourceContent)), ETag: testETag},
-		Whisper:   &agentproto.WhisperParams{Language: "en", AudioStream: 1, StartOffsetSec: shiftedBy},
+		Whisper:   &agentproto.WhisperParams{Language: "en", AudioStream: 1, StartOffsetSec: shiftedBy, Model: domain.WhisperModelParakeet},
 		OutputURL: agentproto.OutputPath(id), OutputName: string(id) + ".srt",
 	}}
 }

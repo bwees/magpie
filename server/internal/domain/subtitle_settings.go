@@ -1,6 +1,6 @@
 package domain
 
-// WhisperModel is a model as whisper.cpp names it.
+// WhisperModel is a Whisper model as whisper.cpp names it, or Parakeet.
 type WhisperModel string
 
 func (WhisperModel) Values() []WhisperModel {
@@ -9,5 +9,6 @@ func (WhisperModel) Values() []WhisperModel {
 		WhisperModelLargeV3,
 		WhisperModelMedium,
 		WhisperModelSmall,
+		WhisperModelParakeet,
 	}
 }

@@ -1435,7 +1435,7 @@ export type QuotaResponse = {
     resetAt: string | null;
     vip: boolean;
 };
-export type WhisperModel = "large-v3-turbo" | "large-v3" | "medium" | "small";
+export type WhisperModel = "large-v3-turbo" | "large-v3" | "medium" | "small" | "parakeet";
 export type SubtitleSettingsBody = {
     autoSync: boolean;
     minScoreEpisode: number;

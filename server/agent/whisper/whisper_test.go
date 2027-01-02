@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	testModel  = "large-v3-turbo"
+	testModel  = domain.WhisperModelLargeV3Turbo
 	modelBytes = "model weights"
 
 	// 40 s of silence is two chunks, the second from 17.15 s.
@@ -34,8 +34,8 @@ Processing file: /scratch/chunk-0001.wav
 
 	// Whisper's own guess, its segment offsets, is wrong here, and DTW puts the first token in the
 	// silence before the speech.
-	whisperOutput = `{"transcription": [{"offsets": {"from": 0, "to": 1000}, "text": " こんにちは", "tokens": [
-		{"text": "[_BEG_]", "t_dtw": -1}, {"text": " ", "t_dtw": 10}, {"text": "こん", "t_dtw": 380}, {"text": "にちは", "t_dtw": 450}]}]}`
+	whisperOutput = `{"transcription": [{"offsets": {"from": 0, "to": 1000}, "text": " hello", "tokens": [
+		{"text": "[_BEG_]", "t_dtw": -1}, {"text": " ", "t_dtw": 10}, {"text": "hel", "t_dtw": 380}, {"text": "lo", "t_dtw": 450}]}]}`
 )
 
 // runner answers ffmpeg by writing silence, parakeet-cli by listing tokens and whisper-cli by writing
@@ -66,7 +66,7 @@ func (r *runner) Run(_ context.Context, c encode.Command) (string, string, error
 				if err := os.WriteFile(arg+jsonExtension, []byte(whisperOutput), outputPerm); err != nil {
 					return "", "", err
 				}
-				c.OnLine("[00:00:00.000 --> 00:00:01.000]  こんにちは")
+				c.OnLine("[00:00:00.000 --> 00:00:01.000]  hello")
 			}
 		}
 	}
@@ -114,11 +114,11 @@ func newTranscriber(t *testing.T) (*Transcriber, *runner, map[string]int) {
 	return &Transcriber{Runner: r, FFmpeg: encode.DefaultFFmpeg, Whisper: DefaultWhisper, ParakeetCLI: DefaultParakeet, Models: models}, r, fetched
 }
 
-func testJob(t *testing.T, language domain.Language, offset float64, progress func(float64)) Job {
+func testJob(t *testing.T, model string, offset float64, progress func(float64)) Job {
 	t.Helper()
 	dir := t.TempDir()
 	return Job{
-		Params:   agentproto.WhisperParams{Language: language, AudioStream: 1, StartOffsetSec: offset, Model: testModel},
+		Params:   agentproto.WhisperParams{Language: "en", AudioStream: 1, StartOffsetSec: offset, Model: model},
 		Device:   nvidia,
 		Input:    encode.Input{Path: filepath.Join(dir, "source")},
 		Duration: audioSeconds,
@@ -134,7 +134,7 @@ var nvidia = agentproto.DeviceReport{DeviceID: "cuda:1", Vendor: agentproto.Vend
 func TestParakeetCuesTakeTheirChunksStartAndTheAudioOffset(t *testing.T) {
 	transcriber, r, fetched := newTranscriber(t)
 	var progress []float64
-	job := testJob(t, "en", 4.0, func(f float64) { progress = append(progress, f) })
+	job := testJob(t, domain.WhisperModelParakeet, 4.0, func(f float64) { progress = append(progress, f) })
 
 	if got := transcribe(t, transcriber, job); got != parakeetSubtitle {
 		t.Fatalf("subtitle = %q, want %q", got, parakeetSubtitle)
@@ -146,7 +146,7 @@ func TestParakeetCuesTakeTheirChunksStartAndTheAudioOffset(t *testing.T) {
 		t.Errorf("progress = %v, want %v", progress, want)
 	}
 
-	transcribe(t, transcriber, testJob(t, "en", 0, nil))
+	transcribe(t, transcriber, testJob(t, domain.WhisperModelParakeet, 0, nil))
 	if n := fetched["/parakeet.bin"]; n != 1 {
 		t.Errorf("the model was fetched %d times, want once", n)
 	}
@@ -155,14 +155,14 @@ func TestParakeetCuesTakeTheirChunksStartAndTheAudioOffset(t *testing.T) {
 func TestWhisperCuesTakeTheirTimesFromTheAudio(t *testing.T) {
 	transcriber, r, _ := newTranscriber(t)
 
-	got := transcribe(t, transcriber, testJob(t, "ja", 0, nil))
+	got := transcribe(t, transcriber, testJob(t, testModel, 0, nil))
 
-	want := "1\n00:00:03,800 --> 00:00:05,000\nこんにちは\n\n2\n00:00:20,950 --> 00:00:22,150\nこんにちは\n\n"
+	want := "1\n00:00:03,800 --> 00:00:05,000\nhello\n\n2\n00:00:20,950 --> 00:00:22,150\nhello\n\n"
 	if got != want {
 		t.Fatalf("subtitle = %q, want %q", got, want)
 	}
 	model := filepath.Join(transcriber.Models.Dir, "ggml-"+testModel+".bin")
-	wantArgs(t, r.command(DefaultWhisper), "-m "+model, "-l ja", "-nfa -dtw large.v3.turbo", "-mc 0", "-dev 1")
+	wantArgs(t, r.command(DefaultWhisper), "-m "+model, "-l en", "-nfa -dtw large.v3.turbo", "-mc 0", "-dev 1")
 }
 
 func transcribe(t *testing.T, transcriber *Transcriber, job Job) string {
@@ -205,7 +205,7 @@ func TestDeviceArgs(t *testing.T) {
 func TestAFailureNamesItsLastLine(t *testing.T) {
 	transcriber, r, _ := newTranscriber(t)
 	r.failOn = DefaultParakeet
-	err := transcriber.Transcribe(context.Background(), testJob(t, "en", 0, nil))
+	err := transcriber.Transcribe(context.Background(), testJob(t, domain.WhisperModelParakeet, 0, nil))
 	if err == nil || !strings.Contains(err.Error(), "last words") {
 		t.Fatalf("err = %v, want the program's last line", err)
 	}

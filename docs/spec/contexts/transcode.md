@@ -145,7 +145,7 @@ type RunAgentJob struct {
 	Kind      JobKind // WHISPER
 	MediaFile domain.MediaFileID
 	Language  domain.Language
-	Model     string // large-v3-turbo (default) | large-v3 | medium | small
+	Model     string // large-v3-turbo (default) | large-v3 | medium | small | parakeet
 }
 ```
 
@@ -363,7 +363,7 @@ type WhisperParams struct {
 	Language       domain.Language
 	AudioStream    int    // source index of the first track in Language, else the default track, else the first
 	StartOffsetSec float64 // audio start_time − video start_time; added to every cue
-	Model          string // from RunAgentJob.Model: large-v3-turbo (default) | large-v3 | medium | small; unused for a language Parakeet knows
+	Model          string // from RunAgentJob.Model: large-v3-turbo (default) | large-v3 | medium | small | parakeet
 }
 ```
 
@@ -452,8 +452,8 @@ The agent runs these on start and on `Retest` (`agent/probe`). It never trusts `
 5. **Whisper:**
    - Extract `AudioStream` as 16 kHz mono PCM.
    - Split it into chunks of 17 to 29 s that end at the quietest pause. No chunk sees another's text, so an error in one can't spread. Progress is the start of the first unfinished chunk over the source duration.
-   - For the 25 European languages NVIDIA Parakeet (`parakeet-tdt-0.6b-v3`) knows, run `parakeet-cli`. Words get their times from the audio frames that produced them, and are grouped into cues at sentences and pauses.
-   - For other languages, run `whisper-cli` with `Language` and `Model`, without context from earlier text (`-mc 0`). Cue times are the tokens' DTW times. The timestamps Whisper writes are never used: it guesses them as text, and they can be 20 s wrong around music.
+   - With the model `parakeet` (NVIDIA `parakeet-tdt-0.6b-v3`, 25 European languages), run `parakeet-cli`. It finds the language itself. Words get their times from the audio frames that produced them, and are grouped into cues at sentences and pauses.
+   - With a Whisper model, run `whisper-cli` with `Language` and `Model`, without context from earlier text (`-mc 0`). Cue times are the tokens' DTW times. The timestamps Whisper writes are never used: it guesses them as text, and they can be 20 s wrong around music.
    - Both are whisper.cpp programs and run on the device's Vulkan index (`cuda:N` → N, `renderD128+N` → N).
    - Models are `ggml-<Model>.bin` and `ggml-parakeet-tdt-0.6b-v3-q8_0.bin` (669 MB) in `MAGPIE_WHISPER_MODELS` (default `<scratch>/whisper-models`). A missing one is downloaded from Hugging Face on first use; a file already there is used as is.
    - Add `StartOffsetSec` to every cue and write SRT.

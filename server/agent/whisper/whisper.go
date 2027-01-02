@@ -1,7 +1,7 @@
 // Package whisper runs a Whisper job on the agent: it extracts the chosen audio track as 16 kHz mono
-// PCM, splits it at pauses, transcribes it with Parakeet or, for a language Parakeet doesn't know,
-// whisper.cpp, and shifts every cue by the audio's start offset. Cue times always come from the audio:
-// the timestamps Whisper writes are guesses that can drift by 20 s.
+// PCM, splits it at pauses, transcribes it with the job's model, Whisper or Parakeet, and shifts every
+// cue by the audio's start offset. Cue times always come from the audio: the timestamps Whisper writes
+// are guesses that can drift by 20 s.
 // Spec: docs/spec/contexts/transcode.md#agent-side-job-run, step 5.
 package whisper
 
@@ -18,6 +18,7 @@ import (
 
 	"magpie/agent/encode"
 	"magpie/internal/agentproto"
+	"magpie/internal/domain"
 	"magpie/internal/utils/srt"
 )
 
@@ -81,7 +82,7 @@ func (t *Transcriber) Transcribe(ctx context.Context, job Job) error {
 		return fmt.Errorf("splitting the audio: %w", err)
 	}
 	engine := t.whisper
-	if parakeetLanguages[job.Params.Language] {
+	if job.Params.Model == domain.WhisperModelParakeet {
 		engine = t.parakeet
 	}
 	cues, err := engine(ctx, job, chunks)
