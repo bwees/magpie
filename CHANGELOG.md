@@ -3,6 +3,11 @@
 ## [0.18.2](https://github.com/bwees/magpie/compare/v0.18.1...v0.18.2) (2027-01-02)
 
 
+### Features
+
+* **web:** make one library and a simpler activity page ([#55](https://github.com/bwees/magpie/issues/55)) ([db594ce](https://github.com/bwees/magpie/commit/db594ce34344848140e1016b6ada22b6364e5b83))
+
+
 ### Bug Fixes
 
 * **deps:** update ant to v0.19.0 and remove its workarounds ([#53](https://github.com/bwees/magpie/issues/53)) ([fddcf19](https://github.com/bwees/magpie/commit/fddcf197591b0577bb0f500dc0e9238dde4fccaf))
