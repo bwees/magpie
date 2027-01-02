@@ -18,11 +18,12 @@ import {
 import type { TitleDirectory } from '$lib/catalog/title-directory.svelte';
 import { titlePath } from '$lib/catalog/images';
 import { showUndoToast } from '$lib/components/undo-toast';
-import { Route } from '$lib/navigation/nav';
+import { ImportsManager } from '$lib/library/imports-manager.svelte';
+import { AGENTS_PATH, Route } from '$lib/navigation/nav';
 import { AutomaticSearch } from '$lib/search/automatic-search.svelte';
 import { IssueFix } from '$lib/requests/issue-fix.svelte';
 import { SDK_ISSUES_API, type IssuesApi } from '$lib/requests/issues-api';
-import { IMPORTS_PATH, IssueAction, issuePath } from '$lib/requests/issues';
+import { IssueAction, issuePath } from '$lib/requests/issues';
 import { SettingsSection, settingsPath } from '$lib/settings/sections';
 import {
 	ACTION_LABELS,
@@ -63,14 +64,6 @@ export const SDK_NEEDS_YOU_API: NeedsYouApi = {
 	retryImport: (downloadId) => retryImport(downloadId)
 };
 
-/** The import actions that only the Activity page can run in place, because it holds the imports. */
-export interface ImportActions {
-	mapFiles(downloadId: string): void;
-	/** Opens the confirm for Remove & blocklist. */
-	removeAndBlocklist(downloadId: string): void;
-}
-
-export const AGENTS_PATH = `${Route.ACTIVITY}/agents`;
 export const CONNECTIONS_PATH = settingsPath(SettingsSection.CONNECTIONS);
 
 /** A row's one action: a call to the item's owner, or a link. */
@@ -93,7 +86,7 @@ export interface ProblemsInboxOptions {
 	directory: TitleDirectory;
 	api?: NeedsYouApi;
 	issues?: IssuesApi;
-	imports?: ImportActions;
+	imports?: ImportsManager;
 }
 
 /**
@@ -109,10 +102,11 @@ export class ProblemsInbox {
 	readonly requestNames = new SvelteMap<string, string>();
 	/** An issue's fix, with the warning for a download that still waits for mapping. */
 	readonly fix: IssueFix;
+	/** Map files and Remove & blocklist for a stopped import. */
+	readonly imports: ImportsManager;
 	watchingOpen = $state(false);
 
 	readonly #api: NeedsYouApi;
-	readonly #imports?: ImportActions;
 	/** Request IDs with a name lookup in progress. */
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a change here must not run the caller's effect again
 	readonly #lookingUp = new Set<string>();
@@ -121,8 +115,13 @@ export class ProblemsInbox {
 		this.list = options.list;
 		this.directory = options.directory;
 		this.#api = options.api ?? SDK_NEEDS_YOU_API;
-		this.#imports = options.imports;
+		this.imports = options.imports ?? new ImportsManager();
 		this.fix = new IssueFix(() => this.list.block.refresh(), options.issues ?? SDK_ISSUES_API);
+	}
+
+	/** True when the list loaded and has no row. */
+	get clear(): boolean {
+		return this.ready && this.list.items.length === 0;
 	}
 
 	get ready(): boolean {
@@ -206,7 +205,7 @@ export class ProblemsInbox {
 		const call = (run: () => Promise<unknown>) => ({ label, run: () => this.#act(item, run) });
 		const fix = (fixAction: IssueAction) => ({
 			label,
-			run: () => this.#issueFix(item, fixAction)
+			run: () => this.fix.ask(item.ref, this.#scoped(item), fixAction)
 		});
 		const fallback = link(this.subjectHref(item) ?? Route.ACTIVITY);
 		switch (action) {
@@ -222,11 +221,8 @@ export class ProblemsInbox {
 				return item.jobId ? call(() => this.#api.retryJob(item.jobId ?? '')) : fallback;
 			case AttentionAction.RETRY_IMPORT:
 				return call(() => this.#api.retryImport(item.ref));
-			case AttentionAction.MAP_FILES: {
-				const imports = this.#imports;
-				if (!imports) return link(IMPORTS_PATH);
-				return { label, run: async () => imports.mapFiles(item.ref) };
-			}
+			case AttentionAction.MAP_FILES:
+				return { label, run: () => this.imports.mapFiles(item.ref) };
 			case AttentionAction.APPROVE:
 				return link(Route.REQUESTS);
 			case AttentionAction.VIEW_AGENT:
@@ -238,13 +234,13 @@ export class ProblemsInbox {
 		}
 	}
 
-	/** Remove & blocklist is in the row menu of a stopped import, on the page that holds the imports. */
+	/** Remove & blocklist is in the row menu of a stopped import. */
 	canRemove(item: AttentionItemResponse): boolean {
-		return this.#imports !== undefined && item.kind === AttentionKind.IMPORT_STOPPED;
+		return item.kind === AttentionKind.IMPORT_STOPPED;
 	}
 
 	removeAndBlocklist(item: AttentionItemResponse): void {
-		this.#imports?.removeAndBlocklist(item.ref);
+		void this.imports.askRemove(item.ref);
 	}
 
 	snooze(item: AttentionItemResponse, length: SnoozeLength): Promise<void> {
@@ -270,13 +266,9 @@ export class ProblemsInbox {
 		}
 	}
 
-	async #issueFix(item: AttentionItemResponse, action: IssueAction): Promise<void> {
-		this.busy.add(item.id);
-		try {
-			await this.fix.run(item.ref, this.subject(item), action);
-		} finally {
-			this.busy.delete(item.id);
-		}
+	/** "Severance S01E03". */
+	#scoped(item: AttentionItemResponse): string {
+		return [this.subject(item), item.scope].filter(Boolean).join(' ');
 	}
 
 	async #act(

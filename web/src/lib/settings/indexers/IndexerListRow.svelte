@@ -4,9 +4,9 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { Input } from '$lib/components/ui/input';
 	import * as Select from '$lib/components/ui/select';
-	import * as Table from '$lib/components/ui/table';
 	import {
 		formatResponseTime,
+		IndexerField,
 		IndexerStatus,
 		LIMITS,
 		PRIVACY_LABELS,
@@ -19,6 +19,8 @@
 
 	let { row, manager }: { row: IndexerRow; manager: IndexersManager } = $props();
 
+	const LABEL = 'mb-1 text-xs text-muted-foreground';
+
 	const failing = $derived(row.indexer.status === IndexerStatus.FAILING);
 	const goalsApply = $derived(seedingGoalsApply(row.draft.seedingOverride));
 	const save = () => manager.saveRow(row);
@@ -29,8 +31,10 @@
 	}
 </script>
 
-<Table.Row>
-	<Table.Cell class="min-w-32">
+<li
+	class="grid grid-cols-2 gap-x-4 gap-y-3 px-4 py-3 text-sm @2xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto]"
+>
+	<div>
 		<div class="flex items-center gap-2">
 			<span class="font-medium">{row.indexer.name}</span>
 			{#if row.saving}
@@ -43,24 +47,27 @@
 		{#if row.error}
 			<div class="mt-1 text-xs text-destructive" role="alert">{row.error}</div>
 		{/if}
-	</Table.Cell>
-	<Table.Cell class="max-w-48">
+	</div>
+	<div class="min-w-0">
 		{#if failing}
 			<Badge variant="destructive">Failing</Badge>
-			<div class="mt-1 truncate text-xs text-muted-foreground" title={row.indexer.lastError}>
+			<div class="mt-1 text-xs break-words text-muted-foreground">
 				{row.indexer.lastError}
 			</div>
 		{:else}
 			<Badge variant="secondary">OK</Badge>
 		{/if}
-	</Table.Cell>
-	<Table.Cell class="text-sm whitespace-nowrap tabular-nums">
+	</div>
+	<div class="tabular-nums">
+		<p class={LABEL}>{IndexerField.RESPONSE}</p>
 		{failing ? '—' : formatResponseTime(row.indexer.averageResponseMs)}
-	</Table.Cell>
-	<Table.Cell class="text-sm whitespace-nowrap text-muted-foreground">
+	</div>
+	<div>
+		<p class={LABEL}>{IndexerField.LAST_OK}</p>
 		{#if row.indexer.lastOkAt}<RelativeTime at={row.indexer.lastOkAt} />{:else}—{/if}
-	</Table.Cell>
-	<Table.Cell>
+	</div>
+	<div>
+		<p class={LABEL}>{IndexerField.PRIORITY}</p>
 		<Input
 			type="number"
 			class="h-8 w-16"
@@ -70,8 +77,9 @@
 			bind:value={row.draft.priority}
 			onchange={save}
 		/>
-	</Table.Cell>
-	<Table.Cell>
+	</div>
+	<div>
+		<p class={LABEL}>{IndexerField.MIN_SEEDERS}</p>
 		<Input
 			type="number"
 			class="h-8 w-16"
@@ -81,8 +89,9 @@
 			bind:value={row.draft.minSeeders}
 			onchange={save}
 		/>
-	</Table.Cell>
-	<Table.Cell>
+	</div>
+	<div>
+		<p class={LABEL}>{IndexerField.AFTER_DOWNLOAD}</p>
 		<Select.Root type="single" value={row.draft.seedingOverride} onValueChange={setOverride}>
 			<Select.Trigger size="sm" class="w-36" aria-label="After download for {row.indexer.name}">
 				{SEEDING_OVERRIDE_LABELS[row.draft.seedingOverride]}
@@ -93,12 +102,13 @@
 				{/each}
 			</Select.Content>
 		</Select.Root>
-	</Table.Cell>
-	<Table.Cell>
+	</div>
+	<div class="@max-2xl:col-span-2">
+		<p class={LABEL}>{IndexerField.SEEDING_GOAL}</p>
 		<div class="flex items-center gap-2">
 			<Input
 				type="number"
-				class="h-8 w-20"
+				class="h-8 w-24"
 				placeholder="Global"
 				aria-label="Seed ratio goal for {row.indexer.name}"
 				min={LIMITS.SEED_RATIO.MIN}
@@ -111,7 +121,7 @@
 			<span class="text-xs text-muted-foreground">ratio</span>
 			<Input
 				type="number"
-				class="h-8 w-20"
+				class="h-8 w-24"
 				placeholder="Global"
 				aria-label="Seed days goal for {row.indexer.name}"
 				min={LIMITS.SEED_DAYS.MIN}
@@ -122,5 +132,5 @@
 			/>
 			<span class="text-xs text-muted-foreground">days</span>
 		</div>
-	</Table.Cell>
-</Table.Row>
+	</div>
+</li>

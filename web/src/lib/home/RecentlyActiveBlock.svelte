@@ -19,7 +19,7 @@
 <section aria-labelledby="recently-active">
 	<div class="mb-3 flex items-baseline justify-between">
 		<h2 id="recently-active" class="text-sm font-semibold">Recently active</h2>
-		<a href={Route.MOVIES} class="text-xs text-muted-foreground hover:underline">View library →</a>
+		<a href={Route.LIBRARY} class="type-meta hover:underline">Library</a>
 	</div>
 	<LoadState
 		block={recent.block}

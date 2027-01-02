@@ -8,7 +8,7 @@
 	import PosterImage from './PosterImage.svelte';
 
 	/**
-	 * A poster on the Movies, TV and Home grids: one status icon at the right end of the title row, in the
+	 * A poster on the Library and Home grids: one status icon at the right end of the title row, in the
 	 * same place on every card.
 	 */
 	let {
@@ -16,8 +16,7 @@
 		name,
 		poster,
 		status,
-		meta,
-		below
+		meta
 	}: {
 		titleId: string;
 		name: string;
@@ -25,8 +24,6 @@
 		status?: PosterStatus;
 		/** The muted lines under the title row. */
 		meta?: Snippet;
-		/** A bar between the poster and the title row, such as the episode coverage. */
-		below?: Snippet;
 	} = $props();
 
 	const FULL_PERCENT = 100;
@@ -57,17 +54,17 @@
 			</div>
 		{/if}
 	</div>
-	{#if below}<div class="mt-2">{@render below()}</div>{/if}
 	<div class="mt-2 flex min-w-0 items-center gap-2">
 		<a
 			href={titlePath(titleId)}
 			class="type-row min-w-0 flex-1 truncate after:absolute after:inset-0 hover:underline"
 			title={name}
+			aria-label={status ? `${name}, ${status.label}` : undefined}
 		>
 			{name}
 		</a>
 		{#if status}
-			<StatusIcon stage={status.stage} label={status.label} class="relative z-10" />
+			<StatusIcon stage={status.stage} label={status.label} tabindex={-1} class="relative z-10" />
 		{/if}
 	</div>
 	{#if meta}

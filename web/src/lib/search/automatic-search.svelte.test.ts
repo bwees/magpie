@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HttpError } from '@oazapfts/runtime';
-import { AutomaticSearch, PROGRESS_HINT } from './automatic-search.svelte';
+import { AutomaticSearch } from './automatic-search.svelte';
 import type { SearchTarget } from './search-target';
 
 const SERVICE_UNAVAILABLE = 503;
@@ -18,9 +18,7 @@ describe('AutomaticSearch', () => {
 		await search.search(EPISODE);
 
 		expect(start).toHaveBeenCalledWith(EPISODE);
-		expect(notify.success).toHaveBeenCalledWith('Searching for S01E03', {
-			description: PROGRESS_HINT
-		});
+		expect(notify.success).toHaveBeenCalledWith('Searching for S01E03');
 	});
 
 	it('is busy only while its own search starts, and ignores a second click', async () => {

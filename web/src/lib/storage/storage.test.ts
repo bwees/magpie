@@ -221,6 +221,11 @@ describe('StorageManager', () => {
 		manager.toggleSelection(units);
 		expect(manager.selectionOf(units)).toBe(Selection.ALL);
 		expect(manager.selectedBytes).toBe(3 * GIB);
+		expect(manager.hiddenUnits).toHaveLength(units.length);
+		manager.toggleSection(StorageSection.OTHER);
+		expect(manager.hiddenUnits).toHaveLength(0);
+		manager.query = 'another title';
+		expect(manager.hiddenUnits).toHaveLength(units.length);
 		manager.toggleSelection(units);
 		expect(manager.selectionOf(units)).toBe(Selection.NONE);
 	});

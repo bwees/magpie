@@ -1,3 +1,4 @@
+import { AGENTS_PATH } from '$lib/navigation/nav';
 import { describe, expect, it, vi } from 'vitest';
 import { toast } from 'svelte-sonner';
 import type { AttentionItemResponse } from '$lib/sdk';
@@ -9,13 +10,7 @@ import { attentionItem, issue, media, request, title } from '$lib/testing/fixtur
 import { AttentionAction, AttentionKind, AttentionTier } from './attention';
 import { AttentionList } from './attention-list.svelte';
 import type { ActivityFeeds } from './feeds';
-import {
-	AGENTS_PATH,
-	CONNECTIONS_PATH,
-	ProblemsInbox,
-	type ImportActions,
-	type NeedsYouApi
-} from './problems-inbox.svelte';
+import { CONNECTIONS_PATH, ProblemsInbox, type NeedsYouApi } from './problems-inbox.svelte';
 
 vi.mock('svelte-sonner', () => ({
 	toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() })
@@ -48,7 +43,7 @@ function issuesApi(overrides: Partial<IssuesApi> = {}): IssuesApi {
 function inbox(
 	items: AttentionItemResponse[],
 	api: Partial<NeedsYouApi> = {},
-	options: { issues?: IssuesApi; imports?: ImportActions } = {}
+	options: { issues?: IssuesApi } = {}
 ) {
 	const attention = vi.fn<ActivityFeeds['attention']>().mockResolvedValue(items);
 	const list = new AttentionList(feeds(attention));
@@ -71,8 +66,7 @@ function inbox(
 		list,
 		directory,
 		api: fullApi,
-		issues: options.issues ?? issuesApi(),
-		imports: options.imports
+		issues: options.issues ?? issuesApi()
 	});
 	return { list, attention, api: fullApi, box };
 }
@@ -142,7 +136,7 @@ describe('ProblemsInbox', () => {
 	});
 
 	it.each([
-		[AttentionAction.REGRAB, IssueAction.REGRAB, 'Re-grab'],
+		[AttentionAction.REGRAB, IssueAction.REGRAB, 'Blocklist & re-grab'],
 		[AttentionAction.RERUN_SUBTITLES, IssueAction.RERUN_SUBTITLES, 'Re-run subtitles']
 	])('runs the %s issue fix and refetches the list', async (action, fixAction, label) => {
 		const item = attentionItem({ kind: AttentionKind.ISSUE_OPEN, ref: 'I1', action });
@@ -153,8 +147,9 @@ describe('ProblemsInbox', () => {
 		const button = box.button(item);
 		expect(button.label).toBe(label);
 		await button.run?.();
+		await box.fix.confirm();
 
-		expect(act).toHaveBeenCalledWith('I1', fixAction);
+		expect(act).toHaveBeenCalledExactlyOnceWith('I1', fixAction);
 		expect(attention).toHaveBeenCalledTimes(2);
 	});
 
@@ -192,21 +187,19 @@ describe('ProblemsInbox', () => {
 		expect(api.retryImport).toHaveBeenCalledWith('D1');
 	});
 
-	it('maps files in place on Activity and links to Activity elsewhere', async () => {
+	it('maps the files of a stopped import in place', async () => {
 		const item = attentionItem({
 			kind: AttentionKind.IMPORT_STOPPED,
 			ref: 'D1',
 			action: AttentionAction.MAP_FILES
 		});
-		const imports: ImportActions = { mapFiles: vi.fn(), removeAndBlocklist: vi.fn() };
-		const onHome = inbox([item]);
-		const onActivity = inbox([item], {}, { imports });
+		const { box } = inbox([item]);
+		const mapFiles = vi.spyOn(box.imports, 'mapFiles').mockResolvedValue();
 
-		expect(onHome.box.button(item).href).toContain(Route.ACTIVITY);
-		await onActivity.box.button(item).run?.();
-		expect(imports.mapFiles).toHaveBeenCalledWith('D1');
-		expect(onActivity.box.canRemove(item)).toBe(true);
-		expect(onHome.box.canRemove(item)).toBe(false);
+		await box.button(item).run?.();
+
+		expect(mapFiles).toHaveBeenCalledWith('D1');
+		expect(box.canRemove(item)).toBe(true);
 	});
 
 	it('links agent, connection and title items to where they are fixed', () => {

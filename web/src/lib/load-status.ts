@@ -11,18 +11,3 @@ export interface BlockView {
 	error: string;
 	empty: boolean;
 }
-
-/**
- * The results of a list filter: the state of the data that the filter needs, so a filter never shows
- * results or "no match" before that data arrives.
- */
-export function filterResults(
-	source: Pick<BlockView, 'status' | 'error'>,
-	noMatch: boolean
-): BlockView {
-	return {
-		status: source.status,
-		error: source.error,
-		empty: source.status === LoadStatus.READY && noMatch
-	};
-}

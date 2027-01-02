@@ -2,18 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { HttpError } from '@oazapfts/runtime';
 import { FakeLive } from '$lib/live/fake-live';
 import { LoadStatus } from '$lib/load-status';
-import type { BlocklistEntryResponse, DownloadProgressed } from '$lib/sdk';
+import type { BlocklistEntryResponse, DownloadProgressed, DownloadResponse } from '$lib/sdk';
 import { BlocklistManager, type BlocklistApi } from './blocklist-manager.svelte';
 import { DownloadsManager, type DownloadsApi } from './downloads-manager.svelte';
-import {
-	DownloadEvent,
-	DownloadState,
-	etaOrGoal,
-	formatEta,
-	formatPercent,
-	nanosecondsToSeconds,
-	STATE_LABELS
-} from './downloads';
+import { DownloadEvent, DownloadState, formatEta, nanosecondsToSeconds } from './downloads';
 import { formatSpeed } from '$lib/format';
 import { download } from '$lib/testing/fixtures';
 
@@ -71,7 +63,7 @@ describe('DownloadsManager', () => {
 		expect(api.list).toHaveBeenCalledTimes(3);
 	});
 
-	it('shows active downloads first and folds the seeding and completed ones (HA04)', async () => {
+	it('keeps the seeding and completed downloads apart from the active ones (HA04)', async () => {
 		const api: DownloadsApi = {
 			list: vi.fn(async () => [
 				download('seed', { state: DownloadState.SEEDING }),
@@ -84,24 +76,10 @@ describe('DownloadsManager', () => {
 		};
 		const manager = new DownloadsManager(api, notifier());
 		await manager.load();
-		const ids = () => manager.shown.map((d) => d.id);
+		const ids = (list: DownloadResponse[]) => list.map((d) => d.id);
 
-		expect(ids()).toEqual(['a', 'b']);
-		expect(manager.countLabel).toBe('2 active · 3 in queue');
-		expect(manager.foldLabel).toBe('Show 3 seeding or completed');
-
-		manager.toggleFolded();
-		expect(ids()).toEqual(['a', 'b', 'seed', 'done', 'map']);
-		expect(manager.foldLabel).toBe('Hide seeding or completed');
-	});
-
-	it('counts only active downloads when none seed', async () => {
-		const api: DownloadsApi = { list: vi.fn(async () => [download('a')]), remove: vi.fn() };
-		const manager = new DownloadsManager(api, notifier());
-		await manager.load();
-
-		expect(manager.countLabel).toBe('1 active');
-		expect(manager.folded).toEqual([]);
+		expect(ids(manager.active)).toEqual(['a', 'b']);
+		expect(ids(manager.finished)).toEqual(['seed', 'done', 'map']);
 	});
 
 	it('keeps the data by default, and names the deletion on the button when chosen (HA01)', async () => {
@@ -198,16 +176,6 @@ describe('download formatting', () => {
 		expect(formatEta(45)).toBe('45s');
 		expect(formatEta(13 * 60 + 5)).toBe('13m');
 		expect(formatEta(2 * 3600 + 5 * 60)).toBe('2h 5m');
-		expect(formatPercent(0.999)).toBe('99%');
 		expect(nanosecondsToSeconds(1.5e9)).toBe(2);
-	});
-
-	it('shows the ETA, the seeding mode, or that a download waits for its import', () => {
-		expect(etaOrGoal(download('a', { etaSeconds: 45 }))).toBe('45s');
-		expect(etaOrGoal(download('b', { state: DownloadState.SEEDING }))).toBe('Seed to goal');
-		expect(etaOrGoal(download('c', { state: DownloadState.IMPORT_PENDING_USER }))).toBe(
-			'Kept until mapped'
-		);
-		expect(STATE_LABELS[DownloadState.IMPORT_PENDING_USER]).toBe('Needs mapping');
 	});
 });

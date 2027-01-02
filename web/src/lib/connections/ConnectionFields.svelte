@@ -1,11 +1,14 @@
 <script lang="ts">
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Eye from '@lucide/svelte/icons/eye';
 	import EyeOff from '@lucide/svelte/icons/eye-off';
 	import { SvelteSet } from 'svelte/reactivity';
+	import * as Collapsible from '$lib/components/ui/collapsible';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import * as Tooltip from '$lib/components/ui/tooltip';
+	import { cn } from '$lib/utils';
 	import type { ConnectionForm } from './connections-state.svelte';
 	import { SECRET_MASK, type FieldSpec } from './services';
 
@@ -16,6 +19,14 @@
 	const revealed = new SvelteSet<string>();
 	const fields = $derived(form.spec.fields.filter((field) => !field.pathMapping));
 	const mapping = $derived(form.spec.fields.filter((field) => field.pathMapping));
+	let mappingOpen = $state(false);
+	/** "/downloads → /data/downloads" in the closed row. */
+	const savedMapping = $derived(
+		mapping
+			.map((field) => form.values[field.key])
+			.filter(Boolean)
+			.join(' → ')
+	);
 	const idFor = (field: FieldSpec) => `${form.spec.path}-${field.key}`;
 	const stored = (field: FieldSpec) => field.secret && form.values[field.key] === SECRET_MASK;
 	const revealLabel = (field: FieldSpec) =>
@@ -84,34 +95,46 @@
 			{/each}
 		</div>
 		{#if mapping.length > 0}
-			<fieldset class="grid gap-3 rounded-lg bg-muted/40 p-3">
-				<legend class="contents">
-					<span class="type-row">
-						Path mapping <span class="font-normal text-muted-foreground">· optional</span>
+			<Collapsible.Root bind:open={mappingOpen} class="rounded-lg bg-muted/40 p-3">
+				<Collapsible.Trigger class="type-row flex w-full items-center gap-2 text-left">
+					<span class="flex min-w-0 flex-wrap gap-x-2">
+						Path mapping
+						<span class="font-normal break-all text-muted-foreground"
+							>{savedMapping || 'Optional'}</span
+						>
 					</span>
-				</legend>
-				<p class="type-meta">
-					Fill these in only when qBittorrent and Magpie see the download folder at different paths,
-					for example in two Docker containers.
-				</p>
-				<div class="grid items-end gap-2 sm:grid-cols-[1fr_auto_1fr]">
-					{#each mapping as field, index (field.key)}
-						{#if index > 0}
-							<ArrowRight class="mb-2.5 hidden size-4 text-muted-foreground sm:block" />
-						{/if}
-						<div class="grid min-w-0 gap-1.5">
-							<Label for={idFor(field)} class="type-meta">{field.label}</Label>
-							<Input
-								id={idFor(field)}
-								class="bg-background font-mono"
-								placeholder={field.placeholder}
-								bind:value={form.values[field.key]}
-								{disabled}
-							/>
-						</div>
-					{/each}
-				</div>
-			</fieldset>
+					<ChevronRight
+						class={cn(
+							'ml-auto size-4 shrink-0 text-muted-foreground transition-transform',
+							mappingOpen && 'rotate-90'
+						)}
+						aria-hidden="true"
+					/>
+				</Collapsible.Trigger>
+				<Collapsible.Content class="grid gap-3 pt-3">
+					<p class="type-meta">
+						Fill these in only when qBittorrent and Magpie see the download folder at different
+						paths, for example in two Docker containers.
+					</p>
+					<div class="grid items-end gap-2 sm:grid-cols-[1fr_auto_1fr]">
+						{#each mapping as field, index (field.key)}
+							{#if index > 0}
+								<ArrowRight class="mb-2.5 hidden size-4 text-muted-foreground sm:block" />
+							{/if}
+							<div class="grid min-w-0 gap-1.5">
+								<Label for={idFor(field)} class="type-meta">{field.label}</Label>
+								<Input
+									id={idFor(field)}
+									class="bg-background font-mono"
+									placeholder={field.placeholder}
+									bind:value={form.values[field.key]}
+									{disabled}
+								/>
+							</div>
+						{/each}
+					</div>
+				</Collapsible.Content>
+			</Collapsible.Root>
 		{/if}
 	</div>
 </Tooltip.Provider>

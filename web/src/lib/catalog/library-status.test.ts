@@ -24,16 +24,12 @@ describe('movieStatus', () => {
 		});
 	});
 
-	it('adds the reason to a failure', () => {
-		const row = pipelineRow({
-			stage: Stage.SEARCHING,
-			failed: true,
-			detail: 'No release met the profile'
-		});
-		expect(movieStatus(row, false)).toEqual({
-			stage: StatusStage.FAILED,
-			label: 'Failed: No release met the profile'
-		});
+	it.each([
+		[Stage.SEARCHING, StatusStage.SEARCHING, 'No release met the profile'],
+		[Stage.IMPORTING, StatusStage.FAILED, 'The disk is full']
+	])('gives the reason of a failure while %s', (stage, shown, detail) => {
+		const row = pipelineRow({ stage, failed: true, detail });
+		expect(movieStatus(row, false)).toEqual({ stage: shown, label: detail });
 	});
 
 	it('shows processing while a transcode runs on an available movie', () => {

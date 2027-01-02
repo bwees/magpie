@@ -171,6 +171,20 @@ describe('GpuJobsManager', () => {
 		expect(manager.error).not.toBe('');
 	});
 
+	it('counts the busy slots of an agent the way the scheduler does', async () => {
+		const manager = new GpuJobsManager(
+			fakeApi([
+				job('a', { state: JobState.ENCODING, agent: 'box' }),
+				job('b', { state: JobState.ENCODING, agent: 'other' }),
+				job('c', { state: JobState.FETCHING, agent: 'box', prefetched: true }),
+				job('d', { state: JobState.VERIFYING, agent: 'box' })
+			]),
+			notify()
+		);
+		await manager.load();
+		expect(manager.busySlots('box')).toBe(1);
+	});
+
 	it('patches progress in place and reloads on lifecycle events', async () => {
 		const api = fakeApi([job('a', { state: JobState.FETCHING, prefetched: true })]);
 		const manager = new GpuJobsManager(api, notify());
@@ -301,7 +315,7 @@ describe('gpu job labels', () => {
 		expect(detailLabel(uploading, { speed: 5 * 1024 ** 2, etaSeconds: 30 })).toBe(
 			'5.0 MB/s · 30s left'
 		);
-		expect(detailLabel(encoding, undefined)).toBe('—');
+		expect(detailLabel(encoding, undefined)).toBe('');
 	});
 
 	it('shows a fetched prefetch as ready to encode and says why it waits', () => {

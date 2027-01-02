@@ -28,9 +28,7 @@ function commonFact(files: MediaFileResponse[], fact: (file: MediaFileResponse) 
 	return values[0] ?? NO_FACT;
 }
 
-/** The files' quality, or the profile target while there is no file. */
-export function qualityFact(files: MediaFileResponse[], profileName: string | undefined): string {
-	if (files.length === 0) return profileName ? `${profileName} profile` : NO_FACT;
+export function qualityFact(files: MediaFileResponse[]): string {
 	return commonFact(files, qualityOf);
 }
 

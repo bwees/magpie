@@ -5,7 +5,7 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import EmptyState from '$lib/components/EmptyState.svelte';
-	import RelativeTime from '$lib/components/RelativeTime.svelte';
+	import PageHeader from '$lib/components/PageHeader.svelte';
 	import LoadState from '$lib/components/LoadState.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -16,7 +16,8 @@
 	import StorageSummary from './StorageSummary.svelte';
 	import StorageTable from './StorageTable.svelte';
 	import { StorageManager } from './storage-manager.svelte';
-	import { formatSize } from '$lib/format';
+	import { formatRelative, formatSize } from '$lib/format';
+	import { NAV_ITEMS } from '$lib/navigation/nav';
 
 	const SKELETON_ROWS = 4;
 	const SUGGESTIONS_PATH = `${settingsPath(SettingsSection.LIBRARY)}#storage-suggestions`;
@@ -29,29 +30,24 @@
 		return manager.watch(live);
 	});
 
-	const sync = $derived(manager.overview?.sync);
+	const syncText = $derived.by(() => {
+		const sync = manager.overview?.sync;
+		if (sync?.running) return 'Syncing watch history…';
+		return sync?.syncedAt
+			? `Watch history synced ${formatRelative(sync.syncedAt, manager.loadedAt)}`
+			: 'Watch history not synced yet';
+	});
 </script>
 
-<div class="mb-5 flex flex-wrap items-center gap-3">
-	<h1 class="text-2xl font-semibold tracking-tight">Storage</h1>
-	{#if manager.overview}
-		<div class="ml-auto flex items-center gap-3 text-xs text-muted-foreground">
-			<span>
-				{#if sync?.running}
-					Syncing watch history…
-				{:else if sync?.syncedAt}
-					Watch history synced <RelativeTime at={sync.syncedAt} now={manager.loadedAt} />
-				{:else}
-					Watch history not synced yet
-				{/if}
-			</span>
-			<Button size="sm" variant="outline" href={SUGGESTIONS_PATH}><Settings />Suggestions</Button>
+<PageHeader title={NAV_ITEMS.STORAGE.label} meta={manager.overview && syncText}>
+	{#snippet actions()}
+		{#if manager.overview}
 			<Button size="sm" variant="outline" disabled={manager.syncing} onclick={() => manager.sync()}>
 				<RefreshCw class={cn(manager.syncing && 'animate-spin')} />Sync now
 			</Button>
-		</div>
-	{/if}
-</div>
+		{/if}
+	{/snippet}
+</PageHeader>
 
 <LoadState
 	block={{ status: manager.status, error: manager.error, empty: false }}
@@ -61,7 +57,7 @@
 	rows={SKELETON_ROWS}
 >
 	{@const overview = manager.overview!}
-	<div class="flex flex-col gap-5 pb-20">
+	<div class="flex flex-col gap-5">
 		{#if manager.syncError || overview.sync.error}
 			<p
 				class="rounded-lg border border-status-action/40 bg-status-action/5 p-3 text-sm text-status-action"
@@ -83,7 +79,19 @@
 		<StorageSummary summary={manager.summary} disks={overview.disks} />
 
 		<div class="flex flex-wrap items-center gap-3">
-			<h2 class="type-section">Suggestions</h2>
+			<div class="flex items-center gap-1">
+				<h2 class="type-section">Suggestions</h2>
+				<Button
+					size="icon-sm"
+					variant="ghost"
+					href={SUGGESTIONS_PATH}
+					class="text-muted-foreground"
+					aria-label="Suggestion settings"
+					title="Suggestion settings"
+				>
+					<Settings />
+				</Button>
+			</div>
 			<Input
 				class="ml-auto h-8 w-full sm:w-56"
 				placeholder="Filter titles…"
@@ -103,13 +111,22 @@
 
 	{#if manager.selectedUnits.length > 0}
 		<div
-			class="fixed inset-x-4 bottom-20 z-20 mx-auto flex max-w-3xl items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-sm shadow-lg md:bottom-6"
+			class="sticky bottom-[calc(--spacing(20)+env(safe-area-inset-bottom))] z-20 mx-auto mt-5 flex max-w-3xl flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border bg-card px-4 py-3 text-sm shadow-lg md:bottom-6"
 		>
 			<span>
 				{manager.selectedUnits.length} selected ·
 				<span class="font-medium tabular-nums">{formatSize(manager.selectedBytes)}</span>
 			</span>
 			<div class="flex items-center gap-2">
+				{#if manager.hiddenUnits.length > 0}
+					<Button
+						size="sm"
+						variant="ghost"
+						onclick={() => manager.toggleSelection(manager.hiddenUnits)}
+					>
+						Clear {manager.hiddenUnits.length} hidden
+					</Button>
+				{/if}
 				<Button size="sm" variant="ghost" onclick={() => manager.clearSelection()}>Clear</Button>
 				<Button
 					size="sm"
@@ -117,7 +134,7 @@
 					disabled={manager.deleting}
 					onclick={() => manager.askDelete()}
 				>
-					<Trash2 />Delete selected…
+					<Trash2 />Delete…
 				</Button>
 			</div>
 		</div>

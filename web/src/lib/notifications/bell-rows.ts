@@ -1,5 +1,5 @@
 import { ISSUE_QUERY } from '$lib/requests/issues';
-import { Route } from '$lib/navigation/nav';
+import { AGENTS_PATH, Route } from '$lib/navigation/nav';
 import { SettingsSection, settingsPath } from '$lib/settings/sections';
 
 // The server notification kinds that the bell gives an icon or a tone.
@@ -21,7 +21,6 @@ export enum NotificationKind {
 }
 
 const TITLE_PREFIX = '/titles/';
-const AGENTS_PATH = `${Route.ACTIVITY}/agents`;
 const PATH_BASE = 'http://localhost';
 
 /** The first rule that matches a link names where the row goes. */

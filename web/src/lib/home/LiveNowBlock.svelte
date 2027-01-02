@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import LoadState from '$lib/components/LoadState.svelte';
 	import ThinProgress from '$lib/components/ThinProgress.svelte';
 	import { StatusTone, TONE_SOFT, TONE_TEXT } from '$lib/components/status';
@@ -47,10 +47,10 @@
 	}
 </script>
 
-<section aria-labelledby="live-now" class="min-w-0">
+<section aria-labelledby="in-progress" class="min-w-0">
 	<div class="mb-2 flex flex-wrap items-center justify-between gap-x-2">
 		<div class="flex items-center gap-2">
-			<h2 id="live-now" class="type-section">Live now</h2>
+			<h2 id="in-progress" class="type-section">In progress</h2>
 			{#if titles.length > 0}
 				<Badge variant="secondary" class={cn('tabular-nums', TONE_SOFT[StatusTone.PROCESSING])}>
 					{titles.length} active
@@ -58,8 +58,8 @@
 			{/if}
 		</div>
 		<Button href={Route.ACTIVITY} variant="ghost" size="sm" class="-mr-2 text-muted-foreground">
-			Open Activity
-			<ArrowUpRight />
+			Activity
+			<ChevronRight />
 		</Button>
 	</div>
 	{#if stale}

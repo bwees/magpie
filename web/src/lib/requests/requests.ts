@@ -68,10 +68,17 @@ export enum RequestsTab {
 /** The query parameter that picks the Requests page's tab. */
 export const REQUESTS_TAB_QUERY = 'tab';
 
+/** The query parameters that keep each tab's filter, so Back returns to them. */
+export enum FilterParam {
+	REQUESTS = 'filter',
+	ISSUES = 'issues'
+}
+
 /** The status chips on the Requests page. */
 export enum StatusFilter {
 	PENDING = 'PENDING',
 	APPROVED = 'APPROVED',
+	FAILED = 'FAILED',
 	AVAILABLE = 'AVAILABLE',
 	DECLINED = 'DECLINED',
 	ALL = 'ALL'
@@ -93,6 +100,7 @@ export const REQUEST_STATUS_TONES: Record<RequestStatus, StatusTone> = {
 export const EMPTY_TEXT: Record<StatusFilter, string> = {
 	[StatusFilter.PENDING]: 'No pending requests. New requests show here.',
 	[StatusFilter.APPROVED]: 'No approved requests are in progress.',
+	[StatusFilter.FAILED]: 'No failed requests.',
 	[StatusFilter.AVAILABLE]: 'No requests are available yet.',
 	[StatusFilter.DECLINED]: 'No declined requests.',
 	[StatusFilter.ALL]: 'No requests yet.'
@@ -101,20 +109,21 @@ export const EMPTY_TEXT: Record<StatusFilter, string> = {
 export const FILTER_LABELS: Record<StatusFilter, string> = {
 	[StatusFilter.PENDING]: 'Pending',
 	[StatusFilter.APPROVED]: 'Approved',
+	[StatusFilter.FAILED]: 'Failed',
 	[StatusFilter.AVAILABLE]: 'Available',
 	[StatusFilter.DECLINED]: 'Declined',
 	[StatusFilter.ALL]: 'All'
 };
 
-/** The statuses each chip lists. Approved covers everything on its way, including failures to retry. */
+/** The statuses each chip lists. Approved covers everything on its way. */
 export const FILTER_STATUSES: Record<StatusFilter, RequestStatus[]> = {
 	[StatusFilter.PENDING]: [RequestStatus.PENDING],
 	[StatusFilter.APPROVED]: [
 		RequestStatus.APPROVED,
 		RequestStatus.PROCESSING,
-		RequestStatus.PARTIALLY_AVAILABLE,
-		RequestStatus.FAILED
+		RequestStatus.PARTIALLY_AVAILABLE
 	],
+	[StatusFilter.FAILED]: [RequestStatus.FAILED],
 	[StatusFilter.AVAILABLE]: [RequestStatus.AVAILABLE],
 	[StatusFilter.DECLINED]: [RequestStatus.DECLINED],
 	[StatusFilter.ALL]: []

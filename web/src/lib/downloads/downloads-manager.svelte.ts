@@ -44,8 +44,6 @@ export class DownloadsManager {
 	/** Deleting the data cannot be undone, so the user must choose it. */
 	deleteData = $state(false);
 	readonly removing = new SvelteSet<string>();
-	/** The seeding and completed downloads fold into one row until the user opens it. */
-	showFolded = $state(false);
 
 	readonly #api: DownloadsApi;
 	readonly #notify: Notifier;
@@ -70,29 +68,8 @@ export class DownloadsManager {
 	}
 
 	/** Seeding, completed, and waiting for import. */
-	get folded(): DownloadResponse[] {
+	get finished(): DownloadResponse[] {
 		return this.downloads.filter((d) => !isActive(d.state));
-	}
-
-	/** Active downloads first, then the folded ones when the user opens them. */
-	get shown(): DownloadResponse[] {
-		return this.showFolded ? [...this.active, ...this.folded] : this.active;
-	}
-
-	/** "1 active · 23 in queue". */
-	get countLabel(): string {
-		const active = `${this.active.length} active`;
-		return this.folded.length > 0 ? `${active} · ${this.folded.length} in queue` : active;
-	}
-
-	get foldLabel(): string {
-		return this.showFolded
-			? 'Hide seeding or completed'
-			: `Show ${this.folded.length} seeding or completed`;
-	}
-
-	toggleFolded(): void {
-		this.showFolded = !this.showFolded;
 	}
 
 	async load(): Promise<void> {

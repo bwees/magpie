@@ -71,17 +71,17 @@ export class IndexersManager implements UnsavedSection {
 		return this.loadState === LoadState.READY && this.rows.length === 0 && !this.syncError;
 	}
 
-	get showsTable(): boolean {
+	get showsList(): boolean {
 		return this.loadState === LoadState.LOADING || this.rows.length > 0;
 	}
 
 	async load() {
 		this.loadState = LoadState.LOADING;
+		this.loadError = undefined;
 		try {
 			const [list, options] = await Promise.all([listIndexers(), getIndexerOptions()]);
 			this.#apply(list);
 			this.#applyOptions(optionsDraft(options));
-			this.loadError = undefined;
 			this.loadState = LoadState.READY;
 		} catch (error) {
 			this.loadError = apiErrorMessage(error, 'Could not load indexers.');

@@ -1,8 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { replaceState } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
 	import Search from '@lucide/svelte/icons/search';
 	import { HISTORY_CATEGORIES, HISTORY_CATEGORY_LABELS } from '$lib/activity/event-kinds';
 	import { HistoryPage, SDK_HISTORY } from '$lib/activity/history-page.svelte';
@@ -34,21 +33,17 @@
 	/** Keeps the filter in the link, so a filtered view can be shared. */
 	function syncUrl(): void {
 		const query = historySearch(history.query);
-		replaceState(query ? `?${query}` : page.url.pathname, {});
+		void goto(query ? `?${query}` : page.url.pathname, {
+			replaceState: true,
+			keepFocus: true,
+			noScroll: true
+		});
 	}
 </script>
 
 <svelte:head>
 	<title>{HISTORY_TITLE} · {NAV_ITEMS.ACTIVITY.label} · Magpie</title>
 </svelte:head>
-
-<a
-	href={NAV_ITEMS.ACTIVITY.route}
-	class="mb-2 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
->
-	<ChevronLeft class="size-4" aria-hidden="true" />
-	Back to {NAV_ITEMS.ACTIVITY.label}
-</a>
 
 <PageHeader title={HISTORY_TITLE} meta="The last {HISTORY_DAYS} days" />
 

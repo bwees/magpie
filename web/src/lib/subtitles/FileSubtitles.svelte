@@ -60,7 +60,7 @@
 <section class="grid gap-2" aria-label="Subtitles">
 	<div class="flex flex-wrap items-center gap-2">
 		<h3 class="flex-1 {FILE_SECTION_HEADING}">Subtitles</h3>
-		<div class={cn('flex gap-1', !manageFiles && 'hidden')}>
+		<div class={cn('flex flex-wrap gap-1', !manageFiles && 'hidden')}>
 			<Button
 				size="sm"
 				variant="ghost"

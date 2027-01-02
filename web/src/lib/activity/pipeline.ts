@@ -1,3 +1,4 @@
+import type { PipelineRowResponse } from '$lib/sdk';
 import { STAGE_STYLES, StatusStage, StatusTone } from '$lib/components/status';
 
 // Mirrors server/internal/activity/api: stage, chip and severity values.
@@ -18,6 +19,11 @@ export const STAGE_STATUS: Record<Stage, StatusStage> = {
 	[Stage.IMPORTING]: StatusStage.IMPORTING,
 	[Stage.AVAILABLE]: StatusStage.AVAILABLE
 };
+
+/** Magpie keeps searching after a search without a release, so that waits. Any other failure needs the user. */
+export function failedStage(row: Pick<PipelineRowResponse, 'stage'>): StatusStage {
+	return row.stage === Stage.SEARCHING ? StatusStage.SEARCHING : StatusStage.FAILED;
+}
 
 export function stageLabel(stage: string): string {
 	const status = STAGE_STATUS[stage as Stage];

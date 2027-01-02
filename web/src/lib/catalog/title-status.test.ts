@@ -79,7 +79,7 @@ describe('episodeStatus', () => {
 		[
 			'a failed search from the row when no step failed',
 			pipelineRow({ stage: Stage.SEARCHING, failed: true, detail: 'No release met the profile' }),
-			StatusStage.FAILED,
+			StatusStage.SEARCHING,
 			'No release met the profile',
 			false
 		],

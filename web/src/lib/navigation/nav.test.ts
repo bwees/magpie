@@ -12,15 +12,16 @@ import {
 	bottomTabsFor,
 	initials,
 	isActionTab,
-	phoneMenuItemsFor,
 	isAdminOnly,
+	moreTabItemsFor,
 	navItemFor,
+	parentOf,
 	sidebarGroupsFor
 } from './nav';
 
 describe('isAdminOnly', () => {
 	it('keeps the library, activity and settings for admins', () => {
-		for (const path of ['/movies', '/tv/12', '/storage', '/activity', '/settings/users']) {
+		for (const path of ['/library', '/storage', '/activity', '/settings/users']) {
 			expect(isAdminOnly(path)).toBe(true);
 		}
 	});
@@ -55,7 +56,7 @@ describe('navItemFor', () => {
 	});
 
 	it('does not match a route that only shares a prefix', () => {
-		expect(navItemFor('/tvshows')).toBeUndefined();
+		expect(navItemFor('/libraryish')).toBeUndefined();
 	});
 });
 
@@ -89,29 +90,41 @@ describe('navigation layout', () => {
 
 describe('backTarget', () => {
 	it('names the previous in-app page and links to it with its query', () => {
-		expect(backTarget('/tv?sort=NAME', Route.MOVIES)).toEqual({
-			href: '/tv?sort=NAME',
-			label: 'Back to TV'
+		expect(backTarget('/library?sort=SIZE', Route.HOME)).toEqual({
+			href: '/library?sort=SIZE',
+			label: 'Back to Library'
 		});
-		expect(backTarget('/activity/history', Route.MOVIES)).toEqual({
+		expect(backTarget('/activity/history', Route.LIBRARY)).toEqual({
 			href: '/activity/history',
-			label: 'Back to Activity'
+			label: 'Back to History'
 		});
 	});
 
 	it('uses the fallback on a direct visit', () => {
-		expect(backTarget(undefined, Route.TV)).toEqual({ href: Route.TV, label: 'Back to TV' });
+		expect(backTarget(undefined, Route.LIBRARY)).toEqual({
+			href: Route.LIBRARY,
+			label: 'Back to Library'
+		});
 	});
 
 	it('says Back for a previous page outside the nav, such as another title', () => {
-		expect(backTarget('/titles/T2', Route.MOVIES)).toEqual({ href: '/titles/T2', label: 'Back' });
+		expect(backTarget('/titles/T2', Route.LIBRARY)).toEqual({ href: '/titles/T2', label: 'Back' });
 	});
 });
 
-describe('phoneMenuItemsFor', () => {
+describe('parentOf', () => {
+	it('gives the page above a nested page or a title, and none for a nav page or Settings', () => {
+		expect(parentOf('/activity/agents')).toBe(Route.ACTIVITY);
+		expect(parentOf('/titles/T1')).toBe(Route.LIBRARY);
+		expect(parentOf('/activity')).toBeUndefined();
+		expect(parentOf('/settings/users')).toBeUndefined();
+	});
+});
+
+describe('moreTabItemsFor', () => {
 	it('gives an admin on a phone Storage and Settings, which the bottom tabs leave out', () => {
-		expect(phoneMenuItemsFor(NavRole.ADMIN)).toEqual([NAV_ITEMS.STORAGE, NAV_ITEMS.SETTINGS]);
-		expect(phoneMenuItemsFor(NavRole.REQUESTER)).toEqual([]);
+		expect(moreTabItemsFor(NavRole.ADMIN)).toEqual([NAV_ITEMS.STORAGE, NAV_ITEMS.SETTINGS]);
+		expect(moreTabItemsFor(NavRole.REQUESTER)).toEqual([]);
 	});
 });
 

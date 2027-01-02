@@ -67,7 +67,7 @@ export const KIND_SUBJECTS: Record<string, string> = {
 /** The name of each row's one action. */
 export const ACTION_LABELS: Record<AttentionAction, string> = {
 	[AttentionAction.APPROVE]: 'Review',
-	[AttentionAction.REGRAB]: 'Re-grab',
+	[AttentionAction.REGRAB]: 'Blocklist & re-grab',
 	[AttentionAction.RERUN_SUBTITLES]: 'Re-run subtitles',
 	[AttentionAction.OPEN_ISSUE]: 'Review issue',
 	[AttentionAction.SEARCH_AGAIN]: 'Search now',

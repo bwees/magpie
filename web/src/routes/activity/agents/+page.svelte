@@ -1,5 +1,4 @@
 <script lang="ts">
-	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
 	import Settings from '@lucide/svelte/icons/settings';
 	import PageHeader from '$lib/components/PageHeader.svelte';
 	import { Button } from '$lib/components/ui/button';
@@ -21,14 +20,6 @@
 <svelte:head>
 	<title>{AGENTS_TITLE} · {NAV_ITEMS.ACTIVITY.label} · Magpie</title>
 </svelte:head>
-
-<a
-	href={NAV_ITEMS.ACTIVITY.route}
-	class="mb-2 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
->
-	<ChevronLeft class="size-4" aria-hidden="true" />
-	Back to {NAV_ITEMS.ACTIVITY.label}
-</a>
 
 <PageHeader title={AGENTS_TITLE} meta={counts}>
 	{#snippet actions()}

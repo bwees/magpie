@@ -15,7 +15,7 @@ import {
 	StreamKind,
 	videoSummary
 } from './library';
-import { ImportsManager, type ImportsApi, type ImportsLive } from './imports-manager.svelte';
+import { ImportsManager, type ImportsApi } from './imports-manager.svelte';
 import {
 	CUTOFF_MET_EVENT,
 	CutoffState,
@@ -66,7 +66,6 @@ function fakeApi(
 	return {
 		mapped,
 		list: vi.fn(async () => imports),
-		retry: vi.fn(async () => ({})),
 		remove: vi.fn(async () => undefined),
 		map: vi.fn(async (_download: string, request: ManualImportRequest) => {
 			mapped.push(request);
@@ -76,18 +75,6 @@ function fakeApi(
 }
 
 const notifier = () => ({ success: vi.fn(), error: vi.fn() });
-
-function fakeLive(): ImportsLive & { emit: (type: string) => void } {
-	const handlers = new Map<string, (m: { data: unknown }) => void>();
-	return {
-		on: (type, handler) => {
-			handlers.set(type, handler as (m: { data: unknown }) => void);
-			return () => handlers.delete(type);
-		},
-		onReset: () => () => undefined,
-		emit: (type) => handlers.get(type)?.({ data: {} })
-	};
-}
 
 describe('track summaries', () => {
 	const file = {
@@ -123,9 +110,7 @@ describe('track summaries', () => {
 describe('ImportsManager', () => {
 	it('opens the picker with the matched videos ticked and samples left out', async () => {
 		const manager = new ImportsManager(fakeApi(), notifier());
-		await manager.load();
-
-		manager.openMapping(PACK);
+		await manager.mapFiles(PACK.download);
 
 		expect(manager.choices).toEqual([
 			{ path: 'Show.S01/Show.S01E01.mkv', included: true, episodes: ['e1'] },
@@ -135,10 +120,19 @@ describe('ImportsManager', () => {
 		expect(manager.mappingProblem).toContain('Extras.mkv');
 	});
 
+	it('says so when the import is not stopped any more', async () => {
+		const notify = notifier();
+		const manager = new ImportsManager(fakeApi([]), notify);
+
+		await manager.mapFiles(PACK.download);
+
+		expect(manager.mapping).toBeUndefined();
+		expect(notify.error).toHaveBeenCalled();
+	});
+
 	it('refuses two videos for one episode, then sends the mapping', async () => {
 		const api = fakeApi();
 		const manager = new ImportsManager(api, notifier());
-		await manager.load();
 		manager.openMapping(PACK);
 		manager.choices[1].episodes = ['e1'];
 
@@ -171,57 +165,30 @@ describe('ImportsManager', () => {
 		expect(api.mapped).toEqual([{ files: [{ path: 'Show.S01/Extras.mkv', episodes: [] }] }]);
 	});
 
-	it('drops a retried import from the list', async () => {
-		const manager = new ImportsManager(fakeApi(), notifier());
-		await manager.load();
-		expect(manager.count).toBe(1);
-
-		await manager.retry(PACK);
-
-		expect(manager.count).toBe(0);
-	});
-
 	it('asks before Remove & blocklist and sends nothing when cancelled', async () => {
 		const api = fakeApi();
 		const manager = new ImportsManager(api, notifier());
-		await manager.load();
-
-		manager.askRemove(PACK);
+		await manager.askRemove(PACK.download);
 		expect(manager.confirmingRemove).toEqual(PACK);
 		manager.cancelRemove();
 		expect(manager.confirmingRemove).toBeUndefined();
 		await manager.confirmRemove();
 
 		expect(api.remove).not.toHaveBeenCalled();
-		expect(manager.count).toBe(1);
 	});
 
 	it('removes and blocklists the import once confirmed', async () => {
 		const api = fakeApi();
 		const notify = notifier();
 		const manager = new ImportsManager(api, notify);
-		await manager.load();
-
-		manager.askRemove(PACK);
+		await manager.askRemove(PACK.download);
 		await manager.confirmRemove();
 
 		expect(api.remove).toHaveBeenCalledWith(PACK.download);
 		expect(manager.confirmingRemove).toBeUndefined();
-		expect(manager.count).toBe(0);
 		expect(notify.success).toHaveBeenCalledWith('Import removed and blocklisted', {
 			description: PACK.releaseName
 		});
-	});
-
-	it('reloads when another admin removes an import', async () => {
-		const api = fakeApi();
-		const live = fakeLive();
-		const manager = new ImportsManager(api, notifier());
-		manager.watch(live);
-
-		live.emit(LibraryEvent.IMPORT_REMOVED);
-
-		expect(api.list).toHaveBeenCalled();
 	});
 });
 

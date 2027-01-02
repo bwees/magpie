@@ -18,6 +18,7 @@
 		name,
 		detail,
 		size = StatusSize.DEFAULT,
+		tabindex,
 		class: className
 	}: {
 		stage: StatusStage;
@@ -28,6 +29,8 @@
 		/** Replaces the label in the popover, such as the steps of an episode. */
 		detail?: Snippet;
 		size?: StatusSize;
+		/** -1 when a link next to the icon already names the status. */
+		tabindex?: number;
 		class?: string;
 	} = $props();
 
@@ -41,11 +44,12 @@
 		<button
 			{...props}
 			type="button"
+			{tabindex}
 			aria-label={name ? `${name}: ${text}` : text}
 			data-slot="status-icon"
 			data-stage={stage}
 			class={cn(
-				'inline-flex shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
+				'relative inline-flex shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-3 focus-visible:ring-ring/50 before:absolute before:-inset-1.5',
 				ICON_SIZE_CLASSES[size],
 				TONE_SOFT[style.tone],
 				className

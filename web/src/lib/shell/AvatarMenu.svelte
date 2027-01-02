@@ -4,22 +4,13 @@
 	import Info from '@lucide/svelte/icons/info';
 	import * as Avatar from '$lib/components/ui/avatar';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
-	import {
-		ACCOUNT_PATH,
-		ROLE_LABELS,
-		Route,
-		initials,
-		phoneMenuItemsFor
-	} from '$lib/navigation/nav';
+	import { ACCOUNT_PATH, ROLE_LABELS, Route, initials } from '$lib/navigation/nav';
 	import { getSession } from '$lib/session/session.svelte';
-	import { getShell } from './shell-state.svelte';
 
-	const shell = getShell();
 	const session = getSession();
 	const name = $derived(session.user?.displayName ?? '');
 	const letters = $derived(initials(name));
 	const role = $derived(ROLE_LABELS[session.navRole]);
-	const pages = $derived(shell.isMobile ? phoneMenuItemsFor(session.navRole) : []);
 	const triggerLabel = $derived(name ? `Account menu for ${name}, ${role}` : 'Account menu');
 </script>
 
@@ -51,16 +42,6 @@
 				</a>
 			{/snippet}
 		</DropdownMenu.Item>
-		{#each pages as item (item.route)}
-			<DropdownMenu.Item>
-				{#snippet child({ props })}
-					<a href={item.route} {...props}>
-						<item.icon />
-						{item.label}
-					</a>
-				{/snippet}
-			</DropdownMenu.Item>
-		{/each}
 		<DropdownMenu.Separator />
 		<DropdownMenu.Item>
 			{#snippet child({ props })}

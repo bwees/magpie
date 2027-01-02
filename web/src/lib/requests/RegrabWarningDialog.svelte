@@ -1,11 +1,22 @@
 <script lang="ts">
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import * as AlertDialog from '$lib/components/ui/alert-dialog';
+	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import type { IssueFix } from './issue-fix.svelte';
+	import { ACTION_LABELS, IssueAction } from './issues';
 
 	let { fix }: { fix: IssueFix } = $props();
 </script>
+
+<ConfirmDialog
+	open={fix.asked !== undefined}
+	title="Replace the file of {fix.asked?.subject}?"
+	effect="Magpie blocks its release for good and searches for a different one."
+	confirmLabel={ACTION_LABELS[IssueAction.REGRAB]}
+	onConfirm={() => fix.confirm()}
+	onCancel={() => (fix.asked = undefined)}
+/>
 
 <AlertDialog.Root
 	open={fix.held !== undefined}

@@ -1,8 +1,7 @@
 import type { Component } from 'svelte';
 import House from '@lucide/svelte/icons/house';
 import Inbox from '@lucide/svelte/icons/inbox';
-import Film from '@lucide/svelte/icons/film';
-import Tv from '@lucide/svelte/icons/tv';
+import Library from '@lucide/svelte/icons/library';
 import HardDrive from '@lucide/svelte/icons/hard-drive';
 import Activity from '@lucide/svelte/icons/activity';
 import Settings from '@lucide/svelte/icons/settings';
@@ -18,8 +17,7 @@ import {
 export enum Route {
 	HOME = '/',
 	REQUESTS = '/requests',
-	MOVIES = '/movies',
-	TV = '/tv',
+	LIBRARY = '/library',
 	STORAGE = '/storage',
 	ACTIVITY = '/activity',
 	SETTINGS = '/settings',
@@ -52,8 +50,7 @@ export const NAV_ITEMS = {
 		icon: Inbox,
 		badge: BadgeSource.PENDING_REQUESTS
 	},
-	MOVIES: { label: 'Movies', route: Route.MOVIES, icon: Film },
-	TV: { label: 'TV', route: Route.TV, icon: Tv },
+	LIBRARY: { label: 'Library', route: Route.LIBRARY, icon: Library },
 	STORAGE: { label: 'Storage', route: Route.STORAGE, icon: HardDrive },
 	ACTIVITY: {
 		label: 'Activity',
@@ -65,15 +62,16 @@ export const NAV_ITEMS = {
 } as const satisfies Record<string, NavItem>;
 
 export const SIDEBAR_GROUPS: NavGroup[] = [
-	{ label: 'Browse', items: [NAV_ITEMS.HOME, NAV_ITEMS.REQUESTS] },
-	{ label: 'Library', items: [NAV_ITEMS.MOVIES, NAV_ITEMS.TV] },
-	{ label: 'System', items: [NAV_ITEMS.ACTIVITY, NAV_ITEMS.STORAGE, NAV_ITEMS.SETTINGS] }
+	{
+		label: 'Media',
+		items: [NAV_ITEMS.HOME, NAV_ITEMS.LIBRARY, NAV_ITEMS.REQUESTS, NAV_ITEMS.ACTIVITY]
+	},
+	{ label: 'System', items: [NAV_ITEMS.STORAGE, NAV_ITEMS.SETTINGS] }
 ];
 
 export const BOTTOM_TABS: NavItem[] = [
 	NAV_ITEMS.HOME,
-	NAV_ITEMS.MOVIES,
-	NAV_ITEMS.TV,
+	NAV_ITEMS.LIBRARY,
 	NAV_ITEMS.REQUESTS,
 	NAV_ITEMS.ACTIVITY
 ];
@@ -141,8 +139,7 @@ const PERSONAL_PATHS: string[] = [
 ];
 
 const ADMIN_ONLY_ITEMS: NavItem[] = [
-	NAV_ITEMS.MOVIES,
-	NAV_ITEMS.TV,
+	NAV_ITEMS.LIBRARY,
 	NAV_ITEMS.STORAGE,
 	NAV_ITEMS.ACTIVITY,
 	NAV_ITEMS.SETTINGS
@@ -191,6 +188,24 @@ export function navItemFor(pathname: string): NavItem | undefined {
 	return ALL_ITEMS.find((item) => ownsPath(item, pathname));
 }
 
+/**
+ * Where Back goes from pathname on a direct visit. Undefined for a nav page, and for Settings, which has
+ * its own section list.
+ */
+export function parentOf(pathname: string): Route | undefined {
+	const item = navItemFor(pathname);
+	if (!item) return Route.LIBRARY;
+	return item.route === pathname || item === NAV_ITEMS.SETTINGS ? undefined : item.route;
+}
+
+export const HISTORY_PATH = `${Route.ACTIVITY}/history`;
+export const AGENTS_PATH = `${Route.ACTIVITY}/agents`;
+
+const NESTED_PAGE_LABELS: Record<string, string> = {
+	[HISTORY_PATH]: 'History',
+	[AGENTS_PATH]: 'Agents'
+};
+
 const BACK = 'Back';
 /** Any origin works: only the path of the URL is read. */
 const PATH_BASE = 'http://localhost';
@@ -202,23 +217,24 @@ export interface BackLink {
 
 /**
  * The Back link of a page outside the nav: the previous in-app page, or fallback on a direct visit.
- * previous is a path with its query, such as "/tv?sort=NAME".
+ * previous is a path with its query, such as "/library?kind=SERIES".
  */
 export function backTarget(previous: string | undefined, fallback: Route): BackLink {
 	const href = previous ?? fallback;
-	const item = navItemFor(new URL(href, PATH_BASE).pathname);
-	return { href, label: item ? `${BACK} to ${item.label}` : BACK };
+	const { pathname } = new URL(href, PATH_BASE);
+	const name = NESTED_PAGE_LABELS[pathname] ?? navItemFor(pathname)?.label;
+	return { href, label: name ? `${BACK} to ${name}` : BACK };
 }
 
-/** Pages an admin on a phone opens from the account menu, because the bottom tabs leave them out. */
-const PHONE_MENU_ITEMS: Record<NavRole, NavItem[]> = {
+/** The pages behind the More tab on a phone. */
+const MORE_TAB_ITEMS: Record<NavRole, NavItem[]> = {
 	[NavRole.ADMIN]: [NAV_ITEMS.STORAGE, NAV_ITEMS.SETTINGS],
 	[NavRole.FILE_MANAGER]: [],
 	[NavRole.REQUESTER]: []
 };
 
-export function phoneMenuItemsFor(role: NavRole): NavItem[] {
-	return PHONE_MENU_ITEMS[role];
+export function moreTabItemsFor(role: NavRole): NavItem[] {
+	return MORE_TAB_ITEMS[role];
 }
 
 export const ROLE_LABELS: Record<NavRole, string> = {

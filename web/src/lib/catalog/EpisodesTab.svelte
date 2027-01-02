@@ -8,6 +8,7 @@
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
+	import { STAGE_STYLES, StatusStage, TONE_TEXT } from '$lib/components/status';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import * as Tooltip from '$lib/components/ui/tooltip';
 	import FileList from '$lib/library/FileList.svelte';
@@ -19,6 +20,7 @@
 	import { EpisodeList } from './episode-list.svelte';
 	import PipelineStatusIcon from './PipelineStatusIcon.svelte';
 	import RowMenu from './RowMenu.svelte';
+	import { SearchLabel } from '$lib/search/search-target';
 	import type { TitleActions } from './title-actions.svelte';
 	import { fileFacts } from './title-facts';
 	import type { TitlePage } from './title-page.svelte';
@@ -74,7 +76,8 @@
 	const TOGGLE = 'flex min-w-0 items-center gap-2 text-left sm:flex-1';
 	const FACTS = 'col-start-1 flex min-w-0 items-center gap-2 pl-6 sm:justify-end sm:pl-0';
 	const MENU = 'col-start-2 row-span-2 row-start-1';
-	const AIR_DATE = 'shrink-0 text-xs text-muted-foreground/75 tabular-nums sm:mr-6 sm:w-24';
+	const AIR_DATE = 'shrink-0 text-xs text-muted-foreground/75 tabular-nums sm:w-24';
+	const STATUS_TEXT = 'min-w-0 truncate text-xs sm:w-36 sm:shrink-0 sm:text-right';
 	const CHEVRON = 'size-4 shrink-0 text-muted-foreground transition-transform';
 </script>
 
@@ -83,10 +86,10 @@
 		disabled={actions.automatic.isStarting(target)}
 		onclick={() => actions.automatic.search(target)}
 	>
-		<Search />Search automatically
+		<Search />{SearchLabel.AUTOMATIC}
 	</DropdownMenu.Item>
 	<DropdownMenu.Item onclick={() => actions.searchInteractively(target)}>
-		<TextSearch />Interactive search
+		<TextSearch />{SearchLabel.INTERACTIVE}
 	</DropdownMenu.Item>
 {/snippet}
 
@@ -164,7 +167,16 @@
 													<span class="type-meta w-5 shrink-0 tabular-nums">{episode.number}</span>
 													<span class="grid min-w-0 flex-1 sm:flex sm:items-center sm:gap-6">
 														<span class="type-row truncate sm:flex-1">{episode.name || 'TBA'}</span>
-														<span class={AIR_DATE}>{airDateLabel(episode.airDate)}</span>
+														<span class="flex min-w-0 items-center gap-2 sm:contents">
+															<span class={AIR_DATE}>{airDateLabel(episode.airDate)}</span>
+															<span
+																class={cn(STATUS_TEXT, TONE_TEXT[STAGE_STYLES[status.stage].tone])}
+															>
+																{status.stage === StatusStage.AVAILABLE || loading
+																	? ''
+																	: status.label}
+															</span>
+														</span>
 													</span>
 												</button>
 												{#if loading}

@@ -5,31 +5,21 @@
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Rss from '@lucide/svelte/icons/rss';
 	import { toast } from 'svelte-sonner';
+	import LoadError from '$lib/components/LoadError.svelte';
 	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import * as Alert from '$lib/components/ui/alert';
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
 	import { Skeleton } from '$lib/components/ui/skeleton';
-	import * as Table from '$lib/components/ui/table';
 	import { trackUnsaved } from '$lib/settings/form/settings-form.svelte';
 	import NumberField from '$lib/settings/ui/NumberField.svelte';
 	import SettingRow from '$lib/settings/ui/SettingRow.svelte';
 	import SettingsGroup from '$lib/settings/ui/SettingsGroup.svelte';
-	import IndexerTableRow from './IndexerTableRow.svelte';
+	import IndexerListRow from './IndexerListRow.svelte';
 	import { LIMITS } from './indexer-settings';
 	import { IndexersManager, LoadState } from './indexers-manager.svelte';
 
 	const SKELETON_ROWS = ['first', 'second', 'third'];
-	const COLUMNS = [
-		'Indexer',
-		'Status',
-		'Avg response',
-		'Last OK',
-		'Priority',
-		'Min seeders',
-		'After download',
-		'Seeding goal, whichever first'
-	];
 
 	const manager = new IndexersManager((count) =>
 		toast.success('Indexers synced', {
@@ -76,11 +66,7 @@
 	</div>
 
 	{#if manager.loadError}
-		<Alert.Root variant="destructive">
-			<CircleAlert />
-			<Alert.Title>Couldn't load indexers</Alert.Title>
-			<Alert.Description>{manager.loadError}</Alert.Description>
-		</Alert.Root>
+		<LoadError what="indexers" detail={manager.loadError} onRetry={() => manager.load()} />
 	{:else if manager.syncError}
 		<Alert.Root variant="destructive">
 			<CircleAlert />
@@ -99,31 +85,18 @@
 				Add torrent indexers in Prowlarr, then sync. Disabled and usenet indexers aren't listed.
 			</p>
 		</Card.Root>
-	{:else if manager.showsTable}
-		<Card.Root class="min-w-0 py-0">
-			<Table.Root>
-				<Table.Header>
-					<Table.Row>
-						{#each COLUMNS as column (column)}
-							<Table.Head class="whitespace-nowrap">{column}</Table.Head>
-						{/each}
-					</Table.Row>
-				</Table.Header>
-				<Table.Body>
-					{#if manager.loadState === LoadState.LOADING}
-						{#each SKELETON_ROWS as key (key)}
-							<Table.Row>
-								<Table.Cell colspan={COLUMNS.length}><Skeleton class="h-8 w-full" /></Table.Cell>
-							</Table.Row>
-						{/each}
-					{:else}
-						{#each manager.rows as row (row.indexer.id)}
-							<IndexerTableRow {row} {manager} />
-						{/each}
-					{/if}
-				</Table.Body>
-			</Table.Root>
-		</Card.Root>
+	{:else if manager.showsList}
+		<ul class="@container divide-y rounded-xl border bg-card">
+			{#if manager.loadState === LoadState.LOADING}
+				{#each SKELETON_ROWS as key (key)}
+					<li class="px-4 py-3"><Skeleton class="h-24 w-full" /></li>
+				{/each}
+			{:else}
+				{#each manager.rows as row (row.indexer.id)}
+					<IndexerListRow {row} {manager} />
+				{/each}
+			{/if}
+		</ul>
 	{/if}
 
 	{#if manager.options}

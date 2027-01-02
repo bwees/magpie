@@ -291,10 +291,10 @@ describe('Requester home', () => {
 
 		expect(home.badge(declined)).toEqual({
 			label: 'Declined',
-			failed: true,
+			failed: false,
 			detail: 'Already on the shelf'
 		});
-		expect(home.badge(failed).detail).toBe('TMDB has no such title');
+		expect(home.badge(failed)).toMatchObject({ failed: true, detail: 'TMDB has no such title' });
 		expect(home.tone(declined)).toBe(StatusTone.INFO);
 		expect(home.tone(failed)).toBe(StatusTone.ACTION);
 	});

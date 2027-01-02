@@ -40,11 +40,11 @@ async function settleAnimations(target: Locator): Promise<void> {
 	);
 }
 
-/** The menus that hold Interactive search: the movie header's, and a season or episode row's. */
-const MOVIE_RELEASE_MENU = 'Release search';
+/** The menus that hold the interactive search: the movie header's, and a season or episode row's. */
+const MOVIE_RELEASE_MENU = 'Find a release';
 const SEASON_MENU = 'Actions for Season 1';
 const EPISODE_MENU = 'Actions for S02E02';
-const INTERACTIVE_SEARCH = 'Interactive search';
+const INTERACTIVE_SEARCH = 'Choose a release…';
 const SEARCHES_PATH = '/api/acquisition/searches';
 
 async function openInteractiveSearch(page: Page, menu = MOVIE_RELEASE_MENU): Promise<void> {
@@ -65,11 +65,6 @@ async function openTitleSearch(page: Page, phone: boolean): Promise<void> {
 	await expect(page.getByText('Trending this week')).toBeVisible();
 }
 
-/** The speed graphs draw from their second sample on; the fake speeds are steady, so later samples look the same. */
-async function waitForSpeedGraphs(page: Page): Promise<void> {
-	await expect(page.locator('[data-slot=sparkline] polyline')).toHaveCount(2, { timeout: 5_000 });
-}
-
 async function openBell(page: Page): Promise<void> {
 	await page.getByRole('button', { name: /^Notifications/ }).click();
 	const bell = page.locator('[data-slot=popover-content]');
@@ -80,7 +75,6 @@ async function openBell(page: Page): Promise<void> {
 const PROBLEM_MENU = 'More for basement-gpu';
 
 async function openProblemMenu(page: Page): Promise<void> {
-	await waitForSpeedGraphs(page);
 	await page.getByRole('button', { name: PROBLEM_MENU }).click();
 	const menu = page.getByRole('menu');
 	await expect(menu).toBeVisible();
@@ -164,13 +158,12 @@ const SCREENS: Screen[] = [
 	{ name: 'home', path: '/' },
 	{ name: 'movie-title', path: `/titles/${MOVIE_ID}` },
 	{ name: 'series-title', path: `/titles/${SERIES_ID}` },
-	{ name: 'movies', path: '/movies' },
-	{ name: 'tv', path: '/tv' },
+	{ name: 'library', path: '/library' },
 	{ name: 'requests', path: '/requests' },
 	{ name: 'storage', path: '/storage' },
 	{ name: 'requests-issues', path: '/requests?tab=issues' },
 	{ name: 'issue-thread', path: '/requests?issue=I1' },
-	{ name: 'activity', path: '/activity', open: waitForSpeedGraphs },
+	{ name: 'activity', path: '/activity' },
 	{ name: 'activity-history', path: '/activity/history' },
 	{ name: 'agents', path: '/activity/agents' },
 	{ name: 'bell', path: '/', open: openBell },
@@ -238,8 +231,8 @@ test('leaving a title page by a link loads the next page', async ({ page }) => {
 	page.on('pageerror', (error) => errors.push(error));
 	await visit(page, `/titles/${MOVIE_ID}`);
 
-	await page.locator('a[href="/tv"]:visible').first().click();
-	await expect(page).toHaveURL('/tv');
+	await page.locator('a[href="/library"]:visible').first().click();
+	await expect(page).toHaveURL('/library');
 	await expect(page.getByText('Severance').first()).toBeVisible();
 
 	await page
@@ -282,6 +275,18 @@ test('the tracker pill opens a list of trackers on tap', async ({ page }, info) 
 	await expect(page.getByText('PassThePopcorn')).toBeVisible();
 });
 
+/** How far the page, or the widest table in it, goes past its visible width. */
+function sidewaysOverflow(page: Page): Promise<number> {
+	return page.evaluate(() =>
+		Math.max(
+			...[
+				document.documentElement,
+				...document.querySelectorAll('[data-slot=table-container]')
+			].map((element) => element.scrollWidth - element.clientWidth)
+		)
+	);
+}
+
 test('no screen scrolls sideways at 360 px', async ({ page }, info) => {
 	test.skip(!isPhone(info), 'phone layout only');
 	// One test visits every screen, so it needs more than the default time.
@@ -295,20 +300,14 @@ test('no screen scrolls sideways at 360 px', async ({ page }, info) => {
 		screen.prepare?.(api);
 		await visit(page, screen.path);
 		await screen.open?.(page, true);
-		const overflow = await page.evaluate(
-			() => document.documentElement.scrollWidth - document.documentElement.clientWidth
-		);
-		expect(overflow, screen.name).toBe(0);
+		expect(await sidewaysOverflow(page), screen.name).toBe(0);
 	}
 });
 
 /** Together these letters match each setting. */
 const SEARCH_LETTERS = ['a', 'e', 'i', 'o'];
 
-test('each settings page fits a phone and has the settings that the search finds', async ({
-	page
-}, info) => {
-	test.skip(!isPhone(info), 'phone layout only');
+test('each settings page fits and has the settings that the search finds', async ({ page }) => {
 	test.slow();
 	await visit(page, SETTINGS_PATH);
 	const nav = page.getByRole('navigation', { name: 'Settings sections' });
@@ -325,10 +324,7 @@ test('each settings page fits a phone and has the settings that the search finds
 	for (const [path, ids] of found) {
 		await visit(page, path);
 		for (const id of ids) await expect(page.locator(`[id="${id}"]`), `${path}#${id}`).toBeVisible();
-		const overflow = await page.evaluate(
-			() => document.documentElement.scrollWidth - document.documentElement.clientWidth
-		);
-		expect(overflow, path).toBe(0);
+		expect(await sidewaysOverflow(page), path).toBe(0);
 	}
 });
 
@@ -381,7 +377,7 @@ test('the phone search opens full screen with the input focused', async ({ page 
 
 test('the processing icon stops turning under reduced motion', async ({ page }) => {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
-	await visit(page, '/movies');
+	await visit(page, '/library');
 	const spinner = page.getByRole('button', { name: 'Processing' }).first().locator('svg');
 	expect(await spinner.evaluate((icon) => getComputedStyle(icon).animationName)).toBe('none');
 
@@ -405,8 +401,8 @@ const DETAIL_TAPS = [
 		shows: LONG_REQUEST_REASON
 	},
 	{
-		what: 'a poster status icon shows the stage and the download percent',
-		path: '/movies',
+		what: 'a library status icon shows the stage and the download percent',
+		path: '/library',
 		button: DOWNLOAD_LABEL,
 		shows: DOWNLOAD_LABEL
 	}
@@ -420,18 +416,33 @@ for (const { what, path, button, shows } of DETAIL_TAPS) {
 	});
 }
 
-test('the phone avatar menu has Storage, Settings and Sign out', async ({ page }, info) => {
+test('the phone More tab opens Storage and Settings', async ({ page }, info) => {
 	test.skip(!isPhone(info), 'phone layout only');
 	await visit(page, '/');
-	await page.getByRole('button', { name: /^Account menu/ }).click();
-	await expect(page.getByRole('menuitem', { name: 'Storage' })).toBeVisible();
+	await page.getByRole('button', { name: 'More', exact: true }).click();
 	await expect(page.getByRole('menuitem', { name: 'Settings' })).toBeVisible();
-	await expect(page.getByRole('menuitem', { name: 'Sign out' })).toBeVisible();
+	await page.getByRole('menuitem', { name: 'Storage' }).click();
+	await expect(page).toHaveURL('/storage');
 });
 
-test('a series poster names its missing episodes', async ({ page }) => {
+test('an old page link opens the library on its kind', async ({ page }) => {
 	await visit(page, '/tv');
+	await expect(page).toHaveURL('/library?kind=SERIES');
+	await expect(page.getByRole('tab', { name: /^TV/ })).toHaveAttribute('aria-selected', 'true');
 	await expect(page.getByRole('button', { name: /episodes? missing/ }).first()).toBeVisible();
+});
+
+test('the library find opens the first match, and Back returns to it', async ({ page }) => {
+	await visit(page, '/library');
+	const find = page.getByRole('searchbox', { name: 'Find in your library' });
+	await find.fill('sever');
+	await find.press('Enter');
+	await expect(page).toHaveURL(`/titles/${SERIES_ID}`);
+	await page.goBack();
+	await expect(find).toHaveValue('sever');
+
+	await find.fill('no such title');
+	await expect(page.getByRole('button', { name: /^Search TMDB/ })).toBeVisible();
 });
 
 const REQUESTS_PATH = '/api/requests';
@@ -455,7 +466,7 @@ test('a requester sees no admin or file controls on a title (LB05)', async ({ pa
 	api.signIn(true);
 	await visit(page, `/titles/${SERIES_ID}`);
 	await expect(page.getByRole('tab', { name: 'Settings' })).toHaveCount(0);
-	await expect(page.getByRole('button', { name: 'Find releases' })).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Search now' })).toHaveCount(0);
 	await expect(page.getByRole('button', { name: SEASON_MENU })).toHaveCount(0);
 
 	await page.getByRole('button', { name: EPISODE_MENU }).click();
@@ -516,17 +527,38 @@ test('dismissing a problem asks the server and offers Undo', async ({ page }) =>
 
 test('Back on a title page names and links the page the user came from', async ({ page }) => {
 	await visit(page, `/titles/${SERIES_ID}`);
-	await expect(page.getByRole('link', { name: 'Back to TV' })).toBeVisible();
+	await expect(page.getByRole('link', { name: 'Back to Library' })).toBeVisible();
 
 	await visit(page, '/activity');
 	await page.locator(`a[href="/titles/S3"]:visible`).first().click();
-	await expect(page.getByRole('link', { name: 'Back to Activity' })).toHaveAttribute(
-		'href',
-		'/activity'
-	);
+	await page.getByRole('link', { name: 'Back to Activity' }).click();
+	await expect(page).toHaveURL('/activity');
 });
 
-test('the History page keeps its filter in the link', async ({ page }) => {
+test('the Back link keeps the place in the library', async ({ page }) => {
+	await visit(page, '/library');
+	const last = page.locator('a[href^="/titles/"]').last();
+	await last.scrollIntoViewIfNeeded();
+	const place = await page.evaluate(() => scrollY);
+	await last.click();
+	await page.getByRole('link', { name: 'Back to Library' }).click();
+	await expect(page).toHaveURL('/library');
+	await expect.poll(() => page.evaluate(() => scrollY)).toBe(place);
+});
+
+test('Back returns to the filters of the Requests page', async ({ page }, info) => {
+	test.skip(isPhone(info), 'a phone has a select');
+	await visit(page, '/requests');
+	await page.getByRole('button', { name: /^Declined/ }).click();
+	await page.getByRole('tab', { name: /^Issues/ }).click();
+	await visit(page, '/storage');
+	await page.goBack();
+	await page.getByRole('tab', { name: /^Requests/ }).click();
+	await expect(page.getByRole('button', { name: /^Declined/, pressed: true })).toBeVisible();
+});
+
+test('the History page keeps its filter in the link', async ({ page }, info) => {
+	test.skip(isPhone(info), 'a phone has a select');
 	await visit(page, '/activity/history?category=SYSTEM');
 	await expect(page.getByRole('button', { name: 'System', pressed: true })).toBeVisible();
 	await page.getByRole('button', { name: 'Subtitles' }).click();
@@ -546,7 +578,7 @@ test('the GPU queue pages on the server and reaches the last queued job (HA06)',
 	page
 }) => {
 	await visit(page, '/activity');
-	await page.getByRole('button', { name: /queued/ }).click();
+	await page.getByRole('button', { name: 'Show all: GPU queue' }).click();
 	const sheet = page.getByRole('dialog');
 	await expect(sheet.getByText('Page 1 of 2')).toBeVisible();
 	const nextPage = page.waitForRequest((request) =>
@@ -561,10 +593,8 @@ test('Remove on a download keeps the data unless the user chooses to delete it (
 	page
 }) => {
 	await visit(page, '/activity');
-	await page
-		.getByRole('button', { name: /^Remove Oppenheimer/ })
-		.first()
-		.click();
+	await page.getByRole('button', { name: 'More for Oppenheimer' }).click();
+	await page.getByRole('menuitem', { name: 'Remove download…' }).click();
 	const dialog = page.getByRole('alertdialog');
 	await expect(
 		dialog.getByRole('switch', { name: 'Also delete the downloaded data' })
@@ -574,7 +604,21 @@ test('Remove on a download keeps the data unless the user chooses to delete it (
 	await expect(dialog.getByRole('button', { name: 'Remove and delete data' })).toBeVisible();
 });
 
-test('the request status filters are pressed buttons, not tabs (SH13)', async ({ page }) => {
+test('the confirm dialog of a finished download is above the sheet', async ({ page }) => {
+	await visit(page, '/activity');
+	await page.getByRole('button', { name: 'Show all: Downloaded' }).click();
+	await page
+		.getByRole('dialog')
+		.getByRole('button', { name: /^Remove / })
+		.first()
+		.click();
+	const confirm = page.getByRole('alertdialog');
+	await confirm.getByRole('button', { name: 'Cancel' }).click();
+	await expect(confirm).toBeHidden();
+});
+
+test('the request status filters are pressed buttons, not tabs (SH13)', async ({ page }, info) => {
+	test.skip(isPhone(info), 'a phone has a select');
 	await visit(page, '/requests');
 	const filters = page.getByRole('group', { name: 'Request status' });
 	await expect(filters.getByRole('tab')).toHaveCount(0);

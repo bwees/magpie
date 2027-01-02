@@ -116,11 +116,10 @@ export class MyRequests {
 				detail: row.detail
 			};
 		}
-		const reason = REASONS[request.status as RequestStatus];
 		return {
 			label: statusLabel(request),
-			failed: reason !== undefined,
-			detail: reason?.(request) ?? ''
+			failed: request.status === RequestStatus.FAILED,
+			detail: REASONS[request.status as RequestStatus]?.(request) ?? ''
 		};
 	}
 

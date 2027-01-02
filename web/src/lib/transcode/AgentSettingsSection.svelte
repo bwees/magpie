@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { AGENTS_PATH } from '$lib/navigation/nav';
 	import { onMount } from 'svelte';
 	import Copy from '@lucide/svelte/icons/copy';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
@@ -12,8 +13,6 @@
 	import NumberField from '$lib/settings/ui/NumberField.svelte';
 	import SettingRow from '$lib/settings/ui/SettingRow.svelte';
 	import SettingsGroup from '$lib/settings/ui/SettingsGroup.svelte';
-
-	const AGENTS_PATH = '/activity/agents';
 
 	const manager = new AgentSettingsManager(location.origin);
 	trackUnsaved(manager);

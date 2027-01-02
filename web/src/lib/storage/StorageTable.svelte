@@ -118,7 +118,7 @@
 			>
 				{#if collapsed}<ChevronRight class="size-4" />{:else}<ChevronDown class="size-4" />{/if}
 				<span class="font-medium">{SECTION_LABELS[view.section]}</span>
-				<span class="hidden text-xs text-muted-foreground sm:inline"
+				<span class="hidden text-xs text-muted-foreground @2xl:inline"
 					>{sectionHint(view.section, thresholds)}</span
 				>
 				<span class="ml-auto text-sm text-muted-foreground tabular-nums">
@@ -135,7 +135,7 @@
 	{@const watch = combinedWatch(row.units)}
 	<Table.Row>
 		<Table.Cell>{@render check(row.units, `Select ${row.title.name}`)}</Table.Cell>
-		<Table.Cell class="max-w-44 sm:max-w-72">
+		<Table.Cell class="w-full max-w-0">
 			<div class="flex items-center gap-1.5">
 				{#if series}
 					<button
@@ -154,20 +154,22 @@
 						>{row.title.name}</a
 					>
 					<div class="truncate text-xs text-muted-foreground">
-						{rowSubtitle(row)}<span class="md:hidden"> · {formatLastWatched(watch, now)}</span>
+						{rowSubtitle(row)}<span class="@2xl:hidden"
+							>{` · ${formatLastWatched(watch, now)}`}</span
+						>
 					</div>
 				</div>
 			</div>
 		</Table.Cell>
 		<Table.Cell class="whitespace-nowrap tabular-nums">{formatSize(row.sizeBytes)}</Table.Cell>
-		<Table.Cell class="hidden whitespace-nowrap text-muted-foreground md:table-cell">
+		<Table.Cell class="hidden whitespace-nowrap text-muted-foreground @2xl:table-cell">
 			{formatLastWatched(watch, now)}
 		</Table.Cell>
-		<Table.Cell class="hidden text-muted-foreground tabular-nums md:table-cell">
+		<Table.Cell class="hidden text-muted-foreground tabular-nums @2xl:table-cell">
 			{watch.plays}
 		</Table.Cell>
 		{#if showAlso}
-			<Table.Cell class="hidden md:table-cell">
+			<Table.Cell class="hidden @2xl:table-cell">
 				{@render reasons(alsoReasons(view.section, row.units))}
 			</Table.Cell>
 		{/if}
@@ -187,14 +189,14 @@
 				<Table.Cell class="whitespace-nowrap tabular-nums"
 					>{formatSize(unit.group.sizeBytes)}</Table.Cell
 				>
-				<Table.Cell class="hidden whitespace-nowrap text-muted-foreground md:table-cell">
+				<Table.Cell class="hidden whitespace-nowrap text-muted-foreground @2xl:table-cell">
 					{formatLastWatched(unit.group.watch, now)}
 				</Table.Cell>
-				<Table.Cell class="hidden text-muted-foreground tabular-nums md:table-cell">
+				<Table.Cell class="hidden text-muted-foreground tabular-nums @2xl:table-cell">
 					{unit.group.watch.plays}
 				</Table.Cell>
 				{#if showAlso}
-					<Table.Cell class="hidden md:table-cell">
+					<Table.Cell class="hidden @2xl:table-cell">
 						{@render reasons(alsoReasons(view.section, [unit]))}
 					</Table.Cell>
 				{/if}
@@ -206,16 +208,16 @@
 	{/if}
 {/snippet}
 
-<div class="overflow-x-auto rounded-xl border">
+<div class="@container overflow-x-auto rounded-xl border">
 	<Table.Root>
 		<Table.Header>
 			<Table.Row>
 				<Table.Head class="w-10"><span class="sr-only">Select</span></Table.Head>
 				<Table.Head>Title</Table.Head>
 				<Table.Head>Size</Table.Head>
-				<Table.Head class="hidden whitespace-nowrap md:table-cell">Last watched</Table.Head>
-				<Table.Head class="hidden md:table-cell">Plays</Table.Head>
-				{#if showAlso}<Table.Head class="hidden md:table-cell">Also</Table.Head>{/if}
+				<Table.Head class="hidden whitespace-nowrap @2xl:table-cell">Last watched</Table.Head>
+				<Table.Head class="hidden @2xl:table-cell">Plays</Table.Head>
+				{#if showAlso}<Table.Head class="hidden @2xl:table-cell">Also</Table.Head>{/if}
 				<Table.Head><span class="sr-only">Actions</span></Table.Head>
 			</Table.Row>
 		</Table.Header>

@@ -165,8 +165,8 @@ export class IssuesTab {
 		return this.fix.busy.has(issue.id);
 	}
 
-	act(issue: IssueResponse, action: IssueAction): Promise<boolean> {
-		return this.fix.run(issue.id, this.subject(issue), action);
+	act(issue: IssueResponse, action: IssueAction): Promise<void> {
+		return this.fix.ask(issue.id, this.subject(issue), action);
 	}
 
 	async postComment(): Promise<IssueCommentResponse | undefined> {
