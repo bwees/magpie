@@ -216,12 +216,14 @@
 				{:else if step.kind === StepKind.QUALITY_PRESET}
 					<QualityPresetStep
 						isLast={wizard.isLast}
+						{back}
 						onDone={() => wizard.complete()}
 						onSkip={() => wizard.skip()}
 					/>
 				{:else if step.kind === StepKind.LANGUAGES}
 					<WantedLanguagesStep
 						isLast={wizard.isLast}
+						{back}
 						onDone={() => wizard.complete()}
 						onSkip={() => wizard.skip()}
 					/>

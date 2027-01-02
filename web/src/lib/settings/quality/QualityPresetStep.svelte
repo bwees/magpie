@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
 	import { Button } from '$lib/components/ui/button';
 	import * as Card from '$lib/components/ui/card';
 	import { Skeleton } from '$lib/components/ui/skeleton';
@@ -7,8 +7,12 @@
 	import { PresetStep } from './preset-step.svelte';
 	import { PRESETS } from './quality';
 
-	let { isLast, onDone, onSkip }: { isLast: boolean; onDone: () => void; onSkip: () => void } =
-		$props();
+	let {
+		isLast,
+		back,
+		onDone,
+		onSkip
+	}: { isLast: boolean; back: Snippet; onDone: () => void; onSkip: () => void } = $props();
 
 	const step = new PresetStep();
 
@@ -55,9 +59,12 @@
 		{/if}
 	{/if}
 </Card.Content>
-<Card.Footer class="flex-wrap justify-end gap-2">
-	<Button variant="ghost" disabled={step.saving} onclick={onSkip}>Skip</Button>
-	<Button disabled={step.saving || step.status !== LoadStatus.READY} onclick={save}>
-		{step.saving ? 'Saving…' : isLast ? 'Finish' : 'Continue'}
-	</Button>
+<Card.Footer class="flex-wrap items-center gap-2">
+	{@render back()}
+	<div class="ml-auto flex gap-2">
+		<Button variant="ghost" disabled={step.saving} onclick={onSkip}>Skip</Button>
+		<Button disabled={step.saving || step.status !== LoadStatus.READY} onclick={save}>
+			{step.saving ? 'Saving…' : isLast ? 'Finish' : 'Continue'}
+		</Button>
+	</div>
 </Card.Footer>
