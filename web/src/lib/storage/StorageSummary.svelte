@@ -18,9 +18,9 @@
 </script>
 
 <section class="grid overflow-hidden rounded-xl border bg-card md:grid-cols-[3fr_2fr]">
-	<div class="flex flex-col gap-4 p-5">
+	<div class="flex flex-col gap-3 p-4 md:gap-4 md:p-5">
 		<div>
-			<p class="text-4xl font-semibold tracking-tight text-primary tabular-nums">
+			<p class="text-2xl font-semibold md:text-4xl tracking-tight text-primary tabular-nums">
 				{formatSize(summary.sizeBytes)}
 			</p>
 			<p class="type-meta mt-1">
@@ -41,7 +41,7 @@
 					></div>
 				{/each}
 			</div>
-			<ul class="type-meta flex flex-wrap gap-x-5 gap-y-1.5 tabular-nums">
+			<ul class="type-meta hidden flex-wrap gap-x-5 gap-y-1.5 tabular-nums md:flex">
 				{#each summary.sections as view (view.section)}
 					<li class="flex items-center gap-1.5">
 						<span class={cn('size-2 rounded-full', SEGMENT_CLASSES[view.section])}></span>
@@ -54,7 +54,7 @@
 	</div>
 
 	{#if disks.length > 0}
-		<div class="flex flex-col justify-center gap-5 border-t p-5 md:border-t-0 md:border-l">
+		<div class="flex flex-col justify-center gap-4 border-t p-4 md:border-t-0 md:p-5 md:border-l">
 			{#each disks as disk (disk.paths.join())}
 				{@const shares = diskShares(disk)}
 				<div class="flex flex-col gap-2" role="group" aria-label="Disk usage">
@@ -71,7 +71,7 @@
 							<div class="bg-primary" style:width={percent(shares.magpie)}></div>
 							<div class="bg-foreground/30" style:width={percent(shares.other)}></div>
 						</div>
-						<div class="type-meta flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
+						<div class="type-meta hidden flex-wrap gap-x-4 gap-y-1 tabular-nums md:flex">
 							<span class="flex items-center gap-1.5">
 								<span class="size-2 rounded-full bg-primary"></span>Magpie
 								{formatSize(disk.magpieBytes)}
@@ -83,7 +83,7 @@
 						</div>
 					{/if}
 					<p
-						class="truncate font-mono text-xs text-muted-foreground"
+						class="hidden truncate font-mono text-xs text-muted-foreground md:block"
 						title={disk.paths.join(' · ')}
 					>
 						{disk.paths.join(' · ')}
