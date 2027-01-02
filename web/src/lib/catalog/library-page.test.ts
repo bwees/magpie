@@ -96,6 +96,13 @@ describe('LibraryPage', () => {
 		page.kind = LibraryKind.SERIES;
 		expect(page.shown).toEqual([]);
 		expect(page.elsewhere).toBe(2);
+
+		page.find = 'bear';
+		page.missingOnly = true;
+		page.kind = LibraryKind.ALL;
+		expect([page.shown.length, page.elsewhere]).toEqual([0, 1]);
+		page.showAll();
+		expect(ids(page.shown)).toEqual(['bear']);
 	});
 
 	it('sorts by date and by size in one list', async () => {

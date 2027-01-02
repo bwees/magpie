@@ -124,9 +124,9 @@ export class LibraryPage {
 	readonly coverage: DataBlock<ByTitle<TitleCoverageResponse>>;
 
 	readonly #all: LibraryEntry[];
-	/** The entries of every kind that match the find text and the Missing filter. */
+	/** The entries that match the find text, before the kind and the Missing filter. */
 	readonly #found: LibraryEntry[];
-	/** The found entries of the chosen kind, in the chosen order. */
+	/** The found entries that the kind and the Missing filter keep, in the chosen order. */
 	readonly shown: LibraryEntry[];
 	/** Empty for a short list, or one that is not by name. */
 	readonly letters: LibraryLetter[];
@@ -159,12 +159,12 @@ export class LibraryPage {
 		);
 		this.#found = $derived.by(() => {
 			const words = plain(this.find).split(/\s+/).filter(Boolean);
-			return this.#all.filter(
-				(entry) => (entry.missing || !this.missingOnly) && matches(entry.title, words)
-			);
+			return this.#all.filter((entry) => matches(entry.title, words));
 		});
 		this.shown = $derived(
-			this.#found.filter((entry) => isKind(entry.title, this.kind)).sort(COMPARE[this.sort])
+			this.#found
+				.filter((entry) => isKind(entry.title, this.kind) && (entry.missing || !this.missingOnly))
+				.sort(COMPARE[this.sort])
 		);
 		this.letters = $derived.by(() => {
 			if (this.sort !== LibrarySort.NAME || this.shown.length < INDEXED_TITLES) return [];
@@ -237,7 +237,7 @@ export class LibraryPage {
 		return this.stages.error || this.files.error || this.coverage.error;
 	}
 
-	/** Matches of the other kinds, for a kind without a match. */
+	/** Matches that the kind or the Missing filter hides. */
 	get elsewhere(): number {
 		return this.#found.length - this.shown.length;
 	}
@@ -259,6 +259,11 @@ export class LibraryPage {
 			find: this.find.trim(),
 			missingOnly: this.missingOnly
 		};
+	}
+
+	showAll(): void {
+		this.kind = LibraryKind.ALL;
+		this.missingOnly = false;
 	}
 
 	show({ kind, sort, find, missingOnly }: LibraryQuery): void {

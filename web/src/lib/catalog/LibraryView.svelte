@@ -34,6 +34,7 @@
 	const SORTS = Object.values(LibrarySort);
 	const ENTER = 'Enter';
 	const NO_YEAR = '—';
+	const MISSING = 'Missing';
 
 	const shell = getShell();
 	const library = shell.library;
@@ -53,8 +54,8 @@
 		});
 	}
 
-	function showKind(kind: LibraryKind): void {
-		library.kind = kind;
+	function showAll(): void {
+		library.showAll();
 		syncUrl();
 	}
 
@@ -128,7 +129,7 @@
 					syncUrl();
 				}}
 			>
-				Missing <span class="tabular-nums opacity-70">{library.missing}</span>
+				{MISSING} <span class="tabular-nums opacity-70">{library.missing}</span>
 			</Button>
 			<Select.Root type="single" bind:value={library.sort} onValueChange={syncUrl}>
 				<Select.Trigger class="w-28 sm:w-40" aria-label="Sort">
@@ -160,12 +161,12 @@
 
 		{#if library.shown.length === 0}
 			<p class="type-meta mb-3">
-				{library.kind === LibraryKind.ALL
-					? 'No title in your library matches.'
-					: `No match in ${KIND_LABELS[library.kind]}.`}
+				{library.elsewhere > 0
+					? `No match in ${library.missingOnly ? MISSING : KIND_LABELS[library.kind]}.`
+					: 'No title in your library matches.'}
 			</p>
 			{#if library.elsewhere > 0}
-				<Button onclick={() => showKind(LibraryKind.ALL)}>
+				<Button onclick={showAll}>
 					Show {library.elsewhere} in {KIND_LABELS[LibraryKind.ALL]}
 				</Button>
 			{/if}
@@ -196,13 +197,13 @@
 				{#if library.letters.length > 0}
 					<nav
 						aria-label="Letters"
-						class="sticky top-16 -mr-3 flex h-[calc(100dvh-9rem)] touch-none flex-col self-start md:h-[calc(100dvh-5rem)]"
+						class="sticky top-16 -mr-3 flex h-[calc(100dvh-15.5rem)] touch-none flex-col self-start md:h-[calc(100dvh-12.5rem)]"
 						onpointermove={slide}
 					>
 						{#each library.letters as { letter, titleId } (letter)}
 							<button
 								type="button"
-								class="max-h-8 min-h-0 w-8 flex-1 rounded text-xs leading-5 text-muted-foreground hover:bg-muted hover:text-foreground"
+								class="max-h-8 min-h-0 w-8 flex-1 rounded text-xs leading-none text-muted-foreground hover:bg-muted hover:text-foreground"
 								aria-label="Go to {letter}"
 								onclick={() => jumpTo(titleId)}
 							>
