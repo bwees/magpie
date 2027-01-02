@@ -122,8 +122,12 @@
 								{/if}
 							</span>
 							{#if line.facts.length > 0}
-								<p class="order-last col-span-full truncate pb-1.5 text-xs text-muted-foreground">
-									{line.facts.join(' · ')}
+								{@const [name, ...rest] = line.facts}
+								<p class="order-last col-span-full flex pb-1.5 text-xs text-muted-foreground">
+									<span class="truncate">{name}</span>
+									<span class="shrink-0 whitespace-pre"
+										>{rest.map((fact) => ` · ${fact}`).join('')}</span
+									>
 								</p>
 							{/if}
 						</li>
