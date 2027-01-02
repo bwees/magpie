@@ -604,6 +604,19 @@ test('Remove on a download keeps the data unless the user chooses to delete it (
 	await expect(dialog.getByRole('button', { name: 'Remove and delete data' })).toBeVisible();
 });
 
+test('the confirm dialog of a finished download is above the sheet', async ({ page }) => {
+	await visit(page, '/activity');
+	await page.getByRole('button', { name: 'Show all: Downloaded' }).click();
+	await page
+		.getByRole('dialog')
+		.getByRole('button', { name: /^Remove / })
+		.first()
+		.click();
+	const confirm = page.getByRole('alertdialog');
+	await confirm.getByRole('button', { name: 'Cancel' }).click();
+	await expect(confirm).toBeHidden();
+});
+
 test('the request status filters are pressed buttons, not tabs (SH13)', async ({ page }, info) => {
 	test.skip(isPhone(info), 'a phone has a select');
 	await visit(page, '/requests');

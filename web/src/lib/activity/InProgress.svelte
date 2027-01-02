@@ -2,10 +2,8 @@
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import type { TitleDirectory } from '$lib/catalog/title-directory.svelte';
-	import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
 	import LoadError from '$lib/components/LoadError.svelte';
 	import LoadState from '$lib/components/LoadState.svelte';
-	import { Switch } from '$lib/components/ui/switch';
 	import { formatSpeed } from '$lib/format';
 	import { LoadStatus } from '$lib/load-status';
 	import type { PipelineRowResponse } from '$lib/sdk';
@@ -66,21 +64,3 @@
 		</LoadState>
 	{/if}
 </section>
-
-<ConfirmDialog
-	open={downloads.confirming !== undefined}
-	title={`Remove the download of ${downloads.confirming?.titleName ?? ''}?`}
-	effect={downloads.removeEffect}
-	confirmLabel={downloads.confirmLabel}
-	destructive={downloads.deleteData}
-	onConfirm={() => downloads.confirmRemove()}
-	onCancel={() => (downloads.confirming = undefined)}
->
-	<p class="font-mono text-xs break-all text-muted-foreground">
-		{downloads.confirming?.releaseName}
-	</p>
-	<div class="flex items-center justify-between gap-4">
-		<label for="delete-data" class="text-sm">Also delete the downloaded data</label>
-		<Switch id="delete-data" bind:checked={downloads.deleteData} />
-	</div>
-</ConfirmDialog>

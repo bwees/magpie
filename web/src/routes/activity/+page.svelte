@@ -13,6 +13,7 @@
 	import { Button } from '$lib/components/ui/button';
 	import BlocklistList from '$lib/downloads/BlocklistList.svelte';
 	import DownloadedList from '$lib/downloads/DownloadedList.svelte';
+	import RemoveDownloadDialog from '$lib/downloads/RemoveDownloadDialog.svelte';
 	import { LoadStatus } from '$lib/load-status';
 	import { getLive } from '$lib/live/live-client.svelte';
 	import { NAV_ITEMS } from '$lib/navigation/nav';
@@ -95,3 +96,5 @@
 		{/if}
 	</Sheet.Content>
 </Sheet.Root>
+
+<RemoveDownloadDialog manager={board.downloads} />
