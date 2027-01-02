@@ -106,9 +106,11 @@ export class StorageManager {
 	readonly selectedUnits: StorageUnit[] = $derived(
 		[...this.selected].flatMap((key) => this.#units[key] ?? [])
 	);
-	/** Selected units that the filter hides from the table. */
+	/** Selected units that the filter or a closed section hides from the table. */
 	readonly hiddenUnits: StorageUnit[] = $derived.by(() => {
-		const shown = this.sections.flatMap((view) => view.units.map((unit) => unit.key));
+		const shown = this.sections
+			.filter((view) => !this.collapsed.has(view.section))
+			.flatMap((view) => view.units.map((unit) => unit.key));
 		return this.selectedUnits.filter((unit) => !shown.includes(unit.key));
 	});
 	readonly selectedBytes: number = $derived(sumBytes(this.selectedUnits));
