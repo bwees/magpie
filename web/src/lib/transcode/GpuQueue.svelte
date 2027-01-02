@@ -4,13 +4,18 @@
 	import X from '@lucide/svelte/icons/x';
 	import { Button } from '$lib/components/ui/button';
 	import EmptyState from '$lib/components/EmptyState.svelte';
+	import LoadError from '$lib/components/LoadError.svelte';
+	import { SettingsSection, settingsPath } from '$lib/settings/sections';
+	import { SKIP_LABELS } from './transcode-settings';
 	import type { GpuJobsManager } from './gpu-jobs-manager.svelte';
 	import { attemptLabel, jobName, kindLabel, originLabel } from './gpu-jobs';
 
 	let { manager }: { manager: GpuJobsManager } = $props();
 </script>
 
-{#if manager.queuedOnPage.length === 0}
+{#if manager.queueError}
+	<LoadError what="the GPU queue" detail={manager.queueError} onRetry={() => manager.loadQueue()} />
+{:else if manager.queuedOnPage.length === 0}
 	<EmptyState>Nothing is waiting.</EmptyState>
 {:else}
 	<ul class="divide-y rounded-xl border">
@@ -65,4 +70,26 @@
 			</Button>
 		</div>
 	{/if}
+{/if}
+
+{#if manager.skippedCount > 0}
+	<section aria-labelledby="skipped">
+		<div class="mb-2 flex items-baseline justify-between gap-2">
+			<h3 id="skipped" class="type-row">
+				Skipped
+				<span class="ml-1 font-normal text-muted-foreground tabular-nums">
+					{manager.skippedCount}
+				</span>
+			</h3>
+			<a href={settingsPath(SettingsSection.TRANSCODE)} class="type-meta hover:underline">
+				Transcode settings
+			</a>
+		</div>
+		<dl class="type-meta grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5">
+			{#each manager.skipReasons as reason (reason)}
+				<dt>{SKIP_LABELS[reason]}</dt>
+				<dd class="text-right tabular-nums">{manager.skipped[reason]}</dd>
+			{/each}
+		</dl>
+	</section>
 {/if}

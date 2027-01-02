@@ -64,12 +64,12 @@
 		{#if run.handled.length > 0 || run.needsYou || run.entries.length > 1}
 			<div class="mt-1.5 flex flex-wrap items-center gap-1.5">
 				{#each run.handled as handled (handled.kind)}
-					<span class={cn('rounded-full px-2 text-xs leading-5', TONE_SOFT[StatusTone.WAITING])}>
+					<span class={cn('rounded-full px-2 text-xs leading-5', TONE_SOFT[StatusTone.INFO])}>
 						{handledLabel(handled)}
 					</span>
 				{/each}
 				{#if run.needsYou}
-					<span class={cn('rounded-full px-2 text-xs leading-5', TONE_SOFT[StatusTone.WAITING])}>
+					<span class={cn('rounded-full px-2 text-xs leading-5', TONE_SOFT[StatusTone.ACTION])}>
 						In Needs you
 					</span>
 				{/if}

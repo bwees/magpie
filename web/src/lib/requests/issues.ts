@@ -36,6 +36,14 @@ export const ACTION_LABELS: Record<IssueAction, string> = {
 	[IssueAction.RERUN_SUBTITLES]: 'Re-run subtitles'
 };
 
+/** The fixes that can help each kind of issue. The first is the usual one. */
+export const ISSUE_FIXES: Record<string, IssueAction[]> = {
+	[IssueKind.VIDEO]: [IssueAction.REGRAB],
+	[IssueKind.AUDIO]: [IssueAction.REGRAB],
+	[IssueKind.SUBTITLE]: [IssueAction.RERUN_SUBTITLES, IssueAction.REGRAB],
+	[IssueKind.OTHER]: [IssueAction.REGRAB, IssueAction.RERUN_SUBTITLES]
+};
+
 /** What a pending issue shows while its fix runs. */
 export const PENDING_LABELS: Record<IssueAction, string> = {
 	[IssueAction.REGRAB]: 'Re-grabbing',

@@ -131,9 +131,7 @@ function languageOf(stream: StreamResponse): string {
 /** "HEVC 2160p · 10-bit · HDR10". */
 export function videoSummary(file: MediaFileResponse): string {
 	const video = file.mediaInfo.streams.find((s) => s.kind === StreamKind.VIDEO);
-	if (!video) {
-		return '—';
-	}
+	if (!video) return '';
 	const parts = [video.codec.toUpperCase()];
 	if (file.mediaInfo.height > 0) {
 		parts[0] += ` ${file.mediaInfo.height}p`;

@@ -5,3 +5,9 @@ export interface SearchTarget {
 	/** Names the target in the toast and the search dialog, e.g. "Severance" or "Severance S01E03". */
 	label: string;
 }
+
+/** The name of each release search, the same in every menu. */
+export enum SearchLabel {
+	AUTOMATIC = 'Search now',
+	INTERACTIVE = 'Choose a release…'
+}

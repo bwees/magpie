@@ -69,6 +69,7 @@ export class GpuJobsManager {
 	skipped = $state<Record<string, number>>({});
 	status = $state(LoadStatus.LOADING);
 	error = $state('');
+	queueError = $state('');
 	/** The queue page the server sent, and how many jobs the whole queue holds. */
 	#queuePage = $state<JobResponse[]>([]);
 	#queueTotal = $state(0);
@@ -138,8 +139,9 @@ export class GpuJobsManager {
 				return;
 			}
 			this.#queuePage = page.jobs;
+			this.queueError = '';
 		} catch (error) {
-			this.#notify.error(apiErrorMessage(error, 'Could not load the GPU queue.'));
+			this.queueError = apiErrorMessage(error, 'Could not load the GPU queue.');
 		}
 	}
 

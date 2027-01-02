@@ -10,9 +10,9 @@
 	import RelativeTime from '$lib/components/RelativeTime.svelte';
 	import { titlePath } from '$lib/catalog/images';
 	import { LoadStatus } from '$lib/load-status';
+	import IssueFixes from './IssueFixes.svelte';
 	import { initials } from './requests';
 	import {
-		ACTION_LABELS,
 		IssueAction,
 		IssueStatus,
 		KIND_LABELS,
@@ -141,18 +141,7 @@
 					</form>
 				{/if}
 				{#if tab.canFix(issue)}
-					<div class="grid grid-cols-2 gap-2">
-						<Button
-							variant="outline"
-							disabled={tab.busy(issue)}
-							onclick={() => tab.act(issue, IssueAction.RERUN_SUBTITLES)}
-						>
-							{ACTION_LABELS[IssueAction.RERUN_SUBTITLES]}
-						</Button>
-						<Button disabled={tab.busy(issue)} onclick={() => tab.act(issue, IssueAction.REGRAB)}>
-							{ACTION_LABELS[IssueAction.REGRAB]}
-						</Button>
-					</div>
+					<IssueFixes {issue} {tab} />
 				{/if}
 			</div>
 		{/if}

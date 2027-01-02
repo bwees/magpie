@@ -13,6 +13,7 @@
 	import { ProfileOptions } from '$lib/settings/quality/profile-options.svelte';
 	import FactStrip from './FactStrip.svelte';
 	import PosterImage from './PosterImage.svelte';
+	import { SearchLabel } from '$lib/search/search-target';
 	import type { TitleActions } from './title-actions.svelte';
 	import { MediaKind } from './title-page.svelte';
 
@@ -25,7 +26,8 @@
 		tint,
 		manageFiles,
 		canReportIssues,
-		canRequestSeasons
+		canRequestSeasons,
+		reported
 	}: {
 		title: TitleResponse;
 		pipeline: TitlePipeline;
@@ -36,6 +38,8 @@
 		manageFiles: boolean;
 		canReportIssues: boolean;
 		canRequestSeasons: boolean;
+		/** The title's problems show in the banner below. */
+		reported: boolean;
 	} = $props();
 
 	/** A dark teal used until the poster colour is known. */
@@ -54,7 +58,9 @@
 	const meta = $derived(
 		[
 			title.year ? String(title.year) : '',
-			isSeries && title.seasonCount ? `${title.seasonCount} seasons` : '',
+			isSeries && title.seasonCount
+				? `${title.seasonCount} ${title.seasonCount === 1 ? 'season' : 'seasons'}`
+				: '',
 			profileName ? `${profileName} profile` : ''
 		]
 			.filter(Boolean)
@@ -72,7 +78,7 @@
 			<PosterImage
 				src={posterUrl}
 				alt="{title.name} poster"
-				class="w-24 shrink-0 self-start ring-1 ring-white/20 md:w-28"
+				class="w-16 shrink-0 self-start ring-1 ring-white/20 md:w-28"
 			/>
 			<div class="min-w-0 flex-1">
 				<div class="flex flex-wrap items-center gap-2">
@@ -93,7 +99,7 @@
 					<RequestedBy titleId={title.id} class="mt-1 block text-sm text-white/70" />
 				{/if}
 				{#if title.overview}
-					<p class="mt-3 line-clamp-3 max-w-3xl text-sm text-white/80 md:line-clamp-none">
+					<p class="mt-2 line-clamp-2 max-w-3xl text-sm text-white/80 md:mt-3 md:line-clamp-none">
 						{title.overview}
 					</p>
 				{/if}
@@ -108,26 +114,26 @@
 							disabled={actions.automatic.isStarting(target)}
 							onclick={() => actions.automatic.search(target)}
 						>
-							<Search />Find releases
+							<Search />{SearchLabel.AUTOMATIC}
 						</Button>
 					{:else}
 						<DropdownMenu.Root>
 							<DropdownMenu.Trigger>
 								{#snippet child({ props })}
 									<Button {...props} variant="secondary">
-										<Search />Release search<ChevronDown data-icon="inline-end" />
+										<Search />Find a release<ChevronDown data-icon="inline-end" />
 									</Button>
 								{/snippet}
 							</DropdownMenu.Trigger>
-							<DropdownMenu.Content align="end">
+							<DropdownMenu.Content align="end" class="w-auto">
 								<DropdownMenu.Item
 									disabled={actions.automatic.isStarting(target)}
 									onclick={() => actions.automatic.search(target)}
 								>
-									<Search />Search automatically
+									<Search />{SearchLabel.AUTOMATIC}
 								</DropdownMenu.Item>
 								<DropdownMenu.Item onclick={() => actions.searchInteractively(target)}>
-									<TextSearch />Interactive search
+									<TextSearch />{SearchLabel.INTERACTIVE}
 								</DropdownMenu.Item>
 							</DropdownMenu.Content>
 						</DropdownMenu.Root>
@@ -146,5 +152,5 @@
 			</div>
 		{/if}
 	</div>
-	<FactStrip {pipeline} {files} {profileName} />
+	<FactStrip {pipeline} {files} {reported} />
 </section>

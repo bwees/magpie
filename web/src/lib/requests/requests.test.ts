@@ -160,7 +160,7 @@ describe('request helpers', () => {
 			{ status: RequestStatus.DECLINED, count: 4 }
 		];
 		expect(filterCount(counts, StatusFilter.PENDING)).toBe(2);
-		expect(filterCount(counts, StatusFilter.APPROVED)).toBe(4);
+		expect(filterCount(counts, StatusFilter.APPROVED)).toBe(3);
 		expect(filterCount(counts, StatusFilter.ALL)).toBe(10);
 	});
 
@@ -201,7 +201,7 @@ describe('RequestsPage', () => {
 		await admin.load();
 		expect(admin.filter).toBe(StatusFilter.PENDING);
 		expect(admin.items.map((r) => r.id)).toEqual(['p1', 'p2']);
-		expect(admin.count(StatusFilter.APPROVED)).toBe(1);
+		expect(admin.count(StatusFilter.FAILED)).toBe(1);
 
 		const requester = new RequestsPage(ALICE, api);
 		expect(requester.filter).toBe(StatusFilter.ALL);

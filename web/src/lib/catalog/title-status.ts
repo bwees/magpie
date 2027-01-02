@@ -1,4 +1,4 @@
-import { STAGE_STATUS, Stage, stageLabel } from '$lib/activity/pipeline';
+import { STAGE_STATUS, Stage, failedStage, stageLabel } from '$lib/activity/pipeline';
 import {
 	downloadPhaseLabel,
 	jobPhaseLabel,
@@ -114,7 +114,7 @@ export function episodeStatus(
 	});
 	const failed = failedStep(row);
 	if (failed) return status(StatusStage.FAILED, `${STEP_LABELS[failed]} failed`);
-	if (row.failed) return status(StatusStage.FAILED, row.detail || 'Failed');
+	if (row.failed) return status(failedStage(row), row.detail || 'Failed');
 	const { download, import: importStep } = row.steps;
 	if (download.state === StepState.RUNNING) {
 		return status(StatusStage.DOWNLOADING, withPercent('Downloading', download.percent));
@@ -132,7 +132,8 @@ export function episodeStatus(
 		return status(StatusStage.DOWNLOADING, withPercent('Downloading', row.steps.download.percent));
 	}
 	if (row.stage === Stage.IMPORTING) return status(StatusStage.IMPORTING, 'Importing');
-	return status(StatusStage.MISSING, stageLabel(row.stage));
+	const searching = row.stage === Stage.SEARCHING;
+	return status(searching ? StatusStage.SEARCHING : StatusStage.MISSING, stageLabel(row.stage));
 }
 
 /** The season icon takes the most pressing episode state: a failure, then acquisition, then processing. */
@@ -141,6 +142,7 @@ const SEASON_PRIORITY = [
 	StatusStage.DOWNLOADING,
 	StatusStage.IMPORTING,
 	StatusStage.PROCESSING,
+	StatusStage.SEARCHING,
 	StatusStage.MISSING,
 	StatusStage.AVAILABLE
 ];
@@ -219,7 +221,7 @@ export function titleStatus(rows: PipelineRowResponse[]): TitleStatus {
 		const status = episodeStatus(failures[0], { released: true, monitored: true });
 		const failed = failedStep(failures[0]);
 		const reason = failed ? failures[0].steps[failed].reason : failures[0].detail;
-		return cell(StatusStage.FAILED, status.label, null, reason);
+		return cell(status.stage, status.label, null, reason);
 	}
 	if (failures.length > 1) return cell(StatusStage.FAILED, `${failures.length} failed`);
 	if (counted.length === 0) return cell(StatusStage.MISSING, 'Nothing yet');

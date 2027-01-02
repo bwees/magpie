@@ -301,7 +301,7 @@ describe('gpu job labels', () => {
 		expect(detailLabel(uploading, { speed: 5 * 1024 ** 2, etaSeconds: 30 })).toBe(
 			'5.0 MB/s · 30s left'
 		);
-		expect(detailLabel(encoding, undefined)).toBe('—');
+		expect(detailLabel(encoding, undefined)).toBe('');
 	});
 
 	it('shows a fetched prefetch as ready to encode and says why it waits', () => {

@@ -60,10 +60,6 @@
 	/** The timeline names episodes by their season and number. */
 	const codeOf = (episodeId: string): EpisodeCode | undefined => pipeline.row(episodeId);
 
-	$effect(() => {
-		if (title.title) shell.backFallback = title.isSeries ? Route.TV : Route.MOVIES;
-	});
-
 	onMount(() => {
 		void title.load();
 		void access.load();
@@ -118,6 +114,7 @@
 			manageFiles={access.manageFiles}
 			canReportIssues={session.canReportIssues}
 			canRequestSeasons={session.canRequestSeasons}
+			reported={session.isAdmin && problems.forTitle(title.id).length > 0}
 		/>
 
 		{#if session.isAdmin}

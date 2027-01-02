@@ -39,6 +39,7 @@ const sdkApi: AgentsApi = {
 
 /** State and actions behind Activity → Agents. */
 export class AgentsManager {
+	/** The offline agents first, because they need the user. */
 	agents = $state<AgentResponse[]>([]);
 	loadState = $state(LoadState.LOADING);
 	error = $state('');
@@ -55,7 +56,8 @@ export class AgentsManager {
 
 	async load(): Promise<void> {
 		try {
-			this.agents = await this.#api.list();
+			const agents = await this.#api.list();
+			this.agents = agents.sort((a, b) => Number(a.online) - Number(b.online));
 			this.loadState = LoadState.READY;
 			this.error = '';
 		} catch (error) {

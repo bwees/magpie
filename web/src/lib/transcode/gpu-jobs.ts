@@ -56,16 +56,6 @@ export const RUNNING_STATES: JobResponse['state'][] = [
 	JobState.VERIFIED
 ];
 
-/** Mirrors the server's slot states: offered or held by an agent. Verification runs on the server. */
-export const SLOT_STATES: string[] = [
-	JobState.OFFERED,
-	JobState.LEASED,
-	JobState.FETCHING,
-	JobState.ENCODING,
-	JobState.CHECKING,
-	JobState.UPLOADING
-];
-
 /** What the GPU work section asks the server for. The queue pages on its own; not-worth-it files show among the skips. */
 export const LISTED_STATES: JobResponse['state'][] = [...RUNNING_STATES, JobState.FAILED];
 
@@ -150,12 +140,12 @@ export function detailLabel(job: JobProgress, detail: JobDetail | undefined): st
 	if (waitingForSlot(job)) return WAITS_FOR_SLOT;
 	if (state === JobState.OFFERED) return WAITS_FOR_ACCEPT;
 	if (!detail || detail.speed <= 0) {
-		return '—';
+		return '';
 	}
 	const speed = TRANSFER_STATES.includes(state)
 		? formatSpeed(detail.speed)
 		: `${detail.speed.toFixed(1)}× realtime`;
-	return `${speed} · ${formatEta(detail.etaSeconds)} left`;
+	return detail.etaSeconds > 0 ? `${speed} · ${formatEta(detail.etaSeconds)} left` : speed;
 }
 
 /** "Attempt 2 of 3". */

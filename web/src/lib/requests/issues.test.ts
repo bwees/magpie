@@ -348,7 +348,7 @@ describe('IssuesTab', () => {
 		await tab.load();
 		await tab.open('I1');
 
-		await tab.act(tab.items[0], IssueAction.REGRAB);
+		await tab.act(tab.items[0], IssueAction.RERUN_SUBTITLES);
 
 		expect(tab.thread?.issue.status).toBe(IssueStatus.ACTION_PENDING);
 		expect(tab.items[0].status).toBe(IssueStatus.ACTION_PENDING);

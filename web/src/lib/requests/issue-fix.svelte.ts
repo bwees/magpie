@@ -7,6 +7,12 @@ import { ACTION_LABELS, IMPORTS_PATH, IssueAction, IssueProblem, waitingImportFo
 /** Library's answer when the import was already removed or mapped meanwhile. */
 const HTTP_CONFLICT = 409;
 
+/** A REGRAB that waits for the user's confirm. */
+export interface AskedRegrab {
+	issueId: string;
+	subject: string;
+}
+
 /** A REGRAB held back by a download waiting for its files to be mapped. */
 export interface HeldRegrab {
 	issueId: string;
@@ -19,6 +25,7 @@ export interface HeldRegrab {
  * admin maps it in Activity → Imports, or removes it (Library's Remove & blocklist) and continues.
  */
 export class IssueFix {
+	asked = $state<AskedRegrab>();
 	held = $state<HeldRegrab>();
 	continuing = $state(false);
 	/** Issues with a fix in flight. */
@@ -31,6 +38,18 @@ export class IssueFix {
 	constructor(done: () => Promise<void>, api: IssuesApi = SDK_ISSUES_API) {
 		this.#done = done;
 		this.#api = api;
+	}
+
+	/** Runs a fix at once, except a REGRAB, which blocks a release for good and so needs a confirm. */
+	async ask(issueId: string, subject: string, action: IssueAction): Promise<void> {
+		if (action === IssueAction.REGRAB) this.asked = { issueId, subject };
+		else await this.run(issueId, subject, action);
+	}
+
+	async confirm(): Promise<void> {
+		const asked = this.asked;
+		this.asked = undefined;
+		if (asked) await this.run(asked.issueId, asked.subject, IssueAction.REGRAB);
 	}
 
 	/** Asks for the fix and reports whether it was asked for. */

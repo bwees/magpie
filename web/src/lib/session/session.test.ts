@@ -72,7 +72,7 @@ describe('redirectFor', () => {
 
 	it('sends requesters home from admin-only pages but keeps notification settings', () => {
 		expect(redirectFor(SessionStatus.SIGNED_IN, SETTINGS, false, REQUESTER)).toBe(HOME);
-		expect(redirectFor(SessionStatus.SIGNED_IN, '/movies', false, REQUESTER)).toBe(HOME);
+		expect(redirectFor(SessionStatus.SIGNED_IN, '/library', false, REQUESTER)).toBe(HOME);
 		expect(redirectFor(SessionStatus.SIGNED_IN, NOTIFICATIONS, false, REQUESTER)).toBeUndefined();
 		expect(redirectFor(SessionStatus.SIGNED_IN, '/requests', false, REQUESTER)).toBeUndefined();
 	});

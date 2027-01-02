@@ -44,7 +44,7 @@ Decisions: [04](../../../.scratch/v1-spec/issues/04-qbittorrent-and-import.md), 
 What the other areas read from Library:
 - **Media file:** path, root folder, size, quality, release name (empty for scanned files with no name), OSHash, media info, origin, source download and info hash, `transcoded` and `available`.
 - **Source for processing** (Transcode): the path, which the reader must not change, the current ETag, the size, the media info and a staging folder on the same filesystem. Transcode sends these bytes to agents and writes the result only into the staging folder.
-- **Coverage** (TV page): for each series, the episodes with a file, the episodes available and the size. A title without files has zeros.
+- **Coverage** (Library page): for each series, the episodes with a file, the episodes available and the size. A title without files has zeros.
 
 ## Events published
 
@@ -168,9 +168,9 @@ var ErrCrossDevice, ErrProbeFailed, ErrJellyfinUnavailable error
 | Method | Path | Purpose |
 |---|---|---|
 | GET | `/api/library/files?title={id}` | Files for the title page Files tab; each has `available` and `renameProblem` (set when an episode-group rename failed) |
-| GET | `/api/library/files?titles={id}&titles={id}…&transcoded={bool}` | Batch files (same shape as above) for the Movies page, grouped by title in input order; `transcoded` filter optional. Pass exactly one of `title` or `titles`; more than 500 titles is 422 `invalid` (admin) |
+| GET | `/api/library/files?titles={id}&titles={id}…&transcoded={bool}` | Batch files (same shape as above) for the Library page, grouped by title in input order; `transcoded` filter optional. Pass exactly one of `title` or `titles`; more than 500 titles is 422 `invalid` (admin) |
 | GET | `/api/library/files/{id}` | One file with media info |
-| GET | `/api/library/coverage?titles={id}&titles={id}…` | Episodes with a file / available and size per title, in input order (TV page; at most 500 titles, admin) |
+| GET | `/api/library/coverage?titles={id}&titles={id}…` | Episodes with a file / available and size per title, in input order (Library page; at most 500 titles, admin) |
 | DELETE | `/api/library/files/{id}` | Delete a file from disk → `FileDeleted{REMOVED}` (admin). 204; 404 `file_not_found` for an unknown or already deleted file |
 | GET | `/api/library/root-folders` · POST · DELETE `/{id}` | Root folders, each with its hardlink check (`link`: `HARDLINK` \| `COPY` \| `UNKNOWN`); POST validates the path is absolute, exists and is writable (422 `invalid_root_folder`, 409 `root_folder_exists`); DELETE stops tracking the files in the folder, publishing `FileDeleted{Reason: ROOT_FOLDER_REMOVED}` for each, then forgets the folder; the files stay on disk, and Catalog unmonitors what they held |
 | GET | `/api/library/imports?status=FAILED,MANUAL` | Failed and manual imports, with each download's videos and subtitles, the matched episodes, and the series' episodes for the picker |

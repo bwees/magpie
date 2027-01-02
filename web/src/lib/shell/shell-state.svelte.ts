@@ -1,6 +1,7 @@
 import { createContext } from 'svelte';
 import { IsMobile } from '$lib/hooks/is-mobile.svelte';
 import { SIDEBAR_COOKIE_NAME } from '$lib/components/ui/sidebar/constants';
+import { LibraryPage } from '$lib/catalog/library-page.svelte';
 import { TitleSearch } from '$lib/catalog/title-search.svelte';
 import { PendingRequests } from '$lib/requests/pending-requests.svelte';
 import { SearchRequests } from '$lib/requests/search-requests.svelte';
@@ -11,10 +12,11 @@ import {
 	Route,
 	backTarget,
 	mayOpen,
-	navItemFor,
+	parentOf,
 	type BackLink,
 	type NavItem
 } from '$lib/navigation/nav';
+import { Trail } from '$lib/navigation/trail.svelte';
 import type { LiveEvents } from '$lib/activity/activity-source';
 import { AttentionList } from '$lib/activity/attention-list.svelte';
 import { LivePipeline } from '$lib/activity/live-pipeline.svelte';
@@ -25,6 +27,7 @@ export enum ToastPosition {
 }
 
 const SIDEBAR_EXPANDED = 'true';
+const WIDE_WINDOW = '(min-width: 1280px)';
 
 const BADGE_LABELS: Record<BadgeSource, (count: number) => string> = {
 	[BadgeSource.ATTENTION]: (count) =>
@@ -40,10 +43,14 @@ const SEARCH_PLACEHOLDERS: Record<NavRole, string> = {
 	[NavRole.REQUESTER]: 'Search or request titles'
 };
 
+/** The user's last choice. Without one, the sidebar shows its labels when the window has room. */
 function readSidebarExpanded(): boolean {
-	return document.cookie
+	const saved = document.cookie
 		.split('; ')
-		.some((cookie) => cookie === `${SIDEBAR_COOKIE_NAME}=${SIDEBAR_EXPANDED}`);
+		.find((cookie) => cookie.startsWith(`${SIDEBAR_COOKIE_NAME}=`));
+	return saved
+		? saved === `${SIDEBAR_COOKIE_NAME}=${SIDEBAR_EXPANDED}`
+		: window.matchMedia(WIDE_WINDOW).matches;
 }
 
 export class ShellState {
@@ -53,7 +60,7 @@ export class ShellState {
 	readonly pendingRequests = new PendingRequests();
 	/** "Needs you" and the Home badge; admins only. */
 	readonly attention = new AttentionList();
-	/** "Live now" and the Activity badge; admins only. */
+	/** "In progress" and the Activity badge; admins only. */
 	readonly livePipeline = new LivePipeline();
 	badges: Record<BadgeSource, number> = $derived({
 		[BadgeSource.ATTENTION]: this.attention.count,
@@ -81,6 +88,9 @@ export class ShellState {
 		return this.isMobile ? ToastPosition.PHONE : ToastPosition.DESKTOP;
 	}
 
+	/** Kept while the app is open, so Back from a title shows the library at once at the same place. */
+	readonly library = new LibraryPage();
+
 	/** The top-bar search, shared so the requester's Search tab can open it. */
 	readonly search = new TitleSearch();
 	/** Add and Request on the search's TMDB cards. */
@@ -102,39 +112,23 @@ export class ShellState {
 		return item.badge ? BADGE_LABELS[item.badge](this.badgeFor(item)) : '';
 	}
 
-	/** The previous in-app page, with its query. Undefined on a direct visit. */
-	previousPage = $state<string | undefined>();
-	/** Where Back goes on a direct visit. A title page sets Movies or TV from its kind. */
-	backFallback = $state(Route.HOME);
-
+	readonly trail = new Trail();
 	#role = NavRole.REQUESTER;
 
-	/** A requester cannot open Movies or TV, so Back goes Home for them on a direct visit. */
-	get back(): BackLink {
-		const fallback = mayOpen(this.backFallback, this.#role) ? this.backFallback : Route.HOME;
-		return backTarget(this.previousPage, fallback);
+	/** The Back link of a page below a nav page or outside the nav. A direct visit goes to the parent. */
+	backFrom(pathname: string): BackLink | undefined {
+		const parent = parentOf(pathname);
+		if (!parent) return undefined;
+		return backTarget(this.trail.previous, mayOpen(parent, this.#role) ? parent : Route.HOME);
 	}
 
-	/** Records each in-app page change. from is undefined on the first page of a visit. */
-	navigated(from: URL | undefined, to: URL | undefined): void {
-		if (from && to && from.pathname !== to.pathname) {
-			this.previousPage = from.pathname + from.search;
-		}
-	}
-
-	/** Requesters get the icon rail only. */
 	applyRole(role: NavRole): void {
 		this.#role = role;
-		if (role === NavRole.REQUESTER) this.sidebarOpen = false;
 	}
 
 	/** The search placeholder names what the user can do with a result. */
 	searchPlaceholder(role: NavRole): string {
 		return SEARCH_PLACEHOLDERS[role];
-	}
-
-	pageFor(pathname: string): NavItem | undefined {
-		return navItemFor(pathname);
 	}
 }
 

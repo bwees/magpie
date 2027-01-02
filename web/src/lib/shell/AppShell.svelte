@@ -20,7 +20,7 @@
 
 	shell.applyRole(session.navRole);
 
-	afterNavigate(({ from, to }) => shell.navigated(from?.url, to?.url));
+	afterNavigate((navigation) => shell.trail.record(navigation));
 
 	onMount(() => {
 		live.connect();

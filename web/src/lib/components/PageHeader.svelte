@@ -20,7 +20,9 @@
 <header class={cn('mb-6 flex flex-wrap items-center gap-x-3 gap-y-2', className)}>
 	<h1 class="type-page-title">{title}</h1>
 	{#if meta}
-		<span class="type-meta">{meta}</span>
+		<span class={cn('type-meta', actions && 'order-last w-full sm:order-none sm:w-auto')}
+			>{meta}</span
+		>
 	{/if}
 	{#if actions}
 		<div class="ml-auto flex items-center gap-2">{@render actions()}</div>

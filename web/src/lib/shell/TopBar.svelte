@@ -16,8 +16,7 @@
 	const shell = getShell();
 	const session = getSession();
 	const live = getLive();
-	const current = $derived(shell.pageFor(page.url.pathname));
-	const back = $derived(shell.back);
+	const back = $derived(shell.backFrom(page.url.pathname));
 	const search = shell.search;
 	const requests = shell.searchRequests;
 	const actionLabel = $derived(session.isAdmin ? 'Add' : 'Request');
@@ -29,9 +28,14 @@
 		class="grid h-14 grid-cols-[1fr_auto] items-center gap-3 px-4 md:grid-cols-[1fr_minmax(0,28rem)_1fr] md:gap-4 md:px-6"
 	>
 		<div class="flex min-w-0 items-center">
-			{#if !current}
+			{#if back}
 				<a
 					href={back.href}
+					onclick={(event) => {
+						if (!shell.trail.previous || event.metaKey || event.ctrlKey) return;
+						event.preventDefault();
+						history.back();
+					}}
 					class="flex items-center gap-1 truncate text-sm text-muted-foreground hover:text-foreground"
 				>
 					<ChevronLeft class="size-4 shrink-0" aria-hidden="true" />

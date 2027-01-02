@@ -34,7 +34,7 @@
 	const scope = $derived(
 		[scopeLabel(request.scope, request.seasons), profileName].filter(Boolean).join(' · ')
 	);
-	const note = $derived(request.declineReason || request.failureReason);
+	const note = $derived(request.declineReason || (page.viewer.admin && request.failureReason));
 	const hasActions = $derived(
 		page.canDecide(request) ||
 			page.canRetry(request) ||

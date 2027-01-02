@@ -26,7 +26,7 @@
 	}: {
 		file: MediaFileResponse;
 		files: TitleFiles;
-		/** Shows delete and the subtitle actions. The server allows them to file managers only. */
+		/** Shows the file's name, its cutoff, and the delete and subtitle actions. */
 		manageFiles: boolean;
 	} = $props();
 
@@ -42,6 +42,7 @@
 
 	const cutoff = $derived(files.cutoff.get(file.id));
 	const cutoffBadge = $derived(CUTOFF_BADGES[files.cutoffOf(file)]);
+	const video = $derived(videoSummary(file));
 	const audio = $derived(audioTracks(file));
 </script>
 
@@ -56,7 +57,7 @@
 						· {formatDuration(file.mediaInfo.durationSeconds)}
 					{/if}
 				</span>
-				{#if cutoffBadge}
+				{#if manageFiles && cutoffBadge}
 					<Badge variant="outline" class={cutoffBadge.class}>{cutoffBadge.label}</Badge>
 				{/if}
 			</span>
@@ -64,39 +65,41 @@
 				{#if file.episodes.length > 0}
 					<span class="type-meta shrink-0 tabular-nums">{episodeLabel(file.episodes)}</span>
 				{/if}
-				<span class="truncate font-mono text-xs text-muted-foreground" title={file.path}
-					>{baseName(file.path)}</span
-				>
+				{#if manageFiles}
+					<span class="truncate font-mono text-xs text-muted-foreground" title={file.path}
+						>{baseName(file.path)}</span
+					>
+				{/if}
 			</span>
 		</div>
-		<DetailPopover class="w-96 max-w-[calc(100vw-2rem)]">
-			{#snippet trigger(props)}
-				<Button
-					{...props}
-					variant="ghost"
-					size="icon-sm"
-					class="shrink-0 text-muted-foreground"
-					aria-label="File details"
-				>
-					<Info />
-				</Button>
-			{/snippet}
-			<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs">
-				<dt class="text-muted-foreground">Path</dt>
-				<dd class="font-mono break-all">{file.path}</dd>
-				{#if file.releaseName}
-					<dt class="text-muted-foreground">Release</dt>
-					<dd class="font-mono break-all">{file.releaseName}</dd>
-				{/if}
-				{#if cutoff}
-					<dt class="text-muted-foreground">CF score</dt>
-					<dd class="tabular-nums">{cutoff.cfScore}</dd>
-				{/if}
-				<dt class="text-muted-foreground">Imported</dt>
-				<dd><RelativeTime at={file.importedAt} /></dd>
-			</dl>
-		</DetailPopover>
 		{#if manageFiles}
+			<DetailPopover class="w-96 max-w-[calc(100vw-2rem)]">
+				{#snippet trigger(props)}
+					<Button
+						{...props}
+						variant="ghost"
+						size="icon-sm"
+						class="shrink-0 text-muted-foreground"
+						aria-label="File details"
+					>
+						<Info />
+					</Button>
+				{/snippet}
+				<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs">
+					<dt class="text-muted-foreground">Path</dt>
+					<dd class="font-mono break-all">{file.path}</dd>
+					{#if file.releaseName}
+						<dt class="text-muted-foreground">Release</dt>
+						<dd class="font-mono break-all">{file.releaseName}</dd>
+					{/if}
+					{#if cutoff}
+						<dt class="text-muted-foreground">CF score</dt>
+						<dd class="tabular-nums">{cutoff.cfScore}</dd>
+					{/if}
+					<dt class="text-muted-foreground">Imported</dt>
+					<dd><RelativeTime at={file.importedAt} /></dd>
+				</dl>
+			</DetailPopover>
 			<Button
 				variant="ghost"
 				size="sm"
@@ -116,22 +119,26 @@
 				Kept its old name after the episode order changed. {file.renameProblem}
 			</p>
 		{/if}
-		<div class="grid gap-4 sm:grid-cols-2">
-			<section class="grid content-start gap-1">
-				<h3 class={FILE_SECTION_HEADING}>Video</h3>
-				<p class="text-sm text-muted-foreground">{videoSummary(file)}</p>
-			</section>
-			<section class="grid content-start gap-1">
-				<h3 class={FILE_SECTION_HEADING}>Audio</h3>
-				<ul class="text-sm text-muted-foreground">
-					{#each audio as track, i (i)}
-						<li>{track}</li>
-					{:else}
-						<li>None</li>
-					{/each}
-				</ul>
-			</section>
-		</div>
+		{#if video || audio.length > 0}
+			<div class="grid gap-4 sm:grid-cols-2">
+				{#if video}
+					<section class="grid content-start gap-1">
+						<h3 class={FILE_SECTION_HEADING}>Video</h3>
+						<p class="text-sm text-muted-foreground">{video}</p>
+					</section>
+				{/if}
+				{#if audio.length > 0}
+					<section class="grid content-start gap-1">
+						<h3 class={FILE_SECTION_HEADING}>Audio</h3>
+						<ul class="text-sm text-muted-foreground">
+							{#each audio as track, i (i)}
+								<li>{track}</li>
+							{/each}
+						</ul>
+					</section>
+				{/if}
+			</div>
+		{/if}
 		<FileSubtitles fileId={file.id} {manageFiles} />
 	</div>
 </article>

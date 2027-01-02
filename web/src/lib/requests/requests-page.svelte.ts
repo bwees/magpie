@@ -70,7 +70,9 @@ export class RequestsPage {
 		return this.status === LoadStatus.READY && this.items.length === 0;
 	}
 
-	count(filter: StatusFilter): number {
+	/** Undefined until the counts load. */
+	count(filter: StatusFilter): number | undefined {
+		if (this.status !== LoadStatus.READY && this.counts.length === 0) return undefined;
 		return filterCount(this.counts, filter);
 	}
 

@@ -24,13 +24,12 @@ const HD = mediaFile({ size: 2 * GIGABYTE });
 describe('title facts', () => {
 	it('names the quality, with HDR, or Mixed when the files differ', () => {
 		expect(qualityOf(UHD)).toBe('4K HDR10');
-		expect(qualityFact([UHD, UHD], '2160p')).toBe('4K HDR10');
-		expect(qualityFact([UHD, HD], '2160p')).toBe('Mixed');
+		expect(qualityFact([UHD, UHD])).toBe('4K HDR10');
+		expect(qualityFact([UHD, HD])).toBe('Mixed');
 	});
 
-	it('shows the profile target or a dash when there is no file yet', () => {
-		expect(qualityFact([], '1080p')).toBe('1080p profile');
-		expect(qualityFact([], undefined)).toBe(NO_FACT);
+	it('shows a dash when there is no file yet', () => {
+		expect(qualityFact([])).toBe(NO_FACT);
 		expect(sizeFact([])).toBe(NO_FACT);
 		expect(audioFact([])).toBe(NO_FACT);
 	});

@@ -1,5 +1,5 @@
 import type { PipelineRowResponse, TitleCoverageResponse } from '$lib/sdk';
-import { STAGE_STATUS, Stage, stageLabel } from '$lib/activity/pipeline';
+import { STAGE_STATUS, Stage, failedStage, stageLabel } from '$lib/activity/pipeline';
 import { PROCESSING_STEPS, StepState } from '$lib/activity/steps';
 import { STAGE_STYLES, StatusStage } from '$lib/components/status';
 import { missingOf } from '$lib/library/library-feeds';
@@ -21,8 +21,7 @@ function style(stage: StatusStage): PosterStatus {
 export function movieStatus(row: PipelineRowResponse | undefined, hasFile: boolean): PosterStatus {
 	if (!row) return style(hasFile ? StatusStage.AVAILABLE : StatusStage.MISSING);
 	if (row.failed) {
-		const failed = STAGE_STYLES[StatusStage.FAILED].label;
-		return { stage: StatusStage.FAILED, label: row.detail ? `${failed}: ${row.detail}` : failed };
+		return { stage: failedStage(row), label: row.detail || STAGE_STYLES[StatusStage.FAILED].label };
 	}
 	const stage = row.stage as Stage;
 	if (

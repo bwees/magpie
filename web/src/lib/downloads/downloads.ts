@@ -1,5 +1,3 @@
-import type { DownloadResponse } from '$lib/sdk';
-
 /** Mirrors the Go `api.DownloadState` values the Downloads tab shows. */
 export enum DownloadState {
 	AWAITING_METADATA = 'AWAITING_METADATA',
@@ -48,13 +46,6 @@ export const STATE_LABELS: Record<string, string> = {
 	[DownloadState.IMPORT_PENDING_USER]: 'Needs mapping'
 };
 
-const WAITING_FOR_IMPORT = 'Kept until mapped';
-
-export const SEEDING_LABELS: Record<string, string> = {
-	[SeedingMode.SEED_UNTIL_GOALS]: 'Seed to goal',
-	[SeedingMode.DONT_SEED]: 'No seeding'
-};
-
 export const REASON_LABELS: Record<string, string> = {
 	[BlocklistReason.BLOCKED_FILE]: 'Blocked file',
 	[BlocklistReason.METADATA_TIMEOUT]: 'Metadata timeout',
@@ -65,11 +56,6 @@ export const REASON_LABELS: Record<string, string> = {
 	[BlocklistReason.ISSUE]: 'Reported issue',
 	[BlocklistReason.MIGRATED]: 'Migrated'
 };
-
-/** Fetching metadata and stalled get the muted badge; the rest the teal one. */
-export function isQuiet(state: string): boolean {
-	return state === DownloadState.AWAITING_METADATA || state === DownloadState.STALLED;
-}
 
 /** The states of a transfer that has not finished. The other downloads only seed or wait for import. */
 const ACTIVE_STATES: string[] = [
@@ -82,24 +68,9 @@ export function isActive(state: string): boolean {
 	return ACTIVE_STATES.includes(state);
 }
 
-export function isFinished(state: string): boolean {
-	return state === DownloadState.COMPLETED || state === DownloadState.SEEDING;
-}
-
-/** The ETA while downloading, the seeding mode once finished, or that the data waits for Map files. */
-export function etaOrGoal(
-	d: Pick<DownloadResponse, 'state' | 'seedingMode' | 'etaSeconds'>
-): string {
-	if (d.state === DownloadState.IMPORT_PENDING_USER) {
-		return WAITING_FOR_IMPORT;
-	}
-	return isFinished(d.state) ? (SEEDING_LABELS[d.seedingMode] ?? '—') : formatEta(d.etaSeconds);
-}
-
 const NANOSECONDS_PER_SECOND = 1e9;
 const SECONDS_PER_MINUTE = 60;
 const SECONDS_PER_HOUR = 3600;
-const PERCENT = 100;
 
 /** Live events carry Go durations in nanoseconds; the list carries seconds. */
 export function nanosecondsToSeconds(ns: number): number {
@@ -116,10 +87,6 @@ export function formatEta(seconds: number): string {
 		return `${hours}h ${minutes}m`;
 	}
 	return minutes > 0 ? `${minutes}m` : `${seconds}s`;
-}
-
-export function formatPercent(progress: number): string {
-	return `${Math.floor(progress * PERCENT)}%`;
 }
 
 export function formatRatio(ratio: number): string {

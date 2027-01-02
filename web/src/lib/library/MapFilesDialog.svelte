@@ -93,7 +93,9 @@
 				{/each}
 			</ul>
 			{#if manager.mappingError}
-				<p class="text-sm text-destructive" role="alert">{manager.mappingError}</p>
+				<p class="min-w-0 text-sm wrap-anywhere text-destructive" role="alert">
+					{manager.mappingError}
+				</p>
 			{/if}
 			<Dialog.Footer>
 				<Button variant="outline" onclick={() => manager.closeMapping()}>Cancel</Button>
