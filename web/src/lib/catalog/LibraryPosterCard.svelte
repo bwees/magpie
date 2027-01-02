@@ -59,11 +59,12 @@
 			href={titlePath(titleId)}
 			class="type-row min-w-0 flex-1 truncate after:absolute after:inset-0 hover:underline"
 			title={name}
+			aria-label={status ? `${name}, ${status.label}` : undefined}
 		>
 			{name}
 		</a>
 		{#if status}
-			<StatusIcon stage={status.stage} label={status.label} class="relative z-10" />
+			<StatusIcon stage={status.stage} label={status.label} tabindex={-1} class="relative z-10" />
 		{/if}
 	</div>
 	{#if meta}
