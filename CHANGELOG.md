@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.18.2](https://github.com/bwees/magpie/compare/v0.18.1...v0.18.2) (2027-01-02)
+
+
+### Bug Fixes
+
+* **deps:** update ant to v0.19.0 and remove its workarounds ([#53](https://github.com/bwees/magpie/issues/53)) ([fddcf19](https://github.com/bwees/magpie/commit/fddcf197591b0577bb0f500dc0e9238dde4fccaf))
+* take generated subtitle times from the audio, not from Whisper's guess ([#56](https://github.com/bwees/magpie/issues/56)) ([bcf079c](https://github.com/bwees/magpie/commit/bcf079cd3b9416336add9e28114353923fe51dc4))
+
 ## [0.18.1](https://github.com/bwees/magpie/compare/v0.18.0...v0.18.1) (2026-12-30)
 
 
