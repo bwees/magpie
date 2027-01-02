@@ -22,11 +22,12 @@
 // context's Syncer port.
 //
 // The algorithm is ffsubsync's:
-//   - ffmpeg decodes the first audio track to 16 kHz mono PCM.
+//   - ffmpeg decodes the audio track in the subtitle's language to 16 kHz mono PCM.
 //   - A voice activity detector marks each 10 ms frame as speech or not.
 //   - The subtitle is drawn into the same frames: speech while a dialogue cue is on screen.
-//   - An FFT cross-correlation scores every shift within ±MaxOffset at once, for each
-//     framerate ratio ffsubsync tries (23.976, 24 and 25 fps conversions).
+//   - A cross-correlation scores every shift within ±MaxOffset, for each framerate ratio
+//     ffsubsync tries (23.976, 24 and 25 fps conversions). ffsubsync uses an FFT; comparing the
+//     frames as bits, 64 at a time, gives the same scores sooner.
 //   - The best scale and shift are applied to the SRT timestamps. Nothing else in the file changes.
 //
 // The voice activity detector is energy based, not WebRTC's GMM: a frame is speech when its
@@ -41,7 +42,6 @@
 // Unlike ffsubsync, a framerate change must beat the unchanged subtitle by 1%, so a 0.1%
 // change can't win on noise.
 //
-// Speed (BenchmarkSyncEpisode, Apple M2 Pro): a 45-minute episode takes 0.84 s for speech
-// detection and alignment. ffmpeg's decode of a 45-minute 5.1 AC-3 track to 16 kHz mono adds
-// about 5 s.
+// Speed (BenchmarkSyncEpisode, AMD EPYC): a 45-minute episode takes 0.58 s for speech detection and
+// alignment. ffmpeg's decode of a 42-minute 5.1 E-AC-3 track to 16 kHz mono adds about 8 s.
 package subsync

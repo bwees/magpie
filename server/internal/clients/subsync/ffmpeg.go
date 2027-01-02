@@ -35,9 +35,11 @@ func (f FFmpeg) DecodeAudio(ctx context.Context, videoPath string, stream int) (
 	return &ffmpegStream{ReadCloser: stdout, cmd: cmd, stderr: stderr}, nil
 }
 
+// ffmpegArgs lets the decoder mix a surround track down, which skips most of its work.
 func ffmpegArgs(videoPath string, stream int) []string {
 	return []string{
 		"-nostdin", "-hide_banner", "-loglevel", "error",
+		"-downmix", "mono",
 		"-i", videoPath,
 		"-map", "0:" + strconv.Itoa(stream),
 		"-ac", "1",
